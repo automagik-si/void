@@ -15,9 +15,9 @@ let canvas = null;
 let ctx = null;
 let rafId = 0;
 let gpuBackend = "2d-horizon";
-let tiltX = 9; // subtle isometric desk angle (deg)
+let tiltX = 26; // architectural 2.5D diorama floor angle (deg)
 let tiltY = 0;
-let targetTiltX = 9;
+let targetTiltX = 26;
 let targetTiltY = 0;
 
 function ensureCanvas() {
@@ -83,11 +83,11 @@ function drawDepthStage(ts) {
     vp.style.setProperty("--void-tilt-y", `${tiltY.toFixed(2)}deg`);
   }
 
-  const horizonY = h * 0.34 + tiltX * 2.2;
-  const cx = w * 0.5 + tiltY * 14;
+  const horizonY = h * 0.30 + (tiltX - 26) * 2.5;
+  const cx = w * 0.5 + tiltY * 18;
   const isLight = document.documentElement.dataset.theme === "sand";
-  const gridStroke = isLight ? "rgba(28, 36, 30, 0.08)" : "rgba(106, 210, 248, 0.09)";
-  const accentGlow = isLight ? "rgba(51, 146, 108, 0.08)" : "rgba(51, 214, 168, 0.09)";
+  const gridStroke = isLight ? "rgba(28, 36, 30, 0.13)" : "rgba(106, 210, 248, 0.16)";
+  const accentGlow = isLight ? "rgba(51, 146, 108, 0.12)" : "rgba(51, 214, 168, 0.14)";
 
   // Subtle horizon glow
   const grad = ctx.createRadialGradient(cx, horizonY, 10, cx, horizonY, Math.max(w, h) * 0.55);
@@ -143,6 +143,7 @@ function setEnabled(next) {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  window.VoidApplyCamera?.();
   return { enabled, gpuBackend };
 }
 
@@ -157,17 +158,19 @@ function init() {
       if (!enabled) return;
       const nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
       const ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
-      targetTiltY = nx * 4.5;
-      targetTiltX = 9 - ny * 4.0;
+      targetTiltY = nx * 5.0;
+      targetTiltX = 26 - ny * 4.5;
     },
     { passive: true },
   );
 
-  let saved = false;
+  // Default 2.5D ON unless explicitly disabled by user
+  let saved = "1";
   try {
-    saved = localStorage.getItem(STORAGE_KEY) === "1";
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === "0" || raw === "1") saved = raw;
   } catch {}
-  if (saved) setEnabled(true);
+  if (saved === "1") setEnabled(true);
 
   window.VoidSpatial25D = {
     setEnabled,

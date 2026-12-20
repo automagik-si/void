@@ -1174,7 +1174,7 @@ body.slider-open .room-stream { display: none !important; }
   background: var(--surface-raised);
 }
 
-/* ---------- 2.5D Spatial Depth Planes (WebGPU / Three.js + Hardware CSS3D Layering) ---------- */
+/* ---------- 2.5D Spatial Depth Planes (Hardware CSS3D Diorama + Horizon Grid) ---------- */
 .top-actions a.quiet-pill {
   text-decoration: none;
   display: inline-flex;
@@ -1198,24 +1198,39 @@ body.slider-open .room-stream { display: none !important; }
 body.mode-25d #void-25d-canvas {
   opacity: 1;
 }
-body.mode-25d .viewport {
-  perspective: 1450px;
-  perspective-origin: 50% 44%;
+body.mode-25d #viewport {
+  perspective: 1180px;
+  perspective-origin: 50% 42%;
 }
-body.mode-25d .world {
+body.mode-25d #stage {
   transform-style: preserve-3d;
-  transition: filter 220ms ease;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-body.mode-25d .world-stage-tilt {
-  transform-style: preserve-3d;
-  will-change: transform;
+body.mode-25d #viewport.panning #stage {
+  transition: none;
 }
-body.mode-25d .actor-node {
+body.mode-25d .office-zones,
+body.mode-25d #actors-layer {
   transform-style: preserve-3d;
-  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.42));
+}
+body.mode-25d .zone {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(51, 214, 168, 0.03));
+  border-color: rgba(106, 210, 248, 0.22);
+  box-shadow:
+    0 14px 0 rgba(10, 12, 16, 0.52),
+    0 28px 54px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(235, 230, 218, 0.14);
+}
+body.mode-25d .actor {
+  transform: translate(-50%, -50%) translateZ(28px) rotateX(calc(-1 * var(--void-tilt-x, 26deg))) rotateY(calc(-1 * var(--void-tilt-y, 0deg)));
+  transform-style: preserve-3d;
+  filter: drop-shadow(0 24px 18px rgba(0, 0, 0, 0.52));
+}
+body.mode-25d .term-sheet {
+  transform: translateZ(48px) rotateX(calc(-1 * var(--void-tilt-x, 26deg))) rotateY(calc(-1 * var(--void-tilt-y, 0deg)));
 }
 body.mode-25d .card {
   box-shadow:
-    0 24px 52px rgba(0, 0, 0, 0.46),
-    0 0 0 1px rgba(235, 230, 218, 0.14);
+    0 24px 52px rgba(0, 0, 0, 0.48),
+    0 0 0 1px rgba(235, 230, 218, 0.15);
 }

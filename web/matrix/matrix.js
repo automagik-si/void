@@ -190,8 +190,14 @@ function startDustCanvases() {
 /* -------------------- 2. Spatial Pan, Zoom & Card Drag -------------------- */
 
 function applyCamera() {
-  $("stage").style.transform = `translate(${state.cam.x}px, ${state.cam.y}px) scale(${state.cam.zoom})`;
+  const stage = $("stage");
+  if (document.body.classList.contains("mode-25d")) {
+    stage.style.transform = `rotateX(var(--void-tilt-x, 26deg)) rotateY(var(--void-tilt-y, 0deg)) translate3d(${state.cam.x}px, ${state.cam.y}px, 0px) scale(${state.cam.zoom})`;
+  } else {
+    stage.style.transform = `translate(${state.cam.x}px, ${state.cam.y}px) scale(${state.cam.zoom})`;
+  }
 }
+window.VoidApplyCamera = applyCamera;
 
 function initPanZoomAndDrag() {
   const vp = $("viewport");
