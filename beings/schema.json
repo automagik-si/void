@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Void Being Card",
+  "type": "object",
+  "required": ["schema", "id", "name", "kind", "pet"],
+  "properties": {
+    "schema": { "const": "void.being.card.v1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,48}$" },
+    "name": { "type": "string" },
+    "role": { "type": "string" },
+    "purpose": { "type": "string" },
+    "team": { "type": "string" },
+    "kind": { "enum": ["human", "agent"] },
+    "pet": { "type": "string" },
+    "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "office_zone": { "type": "string" },
+    "default_room": { "type": "string" },
+    "home_pos": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

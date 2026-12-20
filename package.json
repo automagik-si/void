@@ -1,0 +1,20 @@
+{
+  "name": "@automagik-si/void",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-native 2.5D spatial OS, standalone Rust World Kernel, and living metaverse for humans and AI beings.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/automagik-si/void.git"
+  },
+  "scripts": {
+    "dev": "bun bridge/void-bridge.mjs",
+    "kernel:build": "cargo build --release --manifest-path kernel/Cargo.toml",
+    "kernel:test": "cargo test --manifest-path kernel/Cargo.toml",
+    "test:bridge": "bun bridge/matrix-backend.test.mjs && bun bridge/avs-01-ui.test.mjs && bun bridge/pets-sow.test.mjs",
+    "test:world-model": "bun world-model/predictor.test.mjs",
+    "test": "npm run kernel:test && npm run test:bridge && npm run test:world-model",
+    "pii:check": "bash scripts/pii-check.sh"
+  }
+}

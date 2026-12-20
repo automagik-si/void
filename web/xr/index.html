@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Void · 2.5D Spatial OS &amp; Meta Quest 2 WebXR</title>
+<style>
+  :root {
+    --ground: #0D0D10;
+    --surface: #16161B;
+    --line: rgba(235, 230, 218, 0.14);
+    --text: #EBE6DA;
+    --muted: #9A9183;
+    --accent: #D9B45A;
+    --cyan: #6AD2F8;
+    --green: #33D6A8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--ground); color: var(--text);
+    font: 13px/1.45 "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  #canvas { display: block; width: 100%; height: 100%; }
+  #hud {
+    position: fixed; inset: 16px 20px auto 20px; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    pointer-events: none;
+  }
+  .brand { display: flex; align-items: baseline; gap: 12px; pointer-events: auto; }
+  .brand h1 { margin: 0; font: 500 20px/1 Georgia, "Spectral", serif; letter-spacing: 0.02em; }
+  .brand h1 em { font-style: normal; color: var(--green); }
+  .brand span { font: 500 11px/1 ui-monospace, monospace; color: var(--muted); }
+  .actions { display: flex; align-items: center; gap: 8px; pointer-events: auto; flex-wrap: wrap; }
+  .btn {
+    background: rgba(22, 22, 27, 0.88); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 7px 13px; font: 600 12px/1 ui-monospace, monospace;
+    cursor: pointer; backdrop-filter: blur(10px); text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.xr { background: rgba(106, 210, 248, 0.14); color: var(--cyan); border-color: rgba(106, 210, 248, 0.45); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  #statusPill {
+    position: fixed; left: 20px; bottom: 18px; z-index: 10;
+    background: rgba(22, 22, 27, 0.86); border: 1px solid var(--line); border-radius: 10px;
+    padding: 7px 12px; font: 11px/1.4 ui-monospace, monospace; color: var(--muted);
+    backdrop-filter: blur(10px);
+  }
+  #statusPill b { color: var(--green); }
+  #composer {
+    position: fixed; right: 20px; bottom: 18px; z-index: 10;
+    display: flex; gap: 8px; width: min(440px, calc(100vw - 260px));
+    background: rgba(22, 22, 27, 0.92); border: 1px solid var(--line); border-radius: 12px;
+    padding: 8px 10px; backdrop-filter: blur(12px);
+  }
+  #composer input {
+    flex: 1; background: #111216; color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; font: 12px/1.2 ui-monospace, monospace; outline: none;
+  }
+  #composer input:focus { border-color: var(--accent); }
+  #composer button {
+    background: var(--accent); color: #111216; border: none; border-radius: 8px;
+    padding: 7px 14px; font: 700 12px/1 ui-monospace, monospace; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="hud">
+  <div class="brand">
+    <h1><em>void</em> · 2.5D</h1>
+    <span id="hostTag">syncing world kernel…</span>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/matrix">← Matrix Desk</a>
+    <button class="btn xr" id="btnVr" disabled>Enter Quest VR</button>
+    <button class="btn xr" id="btnAr" disabled>Quest Passthrough MR</button>
+    <button class="btn" id="btnFork">⑂ Run Rust Fork</button>
+    <button class="btn" id="btnReset">Reset View</button>
+  </div>
+</div>
+
+<div id="statusPill"><b>●</b> <span id="statusText">Connecting to Void Gateway…</span></div>
+
+<form id="composer">
+  <input id="chatInput" placeholder="Message #void (@alex @antigravity …)" autocomplete="off" />
+  <button type="submit">Send</button>
+</form>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const canvas = document.getElementById("canvas");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.xr.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0D0D10);
+
+const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.05, 80);
+camera.position.set(0, 1.52, 2.55);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.32, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+
+// Calm architectural lighting + 2.5D spatial floor grid
+scene.add(new THREE.HemisphereLight(0xebe6da, 0x16161b, 0.95));
+const keyLight = new THREE.DirectionalLight(0xd9b45a, 0.8);
+keyLight.position.set(2.5, 4.5, 3.0);
+scene.add(keyLight);
+
+const grid = new THREE.GridHelper(18, 36, 0x33d6a8, 0x22242c);
+grid.position.y = 0;
+scene.add(grid);
+
+// High-DPI 2.5D Canvas Panel helper (crisp text for Meta Quest 2!)
+function makePanel(width, height, x, y, z, rotY = 0) {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = Math.round(1024 * (height / width));
+  const ctx = c.getContext("2d");
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = rotY;
+  scene.add(mesh);
+  return { c, ctx, tex, mesh };
+}
+
+const feedPanel = makePanel(1.55, 0.96, 0, 1.42, -1.15, 0);
+const metalPanel = makePanel(1.05, 0.96, -1.32, 1.42, -0.78, 0.34);
+const forkPanel = makePanel(1.05, 0.96, 1.32, 1.42, -0.78, -0.34);
+
+function drawPanelFrame(panel, title, accent = "#D9B45A") {
+  const { c, ctx } = panel;
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "rgba(18, 19, 24, 0.94)";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = "rgba(235, 230, 218, 0.2)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, c.width - 4, c.height - 4);
+  ctx.fillStyle = accent;
+  ctx.font = "700 28px ui-monospace, monospace";
+  ctx.fillText(title, 34, 52);
+  ctx.strokeStyle = "rgba(235, 230, 218, 0.12)";
+  ctx.beginPath();
+  ctx.moveTo(30, 74);
+  ctx.lineTo(c.width - 30, 74);
+  ctx.stroke();
+}
+
+function renderFeed(messages) {
+  drawPanelFrame(feedPanel, "#void · LIVE WORLD FEED", "#33D6A8");
+  const { ctx, c, tex } = feedPanel;
+  let y = 116;
+  const recent = (messages || []).slice(-8);
+  for (const m of recent) {
+    ctx.fillStyle = m.color || "#6AD2F8";
+    ctx.font = "700 22px ui-monospace, monospace";
+    ctx.fillText(`${m.sender_name || m.sender_id}  ${m.time || ""}`, 34, y);
+    y += 28;
+    ctx.fillStyle = "#EBE6DA";
+    ctx.font = "400 21px sans-serif";
+    ctx.fillText(String(m.text || "").slice(0, 74), 34, y);
+    y += 36;
+    if (y > c.height - 30) break;
+  }
+  tex.needsUpdate = true;
+}
+
+function renderMetal(metal) {
+  drawPanelFrame(metalPanel, "≈ METAL RIVER", "#6AD2F8");
+  const { ctx, tex } = metalPanel;
+  const rows = [
+    ["CPU", `${metal?.cpu_pct ?? "--"}%`],
+    ["RAM", `${metal?.ram_used_gb ?? "--"} / ${metal?.ram_total_gb ?? "--"} GB`],
+    ["GPU", `${metal?.gpu_pct ?? "--"}% · ${metal?.gpu_temp_c ?? "--"}°C`],
+    ["LOAD", `${metal?.load_1m ?? "--"}`],
+  ];
+  let y = 136;
+  for (const [k, v] of rows) {
+    ctx.fillStyle = "#9A9183";
+    ctx.font = "600 24px ui-monospace, monospace";
+    ctx.fillText(k, 36, y);
+    ctx.fillStyle = "#EBE6DA";
+    ctx.font = "700 32px ui-monospace, monospace";
+    ctx.fillText(v, 36, y + 40);
+    y += 126;
+  }
+  tex.needsUpdate = true;
+}
+
+function renderFork(fork) {
+  drawPanelFrame(forkPanel, `⑂ RUST KERNEL FORK (${fork?.engine || "local"})`, "#D9B45A");
+  const { ctx, tex } = forkPanel;
+  ctx.fillStyle = "#33D6A8";
+  ctx.font = "700 24px ui-monospace, monospace";
+  ctx.fillText(`BEST: ${(fork?.best_action || "--").toUpperCase()}  ·  seed ${fork?.seed ?? "--"}`, 34, 122);
+  let y = 178;
+  for (const b of fork?.branches || []) {
+    ctx.fillStyle = b.action === fork.best_action ? "#D9B45A" : "#EBE6DA";
+    ctx.font = "700 26px ui-monospace, monospace";
+    ctx.fillText(`${b.action.toUpperCase()}  loss=${b.outcome?.loss ?? "--"}`, 34, y);
+    ctx.fillStyle = "#9A9183";
+    ctx.font = "400 20px sans-serif";
+    ctx.fillText(String(b.outcome?.note || "").slice(0, 44), 34, y + 32);
+    y += 125;
+  }
+  tex.needsUpdate = true;
+}
+
+// Live 2.5D Agent Beings orbiting the desk floor
+const actorMeshes = new Map();
+function syncActors(actors) {
+  for (const a of actors || []) {
+    let g = actorMeshes.get(a.id);
+    if (!g) {
+      g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.14, 0.34, 24),
+        new THREE.MeshStandardMaterial({ color: a.color || "#6AD2F8", roughness: 0.35, metalness: 0.2 }),
+      );
+      body.position.y = 0.22;
+      g.add(body);
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.16, 0.2, 32),
+        new THREE.MeshBasicMaterial({ color: a.color || "#6AD2F8", side: THREE.DoubleSide }),
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = 0.02;
+      g.add(halo);
+      scene.add(g);
+      actorMeshes.set(a.id, g);
+    }
+    const tx = Number(a.x || 0) / 220;
+    const tz = Number(a.y || 0) / 220 + 0.35;
+    g.position.set(tx, 0, tz);
+  }
+}
+
+async function refreshWorld() {
+  try {
+    const w = await (await fetch("/api/matrix/world?room=void")).json();
+    syncActors(w.actors);
+    renderFeed(w.messages);
+    document.getElementById("hostTag").textContent = `${(w.actors || []).length} beings · WebXR ready`;
+    document.getElementById("statusText").textContent = `Connected · ${(w.actors || []).length} beings live`;
+  } catch (e) {
+    document.getElementById("statusText").textContent = `Offline: ${e.message}`;
+  }
+}
+
+async function refreshMetal() {
+  try {
+    const m = await (await fetch("/api/metal")).json();
+    renderMetal(m);
+  } catch {}
+}
+
+async function refreshFork() {
+  try {
+    const f = await (await fetch("/api/sim/fork", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stale: true, tight: true }),
+    })).json();
+    renderFork(f);
+  } catch {}
+}
+
+// Live SSE sync with Void Gateway
+const es = new EventSource("/api/matrix/events");
+es.addEventListener("message", () => refreshWorld());
+
+// Quest 2 WebXR session buttons (immersive-vr + immersive-ar passthrough)
+async function setupWebXR() {
+  if (!navigator.xr) return;
+  const btnVr = document.getElementById("btnVr");
+  const btnAr = document.getElementById("btnAr");
+  if (await navigator.xr.isSessionSupported("immersive-vr").catch(() => false)) {
+    btnVr.disabled = false;
+    btnVr.onclick = async () => {
+      const s = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] });
+      renderer.xr.setSession(s);
+    };
+  }
+  if (await navigator.xr.isSessionSupported("immersive-ar").catch(() => false)) {
+    btnAr.disabled = false;
+    btnAr.onclick = async () => {
+      scene.background = null;
+      const s = await navigator.xr.requestSession("immersive-ar", { optionalFeatures: ["local-floor", "hand-tracking"] });
+      s.addEventListener("end", () => { scene.background = new THREE.Color(0x0D0D10); });
+      renderer.xr.setSession(s);
+    };
+  }
+}
+
+document.getElementById("btnFork").onclick = refreshFork;
+document.getElementById("btnReset").onclick = () => {
+  camera.position.set(0, 1.52, 2.55);
+  controls.target.set(0, 1.32, 0);
+};
+document.getElementById("composer").onsubmit = async (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("chatInput");
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = "";
+  await fetch("/api/matrix/say", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ room: "void", text }),
+  });
+  refreshWorld();
+};
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+setupWebXR();
+refreshWorld();
+refreshMetal();
+refreshFork();
+setInterval(refreshMetal, 3000);
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

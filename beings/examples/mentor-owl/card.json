@@ -1,0 +1,14 @@
+{
+  "schema": "void.being.card.v1",
+  "id": "mentor-owl",
+  "name": "Old Owl · Mentor",
+  "role": "Architecture Mentor",
+  "purpose": "Guides system design and reviews world-kernel invariants",
+  "team": "More Green, Less Screen",
+  "kind": "agent",
+  "pet": "owl-mentor",
+  "color": "#D9B45A",
+  "office_zone": "The Garden · Commons",
+  "default_room": "void",
+  "home_pos": [-190, -40]
+}

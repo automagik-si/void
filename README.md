@@ -1,0 +1,83 @@
+# Void
+
+**Rewriting traditional desktop applications into an AI-native 2.5D spatial OS & living metaverse.**
+
+*Part of the [Automagik](https://github.com/automagik-si) ecosystem · "More Green, Less Screen"*
+
+---
+
+Void replaces scattered chat tabs, hidden terminals, and static windows with one calm, live spatial world where humans and AI agents share real presence, inspectable hardware telemetry, interactive terminals, and deterministic counterfactual simulations — from a desktop browser, an `arca-os` kiosk, or **Meta Quest 2 WebXR**.
+
+## Three-Layer Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│  3. PROJECTION · web/                                                   │
+│     Single Renderer: 2.5D WebGPU / Three.js + WebXR (Meta Quest 2)      │
+│     Unfold spatial workspace · live PTY terminals · Metal River · XR    │
+├─────────────────────────────────────────────────────────────────────────┤
+│  2. FORESIGHT · world-model/                                            │
+│     Compact World Model (JEPA / calibrated direct baseline)             │
+│     Forecasts blockers, wait-vs-interrupt & attention cost              │
+│     Never overrides Rust kernel rules or approvals                      │
+├─────────────────────────────────────────────────────────────────────────┤
+│  1. TRUTH & LAW · kernel/ (Rust `void-kernel`) + bridge/ (Bun MCP)      │
+│     Versioned event log · expiring capability gates · optimistic locks  │
+│     Zero-side-effect counterfactual forks (named SplitMix64 streams)    │
+│     Streamable HTTP MCP (`void_ui`, `void_chat`, `void_invite`)         │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+## What's Inside
+
+| Path | Role |
+|---|---|
+| [`kernel/`](./kernel) | Standalone Rust World Kernel (`void-kernel`): versioned objects, capability enforcement, actor-scoped projections, and order-invariant counterfactual branch forks (`[A,B,C] ≡ [C,B,A]`). |
+| [`world-model/`](./world-model) | Pluggable JEPA / Foresight interface + calibrated failure-inclusive baseline + strict rule-supremacy gate. |
+| [`bridge/`](./bridge) | Bun HTTP/HTTPS + Streamable HTTP MCP gateway (`void_ui` screen-action bus with split `screen:*` vs `api_read:*` telemetry, reliable DM delivery, Automagik ID OIDC PKCE/EdDSA, native PTY WebSocket bridge). |
+| [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, Metal River live telemetry, 3-Future Fork Bench, live terminals, `<50ms` HMR). |
+| [`web/xr/`](./web/xr) | Dedicated 2.5D Three.js + WebXR room for Meta Quest 2 (`immersive-vr` & `immersive-ar` passthrough) synced live with the same Void gateway. |
+| [`beings/`](./beings) | Portable Being card schema (`card.json` + ephemeral `runtime.json`) so agent identities outlive individual terminal sessions. |
+
+## Quickstart
+
+```bash
+# 1. Build & test the standalone Rust World Kernel
+npm run kernel:build
+npm run kernel:test
+
+# 2. Install bridge terminal UI deps & run all tests (Rust + Bridge + World Model)
+(cd bridge && bun install)
+npm test
+
+# 3. Start Void locally (Matrix at /matrix, Quest 2 WebXR at /xr, MCP at /mcp)
+npm run dev
+```
+
+Open:
+- **Spatial Desktop (2D / 2.5D):** `http://127.0.0.1:7777/matrix`
+- **Meta Quest 2 WebXR Room:** `http://127.0.0.1:7777/xr`
+- **Streamable HTTP MCP:** `http://127.0.0.1:7777/mcp`
+- **Split Latency Telemetry:** `http://127.0.0.1:7777/telemetry`
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VOID_PORT` | `7777` | HTTP server port |
+| `VOID_HTTPS_PORT` | `7743` | Optional HTTPS port (for Quest 2 WebXR over LAN/Tailscale when TLS certs exist) |
+| `VOID_STATE_DIR` | `~/.local/state/void` | Local threads, telemetry, invites, and OIDC owner state |
+| `VOID_BEINGS_DIR` | `~/.agents/beings` | Directory of portable Being folders (`<id>/card.json`) |
+| `VOID_OWNER_ID` / `VOID_OWNER_NAME` | `owner` / `Owner` | Local host human identity when running unauthenticated |
+| `AUTOMAGIK_ID_ISSUER` | `https://id.automagik.si/api/auth` | OIDC issuer for Automagik ID human login & RFC 8628 agent pairing |
+
+## Verification & Hygiene
+
+```bash
+npm test            # Rust kernel invariants + Bridge (24 tests) + World Model ablations
+npm run pii:check   # Verify zero personal identifiers, private IPs, or secrets in tracked files
+```
+
+## License
+
+MIT © 2026 Automagik (`automagik-si`)

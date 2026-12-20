@@ -1,0 +1,21 @@
+# Dependencies & build artifacts
+node_modules/
+kernel/target/
+target/
+dist/
+
+# Local runtime state & secrets (never commit)
+.env
+.env.*
+*.key
+*.pem
+oidc_owner.json
+invites.json
+agent_identities.json
+.local/
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
