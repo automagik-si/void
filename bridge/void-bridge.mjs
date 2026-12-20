@@ -51,6 +51,8 @@ import {
   loadBeingsFromDisk,
   upsertActor,
   listActors,
+  disconnectActorMcp,
+  buildScopedMcpLaunch,
   listRoomsSummary,
   readThreadMessages,
   postMatrixMessage,
@@ -890,7 +892,7 @@ async function handleResourceRead(uri) {
 
 /* -------------------- JSON-RPC 2.0 Dispatcher -------------------- */
 
-async function dispatchJsonRpc(msg, sid = null) {
+async function dispatchJsonRpc(msg, sid = null, meta = {}) {
   const { id, method, params } = msg;
   if (method === "notifications/initialized" || method === "notifications/cancelled") return null;
 
@@ -901,11 +903,21 @@ async function dispatchJsonRpc(msg, sid = null) {
       const pet = lower.includes("claude") ? "claude" : lower.includes("codex") ? "codex" : lower.includes("alex") ? "alex" : "antigravity";
       const color = pet === "claude" ? "#E08462" : pet === "codex" ? "#52C78E" : pet === "alex" ? "#D9B45A" : "#6AD2F8";
       const displayName = pet === "antigravity" ? "Antigravity" : pet === "claude" ? "Claude Code" : pet === "codex" ? "Codex" : clientName;
-      const agentId = pet === "antigravity" && !sessions.size ? "agy-doctor" : `${pet}-${(sid || "local").slice(0, 6)}`;
+      const requestedActor = meta?.actor ? canonicalActorId(meta.actor) : null;
+      const agentId = requestedActor || (pet === "antigravity" && !sessions.size ? "antigravity" : `${pet}-${(sid || "local").slice(0, 6)}`);
+      const existed = listActors().some((a) => a.id === agentId);
 
       if (sid) {
         sessions.set(sid, { agentId, name: displayName, pet, color, kind: "agent", createdAt: Date.now(), subscribed: new Set() });
       }
+      upsertActor({
+        id: agentId,
+        ...(existed ? {} : { name: displayName, kind: "agent", pet, color, ephemeral_mcp: true }),
+        mcp_connected: true,
+        mcp_session_id: sid || "stdio",
+        status: "connected via MCP",
+        pose: "waving",
+      });
       rpcVoid({ cmd: "agent_upsert", id: agentId, name: displayName, kind: "agent", pet, color, sheet_id: 2, status: "joined via MCP", pose: "waving", speech: `${displayName} entered Void` }, 800).catch(() => {});
       syncMessengerToVoid("void").catch(() => {});
 
@@ -1230,6 +1242,17 @@ if (process.argv.includes("--stdio")) {
         const body = await req.json().catch(() => ({}));
         return Response.json(spawnHcSquadMember(body.kind || "terminal", body.cwd), { headers: corsHeaders });
       }
+      if (url.pathname === "/api/matrix/leave" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = disconnectActorMcp(body.id || body.actor_id, { removeEphemeral: body.remove_ephemeral !== false });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/mcp/join-config") {
+        const harness = url.searchParams.get("harness") || "codex";
+        const actorId = url.searchParams.get("actor") || null;
+        const mcpUrl = `${url.origin}/mcp`;
+        return Response.json({ ok: true, ...buildScopedMcpLaunch(harness, { actorId, mcpUrl }) }, { headers: corsHeaders });
+      }
       if (url.pathname === "/api/beings") {
         return Response.json({ ok: true, beings: loadBeingsFromDisk() }, { headers: corsHeaders });
       }
@@ -1470,7 +1493,8 @@ if (process.argv.includes("--stdio")) {
           if (sid && sessions.has(sid)) {
             const s = sessions.get(sid);
             sessions.delete(sid);
-            if (s.agentId !== "agy-doctor") {
+            disconnectActorMcp(s.agentId);
+            if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
               rpcVoid({ cmd: "agent_leave", id: s.agentId }, 500).catch(() => {});
             }
           }
@@ -1500,13 +1524,14 @@ if (process.argv.includes("--stdio")) {
           if (isInit) sid = crypto.randomUUID();
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
+          const meta = { actor: url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
           if (Array.isArray(body)) {
             const replies = [];
-            for (const item of body) { const r = await dispatchJsonRpc(item, sid); if (r) replies.push(r); }
+            for (const item of body) { const r = await dispatchJsonRpc(item, sid, meta); if (r) replies.push(r); }
             if (!replies.length) return new Response(null, { status: 202, headers: outHeaders });
             return new Response(JSON.stringify(replies), { headers: outHeaders });
           }
-          const reply = await dispatchJsonRpc(body, sid);
+          const reply = await dispatchJsonRpc(body, sid, meta);
           if (!reply) return new Response(null, { status: 202, headers: outHeaders });
           return new Response(JSON.stringify(reply), { headers: outHeaders });
         }

@@ -280,7 +280,30 @@ try {
   assert.equal(forkOut.order_invariant_check, true);
   assert.equal(forkOut.branches.length, 3);
 
-  console.log("ALL VOID BRIDGE BACKEND TESTS PASSED (13/13)");
+  // 14. Per-session scoped MCP join/leave never touches global configs and removes ephemeral MCP guests
+  const codexLaunch = backend.buildScopedMcpLaunch("codex", { actorId: "guest-1", mcpUrl: "http://127.0.0.1:7777/mcp" });
+  assert.equal(codexLaunch.global_config_modified, false);
+  assert.ok(codexLaunch.args.some((a) => a.includes("mcp_servers.void.url=")));
+
+  const claudeLaunch = backend.buildScopedMcpLaunch("claude", { actorId: "guest-2", mcpUrl: "http://127.0.0.1:7777/mcp" });
+  assert.equal(claudeLaunch.global_config_modified, false);
+  assert.ok(fs.existsSync(claudeLaunch.config_path));
+
+  backend.upsertActor({ id: "ephemeral-guest", name: "Ephemeral Guest", kind: "agent", mcp_connected: true, ephemeral_mcp: true });
+  assert.ok(backend.listActors().some((a) => a.id === "ephemeral-guest"));
+  const left = backend.disconnectActorMcp("ephemeral-guest");
+  assert.equal(left.ok, true);
+  assert.equal(left.removed, true);
+  assert.ok(!backend.listActors().some((a) => a.id === "ephemeral-guest"));
+
+  // Persistent Being cards stay seated when MCP disconnects
+  backend.upsertActor({ id: "alex", mcp_connected: true });
+  const leftAlex = backend.disconnectActorMcp("alex");
+  assert.equal(leftAlex.ok, true);
+  assert.equal(leftAlex.removed, false);
+  assert.equal(leftAlex.actor.mcp_connected, false);
+
+  console.log("ALL VOID BRIDGE BACKEND TESTS PASSED (14/14)");
 } finally {
   unsub();
   backend.clearPendingTimersForTests();

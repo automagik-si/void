@@ -269,6 +269,9 @@ export function upsertActor(patch = {}) {
   if (patch.blocked_reason !== undefined) existing.blocked_reason = patch.blocked_reason;
   if (patch.blocked_owner !== undefined) existing.blocked_owner = patch.blocked_owner;
   if (patch.hc_id !== undefined) existing.hc_id = patch.hc_id;
+  if (patch.mcp_connected !== undefined) existing.mcp_connected = Boolean(patch.mcp_connected);
+  if (patch.mcp_session_id !== undefined) existing.mcp_session_id = patch.mcp_session_id;
+  if (patch.ephemeral_mcp !== undefined) existing.ephemeral_mcp = Boolean(patch.ephemeral_mcp);
   if (patch.automagik_sub) { existing.automagik_sub = patch.automagik_sub; existing.paired = true; }
   if (typeof patch.x === "number") { existing.target_x = patch.x; if (patch.teleport) existing.x = patch.x; }
   if (typeof patch.y === "number") { existing.target_y = patch.y; if (patch.teleport) existing.y = patch.y; }
@@ -1174,13 +1177,67 @@ export function listHcTerminals() {
   return [];
 }
 
-export function spawnHcSquadMember(kind = "terminal", cwd = `${HOME}/workspace/repos/arca`) {
+export function disconnectActorMcp(rawActorId, { removeEphemeral = true } = {}) {
+  const id = canonicalActorId(rawActorId);
+  const existing = actors.get(id);
+  if (!existing) return { ok: false, status: 404, error: `Unknown actor: ${id}` };
+  existing.mcp_connected = false;
+  existing.mcp_session_id = null;
+  if (removeEphemeral && existing.ephemeral_mcp && !existing.card_folder && !existing.hc_id) {
+    actors.delete(id);
+    broadcastMatrixEvent({ type: "actor_left", id });
+    return { ok: true, id, removed: true };
+  }
+  existing.status = existing.hc_id ? `detached MCP · ${existing.hc_id}` : "disconnected · left Void";
+  existing.pose = "idle";
+  const enriched = { ...existing, ttl: computeTtlSnapshot(existing) };
+  broadcastMatrixEvent({ type: "actor", actor: enriched });
+  return { ok: true, id, removed: false, actor: enriched };
+}
+
+export function buildScopedMcpLaunch(kind = "codex", { actorId = null, mcpUrl = `http://127.0.0.1:${MATRIX_PORT}/mcp` } = {}) {
+  const scopedUrl = actorId ? `${mcpUrl}?actor=${encodeURIComponent(canonicalActorId(actorId))}` : mcpUrl;
+  if (kind === "codex") {
+    return {
+      harness: "codex",
+      mcp_url: scopedUrl,
+      global_config_modified: false,
+      args: ["codex", "--no-daemon", "-c", `mcp_servers.void.url="${scopedUrl}"`],
+    };
+  }
+  if (kind === "claude") {
+    const cfgDir = path.join(os.tmpdir(), "void-session-mcp");
+    fs.mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
+    const safeId = (actorId || `session-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+    const cfgPath = path.join(cfgDir, `${safeId}.json`);
+    const payload = { mcpServers: { void: { type: "http", url: scopedUrl } } };
+    fs.writeFileSync(cfgPath, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    return {
+      harness: "claude",
+      mcp_url: scopedUrl,
+      config_path: cfgPath,
+      global_config_modified: false,
+      args: ["claude", "--mcp-config", cfgPath],
+    };
+  }
+  return {
+    harness: kind,
+    mcp_url: scopedUrl,
+    global_config_modified: false,
+    args: [kind],
+  };
+}
+
+export function spawnHcSquadMember(kind = "terminal", cwd = process.cwd()) {
   let args;
   let label;
   let pet = "codex";
   let color = "#9CC5A1";
+  const provisionalId = `${kind}-${Date.now().toString(36).slice(-4)}`;
+  let mcpLaunch = null;
   if (kind === "claude") {
-    args = ["run", "--bg", "claude"];
+    mcpLaunch = buildScopedMcpLaunch("claude", { actorId: provisionalId });
+    args = ["run", "--bg", "--", ...mcpLaunch.args];
     label = "Claude Code";
     pet = "claude";
     color = "#E08B67";
@@ -1190,7 +1247,8 @@ export function spawnHcSquadMember(kind = "terminal", cwd = `${HOME}/workspace/r
     pet = "antigravity";
     color = "#6AD2F8";
   } else if (kind === "codex") {
-    args = ["run", "--bg", "codex"];
+    mcpLaunch = buildScopedMcpLaunch("codex", { actorId: provisionalId });
+    args = ["run", "--bg", "--", ...mcpLaunch.args];
     label = "Codex";
     pet = "codex";
     color = "#9CC5A1";
@@ -1225,7 +1283,7 @@ export function spawnHcSquadMember(kind = "terminal", cwd = `${HOME}/workspace/r
       pose: "waving",
     });
   }
-  return { ok: r.status === 0, hc_id, output: out, kind, label };
+  return { ok: r.status === 0, hc_id, output: out, kind, label, mcp_scoped: Boolean(mcpLaunch), mcp_url: mcpLaunch?.mcp_url || null };
 }
 
 /**
