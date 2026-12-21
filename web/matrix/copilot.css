@@ -1,6 +1,5 @@
-/* Void Onboarding: 4 Cruising Ships Selection, Real Preflight, Inline Auth & Futuristic Chat Strip */
+/* Void Onboarding & Open-Sky Copilot Chat — Minimal Unfold Craft (zero bloat, zero overlap) */
 
-/* Hide legacy actor overlays and legacy bottom composer while cruising / in futuristic copilot strip */
 body.cruise-up #actors-layer,
 body.cruise-up #composer-dock,
 body.copilot-strip-active #actors-layer,
@@ -9,7 +8,7 @@ body.copilot-strip-active #composer-dock {
   pointer-events: none !important;
 }
 
-/* Interactive transparent hit targets aligned directly over the 4 cruising 3D ships */
+/* Interactive transparent hit targets aligned over the 4 cruising 3D ships */
 #hangar-hits {
   position: fixed;
   inset: 0;
@@ -33,7 +32,6 @@ body.copilot-strip-active #composer-dock {
   justify-content: flex-end;
   padding-bottom: 6px;
   color: var(--space-ink, #23202a);
-  transition: transform 0.2s ease;
 }
 .hangar-hit .hh-tag {
   display: inline-flex;
@@ -67,29 +65,26 @@ body.copilot-strip-active #composer-dock {
   opacity: 0.85;
 }
 
-/* Futuristic Copilot Strip (replaces "No one flies alone" cleanly across all 4 onboarding beats) */
+/* Single unified bottom column: Open-Sky Dialogue + Iconic Blinking Unfold Chatbar (NEVER overlaps!) */
 #copilot-strip {
   position: fixed;
   left: 50%;
-  bottom: clamp(32px, 8vh, 88px);
+  bottom: 28px;
   transform: translateX(-50%);
   z-index: 62;
-  width: min(640px, calc(100vw - 36px));
+  width: min(580px, calc(100vw - 40px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  pointer-events: auto;
-  animation: stripRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  align-items: stretch;
+  gap: 20px;
+  pointer-events: none;
 }
+#copilot-strip > * { pointer-events: auto; }
 #copilot-strip[hidden] { display: none !important; }
-
-@keyframes stripRise {
-  from { opacity: 0; transform: translate(-50%, 16px); }
-  to   { opacity: 1; transform: translate(-50%, 0); }
-}
 
 .cs-prompt-caption {
   text-align: center;
+  padding-bottom: 18px;
 }
 .cs-prompt-caption h2 {
   margin: 0;
@@ -103,117 +98,181 @@ body.copilot-strip-active #composer-dock {
   color: var(--space-muted, #6f687a);
 }
 
-/* The sleek futuristic glass strip container */
-.cs-shell {
-  border-radius: 22px;
-  background: var(--glass, rgba(255, 255, 255, 0.78));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
-  box-shadow:
-    0 20px 54px rgba(0, 0, 0, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  backdrop-filter: blur(22px);
-  overflow: hidden;
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+/* Open-Sky Transcript (frameless typography floating cleanly above the chatbar) */
+.cs-sky-chat {
+  max-height: min(30vh, 240px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 8px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
 }
-.cs-shell.connected {
-  border-color: color-mix(in srgb, var(--cs-accent, #6ad2f8) 48%, transparent);
-  box-shadow:
-    0 20px 58px rgba(0, 0, 0, 0.16),
-    0 0 0 1px color-mix(in srgb, var(--cs-accent, #6ad2f8) 18%, transparent);
+.cs-sky-chat::-webkit-scrollbar { display: none; }
+
+.vsc-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 86%;
+  animation: vscFade 0.3s ease both;
+}
+.vsc-line.copilot { align-self: flex-start; text-align: left; }
+.vsc-line.human   { align-self: flex-end; text-align: right; }
+.vsc-author {
+  font: 600 10.5px/1.1 "IBM Plex Mono", ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--space-muted, #766e80);
+}
+.vsc-text {
+  font: 450 clamp(14.5px, 1.45vw, 16px)/1.45 "DM Sans", sans-serif;
+  color: var(--space-ink, #23202a);
+}
+.vsc-line.human .vsc-text { opacity: 0.72; }
+@keyframes vscFade {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
-.cs-bar-head {
+/* Iconic Minimal Unfold Chatbar — neutral monochrome glass, blinking `_` caret, zero clutter */
+.cs-unfold-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  padding: 11px 16px;
-  border-bottom: 1px solid var(--hair, rgba(40, 35, 50, 0.08));
+  padding: 8px 10px 8px 18px;
+  border-radius: 999px;
+  background: var(--glass, rgba(255, 255, 255, 0.78));
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  box-shadow: var(--lift, 0 14px 40px rgba(0, 0, 0, 0.10));
+  backdrop-filter: blur(22px);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
-.cs-who {
-  display: flex;
+.cs-unfold-bar:focus-within {
+  border-color: color-mix(in srgb, var(--space-ink, #23202a) 26%, transparent);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.14);
+}
+.cs-prompt-glyph {
+  font: 600 15px/1 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-muted, #766e80);
+  user-select: none;
+}
+.cs-blink-caret {
+  font: 600 15px/1 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-ink, #23202a);
+  margin-left: -6px;
+  animation: csBlink 1.05s steps(1) infinite;
+  user-select: none;
+}
+.cs-unfold-bar.has-text .cs-blink-caret { display: none; }
+@keyframes csBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+.cs-unfold-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--space-ink, #23202a);
+  font: 400 15.5px/1.4 "DM Sans", sans-serif;
+  padding: 6px 0;
+}
+.cs-unfold-bar input::placeholder {
+  color: var(--space-muted, #8a8294);
+  opacity: 0.8;
+}
+.cs-send-btn {
+  border: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--space-ink, #1f1c26);
+  color: var(--ground, #ffffff);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.cs-send-btn:hover { transform: scale(1.05); }
+
+/* Quiet preflight / connecting status pill (only shown before connected) */
+.cs-status-pill {
+  align-self: center;
+  display: inline-flex;
   align-items: center;
   gap: 9px;
-  min-width: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--glass, rgba(255, 255, 255, 0.78));
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  box-shadow: var(--lift, 0 12px 32px rgba(0, 0, 0, 0.10));
+  backdrop-filter: blur(18px);
+  color: var(--space-ink, #23202a);
+  font: 500 13.5px/1.2 "DM Sans", sans-serif;
 }
 .cs-pulse {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--cs-accent, #6ad2f8);
-  box-shadow: 0 0 12px var(--cs-accent, #6ad2f8);
-  flex: none;
-}
-.cs-pulse.booting {
+  background: var(--cs-dot, #24d7b2);
+  box-shadow: 0 0 10px var(--cs-dot, #24d7b2);
   animation: csPulse 1.2s ease-in-out infinite;
 }
 @keyframes csPulse {
   0%, 100% { opacity: 0.45; transform: scale(0.88); }
   50%      { opacity: 1; transform: scale(1.18); }
 }
-.cs-name {
-  font: 650 14px/1.2 "DM Sans", sans-serif;
-  color: var(--space-ink, #23202a);
+
+/* Preflight / Inline Login Card (only shown when login or confirmation is needed) */
+.cs-card {
+  border-radius: 20px;
+  background: var(--glass, rgba(255, 255, 255, 0.82));
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  box-shadow: var(--lift, 0 18px 46px rgba(0, 0, 0, 0.14));
+  backdrop-filter: blur(22px);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
 }
-.cs-status {
-  font: 500 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
-  color: var(--space-muted, #6f687a);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cs-actions {
+.cs-card-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: none;
-}
-.cs-mini-btn {
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
-  background: transparent;
-  color: var(--space-muted, #6f687a);
-  border-radius: 99px;
-  padding: 4px 10px;
-  font: 600 11.5px/1.2 "DM Sans", sans-serif;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-.cs-mini-btn:hover {
+  justify-content: space-between;
+  gap: 10px;
+  font: 600 13.5px/1.2 "DM Sans", sans-serif;
   color: var(--space-ink, #23202a);
-  border-color: var(--cs-accent, #6ad2f8);
 }
-.cs-mini-btn.primary {
-  background: var(--cs-accent, #6ad2f8);
-  color: #0b0c12;
-  border-color: transparent;
-}
-
-/* Preflight Checks Row */
-.cs-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 16px;
-}
+.cs-checks { display: flex; flex-wrap: wrap; gap: 7px; }
 .cs-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: 99px;
-  background: var(--surface-raised, rgba(128, 128, 150, 0.08));
-  font: 500 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  background: var(--surface-raised, rgba(128, 128, 150, 0.10));
+  font: 500 11.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
   color: var(--space-ink, #23202a);
 }
 .cs-check[data-ok="true"]  .ck-ico { color: #19a974; font-weight: 700; }
 .cs-check[data-ok="false"] .ck-ico { color: #e05263; font-weight: 700; }
-.cs-check .ck-detail { color: var(--space-muted); font-size: 11px; }
-
-/* Inline Login Terminal (when chosen copilot needs auth without leaving Void) */
-.cs-login-box {
-  padding: 0 16px 14px;
-  display: grid;
-  gap: 10px;
+.cs-mini-btn {
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
+  background: transparent;
+  color: var(--space-ink, #23202a);
+  border-radius: 99px;
+  padding: 5px 11px;
+  font: 600 12px/1.2 "DM Sans", sans-serif;
+  cursor: pointer;
+}
+.cs-mini-btn.primary {
+  background: var(--space-ink, #1f1c26);
+  color: var(--ground, #ffffff);
+  border-color: transparent;
 }
 .cs-login-term {
   height: 210px;
@@ -222,197 +281,8 @@ body.copilot-strip-active #composer-dock {
   background: #0d0e14;
   border: 8px solid #0d0e14;
 }
-.cs-login-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font: 12.5px/1.3 "DM Sans", sans-serif;
-  color: var(--space-muted);
-}
 
-/* Chat Transcript Printed Directly in the Open Void Sky (no cramped box!) */
-#void-sky-chat {
-  position: fixed;
-  left: 50%;
-  bottom: clamp(192px, 21vh, 224px);
-  transform: translateX(-50%);
-  z-index: 58;
-  width: min(640px, calc(100vw - 48px));
-  max-height: min(30vh, 250px);
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 6px 8px;
-  pointer-events: auto;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 100%);
-}
-#void-sky-chat[hidden] { display: none !important; }
-
-.vsc-line {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-width: 88%;
-  animation: vscFade 0.35s ease both;
-}
-.vsc-line.copilot { align-self: flex-start; text-align: left; }
-.vsc-line.human   { align-self: flex-end; text-align: right; }
-.vsc-author {
-  font: 600 11px/1.1 "IBM Plex Mono", ui-monospace, monospace;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--vsc-accent, var(--space-accent, #6ad2f8));
-  opacity: 0.9;
-}
-.vsc-text {
-  font: 450 clamp(15px, 1.55vw, 17px)/1.45 "DM Sans", sans-serif;
-  color: var(--space-ink, #23202a);
-  text-shadow: 0 1px 18px color-mix(in srgb, var(--ground, #ffffff) 80%, transparent);
-}
-.vsc-line.human .vsc-text {
-  opacity: 0.78;
-}
-@keyframes vscFade {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* First-Space Creation Popover (partial disclosure, directly above futuristic strip) */
-.cs-space-form {
-  padding: 14px 16px;
-  display: grid;
-  gap: 10px;
-  border-bottom: 1px solid var(--hair, rgba(40, 35, 50, 0.08));
-}
-.cs-space-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.cs-space-form input {
-  flex: 1;
-  min-width: 160px;
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
-  border-radius: 12px;
-  padding: 8px 12px;
-  background: var(--surface-raised, rgba(128, 128, 150, 0.08));
-  color: var(--space-ink, #23202a);
-  font: 500 13.5px/1.3 "DM Sans", sans-serif;
-  outline: none;
-}
-.cs-space-form input:focus { border-color: var(--cs-accent, #6ad2f8); }
-.cs-vibe-pill {
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.15));
-  background: transparent;
-  color: var(--space-muted, #6f687a);
-  border-radius: 99px;
-  padding: 5px 12px;
-  font: 600 12px/1.2 "DM Sans", sans-serif;
-  cursor: pointer;
-}
-.cs-vibe-pill.active {
-  background: var(--cs-accent, #6ad2f8);
-  color: #0b0c12;
-  border-color: transparent;
-}
-
-/* Per-space dynamic sky aura when a space chooses a custom vibe */
-html[data-space-styled="1"] body {
-  background:
-    radial-gradient(64% 58% at 22% 24%, var(--sky-glow-a, transparent), transparent 72%),
-    radial-gradient(56% 52% at 82% 76%, var(--sky-glow-b, transparent), transparent 70%),
-    var(--ground, #111116) !important;
-  color: var(--space-ink, #ebe6da);
-  transition: background 0.55s ease, color 0.35s ease;
-}
-
-/* Quiet active space pill next to Void top-left */
-#void-space-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 10px;
-  padding: 4px 11px;
-  border-radius: 99px;
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
-  background: var(--glass, rgba(255, 255, 255, 0.65));
-  color: var(--space-ink, #23202a);
-  font: 600 12px/1.2 "DM Sans", sans-serif;
-  cursor: pointer;
-  backdrop-filter: blur(12px);
-}
-#void-space-pill[hidden] { display: none !important; }
-
-/* Futuristic Chat Stream + Revealed Input Bar */
-.cs-messages {
-  max-height: 210px;
-  overflow: auto;
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.cs-msg {
-  max-width: 88%;
-  padding: 9px 13px;
-  border-radius: 15px;
-  font: 400 14px/1.45 "DM Sans", sans-serif;
-  color: var(--space-ink, #23202a);
-}
-.cs-msg.copilot {
-  align-self: flex-start;
-  background: var(--surface-raised, rgba(120, 120, 150, 0.1));
-  border-bottom-left-radius: 4px;
-}
-.cs-msg.human {
-  align-self: flex-end;
-  background: color-mix(in srgb, var(--cs-accent, #6ad2f8) 20%, transparent);
-  border-bottom-right-radius: 4px;
-}
-.cs-msg-author {
-  font: 600 11px/1.1 "IBM Plex Mono", ui-monospace, monospace;
-  color: var(--cs-accent, #6ad2f8);
-  margin-bottom: 3px;
-}
-
-.cs-input-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--hair, rgba(40, 35, 50, 0.09));
-}
-.cs-input-row .cs-glyph {
-  font: 700 14px/1 "IBM Plex Mono", ui-monospace, monospace;
-  color: var(--cs-accent, #6ad2f8);
-}
-.cs-input-row input {
-  flex: 1;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--space-ink, #23202a);
-  font: 400 15px/1.35 "DM Sans", sans-serif;
-}
-.cs-input-row button {
-  border: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--cs-accent, #6ad2f8);
-  color: #0b0c12;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex: none;
-  transition: transform 0.15s ease;
-}
-.cs-input-row button:hover { transform: scale(1.06); }
-
-/* Game-style multiplayer server join toast feed */
+/* Game-style multiplayer server join toast */
 #void-join-feed {
   position: fixed;
   top: 72px;
@@ -432,30 +302,47 @@ html[data-space-styled="1"] body {
   padding: 7px 15px;
   border-radius: 99px;
   background: var(--glass, rgba(255, 255, 255, 0.84));
-  border: 1px solid color-mix(in srgb, var(--jt-color, #6ad2f8) 45%, transparent);
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
   backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
   color: var(--space-ink, #23202a);
   font: 600 12.5px/1.2 "DM Sans", sans-serif;
   animation: joinIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
-.void-join-toast.leaving {
-  opacity: 0;
-  transform: translateY(-8px);
-}
+.void-join-toast.leaving { opacity: 0; transform: translateY(-8px); }
 .void-join-toast .jt-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--jt-color, #6ad2f8);
-  box-shadow: 0 0 10px var(--jt-color, #6ad2f8);
-}
-.void-join-toast .jt-meta {
-  font: 500 11px/1 "IBM Plex Mono", ui-monospace, monospace;
-  color: var(--space-muted, #6f687a);
+  background: var(--jt-color, #24d7b2);
 }
 @keyframes joinIn {
   from { opacity: 0; transform: translateY(-10px) scale(0.96); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* Per-space dynamic sky aura (ONLY when user explicitly creates a themed space) */
+html[data-space-styled="1"] body {
+  background:
+    radial-gradient(64% 58% at 22% 24%, var(--sky-glow-a, transparent), transparent 72%),
+    radial-gradient(56% 52% at 82% 76%, var(--sky-glow-b, transparent), transparent 70%),
+    var(--ground, #111116) !important;
+  color: var(--space-ink, #ebe6da);
+  transition: background 0.55s ease, color 0.35s ease;
+}
+
+#void-space-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  padding: 4px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
+  background: var(--glass, rgba(255, 255, 255, 0.65));
+  color: var(--space-ink, #23202a);
+  font: 600 12px/1.2 "DM Sans", sans-serif;
+  backdrop-filter: blur(12px);
+}
+#void-space-pill[hidden] { display: none !important; }
