@@ -11,6 +11,7 @@
   let options = [];
   let session = null;
   let activeSpace = null;
+  let plugins = [];
   let appliedTokens = [];
   let phase = "select";
   let preflightRes = null;
@@ -23,8 +24,58 @@
   let rafId = 0;
   let currentAudio = null;
 
+  function pluginCap(id, cap) {
+    const p = plugins.find((x) => x.id === id);
+    if (!p) return true; // default until loaded
+    if (!p.enabled) return false;
+    return cap ? Boolean(p.capabilities?.[cap]) : true;
+  }
+
+  async function togglePluginCap(id, cap = null) {
+    try {
+      const r = await (await fetch("/api/plugins/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cap ? { id, capability: cap } : { id }),
+      })).json();
+      if (r.ok && Array.isArray(r.plugins)) {
+        plugins = r.plugins;
+        renderProfilePlugins();
+        if (session) renderSession(session);
+      }
+    } catch {}
+  }
+
+  function renderProfilePlugins() {
+    const box = document.getElementById("profile-plugins");
+    if (!box) return;
+    if (!plugins.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<div class="pp-title">Plugins</div>` + plugins.map((p) => {
+      const caps = Object.entries(p.capabilities || {});
+      return `
+        <div class="pp-row">
+          <span>${esc(p.name)}</span>
+          <button type="button" class="pp-toggle" data-pid="${esc(p.id)}" data-on="${p.enabled}">${p.enabled ? "ON" : "OFF"}</button>
+        </div>
+        ${p.enabled ? caps.map(([ck, val]) => `
+          <div class="pp-row sub">
+            <span>${esc(p.capabilityLabels?.[ck] || ck)}</span>
+            <button type="button" class="pp-toggle" data-pid="${esc(p.id)}" data-cap="${esc(ck)}" data-on="${val}">${val ? "ON" : "OFF"}</button>
+          </div>
+        `).join("") : ""}
+      `;
+    }).join("");
+    box.querySelectorAll(".pp-toggle").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        togglePluginCap(btn.dataset.pid, btn.dataset.cap || null);
+      };
+    });
+  }
+
   function playVoiceClip(evt) {
-    if (!evt?.url) return;
+    if (!evt?.url || !pluginCap("alexandria-voice", "tts")) return;
     try {
       if (currentAudio) { currentAudio.pause(); currentAudio = null; }
       const audio = new Audio(evt.url);
@@ -33,8 +84,8 @@
     } catch {}
   }
 
-  // Live Alexandria (`alex-stt`) streaming voice typing state
-  let voiceRec = null; // { stream, ctx, src, proc, samples: Float32Array[], sampleRate, prefix, timer, inFlight, rms, hasSpeech }
+  // Live Alexandria (`alex-stt` + `alex-voice`) streaming voice typing & hands-free voice state
+  let voiceRec = null; // { mode: "stt"|"duplex", stream, ctx, src, proc, samples, sampleRate, prefix, timer, inFlight, hasSpeech, lastSpeechAt }
 
   function encodePcm16Wav(chunks, srcRate, targetRate = 16000) {
     let totalLen = 0;
@@ -114,24 +165,52 @@
     try { rec.src.disconnect(); } catch {}
     try { rec.stream.getTracks().forEach((t) => t.stop()); } catch {}
     try { rec.ctx.close(); } catch {}
-    const btn = stripEl?.querySelector("#cs-mic-btn");
-    if (btn) {
-      btn.classList.remove("recording");
-      btn.style.removeProperty("--mic-level");
+    for (const sel of ["#cs-mic-btn", "#cs-voice-btn"]) {
+      const b = stripEl?.querySelector(sel);
+      if (b) {
+        b.classList.remove("recording", "voice-live");
+        b.style.removeProperty("--mic-level");
+      }
     }
     if (flushFinal && rec.hasSpeech) {
       rec.inFlight = false;
-      await flushAlexandriaTranscript(rec, true);
+      if (rec.mode === "duplex") {
+        await flushAlexandriaDuplex(rec);
+      } else {
+        await flushAlexandriaTranscript(rec, true);
+      }
     }
   }
 
-  async function toggleVoiceTyping() {
-    if (voiceRec) {
-      await stopVoiceTyping(true);
-      return;
+  async function flushAlexandriaDuplex(rec) {
+    if (!rec || rec.inFlight || !rec.samples.length || !rec.hasSpeech) return;
+    rec.inFlight = true;
+    const snap = rec.samples.splice(0, rec.samples.length);
+    rec.hasSpeech = false;
+    try {
+      const wav = encodePcm16Wav(snap, rec.sampleRate, 16000);
+      if (!wav || wav.byteLength < 2400) return;
+      await fetch("/api/voice/converse", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+      });
+    } catch {} finally {
+      rec.inFlight = false;
     }
+  }
+
+  async function toggleVoiceTyping(mode = "stt") {
+    if (voiceRec) {
+      const sameMode = voiceRec.mode === mode;
+      await stopVoiceTyping(true);
+      if (sameMode) return;
+    }
+    if (mode === "stt" && !pluginCap("alexandria-voice", "stt")) return;
+    if (mode === "duplex" && !pluginCap("alexandria-voice", "voice")) return;
     if (!navigator.mediaDevices?.getUserMedia) return;
-    const btn = stripEl?.querySelector("#cs-mic-btn");
+    const btnSel = mode === "duplex" ? "#cs-voice-btn" : "#cs-mic-btn";
+    const btn = stripEl?.querySelector(btnSel);
     const inp = stripEl?.querySelector("#cs-input");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -142,6 +221,7 @@
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const rec = {
+        mode,
         stream,
         ctx,
         src,
@@ -151,6 +231,7 @@
         prefix: (inp?.value || "").trim(),
         inFlight: false,
         hasSpeech: false,
+        lastSpeechAt: 0,
         timer: null,
       };
       proc.onaudioprocess = (ev) => {
@@ -159,21 +240,33 @@
         const copy = new Float32Array(ch.length);
         copy.set(ch);
         rec.samples.push(copy);
-        // Cap rolling window to 30s to keep payload lean
         const maxChunks = Math.ceil((rec.sampleRate * 30) / 4096);
         if (rec.samples.length > maxChunks) rec.samples.shift();
         let sum = 0;
         for (let i = 0; i < ch.length; i += 8) sum += ch[i] * ch[i];
         const rms = Math.sqrt(sum / (ch.length / 8));
-        if (rms > 0.012) rec.hasSpeech = true;
-        const b = stripEl?.querySelector("#cs-mic-btn");
+        if (rms > 0.014) {
+          rec.hasSpeech = true;
+          rec.lastSpeechAt = Date.now();
+        }
+        const b = stripEl?.querySelector(btnSel);
         if (b) b.style.setProperty("--mic-level", Math.min(1, rms * 10).toFixed(2));
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      rec.timer = setInterval(() => flushAlexandriaTranscript(rec, false), 1050);
+      if (mode === "duplex") {
+        // Hands-free turn detection: 1.2s of silence after speech -> auto-send to alex-voice + speak reply!
+        rec.timer = setInterval(() => {
+          if (rec.hasSpeech && !rec.inFlight && Date.now() - rec.lastSpeechAt >= 1200) {
+            flushAlexandriaDuplex(rec);
+          }
+        }, 300);
+        btn?.classList.add("voice-live");
+      } else {
+        rec.timer = setInterval(() => flushAlexandriaTranscript(rec, false), 1050);
+        btn?.classList.add("recording");
+      }
       voiceRec = rec;
-      btn?.classList.add("recording");
     } catch (err) {
       showServerJoin({ name: `Mic unavailable (${err?.name || "denied"})`, color: "#e1495c", is_copilot: false });
     }
@@ -483,6 +576,9 @@
       return;
     }
 
+    const sttOn = pluginCap("alexandria-voice", "stt");
+    const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
+
     stripEl.innerHTML = `
       ${msgs.length ? `
         <div class="cs-sky-chat" id="cs-sky-chat">
@@ -496,9 +592,16 @@
       ` : ""}
       <form class="cs-unfold-bar" id="cs-form">
         <input id="cs-input" type="text" autofocus placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
-        <button type="button" class="cs-mic-btn ${voiceRec ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · Alexandria (Alt+V)" aria-label="Voice typing">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-        </button>
+        ${sttOn ? `
+          <button type="button" class="cs-mic-btn ${voiceRec?.mode === "stt" ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · alex-stt (Alt+V)" aria-label="Voice typing">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          </button>
+        ` : ""}
+        ${voiceOn ? `
+          <button type="button" class="cs-mic-btn ${voiceRec?.mode === "duplex" ? "voice-live" : ""}" id="cs-voice-btn" title="Hands-free voice · alex-voice" aria-label="Hands-free voice">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
+          </button>
+        ` : ""}
         <button type="submit" class="cs-send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
@@ -511,7 +614,9 @@
     const form = stripEl.querySelector("#cs-form");
     const inp = stripEl.querySelector("#cs-input");
     const micBtn = stripEl.querySelector("#cs-mic-btn");
-    if (micBtn) micBtn.onclick = () => toggleVoiceTyping();
+    const voiceBtn = stripEl.querySelector("#cs-voice-btn");
+    if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
+    if (voiceBtn) voiceBtn.onclick = () => toggleVoiceTyping("duplex");
     if (draft) inp.value = draft;
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -532,10 +637,15 @@
   async function boot() {
     ensureMounts();
     try {
-      const [copRes, spRes] = await Promise.all([
+      const [copRes, spRes, plRes] = await Promise.all([
         fetch("/api/copilot", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/spaces", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/plugins", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
+      if (plRes.ok && Array.isArray(plRes.plugins)) {
+        plugins = plRes.plugins;
+        renderProfilePlugins();
+      }
       if (spRes.ok) {
         activeSpace = spRes.active || null;
         applySpaceTheme(activeSpace);
@@ -554,6 +664,10 @@
     if (!d) return;
     if (d.type === "server_join") {
       showServerJoin(d);
+    } else if (d.type === "plugins_updated" && Array.isArray(d.plugins)) {
+      plugins = d.plugins;
+      renderProfilePlugins();
+      if (session) renderSession(session);
     } else if (d.type === "voice_audio") {
       playVoiceClip(d);
     } else if (d.type === "space_created" || d.type === "space_active") {
@@ -589,6 +703,8 @@
     window.VoidCopilot = {
       get: () => session,
       select: selectShip,
+      getPlugins: () => plugins,
+      togglePlugin: togglePluginCap,
       reset: async () => {
         await fetch("/api/copilot", { method: "DELETE" });
         session = null;

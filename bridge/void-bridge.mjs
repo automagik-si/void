@@ -81,7 +81,7 @@ import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
-import { getVoiceStatus, transcribeAudioBuffer, synthesizeSpeech, getVoiceClip } from "./voice-stt.mjs";
+import { createPluginHost } from "./plugins.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -102,6 +102,12 @@ const copilotManager = createCopilotManager({
 const spaceManager = createSpaceManager({
   stateDir: STATE_DIR,
   kernelUrl: KERNEL_URL,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+});
+
+const pluginHost = await createPluginHost({
+  pluginsDir: path.join(REPO_ROOT, "plugins"),
+  stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 
@@ -1250,17 +1256,22 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         }
         let voiceOut = null;
         if (action === "speak" || args.speak) {
-          voiceOut = await synthesizeSpeech(args.text || "", { voice: args.voice || null });
-          if (voiceOut.ok) {
-            broadcastMatrixEvent({
-              type: "voice_audio",
-              clip_id: voiceOut.clip_id,
-              url: voiceOut.url,
-              actor: actor.name || canonId,
-              voice: voiceOut.voice,
-              text: String(args.text || "").trim(),
-              latency_ms: voiceOut.latency_ms,
-            });
+          if (!pluginHost.isEnabled("alexandria-voice", "tts")) {
+            voiceOut = { ok: false, error: "plugin_disabled: alexandria-voice.tts" };
+          } else {
+            const voicePlugin = pluginHost.get("alexandria-voice");
+            voiceOut = await voicePlugin.synthesizeSpeech(args.text || "", { voice: args.voice || null });
+            if (voiceOut.ok) {
+              broadcastMatrixEvent({
+                type: "voice_audio",
+                clip_id: voiceOut.clip_id,
+                url: voiceOut.url,
+                actor: actor.name || canonId,
+                voice: voiceOut.voice,
+                text: String(args.text || "").trim(),
+                latency_ms: voiceOut.latency_ms,
+              });
+            }
           }
         }
         const hasExplicitSender = Boolean(args.sender_id);
@@ -2154,41 +2165,29 @@ if (process.argv.includes("--stdio")) {
         if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
         return Response.json(res.data, { status: res.status, headers: corsHeaders });
       }
-      if (url.pathname === "/api/voice/status" && req.method === "GET") {
-        return Response.json(getVoiceStatus(), { headers: corsHeaders });
+      if (url.pathname === "/api/plugins" && req.method === "GET") {
+        return Response.json({ ok: true, plugins: pluginHost.list() }, { headers: corsHeaders });
       }
-      if (url.pathname === "/api/voice/transcribe" && req.method === "POST") {
-        if (interactive && !human) return loginRequired();
-        const ct = req.headers.get("content-type") || "audio/wav";
-        const lang = url.searchParams.get("language") || null;
-        const buf = new Uint8Array(await req.arrayBuffer());
-        const out = await transcribeAudioBuffer(buf, { contentType: ct, language: lang });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 502), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/voice/speak" && req.method === "POST") {
+      if (url.pathname === "/api/plugins/toggle" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const out = await synthesizeSpeech(body.text || "", { voice: body.voice || null });
-        if (out.ok && body.broadcast !== false) {
-          broadcastMatrixEvent({
-            type: "voice_audio",
-            clip_id: out.clip_id,
-            url: out.url,
-            actor: body.actor || "Copilot",
-            voice: out.voice,
-            text: String(body.text || "").trim(),
-            latency_ms: out.latency_ms,
-          });
-        }
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 502), headers: corsHeaders });
-      }
-      if (url.pathname.startsWith("/api/voice/audio/") && req.method === "GET") {
-        const clipId = url.pathname.slice("/api/voice/audio/".length);
-        const clip = getVoiceClip(clipId);
-        if (!clip) return new Response("Not Found", { status: 404, headers: corsHeaders });
-        return new Response(clip.bytes, {
-          headers: { ...corsHeaders, "Content-Type": clip.contentType, "Cache-Control": "private, max-age=300" },
+        const out = pluginHost.toggle({
+          id: body.id,
+          enabled: body.enabled,
+          capability: body.capability || null,
+          value: body.value,
         });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
+      const pluginResp = await pluginHost.handleHttp(req, url, {
+        corsHeaders,
+        interactive,
+        human,
+        loginRequired,
+        broadcast: broadcastMatrixEvent,
+        copilotManager,
+        ownerName: OWNER_NAME,
+      });
+      if (pluginResp) return pluginResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({
           ok: true,

@@ -227,6 +227,24 @@
         else if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel");
       },
     });
+    // Modular Void Plugins (live ON/OFF toggles!)
+    for (const p of window.VoidCopilot?.getPlugins?.() || []) {
+      items.push({
+        label: `⬡ Plugin · ${p.name}`,
+        tag: p.enabled ? "ON — click to disable" : "OFF — click to enable",
+        keywords: `plugin toggle ${p.id} ${p.name} voice stt tts alexandria`,
+        run: () => window.VoidCopilot.togglePlugin(p.id),
+      });
+      for (const [ck, val] of Object.entries(p.capabilities || {})) {
+        const lbl = p.capabilityLabels?.[ck] || ck;
+        items.push({
+          label: `  ↳ ${p.name} · ${lbl}`,
+          tag: p.enabled && val ? "ON" : "OFF",
+          keywords: `plugin capability ${p.id} ${ck} ${lbl}`,
+          run: () => window.VoidCopilot.togglePlugin(p.id, ck),
+        });
+      }
+    }
     // Live Federated World Nodes & Portals
     for (const entry of window.VoidFederation?.getNodes?.() || []) {
       const id = entry.node.identity;
