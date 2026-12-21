@@ -18,7 +18,27 @@
   let inlinePromptHcId = null;
   let hitsEl = null;
   let stripEl = null;
+  let joinFeedEl = null;
   let rafId = 0;
+
+  function showServerJoin(evt) {
+    if (!joinFeedEl) {
+      joinFeedEl = document.createElement("div");
+      joinFeedEl.id = "void-join-feed";
+      joinFeedEl.setAttribute("aria-live", "polite");
+      document.body.appendChild(joinFeedEl);
+    }
+    const toast = document.createElement("div");
+    toast.className = "void-join-toast";
+    toast.style.setProperty("--jt-color", evt.color || "#6AD2F8");
+    const verb = evt.is_copilot ? "boarded your ship" : "joined the Void";
+    toast.innerHTML = `<span class="jt-dot"></span><span>${esc(evt.name || evt.actor_id)} ${verb}</span><span class="jt-meta">MCP</span>`;
+    joinFeedEl.appendChild(toast);
+    setTimeout(() => {
+      toast.classList.add("leaving");
+      setTimeout(() => toast.remove(), 380);
+    }, 4500);
+  }
 
   function esc(s) {
     return String(s || "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -473,7 +493,9 @@
   window.addEventListener("void-sse-event", (e) => {
     const d = e.detail;
     if (!d) return;
-    if (d.type === "copilot_state") {
+    if (d.type === "server_join") {
+      showServerJoin(d);
+    } else if (d.type === "copilot_state") {
       session = d.session || null;
       if (session) renderStripSession(session);
       else renderSelect();

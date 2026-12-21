@@ -1232,7 +1232,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         if (isHumanAddress(canonId)) {
           return { ok: false, error: "human_address_reserved" };
         }
-        if (canonId.startsWith("copilot-")) {
+        const activeCopilot = copilotManager.getState();
+        if (activeCopilot && copilotManager.matchesActor(activeCopilot, canonId)) {
           copilotManager.recordCopilotSay(args.text || "", canonId);
         }
         const hasExplicitSender = Boolean(args.sender_id);
@@ -2445,8 +2446,38 @@ if (process.argv.includes("--stdio")) {
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
           const meta = { actor: url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
-          if (isInit && meta.actor && String(meta.actor).startsWith("copilot-")) {
-            copilotManager.markConnected(String(meta.actor));
+          if (isInit && meta.actor) {
+            const rawActor = String(meta.actor);
+            const activeCopilot = copilotManager.getState();
+            const isCopilot = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, rawActor));
+            if (isCopilot) copilotManager.markConnected(rawActor);
+            const display = isCopilot
+              ? activeCopilot.name
+              : rawActor.replace(/^copilot-/, "").replace(/^./, (c) => c.toUpperCase());
+            const color = isCopilot ? activeCopilot.color : "#6AD2F8";
+            // Register live MCP connection in the Rust World Node + broadcast game-style server join!
+            fetchJsonSafe(`${KERNEL_URL}/beings`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: rawActor,
+                name: display,
+                kind: isCopilot ? "copilot" : "agent",
+                role: isCopilot ? "ship_copilot" : "guest",
+                x: 0,
+                y: 0,
+                pose: "online",
+                status: "connected via Void MCP",
+              }),
+            }).catch(() => {});
+            broadcastMatrixEvent({
+              type: "server_join",
+              actor_id: rawActor,
+              name: display,
+              color,
+              is_copilot: isCopilot,
+              ts: new Date().toISOString(),
+            });
           }
           if (Array.isArray(body)) {
             const replies = [];

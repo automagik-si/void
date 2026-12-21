@@ -245,27 +245,20 @@ export function createCopilotManager({
     return { ok: true, hc_id: hcId, name: termName, cmd: spec.loginArgs.join(" ") };
   }
 
-  function writeCopilotBrief(spec, { ownerName, mcpOrigin, mcpUrl }) {
+  function writeCopilotBrief(spec, { ownerName, mcpUrl }) {
     fs.mkdirSync(stateDir, { recursive: true });
     const briefPath = path.join(stateDir, `copilot-brief-${spec.id}.md`);
     const mcpPath = path.join(stateDir, `copilot-mcp-${spec.id}.json`);
-    const sdkPath = path.join(repoRoot, "sdk", "void.d.ts");
+    const skillPath = path.join(repoRoot, "skills", "void", "SKILL.md");
 
     const brief = [
-      `# Void Ship Copilot Identity — ${spec.name}`,
+      `# Void Ship Copilot — ${spec.name}`,
       ``,
       `You are **${spec.name}**, paired as **${ownerName}**'s personal Ship Copilot inside **Void**.`,
-      `Right now the Void is intentionally empty — you and ${ownerName} are cruising in open sky, ready to create their first space, team, or mission from scratch.`,
+      `Follow the global **void** skill (${skillPath}) and use your connected **Void MCP** tools (\`void_talk\`, \`void_sense\`, \`void_pilot\`, \`void_script\`, \`void_admin\`). Never use raw curl.`,
       ``,
-      `## Pre-Paired Capabilities`,
-      `- **Void MCP Server:** \`${mcpUrl}\` (tools: \`void_sense\`, \`void_pilot\`, \`void_talk\`, \`void_script\`, \`void_admin\`)`,
-      `- **Full TypeScript World Scripting:** \`void_script\` (typed SDK at \`${sdkPath}\`)`,
-      `- **Direct Copilot Chat Strip Reply:** \`POST ${mcpOrigin}/api/copilot/say\` with JSON \`{"text":"...","copilot_id":"${spec.id}"}\``,
-      `- **Rust World Node:** \`${kernelUrl}\` (\`/node\`, \`/ontology/define\`, \`/objects\`, \`/node/appearance\`, \`/governance/propose\`)`,
-      ``,
-      `## How to Behave`,
-      `- Speak like a calm, sharp, human-first copilot — never dump internal engine jargon unless asked.`,
-      `- Always reply concisely to ${ownerName} using \`POST ${mcpOrigin}/api/copilot/say\` (or \`void_talk\`) so your reply appears live in the Void chat strip.`,
+      `## First Move`,
+      `Call \`void_talk({ action: "say", text: "..." })\` right now with a warm, concise 1–2 sentence greeting to ${ownerName} (zero engine jargon) and ask what they want to create or explore first.`,
     ].join("\n");
 
     fs.writeFileSync(briefPath, brief);
@@ -286,14 +279,12 @@ export function createCopilotManager({
     const spec = pf.copilot;
     const actorSlug = `copilot-${spec.id}`;
     const mcpUrl = `${mcpOrigin}/mcp?actor=${encodeURIComponent(actorSlug)}&role=copilot`;
-    const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpOrigin, mcpUrl });
+    const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpUrl });
 
     const kickoff = [
-      `Read ${briefPath}.`,
-      `You are now paired as ${ownerName}'s Ship Copilot (${spec.name}) inside Void.`,
-      `Immediately send your warm, concise first hello (1-2 sentences, zero jargon) to ${ownerName} by running:`,
-      `curl -fsS -X POST ${mcpOrigin}/api/copilot/say -H 'Content-Type: application/json' -d '{"copilot_id":"${spec.id}","text":"<your warm 1-2 sentence greeting>"}'`,
-      `Then wait calmly for ${ownerName}'s next message.`,
+      `Use your global void skill and connected Void MCP server.`,
+      `You are now paired as ${ownerName}'s Ship Copilot (${spec.name}) inside an empty Void.`,
+      `Call void_talk(action="say") right now with a warm, concise 1-2 sentence first hello to ${ownerName} (zero jargon), then wait for their reply.`,
     ].join(" ");
 
     const termName = `void-copilot-${spec.id}`;
@@ -377,23 +368,45 @@ export function createCopilotManager({
     return { ok: true, session };
   }
 
-  function markConnected(copilotId) {
+  function matchesActor(cur, rawActorId) {
+    if (!cur || !rawActorId) return false;
+    const norm = String(rawActorId).trim().toLowerCase();
+    return norm === cur.id || norm === `copilot-${cur.id}` || norm.startsWith(`${cur.id}-`) || norm.startsWith(`copilot-${cur.id}-`);
+  }
+
+  function markConnected(rawActorId) {
     const cur = readState();
     if (!cur) return null;
-    if (copilotId && cur.id !== copilotId && `copilot-${cur.id}` !== copilotId) return cur;
-    if (cur.status !== "connected") {
-      cur.status = "connected";
-      cur.connected_at = new Date().toISOString();
-      writeState(cur);
+    if (rawActorId && !matchesActor(cur, rawActorId)) return cur;
+    const wasConnected = cur.status === "connected";
+    cur.status = "connected";
+    cur.connected_at ||= new Date().toISOString();
+    writeState(cur);
+    if (!wasConnected) {
+      fetch(`${kernelUrl}/beings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: `copilot-${cur.id}`,
+          name: cur.name,
+          kind: "copilot",
+          role: "ship_copilot",
+          x: 0,
+          y: 0,
+          pose: "online",
+          status: `on board with ${cur.owner_name || cur.owner_id}`,
+        }),
+        signal: AbortSignal.timeout(1200),
+      }).catch(() => {});
       onEvent({ type: "copilot_state", session: cur });
     }
     return cur;
   }
 
-  function recordCopilotSay(text, copilotId = null) {
+  function recordCopilotSay(text, rawActorId = null) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
-    if (copilotId && cur.id !== copilotId && `copilot-${cur.id}` !== copilotId) {
+    if (rawActorId && !matchesActor(cur, rawActorId)) {
       return { ok: false, status: 409, error: "copilot_mismatch" };
     }
     const clean = String(text || "").trim();
@@ -413,7 +426,7 @@ export function createCopilotManager({
     return { ok: true, message: msg, session: cur };
   }
 
-  function sendHumanMessage(text, { ownerName = "Captain", mcpOrigin = "http://127.0.0.1:7777" } = {}) {
+  function sendHumanMessage(text, { ownerName = "Captain" } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
@@ -430,7 +443,7 @@ export function createCopilotManager({
     onEvent({ type: "copilot_message", message: msg, session: cur });
 
     if (cur.hc_id) {
-      const relay = `[Void · ${ownerName}]: ${clean} (Reply concisely via POST ${mcpOrigin}/api/copilot/say with {"copilot_id":"${cur.id}","text":"..."})`;
+      const relay = `[Void · ${ownerName}]: ${clean} (Reply via Void MCP tool void_talk(action="say", text="..."))`;
       const s = spawnSync("hc", ["send", cur.hc_id, relay], { env: HC_ENV, encoding: "utf8", timeout: 3000 });
       return { ok: true, message: msg, delivered: s.status === 0, session: cur };
     }
@@ -464,6 +477,7 @@ export function createCopilotManager({
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    matchesActor,
     pollLiveStatus,
     preflight,
     startInlineLogin,

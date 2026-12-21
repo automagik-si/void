@@ -296,3 +296,51 @@ body.copilot-strip-active #composer-dock {
   transition: transform 0.15s ease;
 }
 .cs-input-row button:hover { transform: scale(1.06); }
+
+/* Game-style multiplayer server join toast feed */
+#void-join-feed {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 84;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.void-join-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 15px;
+  border-radius: 99px;
+  background: var(--glass, rgba(255, 255, 255, 0.84));
+  border: 1px solid color-mix(in srgb, var(--jt-color, #6ad2f8) 45%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  color: var(--space-ink, #23202a);
+  font: 600 12.5px/1.2 "DM Sans", sans-serif;
+  animation: joinIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.void-join-toast.leaving {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+.void-join-toast .jt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jt-color, #6ad2f8);
+  box-shadow: 0 0 10px var(--jt-color, #6ad2f8);
+}
+.void-join-toast .jt-meta {
+  font: 500 11px/1 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-muted, #6f687a);
+}
+@keyframes joinIn {
+  from { opacity: 0; transform: translateY(-10px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
