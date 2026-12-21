@@ -227,6 +227,25 @@
         else if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel");
       },
     });
+    // Live Federated World Nodes & Portals
+    for (const entry of window.VoidFederation?.getNodes?.() || []) {
+      const id = entry.node.identity;
+      const gov = entry.node.constitution || {};
+      items.push({
+        label: `◉ World Node · ${id.name}`,
+        tag: `${gov.model || "solo"} · ${gov.entry_policy || "open"}${entry.isLocal ? " · origin" : ""}`,
+        keywords: `node world federation portal governance border ${id.node_id} ${id.name} ${gov.model}`,
+        run: () => window.VoidFederation.openNodeInspector(entry),
+      });
+      if (!entry.isLocal) {
+        items.push({
+          label: `→ Cross Border · ${id.name}`,
+          tag: `${entry.link?.link_kind || "adjacent"} · ${entry.link?.treaty || "collaborator"}`,
+          keywords: `cross fly portal jump border ${id.node_id} ${id.name}`,
+          run: () => window.VoidFederation.crossToNode(entry),
+        });
+      }
+    }
     // Live Dynamic Ontology types from Rust void-kernel (:7788)
     for (const ot of ontologyTypes) {
       items.push({

@@ -1,5 +1,7 @@
 use std::env;
+use void_kernel::federation::{EntryPolicy, GovernanceModel};
 use void_kernel::fork::{ForkScenario, fork_futures};
+use void_kernel::server::NodeConfig;
 
 fn parse_bool(val: &str, default: bool) -> bool {
     match val.to_ascii_lowercase().as_str() {
@@ -20,6 +22,7 @@ fn main() {
         "serve" => {
             let mut host = "127.0.0.1".to_string();
             let mut port = "7788".to_string();
+            let mut cfg = NodeConfig::default();
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -31,11 +34,56 @@ fn main() {
                         port = args[i + 1].clone();
                         i += 2;
                     }
+                    "--node-id" if i + 1 < args.len() => {
+                        cfg.node_id = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--name" if i + 1 < args.len() => {
+                        cfg.name = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--origin-x" if i + 1 < args.len() => {
+                        cfg.origin[0] = args[i + 1].parse().unwrap_or(cfg.origin[0]);
+                        i += 2;
+                    }
+                    "--origin-y" if i + 1 < args.len() => {
+                        cfg.origin[1] = args[i + 1].parse().unwrap_or(cfg.origin[1]);
+                        i += 2;
+                    }
+                    "--radius" if i + 1 < args.len() => {
+                        cfg.radius = args[i + 1].parse().unwrap_or(cfg.radius);
+                        i += 2;
+                    }
+                    "--steward" if i + 1 < args.len() => {
+                        cfg.steward = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--governance" if i + 1 < args.len() => {
+                        cfg.governance_model = match args[i + 1].to_ascii_lowercase().as_str() {
+                            "council" => GovernanceModel::Council,
+                            "quorum" => GovernanceModel::Quorum,
+                            _ => GovernanceModel::Solo,
+                        };
+                        i += 2;
+                    }
+                    "--quorum" if i + 1 < args.len() => {
+                        cfg.quorum_votes = args[i + 1].parse().unwrap_or(1).max(1);
+                        i += 2;
+                    }
+                    "--entry-policy" if i + 1 < args.len() => {
+                        cfg.entry_policy = match args[i + 1].to_ascii_lowercase().as_str() {
+                            "invited" => EntryPolicy::Invited,
+                            "trusted_peers_only" => EntryPolicy::TrustedPeersOnly,
+                            _ => EntryPolicy::Open,
+                        };
+                        i += 2;
+                    }
                     _ => i += 1,
                 }
             }
             let addr = format!("{host}:{port}");
-            if let Err(e) = void_kernel::server::run_server(&addr) {
+            cfg.endpoint = format!("http://{addr}");
+            if let Err(e) = void_kernel::server::run_server(&addr, cfg) {
                 eprintln!("void-kernel server failed on {addr}: {e}");
                 std::process::exit(1);
             }
@@ -110,7 +158,7 @@ fn main() {
             );
         }
         other => {
-            eprintln!("Usage: void-kernel [verify | fork --seed N --stale BOOL --tight BOOL | --version]");
+            eprintln!("Usage: void-kernel [serve --node-id ID --port N | verify | fork | --version]");
             eprintln!("Unknown command: {other}");
             std::process::exit(2);
         }

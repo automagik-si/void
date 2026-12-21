@@ -29,6 +29,10 @@ export function createScriptEngine({
   runFork,
   defineType = () => ({ ok: false, error: "ontology_unavailable" }),
   upsertObject = () => ({ ok: false, error: "kernel_unavailable" }),
+  getNodeInfo = () => ({ ok: false, error: "kernel_unavailable" }),
+  proposeGovernance = () => ({ ok: false, error: "kernel_unavailable" }),
+  voteGovernance = () => ({ ok: false, error: "kernel_unavailable" }),
+  linkPeerNode = () => ({ ok: false, error: "kernel_unavailable" }),
 }) {
   const tracesFile = path.join(stateDir, "script_traces.jsonl");
   const activeScripts = new Map(); // script_id -> { id, author, intent, started_at, expires_at, ticks, timer, stop }
@@ -149,6 +153,22 @@ export function createScriptEngine({
       upsertObject: (spec = {}) => {
         guardOp("upsertObject", spec.id || "");
         return upsertObject({ ...spec, owner: spec.owner || author });
+      },
+      node: () => {
+        guardOp("node", "self");
+        return getNodeInfo();
+      },
+      propose: (spec = {}) => {
+        guardOp("propose", spec.title || "");
+        return proposeGovernance({ ...spec, proposer: spec.proposer || author });
+      },
+      vote: (proposalId, approve = true) => {
+        guardOp("vote", { proposalId, approve });
+        return voteGovernance({ proposal_id: proposalId, voter: author, approve: Boolean(approve) });
+      },
+      linkPeer: (spec = {}) => {
+        guardOp("linkPeer", spec.peer_id || "");
+        return linkPeerNode({ ...spec, actor_id: spec.actor_id || author });
       },
       on: (eventName, fn, opts = {}) => {
         if (eventName !== "tick" || typeof fn !== "function") {

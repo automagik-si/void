@@ -120,6 +120,14 @@ const artifactStore = createArtifactStore({
 
 const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 
+function kernelSyncGet(endpoint) {
+  try {
+    const r = spawnSync("curl", ["-fsS", "--max-time", "0.8", `${KERNEL_URL}${endpoint}`], { encoding: "utf8", timeout: 1200 });
+    if (r.status === 0 && r.stdout) return JSON.parse(r.stdout);
+  } catch {}
+  return { ok: false, error: "void_kernel_server_offline" };
+}
+
 function kernelSyncPost(endpoint, payload) {
   try {
     const r = spawnSync(
@@ -130,6 +138,20 @@ function kernelSyncPost(endpoint, payload) {
     if (r.status === 0 && r.stdout) return JSON.parse(r.stdout);
   } catch {}
   return { ok: false, error: "void_kernel_server_offline" };
+}
+
+async function fetchJsonSafe(url, opts = {}, timeoutMs = 1800) {
+  try {
+    const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
+    const data = await res.json().catch(() => ({ ok: false, error: "invalid_json" }));
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    return { ok: false, status: 503, data: { ok: false, error: err?.message || "unreachable" } };
+  }
+}
+
+function isValidNodeEndpoint(ep) {
+  return typeof ep === "string" && /^https?:\/\/[a-zA-Z0-9._:-]+$/.test(ep.trim());
 }
 
 const scriptEngine = createScriptEngine({
@@ -146,6 +168,10 @@ const scriptEngine = createScriptEngine({
   },
   defineType: (spec) => kernelSyncPost("/ontology/define", spec),
   upsertObject: (spec) => kernelSyncPost("/objects", spec),
+  getNodeInfo: () => kernelSyncGet("/node"),
+  proposeGovernance: (spec) => kernelSyncPost("/governance/propose", spec),
+  voteGovernance: (spec) => kernelSyncPost("/governance/vote", spec),
+  linkPeerNode: (spec) => kernelSyncPost("/peers/link", spec),
   flyActor: (actorId, pos) => {
     if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
     return upsertActor({
@@ -1935,6 +1961,132 @@ if (process.argv.includes("--stdio")) {
         } catch (err) {
           return Response.json({ ok: false, error: "void_kernel_offline", detail: err?.message }, { status: 503, headers: corsHeaders });
         }
+      }
+      if (url.pathname === "/api/federation/mesh" && req.method === "GET") {
+        const localRes = await fetchJsonSafe(`${KERNEL_URL}/node`);
+        if (!localRes.ok) {
+          return Response.json({ ok: false, error: "local_world_node_offline", detail: localRes.data }, { status: 503, headers: corsHeaders });
+        }
+        const local = localRes.data;
+        const peers = Array.isArray(local.peers) ? local.peers : [];
+        const peerNodes = await Promise.all(
+          peers.map(async (link) => {
+            if (!isValidNodeEndpoint(link.endpoint)) {
+              return { link, online: false, error: "invalid_endpoint" };
+            }
+            const r = await fetchJsonSafe(`${link.endpoint}/node`, {}, 1400);
+            return r.ok
+              ? { link, online: true, node: r.data }
+              : { link, online: false, error: r.data?.error || "unreachable" };
+          }),
+        );
+        return Response.json({ ok: true, local, peer_nodes: peerNodes }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/link" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const actorId = body.actor_id || human?.id || "owner";
+        const targetEp = isValidNodeEndpoint(body.source_endpoint) ? body.source_endpoint.trim() : KERNEL_URL;
+        const res = await fetchJsonSafe(`${targetEp}/peers/link`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, actor_id: actorId }),
+        });
+        if (res.ok && body.bilateral && isValidNodeEndpoint(body.endpoint)) {
+          const localInfo = await fetchJsonSafe(`${targetEp}/node`);
+          const id = localInfo.data?.identity;
+          if (id) {
+            const oppDir = { east: "west", west: "east", north: "south", south: "north", portal: "portal" }[body.direction || "east"] || "west";
+            const px = -(Number(body.portal_x) || id.radius || 540);
+            const py = -(Number(body.portal_y) || 0);
+            await fetchJsonSafe(`${body.endpoint.trim()}/peers/link`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                actor_id: body.remote_actor_id || actorId,
+                peer_id: id.node_id,
+                name: id.name,
+                endpoint: id.endpoint,
+                link_kind: body.link_kind || "adjacent",
+                direction: oppDir,
+                portal_x: px,
+                portal_y: py,
+                remote_x: id.origin?.[0] || 0,
+                remote_y: id.origin?.[1] || 0,
+                treaty: body.treaty || "collaborator",
+              }),
+            });
+          }
+        }
+        if (res.ok) broadcastMatrixEvent({ type: "federation_update", action: "link", peer: res.data?.peer });
+        return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/cross" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const actorId = body.actor_id || human?.id || OWNER_ID;
+        const displayName = body.display_name || human?.name || OWNER_NAME;
+        const localRes = await fetchJsonSafe(`${KERNEL_URL}/node`);
+        const localId = localRes.data?.identity?.node_id || "node-origin";
+        const fromNode = body.from_node || localId;
+        let destEndpoint = isValidNodeEndpoint(body.to_endpoint) ? body.to_endpoint.trim() : null;
+        if (!destEndpoint && body.to_node_id) {
+          if (body.to_node_id === localId) {
+            destEndpoint = KERNEL_URL;
+          } else {
+            const match = (localRes.data?.peers || []).find((p) => p.peer_id === body.to_node_id);
+            if (match && isValidNodeEndpoint(match.endpoint)) destEndpoint = match.endpoint.trim();
+          }
+        }
+        if (!destEndpoint) {
+          return Response.json({ ok: false, error: "destination_node_not_found" }, { status: 404, headers: corsHeaders });
+        }
+        const crossRes = await fetchJsonSafe(`${destEndpoint}/border/cross`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actor_id: actorId,
+            display_name: displayName,
+            from_node: fromNode,
+            invited: Boolean(body.invited),
+            x: Number(body.x) || 0,
+            y: Number(body.y) || 0,
+          }),
+        });
+        if (crossRes.ok) {
+          if (body.from_endpoint && isValidNodeEndpoint(body.from_endpoint) && body.from_endpoint.trim() !== destEndpoint) {
+            await fetchJsonSafe(`${body.from_endpoint.trim()}/border/depart`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ actor_id: actorId }),
+            });
+          }
+          broadcastMatrixEvent({
+            type: "node_crossing",
+            actor_id: actorId,
+            display_name: displayName,
+            from_node: fromNode,
+            to_node: crossRes.data?.node?.node_id || body.to_node_id,
+            treaty: crossRes.data?.visitor?.treaty,
+          });
+        }
+        return Response.json(crossRes.data, { status: crossRes.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/governance" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
+        const action = body.action === "vote" ? "/governance/vote" : "/governance/propose";
+        const payload = body.action === "vote"
+          ? { proposal_id: body.proposal_id, voter: body.voter || human?.id || "owner", approve: body.approve !== false }
+          : { proposer: body.proposer || human?.id || "owner", title: body.title, kind: body.kind || "update_policy", payload: body.payload || {} };
+        const res = await fetchJsonSafe(`${targetEp}${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
+        return Response.json(res.data, { status: res.status, headers: corsHeaders });
       }
       if (url.pathname === "/api/world/stations") {
         return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });

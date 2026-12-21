@@ -9,6 +9,7 @@
 //! - Snapshot checkpoints and run zero-side-effect counterfactual forks
 
 pub mod contract;
+pub mod federation;
 pub mod fork;
 pub mod prng;
 pub mod server;
