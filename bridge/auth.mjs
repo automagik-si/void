@@ -16,6 +16,8 @@ const SECRET_FILE = path.join(STATE_DIR, "void-secret.key");
 const OWNER_FILE = path.join(STATE_DIR, "oidc_owner.json");
 const INVITES_FILE = path.join(STATE_DIR, "invites.json");
 const AGENT_IDENTITIES_FILE = path.join(STATE_DIR, "agent_identities.json");
+const HUMAN_SESSIONS_FILE = path.join(STATE_DIR, "human_sessions.json");
+const HUMAN_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 
 fs.mkdirSync(STATE_DIR, { recursive: true });
 
@@ -140,7 +142,7 @@ export function verifyInviteToken(token) {
   if (parts.length !== 2) return { ok: false, error: "malformed invite token" };
   const [body, sig] = parts;
   const expected = crypto.createHmac("sha256", HMAC_SECRET).update(body).digest("base64url");
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+  if (Buffer.byteLength(sig) !== Buffer.byteLength(expected) || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
     return { ok: false, error: "invalid invite signature" };
   }
   let payload;
@@ -192,7 +194,36 @@ export function revokeInvite(inviteId) {
 /* -------------------- Automagik ID OIDC PKCE + EdDSA JWKS -------------------- */
 
 const pendingOidcFlows = new Map(); // state -> { verifier, nonce, inviteToken, pet, createdAt }
-const humanSessions = new Map();    // sid -> { id, sub, name, email, role, pet, color, kind: "human", joinedAt }
+const humanSessions = new Map(); // private profiles keyed by opaque session cookies
+
+function loadHumanSessions() {
+  try {
+    if (!fs.existsSync(HUMAN_SESSIONS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(HUMAN_SESSIONS_FILE, "utf8"));
+    const now = Date.now();
+    for (const [sid, rec] of Object.entries(raw || {})) {
+      if (!sid || !rec || (rec.expiresAt && rec.expiresAt <= now)) continue;
+      humanSessions.set(sid, { ...rec, disconnect: new AbortController() });
+    }
+  } catch {}
+}
+
+function saveHumanSessions() {
+  try {
+    const out = {};
+    const now = Date.now();
+    for (const [sid, person] of humanSessions.entries()) {
+      if (person.expiresAt && person.expiresAt <= now) continue;
+      const { disconnect: _dc, ...serializable } = person;
+      out[sid] = serializable;
+    }
+    const tmp = `${HUMAN_SESSIONS_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, HUMAN_SESSIONS_FILE);
+  } catch {}
+}
+
+loadHumanSessions();
 
 let jwksCache = { keys: [], fetchedAt: 0 };
 let discoveryCache = { doc: null, fetchedAt: 0 };
@@ -204,6 +235,7 @@ async function getDiscovery() {
   const res = await fetch(`${OIDC_ISSUER.replace(/\/$/, "")}/.well-known/openid-configuration`);
   if (!res.ok) throw new Error(`Automagik ID OIDC discovery failed (${res.status})`);
   const doc = await res.json();
+  if (doc.issuer !== OIDC_ISSUER) throw new Error("Unexpected Automagik ID issuer");
   discoveryCache = { doc, fetchedAt: Date.now() };
   return doc;
 }
@@ -241,20 +273,31 @@ async function verifyEdDsaJwt(idToken, jwksUri, expectedNonce) {
   return claims;
 }
 
-export async function startOidcLogin({ inviteToken = null, pet = "alex" } = {}) {
+export function matrixDmId(value) {
+  return typeof value === "string" && /^[a-z0-9][a-z0-9_.-]{0,95}$/.test(value) ? value : null;
+}
+
+export async function startOidcLogin({ inviteToken = null, pet = "human", returnTo = "/matrix", dm = null } = {}) {
   const doc = await getDiscovery();
   const state = b64url(crypto.randomBytes(24));
   const nonce = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(32));
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
 
-  pendingOidcFlows.set(state, { verifier, nonce, inviteToken, pet, createdAt: Date.now() });
+  for (const [key, flow] of pendingOidcFlows) {
+    if (Date.now() - flow.createdAt > 300_000) pendingOidcFlows.delete(key);
+  }
+  const destination = ["/xr", "/messenger"].includes(returnTo) ? returnTo : "/matrix";
+  // Keep the conversation local to this one login. Neither state nor the
+  // registered callback URL sent to the identity provider carries the actor.
+  const actorId = returnTo === "/matrix" ? matrixDmId(dm) : null;
+  pendingOidcFlows.set(state, { verifier, nonce, inviteToken, pet, destination, actorId, createdAt: Date.now() });
   const redirectUri = `${PUBLIC_ORIGIN}/auth/oidc/callback`;
   const authUrl = new URL(doc.authorization_endpoint);
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("client_id", OIDC_CLIENT_ID);
   authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set("scope", "openid profile email");
+  authUrl.searchParams.set("scope", "openid profile");
   authUrl.searchParams.set("state", state);
   authUrl.searchParams.set("nonce", nonce);
   authUrl.searchParams.set("code_challenge", challenge);
@@ -265,7 +308,7 @@ export async function startOidcLogin({ inviteToken = null, pet = "alex" } = {}) 
 export async function finishOidcCallback({ code, state }) {
   const flow = pendingOidcFlows.get(state);
   pendingOidcFlows.delete(state);
-  if (!flow || Date.now() - flow.createdAt > 300_000) {
+  if (!code || !flow || Date.now() - flow.createdAt > 300_000) {
     throw new Error("expired or invalid OIDC state");
   }
   const doc = await getDiscovery();
@@ -287,51 +330,91 @@ export async function finishOidcCallback({ code, state }) {
   const tokenData = await tokenRes.json();
   const claims = await verifyEdDsaJwt(tokenData.id_token, doc.jwks_uri, flow.nonce);
 
-  let role = "collaborator";
-  let owner = getOwner();
-  if (!owner) {
-    const res = claimOwnerAtomic(claims);
-    owner = res.owner;
-    if (res.claimed) role = "owner";
-  } else if (owner.sub === claims.sub) {
-    role = "owner";
-  } else if (flow.inviteToken) {
-    const inv = verifyInviteToken(flow.inviteToken);
-    if (!inv.ok) throw new Error(inv.error);
-    role = inv.invite.role;
-    consumeInvite(inv.invite.id);
-  } else {
-    throw new Error("invitation required to join this Void");
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (claims.iss !== OIDC_ISSUER || !audiences.includes(OIDC_CLIENT_ID) ||
+      ((audiences.length > 1 || claims.azp != null) && claims.azp !== OIDC_CLIENT_ID) ||
+      typeof claims.sub !== "string" || !claims.sub.trim() ||
+      !Number.isFinite(claims.exp) || claims.exp <= Date.now()/1000 ||
+      !Number.isFinite(claims.iat) || claims.iat > Date.now()/1000 + 30) {
+    throw new Error("Invalid Automagik ID claims");
   }
 
-  const sid = b64url(crypto.randomBytes(24));
+  // The signed token identifies the human. UserInfo may supply omitted profile fields.
+  let info = {};
+  if (doc.userinfo_endpoint && tokenData.access_token && (!claims.picture || !claims.name)) {
+    const response = await fetch(doc.userinfo_endpoint, {
+      headers: {Authorization: `Bearer ${tokenData.access_token}`},
+      redirect: "error", signal: AbortSignal.timeout(4000),
+    }).catch(() => null);
+    if (response?.ok) {
+      info = await response.json();
+      if (info?.sub !== claims.sub) throw new Error("Automagik ID profile mismatch");
+    }
+  }
+  const field = key => [claims[key],info[key]].find(v => typeof v === "string" && v.trim())?.trim() || "";
+  const email = field("email");
+  if (email.endsWith("@id.invalid")) throw new Error("Synthetic email rejected");
+  const username = field("preferred_username");
+  const name = field("name") || [field("given_name"),field("family_name")].filter(Boolean).join(" ") || username || "Human";
+  let picture = "";
+  if (URL.canParse(field("picture"))) {
+    const url = new URL(field("picture"));
+    if (url.protocol === "https:" && !url.username && !url.password) picture = url.href;
+  }
+
+  // Re-read the winner of the atomic claim even when two first logins race.
+  if (flow.inviteToken && !getOwner()) throw new Error("Owner sign-in required before invitations");
+  const owner = getOwner() || claimOwnerAtomic({sub:claims.sub, name, email}).owner;
+  if (!owner || owner.issuer !== OIDC_ISSUER) throw new Error("Void owner unavailable");
+  const isOwner = owner.sub === claims.sub;
+  let role = "owner";
+  if (!isOwner) {
+    const inv = flow.inviteToken && verifyInviteToken(flow.inviteToken);
+    if (!inv?.ok || inv.invite.role === "owner") throw new Error("Invitation required");
+    role = inv.invite.role;
+    consumeInvite(inv.invite.id);
+  }
+
+  // Keep the existing owner DM address. Never expose the provider subject as an actor ID.
+  const alias = crypto.createHmac("sha256", HMAC_SECRET).update(JSON.stringify([claims.iss,claims.sub])).digest("hex").slice(0,24);
   const person = {
-    id: `human-${claims.sub.slice(0, 8)}`,
-    sub: claims.sub,
-    name: claims.name || claims.preferred_username || claims.email || "Human",
-    email: claims.email || "",
-    role,
-    pet: flow.pet || "alex",
-    color: "#9CC5A1",
-    kind: "human",
-    auth: "automagik-id",
+    id: isOwner ? (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase() : "human-"+alias,
+    name, email, username, picture, role,
+    pet: flow.pet || "human", color: "#9CC5A1", kind: "human", auth: "automagik-id",
     joinedAt: new Date().toISOString(),
+    expiresAt: Date.now() + HUMAN_SESSION_TTL_MS,
+    disconnect: new AbortController(),
   };
+  const sid = b64url(crypto.randomBytes(24));
   humanSessions.set(sid, person);
-  return { sid, person };
+  saveHumanSessions();
+  const destination = flow.actorId ? "/matrix?dm=" + encodeURIComponent(flow.actorId) : flow.destination;
+  return { sid, person, destination };
 }
 
-export function registerSessionPerson(person) {
-  const sid = b64url(crypto.randomBytes(18));
-  humanSessions.set(sid, person);
-  return sid;
+function sessionId(cookieHeader) {
+  return cookieHeader?.match(/(?:^|;\s*)void_session=([A-Za-z0-9_-]+)(?:;|$)/)?.[1];
 }
 
 export function getHumanByCookie(cookieHeader) {
-  if (!cookieHeader) return null;
-  const match = cookieHeader.match(/void_session=([^;]+)/);
-  if (!match) return null;
-  return humanSessions.get(match[1]) || null;
+  const sid = sessionId(cookieHeader);
+  if (!sid) return null;
+  const person = humanSessions.get(sid);
+  if (!person) return null;
+  if (person.expiresAt && person.expiresAt <= Date.now()) {
+    humanSessions.delete(sid);
+    saveHumanSessions();
+    return null;
+  }
+  return person;
+}
+
+export function endHumanSession(cookieHeader) {
+  const sid = sessionId(cookieHeader);
+  getHumanByCookie(cookieHeader)?.disconnect.abort();
+  const removed = humanSessions.delete(sid);
+  if (removed) saveHumanSessions();
+  return removed;
 }
 
 export function listAuthenticatedHumans() {

@@ -1,4 +1,4 @@
-/* Void Spatial Matrix — Unfold Design System + 2.5D Layered Depth Mode */
+/* Void Spatial Matrix — Unfold Design System + Flight */
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -181,84 +181,6 @@ canvas#dust {
   width: 0;
   height: 0;
   transform-origin: 0 0;
-}
-
-#links-svg {
-  position: absolute;
-  left: -2000px;
-  top: -2000px;
-  width: 4000px;
-  height: 4000px;
-  pointer-events: none;
-  overflow: visible;
-}
-#conv-line {
-  stroke: var(--gold-line);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 6;
-}
-
-/* ---------- Subtle Architectural Office Floor Zones (More Green, Less Screen) ---------- */
-.office-zones {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-.zone {
-  position: absolute;
-  border: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
-  padding: 14px 18px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  user-select: none;
-}
-.zone-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  color: var(--text-faint);
-  opacity: 0.72;
-}
-.zone-title {
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-style: italic;
-  color: var(--text-muted);
-  opacity: 0.78;
-  margin-top: 2px;
-}
-.zone-west {
-  left: -495px;
-  top: -155px;
-  width: 310px;
-  height: 310px;
-  border-radius: 2px;
-  background: radial-gradient(circle at 50% 45%, rgba(217, 180, 90, 0.035), transparent 72%);
-}
-.zone-center {
-  left: -145px;
-  top: -135px;
-  width: 265px;
-  height: 295px;
-  border-radius: 50%;
-  border-color: color-mix(in srgb, var(--status-done) 22%, var(--line));
-  background: radial-gradient(circle at 50% 50%, rgba(51, 214, 168, 0.055), transparent 72%);
-  align-items: center;
-  justify-content: flex-end;
-  text-align: center;
-  padding-bottom: 20px;
-}
-.zone-east {
-  left: 140px;
-  top: -175px;
-  width: 340px;
-  height: 350px;
-  border-radius: 2px;
-  border-color: color-mix(in srgb, var(--spectrum-sky) 24%, var(--line));
-  background: radial-gradient(circle at 55% 45%, rgba(79, 184, 255, 0.04), transparent 74%);
 }
 
 /* ---------- Three-Future World Simulation Fork Bench ---------- */
@@ -473,7 +395,7 @@ canvas#dust {
 .bar-green { background: var(--status-done); }
 .bar-cyan { background: var(--spectrum-cyan); }
 
-/* ---------- Multiplayer MMO Avatars (Codex v2 Sprites + Human) ---------- */
+/* ---------- Flight interaction targets and profile artwork ---------- */
 #actors-layer {
   position: absolute;
   left: 0;
@@ -481,75 +403,27 @@ canvas#dust {
   z-index: 15;
 }
 
-.actor {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  padding: 26px 34px 12px;
+.actor { position:absolute; }
+.actor .actor-ring {
+  position:absolute;
+  width:max(var(--hit-size),var(--size));
+  height:max(var(--hit-size),calc(var(--size)*.68));
+  transform:translate(-50%,-50%);
+  padding:0;
+  border:none;
+  border-radius:22px;
+  background:transparent;
+  cursor:pointer;
 }
-.actor:hover { z-index: 30; }
-.actor:hover .actor-ring { border-color: var(--gold); transform: scale(1.05); }
-.actor.active-partner .actor-ring { border-color: var(--gold); box-shadow: 0 0 28px rgba(217, 180, 90, 0.28); }
+.ship-preview {
+  width:calc(var(--size)*1.48);
+  position:absolute;
+  left:50%; top:50%;
+  transform:translate(-50%,-50%) rotate(var(--bank)) scaleX(var(--direction));
+  pointer-events:none;
+}
+.has-fleet .ship-preview { display:none; }
 
-/* Wide, soft-rounded, readable Unfold Speech Balloon (click to open Right Slider!) */
-.actor-bubble {
-  position: absolute;
-  bottom: calc(100% - 8px);
-  left: 50%;
-  transform: translateX(-50%) translateY(8px);
-  width: max-content;
-  min-width: 160px;
-  max-width: 440px;
-  padding: 13px 20px;
-  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 90%, var(--gold) 22%);
-  border-radius: 22px 22px 22px 6px;
-  backdrop-filter: blur(22px) saturate(1.25);
-  font-family: var(--font-display);
-  font-size: 16px;
-  line-height: 1.54;
-  color: var(--text);
-  white-space: pre-wrap;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 240ms var(--ease), transform 240ms var(--ease-move), border-color 180ms var(--ease);
-}
-.actor-bubble::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -6px;
-  width: 11px;
-  height: 11px;
-  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--line) 90%, var(--gold) 22%);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, var(--gold) 22%);
-  transform: translateX(-50%) rotate(45deg);
-}
-.actor-bubble.show {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-  pointer-events: auto;
-  cursor: pointer;
-}
-.actor-bubble.show:hover {
-  border-color: var(--gold-line);
-}
-.bubble-hint {
-  display: block;
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-
-/* MOBA / League-style Radial Hover Orbs orbiting the character ring! */
 .ring-anchor {
   position: relative;
   width: 74px;
@@ -557,85 +431,7 @@ canvas#dust {
   display: grid;
   place-items: center;
 }
-.orb-wheel {
-  position: absolute;
-  inset: -44px;
-  pointer-events: none;
-}
-.actor:hover .orb-wheel { pointer-events: auto; }
-
-.orb {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 34px;
-  height: 34px;
-  margin-left: -17px;
-  margin-top: -17px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-  backdrop-filter: blur(16px);
-  color: var(--text-muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(0, 0) scale(0.45);
-  transition:
-    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity 170ms var(--ease),
-    border-color 150ms var(--ease),
-    color 150ms var(--ease),
-    background 150ms var(--ease);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-}
-.orb svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.orb::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: -26px;
-  left: 50%;
-  transform: translateX(-50%) translateY(4px);
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--ground);
-  border: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 140ms var(--ease), transform 140ms var(--ease);
-}
-.orb:hover {
-  border-color: var(--gold);
-  color: var(--gold);
-  background: var(--surface);
-  z-index: 4;
-}
-.orb.gold { border-color: var(--gold-line); color: var(--gold); }
-.orb.gold:hover { background: var(--gold); color: var(--ink); }
-.orb:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-/* Bloom radial positions on hover! */
-.actor:hover .orb { opacity: 1; pointer-events: auto; }
-.actor:hover .orb-chat { transform: translate(48px, -36px) scale(1); transition-delay: 0ms; }
-.actor:hover .orb-term { transform: translate(60px, 6px) scale(1); transition-delay: 35ms; }
-.actor:hover .orb-id   { transform: translate(44px, 44px) scale(1); transition-delay: 70ms; }
-.actor:hover .orb-meet { transform: translate(-52px, -32px) scale(1); transition-delay: 20ms; }
-
-.actor-ring {
+.hood-ring {
   width: 72px;
   height: 72px;
   border-radius: 50%;
@@ -665,39 +461,6 @@ canvas#dust {
   display: grid;
   place-items: center;
   box-shadow: 0 0 22px rgba(51, 214, 168, 0.32);
-}
-
-.actor-plate {
-  margin-top: 7px;
-  padding: 3px 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  border: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.actor-name {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text);
-}
-.actor-tag {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-faint);
-}
-.actor-status {
-  margin-top: 3px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-faint);
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---------- Proximity Conversation: Compact Popover <-> Full Right Slider ---------- */
@@ -854,7 +617,13 @@ canvas#dust {
 .term-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status-done); }
 .term-mount {
   flex: 1;
-  padding: 8px 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-style: solid;
+  border-color: #0b0d12;
+  border-width: 8px 10px;
   background: #0b0d12;
   overflow: hidden;
 }
@@ -889,15 +658,6 @@ body.slider-open .say {
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   backdrop-filter: blur(22px);
 }
-/* Living dust grains canvas around the pill — dynamically resized via ResizeObserver! */
-.chatbar .edge {
-  position: absolute;
-  inset: -44px;
-  width: calc(100% + 88px);
-  height: calc(100% + 88px);
-  pointer-events: none;
-}
-
 .target-chip {
   flex: none;
   appearance: none;
@@ -1172,65 +932,4 @@ body.slider-open .room-stream { display: none !important; }
   font: 500 14px/1.45 var(--font-display);
   color: var(--text);
   background: var(--surface-raised);
-}
-
-/* ---------- 2.5D Spatial Depth Planes (Hardware CSS3D Diorama + Horizon Grid) ---------- */
-.top-actions a.quiet-pill {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-}
-#btn-25d[aria-pressed="true"] {
-  border-color: rgba(106, 210, 248, 0.55);
-  color: #6AD2F8;
-  background: rgba(106, 210, 248, 0.12);
-}
-#void-25d-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  transition: opacity 280ms ease;
-}
-body.mode-25d #void-25d-canvas {
-  opacity: 1;
-}
-body.mode-25d #viewport {
-  perspective: 1180px;
-  perspective-origin: 50% 42%;
-}
-body.mode-25d #stage {
-  transform-style: preserve-3d;
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-body.mode-25d #viewport.panning #stage {
-  transition: none;
-}
-body.mode-25d .office-zones,
-body.mode-25d #actors-layer {
-  transform-style: preserve-3d;
-}
-body.mode-25d .zone {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(51, 214, 168, 0.03));
-  border-color: rgba(106, 210, 248, 0.22);
-  box-shadow:
-    0 14px 0 rgba(10, 12, 16, 0.52),
-    0 28px 54px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(235, 230, 218, 0.14);
-}
-body.mode-25d .actor {
-  transform: translate(-50%, -50%) translateZ(28px) rotateX(calc(-1 * var(--void-tilt-x, 26deg))) rotateY(calc(-1 * var(--void-tilt-y, 0deg)));
-  transform-style: preserve-3d;
-  filter: drop-shadow(0 24px 18px rgba(0, 0, 0, 0.52));
-}
-body.mode-25d .term-sheet {
-  transform: translateZ(48px) rotateX(calc(-1 * var(--void-tilt-x, 26deg))) rotateY(calc(-1 * var(--void-tilt-y, 0deg)));
-}
-body.mode-25d .card {
-  box-shadow:
-    0 24px 52px rgba(0, 0, 0, 0.48),
-    0 0 0 1px rgba(235, 230, 218, 0.15);
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>Void · 2.5D Spatial OS &amp; Meta Quest 2 WebXR</title>
+<title>Void · Flight &amp; Meta Quest 2 WebXR</title>
 <style>
   :root {
     --ground: #0D0D10;
@@ -63,6 +63,18 @@
     background: var(--accent); color: #111216; border: none; border-radius: 8px;
     padding: 7px 14px; font: 700 12px/1 ui-monospace, monospace; cursor: pointer;
   }
+  html, body { color:#382d4a; background:#fbfafc; }
+  #hud .brand h1 em { color:#382d4a; }
+  #hostTag, #statusPill { color:#675879; }
+  #statusPill, #composer, #hud .btn { border:1px solid #39255317; color:#382d4a; background:#ffffffce; }
+  #composer input { color:#382d4a; background:none; }
+  #composer button { background:#382d4a; color:white; }
+  #hud .btn[aria-pressed="true"] { color:white; background:#382d4a; }
+  @media(max-width:850px) {
+    #hud { flex-wrap:wrap; }
+    #hostTag, #statusPill { display:none; }
+    #composer { width:calc(100vw - 40px); }
+  }
 </style>
 </head>
 <body>
@@ -70,14 +82,15 @@
 
 <div id="hud">
   <div class="brand">
-    <h1><em>void</em> · 2.5D</h1>
+    <h1><em>Void</em> · XR</h1>
     <span id="hostTag">syncing world kernel…</span>
   </div>
   <div class="actions">
-    <a class="btn" href="/matrix">← Matrix Desk</a>
+    <a class="btn" href="/matrix">← Void</a>
     <button class="btn xr" id="btnVr" disabled>Enter Quest VR</button>
     <button class="btn xr" id="btnAr" disabled>Quest Passthrough MR</button>
-    <button class="btn" id="btnFork">⑂ Run Rust Fork</button>
+    <button class="btn" id="btnPanels" aria-pressed="false">Instruments</button>
+    <button class="btn" id="btnFork">World Fork</button>
     <button class="btn" id="btnReset">Reset View</button>
   </div>
 </div>
@@ -98,8 +111,13 @@
 }
 </script>
 
+<script src="/matrix/offices/places.js"></script>
+<script src="/matrix/clay.js"></script>
 <script type="module">
+import { shipSignals } from "/matrix/offices/signals.js";
+import { addPlaces } from "/matrix/offices/architecture.js";
 import * as THREE from "three";
+import { buildShip, lightFleet } from "/matrix/ships.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const canvas = document.getElementById("canvas");
@@ -110,27 +128,33 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0D0D10);
+const backdrop = new THREE.Color(0xfbfafc);
+scene.background = backdrop;
 
 const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.05, 80);
-camera.position.set(0, 1.52, 2.55);
+camera.position.set(0, 1.52, 1.02);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 1.32, 0);
+controls.target.set(0, 1.48, -2.4);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 
-// Calm architectural lighting + 2.5D spatial floor grid
-scene.add(new THREE.HemisphereLight(0xebe6da, 0x16161b, 0.95));
-const keyLight = new THREE.DirectionalLight(0xd9b45a, 0.8);
-keyLight.position.set(2.5, 4.5, 3.0);
-scene.add(keyLight);
+lightFleet(scene);
+addPlaces(scene,(model,p)=>{
+  model.scale.setScalar(.0042);
+  model.position.set((p.x+95)/245,1.5-(p.y-170)/285,-3.4);
+});
+VoidPlaces.refresh();
+const instruments = new THREE.Group();
+scene.add(instruments);
+instruments.visible = false;
+function togglePanels() {
+  instruments.visible = !instruments.visible;
+  document.getElementById("btnPanels").setAttribute("aria-pressed",String(instruments.visible));
+}
+document.getElementById("btnPanels").onclick = togglePanels;
+for (let i=0; i<2; i++) renderer.xr.getController(i).addEventListener("select", togglePanels);
 
-const grid = new THREE.GridHelper(18, 36, 0x33d6a8, 0x22242c);
-grid.position.y = 0;
-scene.add(grid);
-
-// High-DPI 2.5D Canvas Panel helper (crisp text for Meta Quest 2!)
 function makePanel(width, height, x, y, z, rotY = 0) {
   const c = document.createElement("canvas");
   c.width = 1024;
@@ -143,7 +167,7 @@ function makePanel(width, height, x, y, z, rotY = 0) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
   mesh.position.set(x, y, z);
   mesh.rotation.y = rotY;
-  scene.add(mesh);
+  instruments.add(mesh);
   return { c, ctx, tex, mesh };
 }
 
@@ -172,8 +196,20 @@ function drawPanelFrame(panel, title, accent = "#D9B45A") {
 function renderFeed(messages) {
   drawPanelFrame(feedPanel, "#void · LIVE WORLD FEED", "#33D6A8");
   const { ctx, c, tex } = feedPanel;
-  let y = 116;
-  const recent = (messages || []).slice(-8);
+  let y = 110;
+  ctx.font = "500 21px ui-monospace, monospace";
+  const rows = [...actorMeshes.values()].map(f => {
+    const status = clay.activity(f.actor, seats);
+    const label = [f.actor.name, clay.labels[status], f.speaking && clay.labels.speaking].filter(Boolean).join(" · ");
+    return { label, urgent: status === "blocked" || status === "error" };
+  }).sort((a,b) => Number(b.urgent) - Number(a.urgent));
+  for (const [i, row] of rows.slice(0,12).entries()) {
+    ctx.fillStyle = row.urgent ? "#D9B45A" : "#EBE6DA";
+    ctx.fillText(row.label, 34 + (i % 2) * 480, y, 456);
+    if (i % 2) y += 30;
+  }
+  y += (Math.min(rows.length, 12) % 2 ? 30 : 0) + 30;
+  const recent = (messages || []).slice(-Math.floor((c.height - y + 25) / 64));
   for (const m of recent) {
     ctx.fillStyle = m.color || "#6AD2F8";
     ctx.font = "700 22px ui-monospace, monospace";
@@ -229,40 +265,102 @@ function renderFork(fork) {
   tex.needsUpdate = true;
 }
 
-// Live 2.5D Agent Beings orbiting the desk floor
+const clay = window.VoidClay;
 const actorMeshes = new Map();
+const isNewSpeech = clay.messageTracker();
+let seats = new Map(), activityExpiry, messages = [];
+
+addEventListener("void-places",()=>syncActors([...actorMeshes.values()].map(s=>s.actor)));
 function syncActors(actors) {
-  for (const a of actors || []) {
-    let g = actorMeshes.get(a.id);
-    if (!g) {
-      g = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.14, 0.34, 24),
-        new THREE.MeshStandardMaterial({ color: a.color || "#6AD2F8", roughness: 0.35, metalness: 0.2 }),
-      );
-      body.position.y = 0.22;
-      g.add(body);
-      const halo = new THREE.Mesh(
-        new THREE.RingGeometry(0.16, 0.2, 32),
-        new THREE.MeshBasicMaterial({ color: a.color || "#6AD2F8", side: THREE.DoubleSide }),
-      );
-      halo.rotation.x = -Math.PI / 2;
-      halo.position.y = 0.02;
-      g.add(halo);
-      scene.add(g);
-      actorMeshes.set(a.id, g);
+  const actorList = Array.from(actors || []);
+  const targets = clay.formation(actorList);
+  for (const actor of actorList) {
+    let ship = actorMeshes.get(actor.id);
+    const key = clay.profile(actor);
+    if (ship?.key !== key) {
+      if (ship) { scene.remove(ship.model); ship.signals.dispose(); }
+      const motion = clay.motion(actor.id);
+      ship = {...buildShip(key), signals:shipSignals(scene), key, motion, speaking:false, velocity:new THREE.Vector3(),
+        destination:new THREE.Vector3(), phase:motion.phase*.001};
+      ship.model.scale.setScalar(.145);
+      scene.add(ship.model);
+      actorMeshes.set(actor.id, ship);
     }
-    const tx = Number(a.x || 0) / 220;
-    const tz = Number(a.y || 0) / 220 + 0.35;
-    g.position.set(tx, 0, tz);
+    const {x, y, dock} = targets.get(actor.id);
+    ship.dock = dock;
+    // Preserve the desktop formation, suspended around eye level in front of the viewer.
+    ship.destination.set((x+95)/300, 1.5-(y-170)/360, -2.5 + .17*Math.sin(ship.phase));
+    if (!ship.actor) ship.model.position.copy(ship.destination);
+    ship.actor = actor;
   }
+  for (const [id, ship] of actorMeshes) {
+    if (targets.has(id)) continue;
+    scene.remove(ship.model);
+    ship.signals.dispose();
+    actorMeshes.delete(id);
+  }
+}
+
+function applyActivity(rows) {
+  clearTimeout(activityExpiry);
+  seats = new Map(rows.map(row => [row.id, row]));
+  if (rows.length) activityExpiry = setTimeout(() => applyActivity([]), clay.expiry);
+  renderFeed(messages);
+}
+
+const viewer = new THREE.Vector3();
+const course = new THREE.Vector3();
+let previous = performance.now();
+function animateShips(now) {
+  const dt = Math.min(.05, (now-previous)/1000);
+  previous = now;
+  let changed = false;
+  (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(viewer);
+  for (const ship of actorMeshes.values()) {
+    const status = clay.activity(ship.actor, seats);
+    const pose = clay.pose(ship.motion, status, now);
+    if (pose.speaking !== ship.speaking) {
+      ship.speaking = pose.speaking;
+      changed = true;
+    }
+    const {model,velocity,destination} = ship;
+    const calm = clay.reduced.matches;
+    const t = ship.phase + (calm ? 0 : now*.00049);
+    if (calm) {
+      model.position.copy(destination);
+      velocity.setScalar(0);
+    } else {
+      course.set(.072*Math.sin(t),.052*Math.sin(t*1.55),.08*Math.cos(t));
+      if (ship.dock) course.multiplyScalar(.16);
+      course.add(destination).sub(model.position).multiplyScalar(4).clampLength(0,2);
+      velocity.add(course.sub(velocity).clampLength(0,dt*3.6));
+      model.position.addScaledVector(velocity,dt);
+    }
+    const attending = status === "blocked" || pose.speaking;
+    if (attending && !ship.attending) {
+      ship.heading = Math.atan2(viewer.x-model.position.x,viewer.z-model.position.z);
+    }
+    ship.attending = attending;
+    const yaw = attending ? ship.heading : (destination.x > 0 ? -.73 : .73) + Math.atan(velocity.x)*.6;
+    const turn = yaw - model.rotation.y;
+    const angle = model.rotation.y + Math.atan2(Math.sin(turn),Math.cos(turn))*(calm ? 1 : 1-Math.exp(-6*dt));
+    model.rotation.set(.18 + THREE.MathUtils.degToRad(pose.pitch) - velocity.y*.32,
+      angle, Math.sin(angle)*(-.10 + .35*Math.min(1,velocity.length())) + .07*Math.cos(t*1.4), "ZXY");
+    const docked = !!ship.dock && velocity.length()<.08 && model.position.distanceTo(destination)<.047;
+    ship.signals.update(ship,status,pose,docked);
+    ship.thrust(calm || docked ? 0 : .32+Math.min(1,velocity.length()), pose.seam);
+  }
+  if (changed) renderFeed(messages);
 }
 
 async function refreshWorld() {
   try {
-    const w = await (await fetch("/api/matrix/world?room=void")).json();
+    const response = await fetch("/api/matrix/world?room=void");
+    if (response.status === 401) { location.replace("/xr"); return; }
+    const w = await response.json();
     syncActors(w.actors);
-    renderFeed(w.messages);
+    messages = w.messages || [];
+    renderFeed(messages);
     document.getElementById("hostTag").textContent = `${(w.actors || []).length} beings · WebXR ready`;
     document.getElementById("statusText").textContent = `Connected · ${(w.actors || []).length} beings live`;
   } catch (e) {
@@ -290,7 +388,31 @@ async function refreshFork() {
 
 // Live SSE sync with Void Gateway
 const es = new EventSource("/api/matrix/events");
-es.addEventListener("message", () => refreshWorld());
+es.onmessage = event => {
+  const data = JSON.parse(event.data);
+  if (data.type === "signed_out") { es.close(); location.replace("/xr"); return; }
+  if (data.type === "presence") { syncActors(data.actors); renderFeed(messages); return; }
+  if (data.type === "activity") return applyActivity(data.seats);
+  if (data.type === "init") {
+    data.messages?.forEach(isNewSpeech);
+    syncActors(data.actors);
+    renderFeed(messages);
+  } else if (data.type === "actor" && data.actor) {
+    const actors = new Map([...actorMeshes].map(([id, f]) => [id, f.actor]));
+    actors.set(data.actor.id, data.actor);
+    syncActors(actors.values());
+    renderFeed(messages);
+  } else if (data.type === "message") {
+    if (data.actors) syncActors(data.actors);
+    const m = data.message;
+    if (m?.room === "void" && m.thread === "room:void" && isNewSpeech(m)) {
+      const figure = actorMeshes.get(m.sender_id);
+      if (figure) figure.motion.start = performance.now();
+    }
+    refreshWorld();
+  }
+};
+es.onerror = () => applyActivity([]);
 
 // Quest 2 WebXR session buttons (immersive-vr + immersive-ar passthrough)
 async function setupWebXR() {
@@ -309,28 +431,33 @@ async function setupWebXR() {
     btnAr.onclick = async () => {
       scene.background = null;
       const s = await navigator.xr.requestSession("immersive-ar", { optionalFeatures: ["local-floor", "hand-tracking"] });
-      s.addEventListener("end", () => { scene.background = new THREE.Color(0x0D0D10); });
+      s.addEventListener("end", () => { scene.background = backdrop; });
       renderer.xr.setSession(s);
     };
   }
 }
 
-document.getElementById("btnFork").onclick = refreshFork;
+document.getElementById("btnFork").onclick = () => {
+  if (!instruments.visible) togglePanels();
+  refreshFork();
+};
 document.getElementById("btnReset").onclick = () => {
-  camera.position.set(0, 1.52, 2.55);
-  controls.target.set(0, 1.32, 0);
+  camera.position.set(0, 1.52, 1.02);
+  controls.target.set(0, 1.48, -2.4);
 };
 document.getElementById("composer").onsubmit = async (e) => {
   e.preventDefault();
   const inp = document.getElementById("chatInput");
   const text = inp.value.trim();
   if (!text) return;
-  inp.value = "";
-  await fetch("/api/matrix/say", {
+  const response = await fetch("/api/matrix/say", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ room: "void", text }),
   });
+  if (response.status === 401) { location.replace("/xr"); return; }
+  if (!response.ok) { document.getElementById("statusText").textContent = "Message failed"; return; }
+  if (inp.value.trim() === text) inp.value = "";
   refreshWorld();
 };
 
@@ -347,7 +474,8 @@ refreshFork();
 setInterval(refreshMetal, 3000);
 
 renderer.setAnimationLoop(() => {
-  controls.update();
+  if (!renderer.xr.isPresenting) controls.update();
+  animateShips(performance.now());
   renderer.render(scene, camera);
 });
 </script>

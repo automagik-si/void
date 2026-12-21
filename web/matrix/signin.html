@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar no Void</title>
+<link rel="stylesheet" href="/ds/fonts.css">
+<style>
+  body { margin:0; min-height:100dvh; display:grid; place-items:center; text-align:center; color:#372d49;
+    background:radial-gradient(ellipse at 23% 84%,#e5fbfa,transparent 50%),
+      radial-gradient(ellipse at 80% 18%,#f6ebff,transparent 54%),#fffdfb;
+    font:16px/1.5 "DM Sans",sans-serif; }
+  main { padding:20px; max-width:320px; }
+  img { width:175px; filter:drop-shadow(0 17px 16px #4b408b24); }
+  h1 { font:500 58px Georgia,serif; letter-spacing:-3px; margin:12px 0 28px; }
+  a { display:block; border-radius:30px; background:#372d49; color:white; padding:15px 27px;
+    text-decoration:none; font-weight:600; box-shadow:0 10px 25px #372d4921; }
+  a:hover { background:#136879; }
+  p { font-size:14px; color:#6d647d; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/matrix/ships/human.png" alt="">
+  <h1>Void</h1>
+  <a href="/auth/oidc/start?return_to=matrix">Entrar com Automagik ID</a>
+  <p>Use seu perfil para entrar na frota.</p>
+</main>
+<script>
+  if (["/xr", "/xr/", "/void"].includes(location.pathname)) {
+    document.querySelector("a").href = "/auth/oidc/start?return_to=xr";
+  }
+</script>
+</body>
+</html>

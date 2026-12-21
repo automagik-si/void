@@ -62,6 +62,11 @@ process.env.VOID_PORT = "7777";
 
 const backend = await import("./matrix-backend.mjs");
 
+assert.deepEqual(backend.matrixViewer(null), {authenticated:false});
+assert.ok(!backend.listActors().some(a => a.kind === "human"));
+const verified = {id:"owner", name:"Owner", role:"owner", kind:"human", auth:"automagik-id"};
+// This suite exercises message delivery with an established human sender.
+backend.upsertActor(verified);
 const events = [];
 const unsub = backend.subscribeMatrixEventsForTests((e) => events.push(e));
 
@@ -186,6 +191,33 @@ try {
   const toMsg = backend.readThreadMessages({ room: "world-sim", thread: "dm:alex:owner" }).messages.find((m) => m.id === askTo.message.id);
   assert.equal(toMsg.delivery, "timeout");
 
+  // Queueing behind a draft cannot spend the reply window. The receipt
+  // changes once, even when the executor calls back twice.
+  let accept;
+  backend.setPingExecutorForTests((_id,_line,done) => { accept = done; });
+  const held = backend.postMatrixMessage({
+    room:"world-sim", thread:"dm:alex:owner", sender_id:"owner",
+    text:"Held by a draft", reply_timeout_ms:60,
+  }).message;
+  await new Promise(r => setTimeout(r,3100));
+  assert.equal(held.delivery,"queued");
+  assert.equal(held.delivered_at,undefined);
+  accept(0,"");
+  accept(1,"late close");
+  assert.equal(held.delivery,"delivered");
+  await new Promise(r => setTimeout(r,110));
+  assert.equal(held.delivery,"timeout");
+  assert.deepEqual(events.filter(e=>e.type==="delivery" && e.id===held.id).map(e=>e.delivery),
+    ["pending","queued","delivered","timeout"]);
+  const early = backend.postMatrixMessage({
+    room:"world-sim", thread:"dm:alex:owner", sender_id:"owner",
+    text:"Early reply", reply_timeout_ms:60,
+  }).message;
+  backend.postMatrixMessage({sender_id:"alex",reply_to:early.id,text:"Acknowledged"});
+  accept(0,"");
+  await new Promise(r => setTimeout(r,100));
+  assert.equal(early.delivery,"replied");
+
   // 6. Unknown reply_to returns honest 404
   const badReply = backend.postMatrixMessage({
     room: "world-sim",
@@ -228,7 +260,7 @@ try {
   // 9. Verify cookie precedence & public-safe owner in void-bridge.mjs
   const bridgeSrc = fs.readFileSync(path.resolve(import.meta.dir, "void-bridge.mjs"), "utf8");
   assert.ok(
-    bridgeSrc.includes("if (human) {\n          sender_id = human.id;\n          sender_name = human.name;\n          sender_kind = \"human\";"),
+    bridgeSrc.includes("const sender = human || agentReply;"),
     "authenticated human cookie must take precedence over body.sender_id",
   );
   assert.ok(!bridgeSrc.includes("owner: getOwner()"), "public routes must use getOwnerPublic(), never raw getOwner()");
@@ -246,14 +278,16 @@ try {
 
   // 11. Assisted operator attribution guard
   const assisted = { operator_mode: "assisted", account_id: "owner", authenticated: false, thread: "dm:alex:owner" };
-  const verified = { id: "person-2", name: "Jordan" };
+  assert.equal(backend.browserAttribution(assisted, null).status, 401);
   assert.equal(backend.browserAttribution(assisted, verified).status, 409);
-  assert.equal(backend.browserAttribution({ ...assisted, sender_id: "spoof" }).status, 400);
+  assisted.authenticated = true;
+  assert.equal(backend.browserAttribution({ ...assisted, sender_id: "spoof" }, verified).status, 400);
   let prompt = "";
   backend.setPingExecutorForTests((_id, line, done) => { prompt = line; done(0, ""); });
   const testMsg = backend.postMatrixMessage({
-    ...backend.browserAttribution(assisted),
-    sender_id: "owner",
+    ...backend.browserAttribution(assisted, verified),
+    sender_id: verified.id,
+    sender_name: verified.name,
     thread: assisted.thread,
     text: "Attribution test",
     reply_timeout_ms: 60,

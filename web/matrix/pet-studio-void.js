@@ -356,9 +356,7 @@ export function stepPetVisual(actorEl, actor, rp, now, dx, dy, dist, gazeTarget)
   }
 }
 
-/* -------------------- 5. Honest 24h TTL Ring (Void System of Work) -------------------- */
-
-const TTL_CIRC = 2 * Math.PI * 39; // r=39 => ~245.04
+/* -------------------- 5. Session time for the character sheet -------------------- */
 
 export function formatRemaining(ms) {
   if (ms == null || !Number.isFinite(ms)) return "TTL ?";
@@ -413,41 +411,6 @@ export function computeLiveTtl(actor, nowMs = Date.now()) {
       : `${ttlHours}h TTL · ${formatRemaining(remainingMs)} left · started ${new Date(startMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 
   return { known: true, state, fraction, remainingMs, label, tip };
-}
-
-export function updateActorTtlDom(actorEl, actor, nowMs = Date.now()) {
-  const ringSvg = actorEl.querySelector(".ttl-ring-svg");
-  const prog = actorEl.querySelector(".ttl-prog");
-  const pill = actorEl.querySelector(".ttl-pill");
-  if (!ringSvg || !prog || !pill) return;
-
-  // Humans don't expire by 24h terminal rule unless they explicitly carry a started_at
-  if (actor.kind === "human" && !actor.started_at) {
-    ringSvg.dataset.state = "human";
-    prog.style.strokeDasharray = `${TTL_CIRC.toFixed(1)}`;
-    prog.style.strokeDashoffset = "0";
-    pill.hidden = true;
-    return;
-  }
-
-  const snap = computeLiveTtl(actor, nowMs);
-  ringSvg.dataset.state = snap.state;
-  actorEl.dataset.ttlState = snap.state;
-
-  if (!snap.known) {
-    prog.style.strokeDasharray = "5 7";
-    prog.style.strokeDashoffset = "0";
-  } else {
-    const offset = TTL_CIRC * (1 - snap.fraction);
-    prog.style.strokeDasharray = `${TTL_CIRC.toFixed(1)}`;
-    prog.style.strokeDashoffset = `${offset.toFixed(1)}`;
-  }
-  pill.hidden = !snap.known && snap.state !== "blocked";
-  pill.textContent = snap.state === "closed" ? "Encerrada"
-    : snap.state === "blocked" ? (snap.remainingMs === 0 ? "Tempo esgotado" : "Bloqueada") : snap.label;
-  pill.title = snap.tip;
-  pill.dataset.state = snap.state;
-  if (inspected === actorEl) showCharacterSheet(actorEl);
 }
 
 /* -------------------- 6. World-Native Meeseeks "Poof!" Animation -------------------- */
@@ -532,7 +495,7 @@ function ensureHoodModal() {
           <div class="card-title" id="hood-title">Presence Hood · Pet Studio</div>
           <div class="card-meta" id="hood-subtitle">Unified @automagik/pets (33 characters × 19 inks) · 24h System of Work</div>
         </div>
-        <button class="pill-mini" id="btn-hood-close">×</button>
+        <button class="pill-mini" id="btn-hood-close" aria-label="Fechar">×</button>
       </div>
 
       <div class="hood-grid">
@@ -630,6 +593,10 @@ function ensureHoodModal() {
 
   // Close handlers
   const close = () => closeHoodModal();
+  backdrop.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    e.stopPropagation();
+  });
   backdrop.querySelector("#btn-hood-close").addEventListener("click", close);
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
 
@@ -830,6 +797,7 @@ export function openHoodModal(actor) {
   renderCharThumbs();
   refreshHoodSelection();
   backdrop.hidden = false;
+  backdrop.querySelector("#btn-hood-close").focus({preventScroll:true});
 
   // Live animation loop for the studio preview!
   if (hoodState.rafId) cancelAnimationFrame(hoodState.rafId);
@@ -872,17 +840,32 @@ function escapeHtml(s) {
 let inspected = null;
 const sheet = document.createElement("aside");
 sheet.id = "character-sheet";
-sheet.setAttribute("role","tooltip");
+sheet.setAttribute("aria-label","Detalhes e ações");
 sheet.hidden = true;
 sheet.innerHTML = `
-  <header><span class="sheet-crest" aria-hidden="true"></span><div><strong></strong><small></small></div></header>
-  <p></p><dl></dl>`;
+  <header><span class="pet-slot" aria-hidden="true"></span><div><strong></strong><small></small></div></header>
+  <p></p><dl></dl>
+  <footer>
+    <button data-action="profile">Meu perfil</button>
+    <button data-action="gear">Under the Hood</button>
+    <button data-action="chat">Conversar</button>
+    <button data-action="term">Terminal</button>
+    <button data-action="meet">Walk &amp; Talk</button>
+    <button data-action="id">Automagik ID</button>
+  </footer>`;
 document.body.append(sheet);
 
 function showCharacterSheet(el) {
   const a = el.character;
   if (!a || !el.isConnected) { hideCharacterSheet(el); return; }
+  if (inspected !== el) clearTimeout(dismissTimer);
   inspected = el;
+  mountPetVisual(sheet.querySelector(".pet-slot"), a);
+  for (const b of sheet.querySelectorAll("button")) {
+    const action = b.dataset.action;
+    b.hidden = a.kind === "human" ? action !== (el.dataset.self === "true" ? "profile" : "chat") : action === "profile" ||
+      (action === "term" && (!a.hc_id || a.hc_id.includes("/")));
+  }
   const ttl = computeLiveTtl(a);
   sheet.querySelector("strong").textContent = el.characterName;
   sheet.querySelector("small").textContent = [a.team || a.role, a.hc_id].filter(Boolean).join(" · ");
@@ -913,52 +896,207 @@ function showCharacterSheet(el) {
       if (a.phase) stat("Etapa",a.phase);
       if (Number.isFinite(Date.parse(a.task_deadline_at))) stat("Prazo",new Date(a.task_deadline_at).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}));
     }
-    if (a.hc_id) stat("Atividade",el.querySelector(".activity").textContent);
+
     stat("Canal", !a.hc_id ? "Sem terminal" : a.hc_id.includes("/") ? "Terminal remoto" : "Terminal local");
   }
+  if (el.dockName) stat("Acoplada a",el.dockName);
+  if (el.activityText) stat("Atividade",el.activityText);
   stat("Automagik ID", a.paired ? "Vinculado" : "Não vinculado");
   sheet.hidden = false;
   const r = el.querySelector(".actor-ring").getBoundingClientRect();
   const right = innerWidth - document.getElementById("conv-popover").offsetWidth - 10;
   const width = sheet.offsetWidth;
-  const left = r.right + 54 + width <= right ? r.right+54 : r.left-54-width;
+  const left = r.right + 8 + width <= right ? r.right+8 : r.left-8-width;
   sheet.style.left = Math.max(10, Math.min(right-width, left))+"px";
   sheet.style.top = Math.max(56,Math.min(innerHeight - sheet.offsetHeight - 12, r.top + r.height/2 - sheet.offsetHeight/2))+"px";
 }
 
 function hideCharacterSheet(el) {
   if (inspected === el) { sheet.hidden = true; inspected = null; }
+  if (hovered === el) closeOrbit();
 }
 
-export function bindCharacterSheet(el, actor, name) {
+let dismissTimer;
+function scheduleDismiss(el) {
+  clearTimeout(dismissTimer);
+  dismissTimer = setTimeout(() => {
+    if (!sheet.matches(":hover, :focus-within") && !el?.matches(":hover, :focus-within")) hideCharacterSheet(el);
+  }, 250);
+}
+
+sheet.addEventListener("pointerleave", () => scheduleDismiss(inspected));
+sheet.addEventListener("focusout", () => scheduleDismiss(inspected));
+sheet.addEventListener("click", e => {
+  const button = e.target.closest("button");
+  if (!button || !inspected) return;
+  const el = inspected;
+  hideCharacterSheet(el);
+  el.runAction(el.character, button.dataset.action);
+});
+sheet.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  const el = inspected;
+  hideCharacterSheet(el);
+  el?.querySelector(".actor-ring").focus();
+  closeOrbit();
+});
+
+function refreshCharacterSheet(el) {
+  if (inspected === el) showCharacterSheet(el);
+}
+
+// One screen-space arc keeps controls finger-sized at any world zoom.
+const orbit = document.createElement("div");
+orbit.id = "ship-orbit";
+orbit.hidden = true;
+orbit.setAttribute("role","group");
+const tools = [
+  ["gear","Under the Hood","M12 3l3 1 1 3 3 1 2 4-2 4-3 1-1 3-3 1-3-1-1-3-3-1-2-4 2-4 3-1 1-3z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"],
+  ["id","Automagik ID","M12 3l8 3v6c0 4-5 8-8 9-3-1-8-5-8-9V6z M8 12l3 3 5-6"],
+  ["info","Detalhes","M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.3"],
+  ["meet","Voar até aqui","M3 11l18-8-8 18-2-8z M11 13L21 3"],
+  ["term","Terminal","M4 6l6 6-6 6 M12 18h8"],
+  ["chat","Conversar","M20 11a8 8 0 0 1-8 8H9l-5 2 1-6a8 8 0 1 1 15-4 M9 11h.2 M12 11h.2 M15 11h.2"],
+  ["profile","Meu perfil","M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0"],
+];
+for (const [action,label,path] of tools) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "orb orb-"+action;
+  b.dataset.action = action;
+  b.setAttribute("aria-label",label);
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';
+  orbit.append(b);
+}
+document.body.append(orbit);
+let hovered, vanish, frame;
+function closeOrbit() {
+  if (!hovered) return;
+  clearTimeout(vanish);
+  cancelAnimationFrame(frame);
+  hovered.removeAttribute("data-orbit");
+  hovered.querySelector(".actor-ring").setAttribute("aria-expanded","false");
+  hovered = null;
+  orbit.hidden = true;
+}
+function delayClose() {
+  clearTimeout(vanish);
+  vanish = setTimeout(()=>{
+    if (!orbit.matches(":hover,:focus-within") && !hovered?.matches(":hover,:focus-within")) closeOrbit();
+  },280);
+}
+function locateOrbit() {
+  if (!hovered?.isConnected) return closeOrbit();
+  const r = hovered.querySelector(".actor-ring").getBoundingClientRect();
+  const cx = r.left+r.width/2, cy = r.top+r.height/2;
+  const right = innerWidth-document.getElementById("conv-popover").offsetWidth;
+  if (cx<0 || cx>right || cy<0 || cy>innerHeight) return closeOrbit();
+  const radius = Math.max(88,Math.min(156,r.width*.55+38));
+  const buttons = [...orbit.children].filter(b=>!b.hidden);
+  const flip = cy-radius<100;
+  const x = Math.max(radius+24,Math.min(right-radius-24,cx));
+  const y = Math.max(40,Math.min(innerHeight-44,cy));
+  orbit.style.transform = "translate("+x+"px,"+y+"px)";
+  buttons.forEach((b,i)=>{
+    const angle = buttons.length===1 ? Math.PI/2 : Math.PI*i/(buttons.length-1);
+    b.style.left = -radius*Math.cos(angle)+"px";
+    b.style.top = (flip ? 1 : -1)*radius*.9*Math.sin(angle)+"px";
+  });
+  frame = requestAnimationFrame(locateOrbit);
+}
+function showOrbit(el) {
+  clearTimeout(vanish);
+  if (hovered === el) return;
+  closeOrbit();
+  if (inspected) hideCharacterSheet(inspected);
+  hovered = el;
+  const a = el.character;
+  const self = el.dataset.self === "true";
+  for (const button of orbit.children) {
+    const op = button.dataset.action;
+    button.hidden = a.kind === "human" ? !(op==="info" || (self && op==="profile") || (!self && op==="chat")) :
+      op==="profile" || (op==="term" && (!a.hc_id || a.hc_id.includes("/")));
+  }
+  el.setAttribute("data-orbit","");
+  el.querySelector(".actor-ring").setAttribute("aria-expanded","true");
+  orbit.setAttribute("aria-label","Ações de "+el.characterName);
+  orbit.hidden = false;
+  locateOrbit();
+}
+function inspect(el) {
+  closeOrbit();
+  showCharacterSheet(el);
+  sheet.querySelector("button:not([hidden])")?.focus({preventScroll:true});
+}
+orbit.addEventListener("pointerenter",()=>clearTimeout(vanish));
+orbit.addEventListener("pointerleave",delayClose);
+orbit.addEventListener("focusout",delayClose);
+orbit.addEventListener("click",event=>{
+  const op = event.target.closest("button")?.dataset.action;
+  const el = hovered;
+  if (!el || !op) return;
+  closeOrbit();
+  if (op==="info") inspect(el);
+  else el.runAction(el.character,op);
+});
+orbit.addEventListener("keydown",event=>{
+  if (!["ArrowRight","ArrowLeft","ArrowDown","ArrowUp","Escape"].includes(event.key)) return;
+  event.preventDefault();
+  if (event.key==="Escape") {
+    hovered?.querySelector(".actor-ring").focus({preventScroll:true});
+    closeOrbit();
+    return;
+  }
+  const buttons = [...orbit.querySelectorAll("button:not([hidden])")];
+  const delta = ["ArrowRight","ArrowDown"].includes(event.key) ? 1 : -1;
+  buttons[(buttons.indexOf(document.activeElement)+buttons.length+delta)%buttons.length].focus({preventScroll:true});
+});
+document.addEventListener("pointerdown",e=>{
+  if (hovered && !orbit.contains(e.target) && !hovered.contains(e.target)) closeOrbit();
+},true);
+
+export function bindCharacterSheet(el, actor, name, runAction) {
   el.character = actor;
   el.characterName = name;
+  el.runAction = runAction;
   const ring = el.querySelector(".actor-ring");
-
-  const progress = actor.task_progress;
-  const halo = el.querySelector(".task-halo");
-  halo.toggleAttribute("hidden", !progress || actor.receipt === "closed");
-  if (progress) halo.querySelector(".task-arc").setAttribute("stroke-dasharray",progress.percent+" 100");
-  if (ring.tabIndex === 0) return;
-  ring.tabIndex = 0;
-  ring.setAttribute("role","button");
-  ring.setAttribute("aria-describedby",sheet.id);
-  el.addEventListener("pointerenter", () => showCharacterSheet(el));
-  el.addEventListener("pointerleave", () => hideCharacterSheet(el));
-  el.addEventListener("click", () => hideCharacterSheet(el));
-  ring.addEventListener("focus", () => showCharacterSheet(el));
-  ring.addEventListener("blur", () => hideCharacterSheet(el));
-  ring.addEventListener("keydown", e => {
-    if (e.key === "Escape") { e.preventDefault(); hideCharacterSheet(el); }
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ring.click(); }
+  if (ring.hasAttribute("aria-controls")) return;
+  ring.setAttribute("aria-controls",orbit.id);
+  ring.setAttribute("aria-expanded","false");
+  ring.setAttribute("aria-description","Seta para baixo para ações");
+  el.querySelector(".ship-caption").addEventListener("click",event=>{
+    event.stopPropagation();
+    inspect(el);
+  });
+  ring.addEventListener("pointerenter",e=>{
+    if (e.pointerType==="mouse" && !orbit.matches(":focus-within") && !sheet.matches(":focus-within")) showOrbit(el);
+  });
+  ring.addEventListener("pointerleave",delayClose);
+  el.addEventListener("pointerleave",delayClose);
+  ring.addEventListener("click",event=>{
+    if (event.pointerType==="touch" || event.pointerType==="pen") {
+      event.stopPropagation();
+      showOrbit(el);
+    } else closeOrbit();
+  });
+  ring.addEventListener("focus",()=>showOrbit(el));
+  ring.addEventListener("blur",delayClose);
+  ring.addEventListener("keydown",e=>{
+    if (e.key==="Escape") {e.preventDefault(); closeOrbit();hideCharacterSheet(el);}
+    if (e.key==="ArrowDown") {
+      e.preventDefault();
+      showOrbit(el);
+      orbit.querySelector("button:not([hidden])")?.focus({preventScroll:true});
+    }
   });
 }
-
 // Expose cleanly for matrix.js!
 window.VoidPetStudio = {
   mountPetVisual,
   stepPetVisual,
-  updateActorTtlDom,
+  refreshCharacterSheet,
+  hideCharacterSheet,
   bindCharacterSheet,
   triggerMeeseeksPoof,
   openHoodModal,

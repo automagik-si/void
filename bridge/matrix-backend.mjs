@@ -13,7 +13,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { loadAgentIdentities, getOwner, listAuthenticatedHumans } from "./auth.mjs";
+import { workHint } from "./work-feed.mjs";
+import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 import {
   computeTtlSnapshot,
   taskProgress,
@@ -27,7 +28,6 @@ import {
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
 const DEFAULT_OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
-const DEFAULT_OWNER_NAME = process.env.VOID_OWNER_NAME || "Owner";
 const HC_ENV = {
   ...process.env,
   PATH: `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ""}`,
@@ -86,43 +86,13 @@ export function loadBeingsFromDisk() {
 
 function seedDefaultActors() {
   const paired = loadAgentIdentities();
-  const owner = getOwner();
-
-  // Owner human avatar in the Garden Commons (customizable via Hood/Gear)
-  const ownerPrefs = loadHumanPrefs(STATE_DIR, DEFAULT_OWNER_ID);
-  actors.set(DEFAULT_OWNER_ID, {
-    id: DEFAULT_OWNER_ID,
-    name: ownerPrefs.name || owner?.name || DEFAULT_OWNER_NAME,
-    role: "Host · More Green, Less Screen",
-    purpose: ownerPrefs.purpose || "Guiding the garden & evolving AI-native apps",
-    kind: "human",
-    pet: ownerPrefs.pet || "human",
-    color: ownerPrefs.color || "#33D6A8",
-    hc_id: null,
-    automagik_sub: null,
-    paired: Boolean(owner?.sub),
-    office_zone: "The Garden · Commons",
-    started_at: null,
-    ttl_hours: 24,
-    phase: "executar/observar",
-    receipt: "ready",
-    x: -10,
-    y: 45,
-    target_x: -10,
-    target_y: 45,
-    pose: "idle",
-    status: "in The Garden",
-    speech: null,
-    speech_at: 0,
-    room: "void",
-  });
-
   // Load every portable Being from ~/.agents/beings/*/card.json!
   const diskBeings = loadBeingsFromDisk();
   let tasks = [];
   try { tasks = JSON.parse(fs.readFileSync(path.join(STATE_DIR,"tasks.json"),"utf8")); } catch {}
   for (const { card, runtime, folder } of diskBeings) {
     const id = canonicalActorId(card.id);
+    if (card.kind === "human" || isHumanAddress(id)) continue;
     const pos = Array.isArray(card.home_pos) ? card.home_pos : [160, 0];
     actors.set(id, {
       id,
@@ -174,6 +144,7 @@ export function syncPairedIdentitiesIntoActors() {
   const paired = loadAgentIdentities();
   for (const [rawId, rec] of Object.entries(paired)) {
     const id = canonicalActorId(rawId);
+    if (isHumanAddress(id)) continue;
     const cur = actors.get(id);
     if (cur) {
       cur.automagik_sub = rec.automagik_sub || cur.automagik_sub;
@@ -202,33 +173,94 @@ export function syncPairedIdentitiesIntoActors() {
       });
     }
   }
-  for (const h of listAuthenticatedHumans()) {
-    const id = canonicalActorId(h.id || h.name);
-    if (!actors.has(id)) {
-      actors.set(id, {
-        id,
-        name: h.name,
-        kind: "human",
-        pet: h.pet || "human",
-        color: h.color || "#9CC5A1",
-        hc_id: null,
-        automagik_sub: h.sub || null,
-        paired: true,
-        x: -180,
-        y: 120,
-        target_x: -180,
-        target_y: 120,
-        pose: "idle",
-        status: `${h.role || "collaborator"} · Automagik ID`,
-        speech: null,
-        speech_at: 0,
-        room: "void",
-      });
-    }
+  const humans = new Map(listAuthenticatedHumans().map(h => [canonicalActorId(h.id), h]));
+  for (const [id, actor] of actors) {
+    if (actor.kind === "human" && !humans.has(id)) actors.delete(id);
+  }
+  for (const [id, h] of humans) {
+    const prefs = actors.has(id) ? {} : loadHumanPrefs(STATE_DIR, id);
+    const actor = actors.get(id) || {
+      id, kind:"human", pet:prefs.pet || h.pet, color:prefs.color || h.color,
+      purpose:prefs.purpose || "", hc_id:null, paired:true,
+      x:-10, y:45, target_x:-10, target_y:45, pose:"idle",
+      speech:null, speech_at:0, room:"void",
+    };
+    actor.name = h.name;
+    actor.role = h.role;
+    actor.status ??= "Automagik ID";
+    actors.set(id,actor);
   }
 }
 
+export function isHumanAddress(raw) {
+  const id = canonicalActorId(raw);
+  return id === DEFAULT_OWNER_ID || id.startsWith("human-") || actors.get(id)?.kind === "human";
+}
+
+export function refreshHumanPresence() {
+  broadcastMatrixEvent({type:"presence", actors:listActors()});
+}
+
+const ACTOR_CRUISE_SPEED_PX_PER_SEC = 220;
+
+export const ROOM_ANCHORS = {
+  void: { x: 0, y: 0, room: "void", label: "#commons (The Garden)" },
+  commons: { x: 0, y: 0, room: "void", label: "#commons (The Garden)" },
+  garden: { x: 0, y: 0, room: "void", label: "#commons (The Garden)" },
+  "world-sim": { x: 260, y: -140, room: "world-sim", label: "#world-sim" },
+  "arca-os": { x: -280, y: -120, room: "arca-os", label: "#arca-os" },
+  "metal-river": { x: 240, y: 180, room: "metal-river", label: "#metal-river" },
+  "ux-dogfood": { x: -460, y: 40, room: "void", label: "UX Dogfood Office" },
+};
+
+export function integrateActorPose(actor, now = Date.now()) {
+  if (!actor) return actor;
+  const x = typeof actor.x === "number" && Number.isFinite(actor.x) ? actor.x : 0;
+  const y = typeof actor.y === "number" && Number.isFinite(actor.y) ? actor.y : 0;
+  const tx = typeof actor.target_x === "number" && Number.isFinite(actor.target_x) ? actor.target_x : x;
+  const ty = typeof actor.target_y === "number" && Number.isFinite(actor.target_y) ? actor.target_y : y;
+  const last = typeof actor.pose_updated_at === "number" && actor.pose_updated_at > 0 ? actor.pose_updated_at : now;
+  const dtSec = Math.max(0, (now - last) / 1000);
+  const dx = tx - x;
+  const dy = ty - y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist < 1.5 || dtSec * ACTOR_CRUISE_SPEED_PX_PER_SEC >= dist) {
+    actor.x = Number(tx.toFixed(1));
+    actor.y = Number(ty.toFixed(1));
+    actor.target_x = Number(tx.toFixed(1));
+    actor.target_y = Number(ty.toFixed(1));
+    actor.arrived = true;
+    actor.remaining_px = 0;
+    actor.eta_ms = 0;
+  } else {
+    const step = dtSec * ACTOR_CRUISE_SPEED_PX_PER_SEC;
+    const ratio = step / dist;
+    actor.x = Number((x + dx * ratio).toFixed(1));
+    actor.y = Number((y + dy * ratio).toFixed(1));
+    actor.target_x = Number(tx.toFixed(1));
+    actor.target_y = Number(ty.toFixed(1));
+    const rem = Math.max(0, dist - step);
+    actor.arrived = rem < 1.5;
+    actor.remaining_px = Number(rem.toFixed(1));
+    actor.eta_ms = Math.round((rem / ACTOR_CRUISE_SPEED_PX_PER_SEC) * 1000);
+  }
+  actor.pose_updated_at = now;
+  return actor;
+}
+
+export function getActor(rawId) {
+  syncPairedIdentitiesIntoActors();
+  const id = canonicalActorId(rawId);
+  const actor = actors.get(id);
+  if (!actor) return null;
+  const now = Date.now();
+  integrateActorPose(actor, now);
+  return { ...actor, ttl: computeTtlSnapshot(actor, now) };
+}
+
 export function upsertActor(patch = {}) {
+  const now = Date.now();
   const id = canonicalActorId(patch.id || patch.name);
   const existing = actors.get(id) || {
     id,
@@ -244,12 +276,17 @@ export function upsertActor(patch = {}) {
     y: typeof patch.y === "number" ? patch.y : 0,
     target_x: typeof patch.x === "number" ? patch.x : 180,
     target_y: typeof patch.y === "number" ? patch.y : 0,
+    pose_updated_at: now,
+    arrived: true,
+    remaining_px: 0,
+    eta_ms: 0,
     pose: "idle",
     status: "online",
     speech: null,
     speech_at: 0,
     room: patch.room || "void",
   };
+  integrateActorPose(existing, now);
   if (patch.name) existing.name = patch.name;
   if (patch.kind) existing.kind = patch.kind;
   if (patch.pet) existing.pet = patch.pet;
@@ -275,12 +312,13 @@ export function upsertActor(patch = {}) {
   if (patch.automagik_sub) { existing.automagik_sub = patch.automagik_sub; existing.paired = true; }
   if (typeof patch.x === "number") { existing.target_x = patch.x; if (patch.teleport) existing.x = patch.x; }
   if (typeof patch.y === "number") { existing.target_y = patch.y; if (patch.teleport) existing.y = patch.y; }
+  integrateActorPose(existing, now);
   if (patch.pose) existing.pose = patch.pose;
   if (patch.status) existing.status = patch.status;
-  if (patch.say) { existing.speech = String(patch.say).slice(0, 180); existing.speech_at = Date.now(); }
+  if (patch.say) { existing.speech = String(patch.say).slice(0, 180); existing.speech_at = now; }
   if (patch.room) existing.room = patch.room;
   actors.set(id, existing);
-  const enriched = { ...existing, ttl: computeTtlSnapshot(existing) };
+  const enriched = { ...existing, ttl: computeTtlSnapshot(existing, now) };
   broadcastMatrixEvent({ type: "actor", actor: enriched });
   return enriched;
 }
@@ -288,11 +326,15 @@ export function upsertActor(patch = {}) {
 export function listActors() {
   syncPairedIdentitiesIntoActors();
   const now = Date.now();
-  return Array.from(actors.values()).map((a) => ({ ...a, ttl: computeTtlSnapshot(a, now) }));
+  return Array.from(actors.values()).map((a) => {
+    integrateActorPose(a, now);
+    return { ...a, ttl: computeTtlSnapshot(a, now) };
+  });
 }
 
 export function customizeActor(patch = {}) {
   const id = canonicalActorId(patch.id || patch.actor_id);
+  if (isHumanAddress(id)) return {ok:false,status:403,error:"managed_by_automagik_id"};
   const existing = actors.get(id);
   if (!existing) return { ok: false, status: 404, error: `Unknown actor: ${id}` };
   const saved = persistActorCustomization({
@@ -484,6 +526,38 @@ function cancelReplyTimer(msgId) {
   }
 }
 
+// hc send may wait for an unfinished draft. Only a successful send starts
+// the agent's reply window. Never retry an unconfirmed paste automatically.
+function scheduleReceipt(msg, delay, transition) {
+  cancelReplyTimer(msg.id);
+  const timer = setTimeout(() => {
+    pendingReplyTimers.delete(msg.id);
+    transition();
+    saveThreadsStore();
+    emitDeliveryEvent(msg);
+  }, delay);
+  timer.unref?.();
+  pendingReplyTimers.set(msg.id, timer);
+}
+
+function trackHcQueue(msg) {
+  scheduleReceipt(msg, 3000, () => {
+    msg.delivery = "queued";
+    scheduleReceipt(msg, 87000, () => {
+      msg.delivery = "unconfirmed";
+    });
+  });
+}
+
+function acknowledgeHcSend(msg, timeoutMs) {
+  msg.delivered_at = Date.now();
+  msg.delivery = "delivered";
+  scheduleReceipt(msg, timeoutMs, () => {
+    msg.delivery = "timeout";
+    msg.delivery_error = `no explicit reply_to=${msg.id} within ${timeoutMs}ms of delivery`;
+  });
+}
+
 function resolveActorIdleStatus(agent, status, pose = "idle") {
   if (!agent) return;
   agent.pose = pose;
@@ -507,7 +581,8 @@ function buildHcReplyPrompt({ room, thread, msgId, fromName, clean, agentId }) {
   const safeAgent = sanitizePromptToken(agentId, "agent");
   const safeFrom = sanitizeSingleLine(fromName).replace(/[^\p{L}\p{N}._ -]/gu, "").slice(0, 48) || "Human";
   const safeText = sanitizeSingleLine(clean);
-  return `[Void · room:${safeRoom} · thread:${safeThread} · id:${safeId} · from:${safeFrom}]: ${safeText} | Reply ONCE to this thread with reply_to=${safeId} via MCP void_chat(action="send", room="${safeRoom}", thread="${safeThread}", reply_to="${safeId}", sender_id="${safeAgent}", text="...") or HTTP POST http://127.0.0.1:${MATRIX_PORT}/api/matrix/say with JSON keys {room, thread, sender_id, reply_to, text}.`;
+  const orchestration = workHint(actors.get(agentId), room, thread);
+  return `[Void · room:${safeRoom} · thread:${safeThread} · id:${safeId} · from:${safeFrom}]: ${safeText} | ${orchestration}Reply ONCE to this thread with reply_to=${safeId} via MCP void_chat(action="send", room="${safeRoom}", thread="${safeThread}", reply_to="${safeId}", sender_id="${safeAgent}", text="...") or HTTP POST http://127.0.0.1:${MATRIX_PORT}/api/matrix/say with JSON keys {room, thread, sender_id, reply_to, text}.`;
 }
 
 export function listRoomsSummary() {
@@ -561,14 +636,18 @@ export function pairThreadId(a, b) {
 
 // The UI operator is a declaration for this message, never an identity or a permission.
 export function matrixViewer(human) {
-  return human ? {id:canonicalActorId(human.id), name:human.name, authenticated:true}
-    : {id:DEFAULT_OWNER_ID, name:actors.get(DEFAULT_OWNER_ID)?.name || DEFAULT_OWNER_NAME, authenticated:false};
+  if (!human) return {authenticated:false};
+  const {id, name, email, username, picture, role, joinedAt} = human;
+  return {id:canonicalActorId(id), name, email, username, picture, role, joinedAt, authenticated:true};
 }
 
 export function browserAttribution(body, human) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return {error:"invalid_message",status:400};
-  if (!Object.hasOwn(body,"operator_mode") && !Object.hasOwn(body,"account_id")) return {};
+  if (!human) return {error:"automagik_id_required",status:401};
   const viewer = matrixViewer(human);
+  if (!Object.hasOwn(body,"operator_mode") && !Object.hasOwn(body,"account_id")) {
+    body = {...body, operator_mode:"self", account_id:viewer.id, authenticated:true};
+  }
   if (body.account_id !== viewer.id || body.authenticated !== viewer.authenticated) return {error:"account_changed", status:409};
   if (!["self", "assisted"].includes(body.operator_mode) || body.sender_id || body.reply_to || body.sender_name || body.sender_kind)
     return {error:"invalid_operator", status:400};
@@ -578,7 +657,7 @@ export function browserAttribution(body, human) {
     if (ids.length !== 2 || !ids.includes(viewer.id) || ids[0] === ids[1] ||
         !actors.has(ids.find(id => id !== viewer.id))) return {error:"wrong_conversation", status:409};
   }
-  return {operator_mode:body.operator_mode, account_source:viewer.authenticated ? "automagik" : "local"};
+  return {operator_mode:body.operator_mode, account_source:"automagik"};
 }
 
 export function postMatrixMessage({
@@ -779,6 +858,99 @@ export function postMatrixMessage({
     const timeoutMs = Math.max(50, Number(reply_timeout_ms) || DEFAULT_REPLY_TIMEOUT_MS);
 
     for (const agent of pingTargets) {
+      // Native Alex Escape Velocity / 4-Tier Void Hands CLI dispatch (when hc_id is null)
+      const alexBin = process.env.VOID_ALEX_BIN || path.join(HOME, ".local/bin/alex");
+      const isAlexVoidAgent =
+        !agent.hc_id &&
+        (agent.harness === "alex-escape-velocity" || agent.harness === "alex-void") &&
+        process.env.VOID_DISABLE_ALEX_EXEC !== "1" &&
+        fs.existsSync(alexBin);
+
+      if (isAlexVoidAgent) {
+        const alexTimeoutMs = Math.max(timeoutMs, 75000);
+        if (agent.id === primaryAgent.id) {
+          cancelReplyTimer(msg.id);
+          const timer = setTimeout(() => {
+            pendingReplyTimers.delete(msg.id);
+            if (msg.delivery === "pending" || msg.delivery === "delivered") {
+              msg.delivery = "timeout";
+              msg.delivery_error = `no explicit reply_to=${msg.id} within ${alexTimeoutMs}ms`;
+              saveThreadsStore();
+              emitDeliveryEvent(msg);
+            }
+          }, alexTimeoutMs);
+          if (typeof timer.unref === "function") timer.unref();
+          pendingReplyTimers.set(msg.id, timer);
+        }
+
+        const alexCwd = process.env.VOID_ALEX_CWD || path.join(STATE_DIR, "alex-cwd");
+        fs.mkdirSync(alexCwd, { recursive: true });
+        const alexModel = process.env.VOID_ALEX_MODEL || "alex-free";
+        const senderLabel = assisted
+          ? `${process.env.VOID_ASSISTED_LABEL || "Desktop Assistant"} - via ${fromActor.name}`
+          : fromActor.name;
+        const alexPrompt = [
+          `You are Alex (actor_id="${agent.id}"), an autonomous inhabitant of Void with 4-tier Hands (paired MCP "desktop" with desktop.void_ui / desktop.void_walk / desktop.void_say / desktop.desktop_cdp / desktop.desktop_call / desktop.hc_*, plus paired MCP "void").`,
+          `Message from ${senderLabel} in room="${room}" thread="${msg.thread}" (id="${msg.id}"):`,
+          clean,
+          `Reply ONCE concisely in the same language using desktop.void_say or void.void_chat with {room:"${room}", thread:"${msg.thread}", sender_id:"${agent.id}", reply_to:"${msg.id}", text:"..."} (or simply output your concise reply text). Only perform Void UI/walk/inspection actions if asked; never fabricate state.`,
+        ].join("\n\n");
+
+        agent.pose = "working";
+        agent.status = "thinking · alex-hands";
+        broadcastMatrixEvent({ type: "actor", actor: { ...agent, ttl: computeTtlSnapshot(agent) } });
+
+        try {
+          const child = spawn(
+            alexBin,
+            ["run", "-m", alexModel, "--no-subagents", "--cwd", alexCwd, "-q", "-p", alexPrompt],
+            { cwd: alexCwd, env: { ...HC_ENV, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+          );
+          let stdout = "";
+          let stderr = "";
+          child.stdout?.on("data", (d) => { stdout += d.toString("utf8"); });
+          child.stderr?.on("data", (d) => { stderr += d.toString("utf8"); });
+          if (agent.id === primaryAgent.id && msg.delivery === "pending") {
+            msg.delivery = "delivered";
+            saveThreadsStore();
+            emitDeliveryEvent(msg);
+          }
+          const killChild = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} }, alexTimeoutMs);
+          child.on("close", (code) => {
+            clearTimeout(killChild);
+            if (msg.delivery === "replied") return;
+            const replyText = stdout.trim();
+            if (code === 0 && replyText) {
+              postMatrixMessage({
+                room,
+                thread: msg.thread,
+                reply_to: msg.id,
+                sender_id: agent.id,
+                sender_name: agent.name,
+                sender_kind: "agent",
+                text: replyText.slice(0, 1800),
+              });
+            } else if (agent.id === primaryAgent.id) {
+              cancelReplyTimer(msg.id);
+              msg.delivery = "failed";
+              msg.delivery_error = (stderr.trim() || `alex exited ${code}`).slice(0, 200);
+              saveThreadsStore();
+              emitDeliveryEvent(msg);
+              resolveActorIdleStatus(agent, "alex dispatch failed", "idle");
+            }
+          });
+        } catch (err) {
+          if (agent.id === primaryAgent.id) {
+            cancelReplyTimer(msg.id);
+            msg.delivery = "failed";
+            msg.delivery_error = String(err?.message || err).slice(0, 200);
+            saveThreadsStore();
+            emitDeliveryEvent(msg);
+          }
+        }
+        continue;
+      }
+
       // Honest capability check: missing hc_id or cross-host hc_id ("host/id") cannot be reached via local hc send
       if (!agent.hc_id || String(agent.hc_id).includes("/")) {
         if (agent.id === primaryAgent.id && msg.delivery !== "replied") {
@@ -792,21 +964,7 @@ export function postMatrixMessage({
         continue;
       }
 
-      // A pending receipt does not tell us whether the target is working.
-      if (agent.id === primaryAgent.id) {
-        cancelReplyTimer(msg.id);
-        const timer = setTimeout(() => {
-          pendingReplyTimers.delete(msg.id);
-          if (msg.delivery === "pending" || msg.delivery === "delivered") {
-            msg.delivery = "timeout";
-            msg.delivery_error = `no explicit reply_to=${msg.id} within ${timeoutMs}ms`;
-            saveThreadsStore();
-            emitDeliveryEvent(msg);
-          }
-        }, timeoutMs);
-        if (typeof timer.unref === "function") timer.unref();
-        pendingReplyTimers.set(msg.id, timer);
-      }
+      if (agent.id === primaryAgent.id) trackHcQueue(msg);
 
       const pingLine = buildHcReplyPrompt({
         room,
@@ -818,24 +976,20 @@ export function postMatrixMessage({
       });
 
       pingExecutor(agent.hc_id, pingLine, (code, stderr) => {
+        // A fast reply can arrive before the child closes. Also ignore a
+        // second completion when a spawn error is followed by close.
+        if (agent.id !== primaryAgent.id || !["pending","queued","unconfirmed"].includes(msg.delivery)) return;
         if (code !== 0) {
           console.error(`[matrix-ping] hc send ${agent.hc_id} failed (${code}): ${stderr}`);
-          if (agent.id === primaryAgent.id && msg.delivery !== "replied") {
-            cancelReplyTimer(msg.id);
-            msg.delivery = "failed";
-            msg.delivery_error = stderr || `hc send exited ${code}`;
-            saveThreadsStore();
-            emitDeliveryEvent(msg);
-          }
+          cancelReplyTimer(msg.id);
+          msg.delivery = "failed";
+          msg.delivery_error = stderr || `hc send exited ${code}`;
         } else {
           console.error(`[matrix-ping] delivered -> ${agent.id} (${agent.hc_id}) id=${msg.id}`);
-          if (agent.id === primaryAgent.id && ["pending","timeout"].includes(msg.delivery)) {
-            msg.delivered_at = Date.now();
-            if (msg.delivery === "pending") msg.delivery = "delivered";
-            saveThreadsStore();
-            emitDeliveryEvent(msg);
-          }
+          acknowledgeHcSend(msg, timeoutMs);
         }
+        saveThreadsStore();
+        emitDeliveryEvent(msg);
       });
     }
   }
@@ -1105,6 +1259,12 @@ export function createMatrixSseResponse(req, human = null) {
     start(controller) {
       const enc = new TextEncoder();
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
+      human?.disconnect?.signal.addEventListener("abort", () => {
+        clearInterval(hb);
+        matrixSseClients.delete(sendFn);
+        if (uiClients.get(clientId)?.sendFn === sendFn) uiClients.delete(clientId);
+        try { sendFn('data: {"type":"signed_out"}\n\n'); controller.close(); } catch {}
+      }, {once:true, signal:req.signal});
       matrixSseClients.add(sendFn);
       uiClients.set(clientId, {
         client_id: clientId,

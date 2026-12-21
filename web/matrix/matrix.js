@@ -1,19 +1,10 @@
-/**
- * Void Spatial Matrix Client
- * - Living ambient Unfold dust field + dust-grain composer edge
- * - Canonical deduplicated MMO Avatars with walk choreography
- * - Game-like proximity conversation popover anchored beside conversing avatars
- * - Click-to-expand live `hc attach` GPU xterm.js terminal (survives <50ms HMR!)
- * - Voice dictation & talk mode + @mention routing + Automagik ID RFC 8628 agent pairing
- */
-
+// Void flight controls, conversations and live terminals.
 const state = {
   room: "void",
   cam: { x: 0, y: 0, zoom: 1 },
   actors: new Map(),
   activity: new Map(),
-  renderPos: new Map(), // smoothed world positions for walking animation
-  balloons: new Map(),  // full readable speech balloons per actor (24s TTL, hover-paused)
+  renderPos: new Map(), // world coordinates and flight velocity
   messages: [],
   connection: "loading",
   activeConv: null,
@@ -21,7 +12,7 @@ const state = {
   operator: null,
   hcTerminals: [],
   pairedAgents: [],
-  theme: "night",
+  theme: "day",
   convSlider: false,
   pendingHmrReload: false,
   openTermHcId: null,
@@ -33,169 +24,31 @@ const state = {
   recStart: 0,
 };
 
-const PET_FILES = {
-  antigravity: "/pets/antigravity.png",
-  alex: "/pets/alex-loop.png",
-  claude: "/pets/claude.png",
-  codex: "/pets/codex.png",
-};
-
 const $ = (id) => document.getElementById(id);
 
-/* -------------------- 1. Living Unfold Ambient Dust Field + Composer Dust Edge -------------------- */
-
-function startDustCanvases() {
-  const bg = $("dust");
-  const bctx = bg.getContext("2d");
-  const edge = $("composer-edge");
-  const ectx = edge.getContext("2d");
-
-  const bgGrains = Array.from({ length: 140 }, () => ({
-    x: Math.random(),
-    y: Math.random(),
-    r: 0.6 + Math.random() * 1.4,
-    vx: (Math.random() - 0.5) * 0.00009,
-    vy: (Math.random() - 0.5) * 0.00009,
-    phase: Math.random() * Math.PI * 2,
-    tint: Math.random() < 0.36 ? "green" : Math.random() < 0.5 ? "gold" : "ink",
-  }));
-
-  // 160 living dust grains orbiting softly around the floating bottom-center pill!
-  const edgeGrains = Array.from({ length: 170 }, (_, i) => ({
-    t: i / 170,
-    speed: (0.00035 + Math.random() * 0.00045) * (i % 2 === 0 ? 1 : -1),
-    jitter: (Math.random() - 0.5) * 5.2,
-    r: 0.7 + Math.random() * 1.25,
-    phase: Math.random() * Math.PI * 2,
-    gold: Math.random() < 0.65,
-  }));
-
-  function resizeEdge() {
-    const dpr = window.devicePixelRatio || 1;
-    const rect = edge.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width * dpr));
-    const h = Math.max(1, Math.floor(rect.height * dpr));
-    if (edge.width !== w || edge.height !== h) {
-      edge.width = w;
-      edge.height = h;
-      ectx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-  }
-
-  function resize() {
-    const dpr = window.devicePixelRatio || 1;
-    bg.width = Math.floor(window.innerWidth * dpr);
-    bg.height = Math.floor(window.innerHeight * dpr);
-    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    resizeEdge();
-  }
-  resize();
-  window.addEventListener("resize", resize);
-  if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(resizeEdge).observe($("chatbar"));
-  }
-
-  // Perimeter point along rounded rect/pill (caps corner radius cleanly at 28px for multi-line growth!)
-  function pillPoint(t, x, y, w, h) {
-    const r = Math.min(28, h / 2, w / 2);
-    const topStr = Math.max(0, w - 2 * r);
-    const sideStr = Math.max(0, h - 2 * r);
-    const qArc = (Math.PI * r) / 2;
-    const total = 2 * topStr + 2 * sideStr + 4 * qArc;
-    let d = (((t % 1) + 1) % 1) * total;
-    // Top edge
-    if (d < topStr) return [x + r + d, y, 0, -1];
-    d -= topStr;
-    // Top-right corner
-    if (d < qArc) {
-      const a = -Math.PI / 2 + (d / qArc) * (Math.PI / 2);
-      return [x + w - r + Math.cos(a) * r, y + r + Math.sin(a) * r, Math.cos(a), Math.sin(a)];
-    }
-    d -= qArc;
-    // Right edge
-    if (d < sideStr) return [x + w, y + r + d, 1, 0];
-    d -= sideStr;
-    // Bottom-right corner
-    if (d < qArc) {
-      const a = (d / qArc) * (Math.PI / 2);
-      return [x + w - r + Math.cos(a) * r, y + h - r + Math.sin(a) * r, Math.cos(a), Math.sin(a)];
-    }
-    d -= qArc;
-    // Bottom edge
-    if (d < topStr) return [x + w - r - d, y + h, 0, 1];
-    d -= topStr;
-    // Bottom-left corner
-    if (d < qArc) {
-      const a = Math.PI / 2 + (d / qArc) * (Math.PI / 2);
-      return [x + r + Math.cos(a) * r, y + h - r + Math.sin(a) * r, Math.cos(a), Math.sin(a)];
-    }
-    d -= qArc;
-    // Left edge
-    if (d < sideStr) return [x, y + h - r - d, -1, 0];
-    d -= sideStr;
-    // Top-left corner
-    const a = Math.PI + (d / qArc) * (Math.PI / 2);
-    return [x + r + Math.cos(a) * r, y + r + Math.sin(a) * r, Math.cos(a), Math.sin(a)];
-  }
-
+function startFlight() {
+  let previous = performance.now();
   let tick = 0;
   function frame(now) {
-    tick++;
-    const isDay = state.theme === "day";
-    const goldRgb = isDay ? "110, 82, 42" : "217, 180, 90";
-    const greenRgb = isDay ? "45, 118, 86" : "51, 214, 168";
-    const inkRgb = isDay ? "42, 29, 18" : "235, 230, 218";
-
-    // Ambient botanical + gold ground grains (More Green, Less Screen)
-    bctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-    for (const g of bgGrains) {
-      g.x = (g.x + g.vx + 1) % 1;
-      g.y = (g.y + g.vy + 1) % 1;
-      const a = 0.12 + 0.16 * Math.sin(now * 0.0011 + g.phase);
-      const rgb = g.tint === "green" ? greenRgb : g.tint === "gold" ? goldRgb : inkRgb;
-      bctx.fillStyle = `rgba(${rgb}, ${a.toFixed(3)})`;
-      bctx.beginPath();
-      bctx.arc(g.x * window.innerWidth, g.y * window.innerHeight, g.r, 0, Math.PI * 2);
-      bctx.fill();
-    }
-
-    // Living dust border around the composer pill (tracks dynamic multi-line height!)
-    resizeEdge();
-    const rect = edge.getBoundingClientRect();
-    const ew = rect.width;
-    const eh = rect.height;
-    ectx.clearRect(0, 0, ew, eh);
-    const pad = 44;
-    const engaged = $("composer-dock").hasAttribute("data-engaged") || state.recording;
-    const spread = engaged ? 0.65 : 1.35;
-
-    for (const g of edgeGrains) {
-      g.t += g.speed * (engaged ? 1.5 : 1.0);
-      const [px, py, nx, ny] = pillPoint(g.t, pad, pad, ew - pad * 2, eh - pad * 2);
-      const drift = Math.sin(now * 0.0022 + g.phase) * 2.2 * spread + g.jitter * spread;
-      const alpha = (engaged ? 0.42 : 0.28) + 0.24 * Math.sin(now * 0.003 + g.phase);
-      ectx.fillStyle = `rgba(${g.gold ? goldRgb : inkRgb}, ${Math.max(0.06, alpha).toFixed(3)})`;
-      ectx.beginPath();
-      ectx.arc(px + nx * drift, py + ny * drift, g.r, 0, Math.PI * 2);
-      ectx.fill();
-    }
-
-    // Smoothly step avatar walking + Codex v2 spritesheet frames!
-    stepAvatars(now, tick);
+    const dt = Math.max(0, Math.min(.2, (now-previous)/1000));
+    previous = now;
+    const pilot = state.renderPos.get(viewerId());
+    flyPilot(now,dt,pilot);
+    VoidFlight.sky(now,state.cam,pilot);
+    stepAvatars(now, ++tick, dt);
+    window.VoidFleet?.draw(state.renderPos,state.cam);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
 
-/* -------------------- 2. Spatial Pan, Zoom & Card Drag -------------------- */
-
 function applyCamera() {
   const stage = $("stage");
-  if (document.body.classList.contains("mode-25d")) {
-    stage.style.transform = `rotateX(var(--void-tilt-x, 26deg)) rotateY(var(--void-tilt-y, 0deg)) translate3d(${state.cam.x}px, ${state.cam.y}px, 0px) scale(${state.cam.zoom})`;
-  } else {
-    stage.style.transform = `translate(${state.cam.x}px, ${state.cam.y}px) scale(${state.cam.zoom})`;
-  }
+  stage.style.setProperty("--label-zoom", Math.min(2.3,1/state.cam.zoom));
+  stage.style.setProperty("--caption-width",Math.min(248,246*state.cam.zoom)+"px");
+  stage.dataset.density = state.cam.zoom<.42 ? "overview" : state.cam.zoom<.88 ? "compact" : "detail";
+  stage.style.setProperty("--hit-size", 44 / state.cam.zoom + "px");
+  stage.style.transform = `translate(${state.cam.x}px, ${state.cam.y}px) scale(${state.cam.zoom})`;
 }
 window.VoidApplyCamera = applyCamera;
 
@@ -251,11 +104,11 @@ function initPanZoomAndDrag() {
     if (!draggingCam) return;
     draggingCam = false;
     vp.classList.remove("panning");
-    // Pure click on empty Matrix walks the viewer to that spot!
+    // Camera and flight use the same orthographic coordinates.
     if (!moved && !e.target.closest(".card, .conv-popover, .actor, .topbar, .say, .modal-card")) {
       const wx = Math.round((e.clientX - window.innerWidth / 2 - state.cam.x) / state.cam.zoom);
       const wy = Math.round((e.clientY - window.innerHeight / 2 - state.cam.y) / state.cam.zoom);
-      walkViewerTo(wx, wy);
+      if (!placeAt(wx,wy)) walkViewerTo(wx, wy, e.shiftKey);
     }
   });
 
@@ -263,74 +116,127 @@ function initPanZoomAndDrag() {
     if (e.target.closest(".conv-feed, .term-mount")) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.08 : 0.925;
-    state.cam.zoom = Math.max(0.45, Math.min(2.0, state.cam.zoom * factor));
+    const zoom = Math.max(.2, Math.min(4, state.cam.zoom * factor));
+    const ratio = zoom / state.cam.zoom;
+    state.cam.x += (e.clientX - innerWidth/2 - state.cam.x)*(1-ratio);
+    state.cam.y += (e.clientY - innerHeight/2 - state.cam.y)*(1-ratio);
+    state.cam.zoom = zoom;
     applyCamera();
   }, { passive: false });
 }
 
-function viewerId() { return state.viewer?.id || "owner"; }
+function viewerId() { return state.viewer?.id || null; }
 function viewerKey() { return (state.viewer?.authenticated ? "id:" : "") + viewerId(); }
 
 function paintPortrait() {
-  if (!state.viewer || !state.operator) return;
-  const profile = state.operator === "assisted" ? {name:"Desktop Assistant",pet:"kitty-aurora"} : {name:state.viewer.name,pet:"human"};
-  window.VoidPetStudio?.mountPetVisual($("author-pet"),profile);
+  const account = state.viewer;
+  if (!account) return;
+  for (const target of [$("author-pet"), $("profile-photo")]) {
+    target.replaceChildren();
+    if (!account.authenticated) {
+      target.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>';
+      continue;
+    }
+    target.textContent = account.name.trim().split(/\s+/).slice(0,2).map(t=>t[0]).join("").toUpperCase();
+    if (!account.picture) continue;
+    let url;
+    try { url = new URL(account.picture); } catch { continue; }
+    if (url.protocol !== "https:" || url.username || url.password) continue;
+    const photo = new Image();
+    photo.alt = "";
+    photo.referrerPolicy = "no-referrer";
+    photo.onload = () => { if (account === state.viewer) target.replaceChildren(photo); };
+    photo.src = url.href;
+  }
 }
 
 function setOperator(mode) {
-  state.operator = mode;
-  const bar = $("authorship");
   const account = state.viewer;
-  const accountLabel = account.name + (account.authenticated ? " · Automagik ID" : " · local");
-  const assisted = mode === "assisted";
-  const name = assisted ? "Desktop Assistant" : mode ? account.name : "Quem escreve?";
-  $("author-label").textContent = name;
-  $("author-account").textContent = assisted ? "Assisted via "+account.name : !mode ? "Nesta aba" :
-    account.authenticated ? "Automagik ID" : "Conta local";
-  $("profile-name").textContent = mode ? name : "Autoria a escolher";
-  $("profile-source").textContent = assisted ? "Autoria declarada via "+accountLabel+". Sem identidade própria vinculada." : "Conta de envio · "+accountLabel;
-  $("pair-account").textContent = $("profile-source").textContent + " Trocar autoria não altera o Automagik ID.";
-  $("switch-author").textContent = mode ? "Usar "+(assisted ? account.name : "Desktop Assistant · assisted")+" nesta aba" : "Escolher autoria no cartão";
-  bar.dataset.mode = mode || "";
-  for (const b of bar.querySelectorAll("[data-author]")) {
-    const label = b.dataset.author === "self" ? accountLabel : "Desktop Assistant · assisted";
-    b.textContent = mode ? "⇄ "+(assisted ? account.name : "Desktop Assistant") : label;
-    b.disabled = false;
-    b.setAttribute("aria-pressed", String(b.dataset.author === mode));
-    b.hidden = b.dataset.author === mode;
-    b.setAttribute("aria-label","Usar "+label+" nesta aba");
+  const signedIn = account.authenticated;
+  state.operator = mode;
+  $("authorship").dataset.mode = signedIn ? mode : "guest";
+  $("author-label").textContent = signedIn ? account.name : "Meu perfil";
+  $("author-account").textContent = mode === "assisted" ? "Via Desktop Assistant" : "Automagik ID";
+  $("profile-name").textContent = signedIn ? account.name : "Meu perfil";
+  $("profile-source").textContent = signedIn ? (account.email || "") :
+    "Esta sessão ainda usa a ponte anterior. O perfil e a foto ficam disponíveis após a ativação do Automagik ID.";
+  $("logout").hidden = !signedIn;
+  $("profile-attribution").hidden = !signedIn;
+  $("pair-account").textContent = signedIn ? account.name+" · Automagik ID" : "Entre com Automagik ID para acessar seu perfil.";
+  $("switch-author").textContent = signedIn ? "Trocar autoria nesta aba" : "Meu perfil";
+  const details = $("profile-details");
+  details.replaceChildren();
+  if (signedIn) {
+    const role = {owner:"Proprietário", collaborator:"Colaborador", guest:"Visitante"}[account.role] || account.role;
+    const since = Date.parse(account.joinedAt);
+    for (const [label,value] of [["Usuário",account.username],["Acesso",role],["Sessão iniciada",Number.isFinite(since) && new Date(since).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})]]) {
+      if (!value) continue;
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = label;
+      dd.textContent = value;
+      details.append(dt,dd);
+    }
+  }
+  details.hidden = !details.childElementCount;
+  for (const b of $("authorship").querySelectorAll("[data-author]")) {
+    b.setAttribute("aria-pressed",String(b.dataset.author === mode));
+    b.disabled = !signedIn;
   }
   paintPortrait();
 }
 
+// Only the first viewer init may consume a deep link, after the actor roster loads.
+function linkedActor() {
+  const url = new URL(location.href);
+  const id = url.searchParams.get("dm");
+  if (url.searchParams.has("dm")) {
+    url.searchParams.delete("dm");
+    history.replaceState(history.state,"",url);
+  }
+  return id;
+}
+const initialDm = linkedActor();
+
 function loadViewer(viewer) {
-  if (!viewer) return;
+  if (!viewer?.id) { location.replace("/matrix"); return; }
   if (state.viewer && (state.viewer.id !== viewer.id || state.viewer.authenticated !== viewer.authenticated)) {
     state.accountChanged = true;
     $("composer-dock").querySelector(".send-notice").textContent = "A conta mudou. Guarde o rascunho e recarregue.";
     return;
   }
-  if (state.viewer) return;
+  if (state.viewer) {
+    state.viewer = viewer;
+    setOperator(state.operator);
+    return;
+  }
   state.viewer = viewer;
   let mode;
   try { mode = sessionStorage.getItem("matrix.operator:"+viewerKey()); } catch {}
-  setOperator(["self","assisted"].includes(mode) ? mode : null);
+  setOperator(viewer.authenticated && mode === "assisted" ? mode : "self");
   restoreSafeBuffer();
+  if (initialDm && state.actors.get(initialDm)?.kind === "agent") openRightSlider(initialDm);
   window.dispatchEvent(new Event("matrix-viewer-ready"));
 }
 
-function walkViewerTo(x, y) {
+function walkViewerTo(x, y, warp=false) {
   if (!state.viewer || state.accountChanged) return;
   const f = state.actors.get(viewerId());
   if (f) {
+    const rp = state.renderPos.get(viewerId());
+    if (rp) {
+      rp.manual = false;
+      rp.warpTo = warp;
+      rp.destination = {x,y};
+    }
     f.target_x = x;
     f.target_y = y;
     f.status = "walking…";
   }
-  // If the viewer walks away (>170px) from his current DM partner, smoothly step back into open room mode!
+  // Leave the direct conversation when the pilot flies away.
   const pid = getConversationPartnerId();
   const partner = pid ? state.actors.get(pid) : null;
-  if (partner && Math.hypot(x - (partner.target_x ?? partner.x), y - (partner.target_y ?? partner.y)) > 170) {
+  const spot = state.renderPos.get(pid)?.target || partner;
+  if (spot && Math.hypot(x-spot.x, y-spot.y) > 170) {
     unfocusConversation();
   }
   fetch("/api/matrix/walk", {
@@ -420,6 +326,7 @@ function changeDestination(room, conversation, mode = state.operator) {
     notice.textContent = "Não foi possível guardar o rascunho nesta aba.";
     return false;
   }
+  if (room !== state.room) $("room-stream").textContent = "";
   state.room = room;
   state.activeConv = conversation;
   if (mode !== state.operator) setOperator(mode);
@@ -445,6 +352,7 @@ function openRightSlider(actorId) {
 }
 
 function closeRightSlider() {
+  window.VoidWorkstream?.sync({open:false});
   state.convSlider = false;
   $("conv-popover").hidden = true;
   document.body.classList.remove("slider-open");
@@ -485,25 +393,51 @@ function remoteSeat(actor) {
   return Boolean(actor?.hc_id?.includes("/"));
 }
 
-const activityLabels = {
-  working:"Trabalhando", idle:"Livre", done:"Livre", blocked:"Precisa de você",
-  error:"Erro", unknown:"Sem sinal",
-};
+const activityLabels = VoidClay.labels;
+const isNewSpeech = VoidClay.messageTracker();
 function activityOf(actor) {
-  const seat = state.activity.get(actor.id);
-  return seat && seat.hc_id === actor.hc_id && actor.receipt !== "closed" ? seat.activity : "unknown";
+  return VoidClay.activity(actor, state.activity);
 }
 
 function paintActivity(el, actor) {
   const value = activityOf(actor);
-  const badge = el.querySelector(".activity");
-  badge.hidden = actor.kind === "human" || !actor.hc_id;
-  if (el.dataset.activity !== value) {
-    el.dataset.activity = value;
-    badge.textContent = activityLabels[value];
+  el.dataset.activity = value;
+  const words = [activityLabels[value], el.speaking && activityLabels.speaking].filter(Boolean);
+  el.activityText = words.join(" · ");
+  const info = VoidClay.indicator(actor,value,el.speaking);
+  const name = presenceLabel(actor);
+  const progress = info.progress === null ? "" : info.progress+"%";
+  const role = VoidClay.roleClass(actor);
+  el.dataset.role = role.key;
+  el.dataset.roleScale = String(role.scale);
+  el.style.setProperty("--signal",info.color);
+  el.querySelector(".call-sign").textContent = `${role.glyph} ${name}`;
+  el.querySelector(".purpose").textContent = info.purpose === name ? "" : info.purpose;
+  el.querySelector(".activity").textContent = [info.label, progress].filter(Boolean).join(" · ");
+  const arc = el.querySelector(".task-arc");
+  arc.toggleAttribute("hidden", info.progress===null);
+  arc.setAttribute("stroke-dasharray",(info.progress ?? 0)+" 100");
+  const ring = el.querySelector(".actor-ring");
+  ring.setAttribute("aria-label", [name,info.purpose!==name && info.purpose,...words,progress,el.dockName && "Acoplada a "+el.dockName].filter(Boolean).join(" · "));
+  updateSessionArc(el,actor);
+  window.VoidPetStudio?.refreshCharacterSheet(el);
+}
+
+function updateSessionArc(el,actor) {
+  const ttl = window.VoidPetStudio?.computeLiveTtl(actor);
+  const arc = el.querySelector(".ttl-prog");
+  arc.toggleAttribute("hidden", !ttl?.known || ttl.state==="closed" || actor.kind==="human");
+  if (ttl?.known) arc.setAttribute("stroke-dasharray",ttl.fraction*100+" 100");
+}
+
+function updateAttention() {
+  const notices = [];
+  for (const actor of state.actors.values()) {
+    const status = activityOf(actor);
+    if (status === "blocked" || status === "error") notices.push(presenceLabel(actor) + " · " + activityLabels[status]);
   }
-  el.querySelector(".actor-ring").setAttribute("aria-label",presenceLabel(actor) +
-    (badge.hidden ? "" : " · "+activityLabels[value]));
+  const text = notices.join("  /  ");
+  if ($("room-attention").textContent !== text) $("room-attention").textContent = text;
 }
 
 let activityExpiry;
@@ -515,7 +449,8 @@ function applyActivity(seats) {
     if (actor) paintActivity(el,actor);
   }
   updateConversationPopover();
-  if (seats.length) activityExpiry = setTimeout(()=>applyActivity([]),8000);
+  updateAttention();
+  if (seats.length) activityExpiry = setTimeout(()=>applyActivity([]), VoidClay.expiry);
 }
 
 function updateTargetChip() {
@@ -538,204 +473,135 @@ function updateTargetChip() {
   }
 }
 
-function updateRoomStream() {
-  // No permanent bottom-left chat clutter — room messages live as clean avatar speech balloons!
+let streamTimeout;
+function showRoomNotice(text) {
+  const stream = $("room-stream");
+  stream.textContent = text;
+  clearTimeout(streamTimeout);
+  streamTimeout = setTimeout(() => { stream.textContent = ""; }, 24000);
 }
 
-/* -------------------- 3. Canonical MMO Avatars + Walk Physics + Proximity Conversation -------------------- */
+function onSpeech(message) {
+  if (message.room !== state.room) return;
+  const broadcast = message.thread === "room:" + state.room;
+  if (!broadcast && message.thread !== state.activeConv?.thread) return;
+  if (broadcast) showRoomNotice((message.sender_name || message.sender_id) + " · " + message.text);
+  if (!isNewSpeech(message)) return;
+  const rp = state.renderPos.get(message.sender_id);
+  if (rp) rp.motion.start = performance.now();
+}
+
+/* -------------------- 3. Flight and proximity -------------------- */
+
+function actorAction(actor, action) {
+  if (!actor) return;
+  if (action === "profile") $("profile-panel").showPopover();
+  if (action === "gear") window.VoidPetStudio?.openHoodModal(actor);
+  if (action === "chat") openRightSlider(actor.id);
+  if (action === "term" && actor.hc_id && !remoteSeat(actor)) openHcTerminal(actor.hc_id, actor.name);
+  if (action === "id") $("btn-pair").click();
+  if (action === "meet") onActorClicked(actor.id);
+}
 
 function syncActorsDom() {
   const layer = $("actors-layer");
+  const targets = VoidClay.formation(state.actors.values());
   const activePartner = getConversationPartnerId();
-
-  // Remove stale DOM nodes
-  for (const el of Array.from(layer.children)) {
-    if (!state.actors.has(el.dataset.actorId)) el.remove();
+  for (const [id, rp] of state.renderPos) {
+    if (state.actors.has(id)) continue;
+    window.VoidPetStudio?.hideCharacterSheet(rp.el);
+    rp.el.remove();
+    state.renderPos.delete(id);
   }
-
   for (const actor of state.actors.values()) {
-    let el = layer.querySelector(`[data-actor-id="${actor.id}"]`);
-    if (!el) {
-      el = document.createElement("div");
+    let rp = state.renderPos.get(actor.id);
+    if (!rp) {
+      const el = document.createElement("div");
       el.className = "actor";
       el.dataset.actorId = actor.id;
-      const isHuman = actor.kind === "human";
-      el.innerHTML = `
-        <div class="actor-bubble"></div>
-        <div class="ring-anchor">
-          <div class="orb-wheel">
-            ${!isHuman ? `
-              <button class="orb orb-chat" data-orb="chat" data-tip="Private Chat">
-                <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H5l2-3.5A8 8 0 1 1 21 12z"/></svg>
-              </button>
-              <button class="orb orb-term gold" data-orb="term" data-tip="Terminal · ${escapeHtml(actor.hc_id || "")}" ${actor.hc_id ? "" : "hidden"}>
-                <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-              </button>
-              <button class="orb orb-id" data-orb="id" data-tip="Automagik ID">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
-              </button>
-              <button class="orb orb-meet" data-orb="meet" data-tip="Walk & Talk">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>
-              </button>` : ""}
-            <button class="orb orb-gear" data-orb="gear" data-tip="Hood · Pet & 24h TTL">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </button>
-          </div>
-          <svg class="ttl-ring-svg" viewBox="0 0 88 88" aria-hidden="true">
-            <circle class="ttl-track" cx="44" cy="44" r="39"/>
-            <circle class="ttl-prog" cx="44" cy="44" r="39"/>
-          </svg>
-          <svg class="task-halo" viewBox="0 0 100 100" aria-hidden="true" hidden>
-            <circle cx="50" cy="50" r="47" pathLength="100"/>
-            <circle class="task-arc" cx="50" cy="50" r="47" pathLength="100"/>
-          </svg>
-          <div class="actor-ring">
-            <div class="pet-slot">
-              ${isHuman
-                ? `<div class="human-avatar">${(actor.name || "F")[0]}</div>`
-                : PET_FILES[actor.pet] ? `<div class="pet-sprite" style="background-image:url('${PET_FILES[actor.pet]}')"></div>` : ""}
-            </div>
-          </div>
-          <div class="activity" hidden></div>
-          <div class="ttl-pill" hidden></div>
-        </div>
-      `;
-      el.addEventListener("click", (ev) => {
-        const orb = ev.target.closest("[data-orb]");
-        if (orb) {
-          ev.stopPropagation();
-          const kind = orb.dataset.orb;
-          if (kind === "chat") openRightSlider(actor.id);
-          else if (kind === "gear") window.VoidPetStudio?.openHoodModal(state.actors.get(actor.id));
-          else if (kind === "term") {
-            const current = state.actors.get(actor.id);
-            if (current?.hc_id && !remoteSeat(current)) openHcTerminal(current.hc_id, current.name);
-          }
-          else if (kind === "id") $("btn-pair").click();
-          else if (kind === "meet") onActorClicked(actor.id);
-          return;
-        }
-        if (ev.target.closest(".ttl-pill")) {
-          ev.stopPropagation();
-          window.VoidPetStudio?.openHoodModal(state.actors.get(actor.id));
-          return;
-        }
-        if (ev.target.closest(".actor-bubble")) {
-          ev.stopPropagation();
-          if (actor.id !== viewerId()) openRightSlider(actor.id);
-          return;
-        }
-        ev.stopPropagation();
-        if (actor.kind === "human") window.VoidPetStudio?.openHoodModal(state.actors.get(actor.id));
-        else openRightSlider(actor.id);
+      el.innerHTML = `<button class="actor-ring" type="button" aria-keyshortcuts="ArrowDown">
+        <img class="ship-preview" alt="" draggable="false">
+      </button>
+      <svg class="task-halo" viewBox="0 0 160 64" aria-hidden="true">
+        <ellipse class="halo-field" cx="80" cy="32" rx="74" ry="25"/>
+        <ellipse class="ttl-prog" cx="80" cy="32" rx="70" ry="22" pathLength="100"/>
+        <ellipse class="task-arc" cx="80" cy="32" rx="74" ry="25" pathLength="100"/>
+      </svg>
+      <div class="ship-caption" aria-hidden="true">
+        <strong class="call-sign"></strong>
+        <span class="purpose"></span>
+        <span class="activity"></span>
+      </div>`;
+      el.addEventListener("click", () => {
+        const current = state.actors.get(el.dataset.actorId);
+        actorAction(current, current?.id === viewerId() ? "profile" : "chat");
       });
       layer.appendChild(el);
+      const motion = VoidClay.motion(actor.id);
+      const side = actor.x > 0 ? -1 : 1;
+      rp = {el, motion, x:targets.get(actor.id).x, y:targets.get(actor.id).y,
+        vx:0, vy:0, side, yaw:side*.9, roll:0, float:1, phase:motion.phase*.001, track:[]};
+      el.addEventListener("pointerenter", () => { rp.pinned = true; });
+      el.addEventListener("pointerleave", () => { rp.pinned = false; });
+      state.renderPos.set(actor.id, rp);
     }
-
-    if (!state.renderPos.has(actor.id)) {
-      state.renderPos.set(actor.id, { x: actor.x || 0, y: actor.y || 0, prevX: actor.x || 0, prevY: actor.y || 0, frame: 0 });
-    }
-
+    rp.target = targets.get(actor.id);
+    const el = rp.el;
+    el.dataset.self = String(actor.id === viewerId());
     el.classList.toggle("active-partner", actor.id === activePartner);
-    const term = el.querySelector(".orb-term");
-    if (term) {
-      term.hidden = remoteSeat(actor) || !actor.hc_id;
-      if (actor.hc_id) term.dataset.tip = `Terminal · ${actor.hc_id}`;
+    const key = VoidClay.profile(actor);
+    const role = VoidClay.roleClass(actor);
+    el.dataset.role = role.key;
+    el.dataset.roleScale = String(role.scale);
+    if (el.dataset.profile !== key) {
+      el.dataset.profile = key;
+      el.querySelector("img").src = "/matrix/ships/" + key + ".png";
     }
-    window.VoidPetStudio?.bindCharacterSheet(el, actor, presenceLabel(actor));
+    window.VoidPetStudio?.bindCharacterSheet(el, actor, presenceLabel(actor), actorAction);
     paintActivity(el, actor);
-
-    // Mount unified @automagik/pets / Old Owl / Codex v2 pet visual & update honest 24h TTL ring
-    window.VoidPetStudio?.mountPetVisual(el.querySelector(".pet-slot"), actor);
-    window.VoidPetStudio?.updateActorTtlDom(el, actor);
-
-    const bubble = el.querySelector(".actor-bubble");
-    const bData = state.balloons.get(actor.id);
-    const speechText = bData?.text || actor.speech;
-    const speechAt = bData?.ts || actor.speech_at || 0;
-    const freshSpeech = speechText && (Date.now() - speechAt < 24000);
-    if (freshSpeech && !state.convSlider) {
-      const clipped = speechText.length > 360 ? speechText.slice(0, 357) + "…" : speechText;
-      bubble.innerHTML = `${escapeHtml(clipped)}${actor.kind === "agent" ? `<span class="bubble-hint">click to open full chat →</span>` : ""}`;
-      bubble.classList.add("show");
-    } else {
-      bubble.classList.remove("show");
-    }
   }
+  updateAttention();
   updateConversationPopover();
   updateTargetChip();
-  updateRoomStream();
 }
 
-function stepAvatars(now, tick) {
-  const layer = $("actors-layer");
-  const viewerPos = state.renderPos.get(viewerId()) || null;
+function stepAvatars(now, tick, dt) {
+  const viewerPos = state.renderPos.get(viewerId());
+  const detail = state.cam.zoom >= .5;
+  // Substep long frames to keep acceleration and braking stable on slow GPUs.
+  const steps = Math.max(1, Math.ceil(dt*60));
   for (const actor of state.actors.values()) {
     const rp = state.renderPos.get(actor.id);
     if (!rp) continue;
-    const prevX = rp.prevX ?? rp.x;
-    const prevY = rp.prevY ?? rp.y;
-    const tx = actor.target_x ?? actor.x ?? 0;
-    const ty = actor.target_y ?? actor.y ?? 0;
-    const dx = tx - rp.x;
-    const dy = ty - rp.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 0.8) {
-      rp.x += dx * 0.11;
-      rp.y += dy * 0.11;
-    } else {
-      rp.x = tx;
-      rp.y = ty;
-    }
-    const vx = rp.x - prevX;
-    const vy = rp.y - prevY;
-    const speed = Math.hypot(vx, vy);
-    rp.prevX = rp.x;
-    rp.prevY = rp.y;
-
-    const effDx = dist > 2 ? dx : vx * 6;
-    const effDy = dist > 2 ? dy : vy * 6;
-    const effDist = Math.max(dist, speed * 5);
-
-    const el = layer.querySelector(`[data-actor-id="${actor.id}"]`);
-    if (!el) continue;
-    const bob = effDist > 3 ? Math.abs(Math.sin(now * 0.016)) * -4.5 : Math.sin(now * 0.0028 + rp.x * 0.02) * 1.6;
-    el.style.left = `${rp.x.toFixed(1)}px`;
-    el.style.top = `${(rp.y + bob).toFixed(1)}px`;
-
-    // Drive unified @automagik/pets + Old Owl + Codex v2 directional walk, pose, gaze & footstep dust!
-    const gazeTarget = actor.id === viewerId() ? null : viewerPos;
-    if (window.VoidPetStudio) {
-      window.VoidPetStudio.stepPetVisual(el, actor, rp, now, effDx, effDy, effDist, gazeTarget);
-      if (tick % 60 === 0) window.VoidPetStudio.updateActorTtlDom(el, actor, Date.now());
-    } else {
-      const sprite = el.querySelector(".pet-sprite");
-      if (sprite && tick % 8 === 0) {
-        rp.frame = (rp.frame + 1) % 6;
-        let row = 0;
-        if (effDist > 5) row = effDx >= 0 ? 1 : 2;
-        else if (actor.pose === "waving" || actor.pose === "working") row = 3;
-        const cellW = 58;
-        const cellH = 62;
-        sprite.style.backgroundSize = "800% 900%";
-        sprite.style.backgroundPosition = `-${rp.frame * cellW}px -${row * cellH}px`;
+    const { el } = rp;
+    const pilot = actor.id === viewerId();
+    const tx = pilot ? rp.destination?.x ?? actor.target_x ?? actor.x ?? 0 : rp.target.x;
+    const ty = pilot ? rp.destination?.y ?? actor.target_y ?? actor.y ?? 0 : rp.target.y;
+    if (!pilot || !rp.manual) {
+      const warp = pilot ? rp.warpTo : Math.hypot(tx-rp.x,ty-rp.y)>520;
+      for (let i=0; i<steps; i++) VoidFlight.steer(rp,tx,ty,dt/steps,warp);
+      if (rp.x === tx && rp.y === ty) {
+        rp.warpTo = false;
+        rp.destination = null;
       }
     }
-  }
+    const status = el.dataset.activity;
+    const pose = VoidClay.pose(rp.motion, status, now, detail);
+    const dock = rp.target.dock && Math.hypot(rp.x-tx,rp.y-ty)<6 && Math.hypot(rp.vx,rp.vy)<24
+      ? rp.target.dock : null;
+    if (pose.speaking !== el.speaking || rp.dock !== dock) {
+      rp.dock = dock;
+      el.dockName = dock?.title;
+      el.toggleAttribute("data-docked",!!dock);
+      el.speaking = pose.speaking;
+      paintActivity(el, actor);
+    } else if (tick % 60 === 0) {
+      updateSessionArc(el,actor);
+      window.VoidPetStudio?.refreshCharacterSheet(el);
+    }
 
-  // Update subtle spatial dashed link between owner and active conversation partner
-  const partnerId = getConversationPartnerId();
-  const fPos = state.renderPos.get(viewerId());
-  const pPos = partnerId ? state.renderPos.get(partnerId) : null;
-  const line = $("conv-line");
-  if (fPos && pPos && state.activeConv) {
-    line.removeAttribute("hidden");
-    line.setAttribute("x1", String(fPos.x + 2000));
-    line.setAttribute("y1", String(fPos.y + 2000));
-    line.setAttribute("x2", String(pPos.x + 2000));
-    line.setAttribute("y2", String(pPos.y + 2000));
-  } else {
-    line.setAttribute("hidden", "");
+    const facing = viewerPos && (status === "blocked" || pose.speaking || el.classList.contains("active-partner"));
+    VoidFlight.project(rp, state.cam, pose, now, dt, facing ? Math.sign(viewerPos.x-rp.x) : 0);
   }
 }
 
@@ -749,10 +615,10 @@ function onActorClicked(actorId) {
   const target = state.actors.get(actorId);
   if (!target) return;
 
-  // Walk the viewer right next to this agent (140px clean stand-off so nameplates never overlap!)
-  // The Walk & Talk orb still approaches the agent without opening the sidebar.
-  const tx = Math.round((target.target_x ?? target.x) - 140);
-  const ty = Math.round((target.target_y ?? target.y) + 8);
+  // Leave room for the two ships.
+  const spot = state.renderPos.get(actorId)?.target || target;
+  const tx = Math.round(spot.x - 140);
+  const ty = Math.round(spot.y + 8);
   walkViewerTo(tx, ty);
 
   if (!changeDestination(state.room, directConversation(actorId))) return;
@@ -764,26 +630,81 @@ function onActorClicked(actorId) {
 }
 
 const deliveryLabels = {
-  pending: "Enviando ao terminal…",
-  delivered: "Entregue ao terminal · aguardando resposta",
+  pending: "Mensagem salva · enviando à sessão…",
+  queued: "Na fila da sessão · um rascunho no terminal pode adiar a entrega. Não reenvie.",
+  unconfirmed: "Entrega sem confirmação · verifique a sessão antes de reenviar.",
+  delivered: "Entregue à sessão · a resposta aparecerá aqui",
   replied: "Respondida nesta conversa",
   failed: "Falha na entrega ao terminal",
   timeout: "Sem resposta até agora",
 };
 
+// HTTP, reconnect snapshots and SSE can overlap. Never downgrade a receipt
+// or mistake an unrelated agent message for an explicit reply.
+const receiptOrder = ["pending","queued","unconfirmed","delivered","timeout","failed","replied"];
+function mergeReceipt(message, update) {
+  if (receiptOrder.indexOf(update.delivery)<0 ||
+      receiptOrder.indexOf(update.delivery)<receiptOrder.indexOf(message.delivery)) return;
+  message.delivery = update.delivery;
+  if (update.delivered_at) message.delivered_at = update.delivered_at;
+  if (update.reply_id) message.reply_id = update.reply_id;
+}
+
 function rememberMessage(message) {
-  // HTTP acknowledgement and SSE may arrive in either order.
-  if (!state.messages.some(m => m.id === message.id)) {
+  const existing = state.messages.find(m => m.id === message.id);
+  if (existing) mergeReceipt(existing,message);
+  else {
     state.messages.push(message);
-    if (state.messages.length > 400) state.messages.shift();
+    if (state.messages.length>400) state.messages.shift();
+  }
+  if (message.reply_to) {
+    const parent = state.messages.find(m=>m.id===message.reply_to && m.room===message.room &&
+      m.thread===message.thread && m.target_agent===message.sender_id);
+    if (parent) mergeReceipt(parent,{delivery:"replied",reply_id:message.id});
   }
 }
+
+let historyKey = "", checkingHistory = false;
+async function checkConversation() {
+  const thread = state.activeConv?.thread, room = state.room;
+  if (!thread || !state.convSlider || !state.viewer || state.accountChanged || checkingHistory) return;
+  checkingHistory = true;
+  try {
+    const params = new URLSearchParams({room,thread});
+    const res = await fetch("/api/matrix/world?"+params,{cache:"no-store",signal:AbortSignal.timeout(6000)});
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!state.convSlider || state.accountChanged || room!==state.room || thread!==state.activeConv?.thread) return;
+    for (const m of data.messages || []) {
+      if (m.room===room && m.thread===thread) rememberMessage(m);
+    }
+    state.messages.sort((a,b)=>a.ts-b.ts);
+    updateConversationPopover();
+  } catch { /* The event stream remains the primary transport. */ }
+  finally { checkingHistory = false; }
+}
+
+// Catch up after sleep or a missed delivery event. Reads only, never resends.
+addEventListener("visibilitychange",()=>{if (!document.hidden) checkConversation();});
+setInterval(()=>{
+  if (document.hidden || !state.convSlider || !state.activeConv) return;
+  if (state.messages.some(m=>m.room===state.room && m.thread===state.activeConv.thread &&
+      ["pending","queued","unconfirmed","delivered","timeout"].includes(m.delivery) && Date.now()-m.ts<180000)) {
+    checkConversation();
+  }
+},5000);
 
 function updateConversationPopover() {
   const pop = $("conv-popover");
   const partnerId = getConversationPartnerId();
   const partner = partnerId ? state.actors.get(partnerId) : null;
+  const activity = partner ? activityOf(partner) : "";
+  window.VoidWorkstream?.sync({
+    actorId:partnerId, room:state.room, thread:state.activeConv?.thread, activity,
+    open:state.convSlider && partner?.kind === "agent" && !state.accountChanged,
+  });
   if (!partner || !state.convSlider) {
+    historyKey = "";
     pop.hidden = true;
     document.body.classList.remove("slider-open");
     return;
@@ -791,8 +712,7 @@ function updateConversationPopover() {
   pop.hidden = false;
   document.body.classList.add("slider-open");
 
-  const activity = activityOf(partner);
-  const title = presenceLabel(partner) + (partner.hc_id ? " · "+activityLabels[activity] : "");
+  const title = presenceLabel(partner);
   if ($("conv-title").textContent !== title) $("conv-title").textContent = title;
   $("conv-title").dataset.activity = activity;
   $("conv-dot").style.background = partner.color || "var(--gold)";
@@ -801,7 +721,7 @@ function updateConversationPopover() {
   $("conv-id").textContent = [roomLabel(), seat].join(" · ");
   const expBtn = $("btn-expand-term");
   expBtn.hidden = remote || !partner.hc_id;
-  expBtn.title = expBtn.hidden ? "" : `Open live hc terminal (${partner.hc_id})`;
+  expBtn.title = expBtn.hidden ? "" : `Abrir terminal (${partner.hc_id})`;
   let notice = $("remote-seat-info");
   if (!notice) {
     notice = document.createElement("div");
@@ -814,12 +734,21 @@ function updateConversationPopover() {
     : "As mensagens ficam no Matrix. Sem entrega automática a este terminal.";
 
   const thread = state.activeConv.thread;
+  const selected = JSON.stringify([state.room,thread]);
+  if (selected !== historyKey && !checkingHistory) {
+    historyKey = selected;
+    checkConversation();
+  }
   const msgs = state.messages.filter(m => m.room === state.room && m.thread === thread).slice(-50);
   const feed = $("conv-feed");
   feed.setAttribute("role", "log");
-  feed.setAttribute("aria-label", "Conversation");
+  feed.setAttribute("aria-label", "Conversa");
   const key = JSON.stringify([state.room, thread, state.connection, remote, msgs.map(m => [m.id, m.delivery, m.delivered_at])]);
   if (feed.dataset.view === key) return;
+  // Keep a reader's place during receipt changes and incoming updates.
+  const follow = feed.dataset.thread !== selected || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 36;
+  const previousTop = feed.scrollTop;
+  feed.dataset.thread = selected;
   feed.dataset.view = key;
   feed.replaceChildren();
   for (const m of msgs) {
@@ -837,6 +766,8 @@ function updateConversationPopover() {
       receipt.textContent = remote && m.delivery === "failed" && m.target_agent === partner.id
         ? "Salva no Matrix · sem entrega automática"
         : (m.delivery === "timeout" && m.delivered_at ? "Entregue · " : "") + deliveryLabels[m.delivery];
+      receipt.dataset.message = m.id;
+      receipt.dataset.original = receipt.textContent;
       div.append(receipt);
     }
     feed.appendChild(div);
@@ -844,12 +775,13 @@ function updateConversationPopover() {
   if (state.connection !== "live" || !msgs.length) {
     const hint = document.createElement("div");
     hint.className = "chat-hint";
-    hint.textContent = state.connection === "loading" ? "Loading messages…"
-      : state.connection === "offline" ? "Connection lost · reconnecting…"
-      : `No recent messages with ${presenceLabel(partner)} in ${roomLabel()}.`;
+    hint.textContent = state.connection === "loading" ? "Carregando mensagens…"
+      : state.connection === "offline" ? "Conexão perdida · reconectando…"
+      : `Nenhuma mensagem recente com ${presenceLabel(partner)} em ${roomLabel()}.`;
     feed.append(hint);
   }
-  feed.scrollTop = feed.scrollHeight;
+  window.VoidWorkstream?.receipts();
+  feed.scrollTop = follow ? feed.scrollHeight : previousTop;
 }
 
 /* -------------------- 4. Expandable Live `hc attach` Terminal (xterm.js + WebSocket PTY) -------------------- */
@@ -924,6 +856,7 @@ function closeHcTerminal(hide = true) {
   state.termFit = null;
   state.openTermHcId = null;
   if (hide) {
+    sessionStorage.removeItem("void_reopen_hc");
     $("term-sheet").hidden = true;
     $("term-sheet").classList.remove("maximized");
   }
@@ -936,12 +869,24 @@ function initComposer() {
   const input = $("composer-input");
   const mentionPop = $("mention-popup");
 
+  function fitDraft() {
+    input.style.height = "44px";
+    input.style.height = Math.min(220, input.scrollHeight)+"px";
+  }
+
+  // Rotation or opening a DM can reflow an existing draft without an input event.
+  let draftWidth;
+  new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width !== draftWidth && input.value) requestAnimationFrame(fitDraft);
+    draftWidth = width;
+  }).observe(input);
+
   function syncComposerState() {
     const empty = input.value.trim().length === 0;
     if (empty) dock.setAttribute("data-empty", "");
     else dock.removeAttribute("data-empty");
-    input.style.height = "44px";
-    input.style.height = `${Math.min(220, input.scrollHeight)}px`;
+    fitDraft();
 
     // Show @mention picker when typing @...
     const match = input.value.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
@@ -994,22 +939,20 @@ function initComposer() {
       if (!changeDestination(state.room,state.activeConv,b.dataset.author)) return;
       try { sessionStorage.setItem("matrix.operator:"+viewerKey(), state.operator); } catch {}
       notice.textContent = "";
+      $("profile-panel").hidePopover();
       window.dispatchEvent(new Event("matrix-operator-changed"));
       input.focus({preventScroll:true});
     });
   }
   $("switch-author").addEventListener("click", () => {
     $("pair-modal").hidden = true;
-    const choice = $("authorship").querySelector("[data-author]:not([hidden])");
-    if (state.operator) choice.click();
-    else choice.focus();
+    $("profile-panel").showPopover();
   });
   async function sendDraft() {
     const text = input.value.trim();
     if (!text || input.readOnly || state.accountChanged) return;
     if (!state.viewer || !state.operator) {
-      notice.textContent = "Escolha quem escreve antes de enviar.";
-      $("authorship").querySelector("[data-author]:not([hidden])").focus();
+      notice.textContent = "Aguardando conexão…";
       return;
     }
     const room = state.room;
@@ -1026,6 +969,11 @@ function initComposer() {
         body: JSON.stringify({ room, thread, text, account_id:viewerId(), authenticated:state.viewer.authenticated, operator_mode:state.operator }),
         signal: AbortSignal.timeout(12000),
       });
+      if (response.status === 401) {
+        saveSafeBuffer();
+        location.replace("/matrix");
+        return;
+      }
       if (response.status === 409) {
         state.accountChanged = true;
         notice.textContent = "Conta ou conversa alterada. Rascunho preservado. Recarregue a página.";
@@ -1240,6 +1188,21 @@ function getUiClientId() {
 }
 
 function collectUiState() {
+  const actorPoses = Array.from(state.actors.values()).map((a) => {
+    const ax = Number((a.x ?? 0).toFixed(1));
+    const ay = Number((a.y ?? 0).toFixed(1));
+    const tx = Number((a.target_x ?? ax).toFixed(1));
+    const ty = Number((a.target_y ?? ay).toFixed(1));
+    return {
+      id: a.id,
+      x: ax,
+      y: ay,
+      target_x: tx,
+      target_y: ty,
+      arrived: Math.hypot(tx - ax, ty - ay) < 2,
+      room: a.room || "void",
+    };
+  });
   return {
     metal_visible: !$("metal-card").hidden,
     fork_visible: !$("fork-card").hidden,
@@ -1251,6 +1214,7 @@ function collectUiState() {
     operator: state.operator || null,
     active_draft_len: ($("composer-input")?.value || "").length,
     viewport: { w: window.innerWidth, h: window.innerHeight },
+    actors: actorPoses,
   };
 }
 
@@ -1280,7 +1244,7 @@ function handleUiCommand(cmd) {
       if (want !== cur) $("btn-fork").click();
       result = { fork_visible: !$("fork-card").hidden };
     } else if (op === "toggle_25d") {
-      const cur = document.body.classList.contains("mode-25d");
+      const cur = window.VoidSpatial25D.isEnabled();
       const want = typeof p.enabled === "boolean" ? p.enabled : !cur;
       if (window.VoidSpatial25D) window.VoidSpatial25D.setEnabled(want);
       else if (want !== cur) $("btn-25d")?.click();
@@ -1370,11 +1334,26 @@ function connectMatrixSse() {
   es.onerror = () => {
     state.connection = "offline";
     applyActivity([]);
+    if (es.readyState === EventSource.CLOSED) {
+      fetch("/auth/session").then(r => {
+        if (r.status === 401) location.replace("/matrix");
+      }).catch(()=>{});
+    }
   };
   es.onmessage = (ev) => {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
 
+    if (data.type === "signed_out") {
+      es.close();
+      location.replace("/matrix");
+      return;
+    }
+    if (data.type === "presence") {
+      state.actors = new Map(data.actors.map(a => [a.id,a]));
+      syncActorsDom();
+      return;
+    }
     if (data.type === "ui_cmd") {
       handleUiCommand(data);
       return;
@@ -1382,10 +1361,13 @@ function connectMatrixSse() {
     if (data.type === "init") {
       state.actors.clear();
       for (const a of data.actors || []) state.actors.set(a.id, a);
+      historyKey = "";
       state.messages = data.messages || [];
+      state.messages.forEach(isNewSpeech);
       state.connection = "live";
       loadViewer(data.viewer);
       syncActorsDom();
+      if (typeof fitFleet === "function") fitFleet();
       runWorldFork(false);
     } else if (data.type === "actor" && data.actor) {
       state.actors.set(data.actor.id, data.actor);
@@ -1400,13 +1382,11 @@ function connectMatrixSse() {
           !Number.isFinite(data.finished_ms) || !Number.isFinite(data.recorded_ms) || !(data.finished_ms > 0 && data.finished_ms <= data.recorded_ms &&
           data.recorded_ms <= data.deadline_ms && data.deadline_ms === Date.parse(a.task_deadline_at))) return;
       celebrated.add(key);
-      const el = $("actors-layer").querySelector(`[data-actor-id="${CSS.escape(a.id)}"]`);
-      if (el) window.VoidPetStudio?.triggerMeeseeksPoof(el, {label:"Missão cumprida no prazo"});
+      showRoomNotice(presenceLabel(a) + " · Missão cumprida no prazo");
     } else if (data.type === "delivery") {
       const message = state.messages.find(m => m.id === data.id);
       if (message) {
-        message.delivery = data.delivery;
-        if (data.delivered_at) message.delivered_at = data.delivered_at;
+        mergeReceipt(message,data);
         updateConversationPopover();
       }
     } else if (data.type === "message") {
@@ -1414,13 +1394,15 @@ function connectMatrixSse() {
         state.actors.clear();
         for (const a of data.actors) state.actors.set(a.id, a);
       }
-      if (data.message) {
-        rememberMessage(data.message);
-        if (!data.message.assisted_by) state.balloons.set(data.message.sender_id, { text: data.message.text, ts: Date.now() });
-      }
+      if (data.message) rememberMessage(data.message);
       // A different client or late reply must not retarget a draft.
       syncActorsDom();
+      if (data.message) onSpeech(data.message);
     } else if (data.type === "hmr") {
+      if (data.file === "offices/world.json") {
+        VoidPlaces.refresh();
+        return;
+      }
       const badge = $("hmr-badge");
       if (data.cssOnly) {
         badge.textContent = "HMR ↻";
@@ -1516,7 +1498,7 @@ function initControls() {
     state.theme = state.theme === "night" ? "day" : "night";
     if (state.theme === "day") document.documentElement.setAttribute("data-theme", "day");
     else document.documentElement.removeAttribute("data-theme");
-    $("btn-theme").textContent = state.theme === "night" ? "Night" : "Sand";
+    $("btn-theme").textContent = state.theme === "night" ? "Luz" : "Noite";
   });
 
   for (const btn of document.querySelectorAll(".room-pill")) {
@@ -1701,18 +1683,17 @@ function escapeHtml(s) {
 function initKeyboardMovement() {
   const held = new Set();
   let lastSync = 0;
-  let dirtyWalk = false;
 
   function isTypingContext(el) {
     if (!el) return false;
     const tag = el.tagName;
-    if (tag === "TEXTAREA" || tag === "INPUT" || el.isContentEditable) return true;
+    if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || el.isContentEditable) return true;
     if (el.closest(".term-mount, .xterm")) return true;
     return false;
   }
 
   window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || e.isComposing || $("profile-panel").matches(":popover-open") || $("quick-chat").open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.isComposing || $("builder").matches(":popover-open") || $("profile-panel").matches(":popover-open") || $("quick-chat").open || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!isTypingContext(document.activeElement)) {
       if (e.key === "Escape" && (state.convSlider || state.activeConv)) {
         e.preventDefault();
@@ -1726,6 +1707,8 @@ function initKeyboardMovement() {
       }
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "W", "A", "S", "D", "Shift"].includes(e.key)) {
         held.add(e.key.toLowerCase());
+        if (e.shiftKey) held.add("shift");
+        if (e.key === "Shift") return;
         e.preventDefault();
       }
     } else if (e.key === "Escape" && document.activeElement === $("composer-input")) {
@@ -1739,71 +1722,75 @@ function initKeyboardMovement() {
   window.addEventListener("blur", () => held.clear());
   document.addEventListener("focusin", e => { if (isTypingContext(e.target)) held.clear(); });
 
-  function loop(now) {
-    let vx = 0, vy = 0;
-    if (held.has("w") || held.has("arrowup")) vy -= 1;
-    if (held.has("s") || held.has("arrowdown")) vy += 1;
-    if (held.has("a") || held.has("arrowleft")) vx -= 1;
-    if (held.has("d") || held.has("arrowright")) vx += 1;
-
-    if (state.viewer && !state.accountChanged && (vx !== 0 || vy !== 0)) {
-      const f = state.actors.get(viewerId());
-      const rp = state.renderPos.get(viewerId());
-      if (f && rp) {
-        const len = Math.hypot(vx, vy);
-        const speed = held.has("shift") ? 7.5 : 4.2;
-        const nx = Math.round(rp.x + (vx / len) * speed);
-        const ny = Math.round(rp.y + (vy / len) * speed);
-        rp.x = nx;
-        rp.y = ny;
-        f.x = nx;
-        f.y = ny;
-        f.target_x = nx;
-        f.target_y = ny;
-        f.status = "walking";
-        dirtyWalk = true;
-
-        // Proximity detection: walking near an agent auto-greets; walking away unfocuses back to #void!
-        let nearest = null;
-        let nearestDist = Infinity;
-        for (const a of state.actors.values()) {
-          if (a.id === viewerId()) continue;
-          const d = Math.hypot(nx - (a.target_x ?? a.x), ny - (a.target_y ?? a.y));
-          if (d < nearestDist) { nearestDist = d; nearest = a; }
-        }
-        const curPartner = getConversationPartnerId();
-        if (nearest && nearestDist < 125 && curPartner !== nearest.id) {
-          if (changeDestination(state.room, directConversation(nearest.id))) syncActorsDom();
-        } else if (curPartner && nearestDist > 210) {
-          unfocusConversation();
-        }
-      }
+  return (now,dt,rp) => {
+    if (!state.viewer || state.accountChanged || !rp) return;
+    const f = state.actors.get(viewerId());
+    if (!f) return;
+    const pressed = (key,arrow) => Number(held.has(key) || held.has(arrow));
+    const dx = pressed("d","arrowright")-pressed("a","arrowleft");
+    const dy = pressed("s","arrowdown")-pressed("w","arrowup");
+    const thrust = dx !== 0 || dy !== 0;
+    if (thrust) {
+      rp.manual = true;
+      rp.destination = null;
+      rp.warpTo = false;
     }
+    if (!rp.manual) return;
+    const steps = Math.max(1,Math.ceil(dt*120));
+    for (let i=0;i<steps;i++) VoidFlight.thrust(rp,dx,dy,held.has("shift"),dt/steps);
+    f.x = f.target_x = rp.x;
+    f.y = f.target_y = rp.y;
+    const moving = thrust || !!(rp.vx || rp.vy);
+    f.status = moving ? "flying" : "in the Matrix";
+    rp.manual = moving;
 
-    if (dirtyWalk && !state.accountChanged && now - lastSync > 160) {
+    // Follow the real hull, with a smaller dead zone at warp. Camera motion
+    // continues during braking so the ship cannot coast off the screen.
+    const cam = state.cam;
+    const panel = $("conv-popover").offsetWidth;
+    const width = innerWidth-panel;
+    const bottom = $("term-sheet").hidden ? innerHeight-120 : $("term-sheet").offsetTop;
+    const height = Math.max(120,bottom-80);
+    const zone = .27-.2*VoidFlight.warpFactor(rp);
+    const follow = (offset,size) => {
+      const gap = Math.sign(offset)*Math.max(0,Math.abs(offset)-size*zone);
+      return Math.sign(gap)*Math.max(Math.abs(gap)*(1-Math.exp(-dt*18)),Math.abs(offset)-size*.37);
+    };
+    cam.x -= follow(rp.x*cam.zoom+cam.x+panel/2,width);
+    cam.y -= follow(rp.y*cam.zoom+cam.y+innerHeight/2-80-height/2,height);
+    applyCamera();
+
+    // Do not open a conversation with every ship flown past at warp.
+    if (Math.hypot(rp.vx,rp.vy)<850) {
+      let nearest, distance = Infinity;
+      for (const a of state.actors.values()) {
+        if (a.id === viewerId()) continue;
+        const spot = state.renderPos.get(a.id)?.target || a;
+        const d = Math.hypot(rp.x-spot.x,rp.y-spot.y);
+        if (d < distance) { distance=d; nearest=a; }
+      }
+      const partner = getConversationPartnerId();
+      if (nearest && distance<125 && partner !== nearest.id) {
+        if (changeDestination(state.room,directConversation(nearest.id))) syncActorsDom();
+      } else if (partner && distance>210) unfocusConversation();
+    }
+    if (!moving || now-lastSync>120) {
       lastSync = now;
-      dirtyWalk = false;
-      const f = state.actors.get(viewerId());
-      if (f) {
-        fetch("/api/matrix/walk", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: viewerId(), x: f.x, y: f.y, status: held.size ? "walking" : "in the Matrix", teleport: true }),
-        }).catch(() => {});
-      }
+      fetch("/api/matrix/walk", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:viewerId(), x:Math.round(rp.x),y:Math.round(rp.y),status:f.status,teleport:true}),
+      }).catch(()=>{});
     }
-    requestAnimationFrame(loop);
-  }
-  requestAnimationFrame(loop);
+  };
 }
 
 /* -------------------- Boot -------------------- */
 
-startDustCanvases();
+startFlight();
 initPanZoomAndDrag();
 initComposer();
 initControls();
-initKeyboardMovement();
+const flyPilot = initKeyboardMovement();
 connectMatrixSse();
 window.addEventListener("void-pet-studio-ready", () => { paintPortrait(); syncActorsDom(); });
 runWorldFork(false);
@@ -1814,5 +1801,5 @@ setInterval(pollMetal, 1500);
 const reopenHc = sessionStorage.getItem("void_reopen_hc");
 if (reopenHc) {
   sessionStorage.removeItem("void_reopen_hc");
-  setTimeout(() => openHcTerminal(reopenHc, reopenHc), 180);
+  if (!initialDm) setTimeout(() => { if (!state.convSlider && !state.openTermHcId) openHcTerminal(reopenHc, reopenHc); }, 180);
 }

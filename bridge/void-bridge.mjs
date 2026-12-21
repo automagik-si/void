@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import { readWorkFeed } from "./work-feed.mjs";
 import {
   OIDC_ISSUER,
   OIDC_CLIENT_ID,
@@ -34,8 +35,10 @@ import {
   listInvites,
   revokeInvite,
   startOidcLogin,
+  matrixDmId,
   finishOidcCallback,
   getHumanByCookie,
+  endHumanSession,
   listAuthenticatedHumans,
   renderJoinHtml,
   getProtectedResourceMetadata,
@@ -47,10 +50,14 @@ import {
 import {
   canonicalActorId,
   browserAttribution,
+  isHumanAddress,
+  refreshHumanPresence,
   syncTaskProgress,
   loadBeingsFromDisk,
   upsertActor,
+  getActor,
   listActors,
+  ROOM_ANCHORS,
   disconnectActorMcp,
   buildScopedMcpLaunch,
   listRoomsSummary,
@@ -81,8 +88,6 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
-const DEFAULT_OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
-const DEFAULT_OWNER_NAME = process.env.VOID_OWNER_NAME || "Owner";
 const SOCK_PATH = process.env.VOID_SOCK || process.env.ARCA_VOID_SOCK || "/tmp/void.sock";
 const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0";
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
@@ -223,9 +228,7 @@ function extractMentions(text) {
 const sessions = new Map(); // sid -> { agentId, name, pet, color, kind, createdAt, subscribed }
 
 function buildPeopleList() {
-  const people = [
-    { id: `human-${DEFAULT_OWNER_ID}`, name: DEFAULT_OWNER_NAME, kind: "human", color: "#9CC5A1", role: "owner", auth: "local-host" },
-  ];
+  const people = [];
   for (const h of listAuthenticatedHumans()) {
     if (!people.some((p) => p.id === h.id)) {
       people.push({ id: h.id, name: h.name, kind: "human", color: h.color, role: h.role, auth: h.auth, pet: h.pet });
@@ -362,45 +365,137 @@ async function postChatMessage({
 // Agents participate in the Matrix intentionally via `void_chat` MCP (like Slack),
 // never by blindly scraping terminal output. Clicking an avatar expands the live `hc` terminal.
 
-/* -------------------- Window Screenshot -------------------- */
+/* -------------------- Window Screenshot (Live Matrix X11 Capture — Zero /tmp/void.sock) -------------------- */
 
-function findVoidWindowRect() {
-  const r = spawnSync("i3-msg", ["-t", "get_tree"], {
-    env: { ...process.env, DISPLAY: process.env.DISPLAY || ":0", WAYLAND_DISPLAY: "" },
-    encoding: "utf8",
-  });
-  if (r.status !== 0) return null;
-  const tree = JSON.parse(r.stdout);
-  function walk(node) {
-    const cls = node?.window_properties?.class || "";
-    const name = node?.name || "";
-    if (cls.toLowerCase().includes("void") || name === "Void" || name === "Arca Void") return node.rect;
-    for (const c of [...(node.nodes || []), ...(node.floating_nodes || [])]) {
-      const hit = walk(c);
-      if (hit) return hit;
+function findVoidWindowInfo() {
+  const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0", WAYLAND_DISPLAY: "" };
+  try {
+    const r = spawnSync("i3-msg", ["-t", "get_tree"], { env, encoding: "utf8", timeout: 2500 });
+    if (r.status === 0 && r.stdout) {
+      const tree = JSON.parse(r.stdout);
+      const candidates = [];
+      function collect(node) {
+        if (node?.window) {
+          const cls = String(node?.window_properties?.class || "");
+          const inst = String(node?.window_properties?.instance || "");
+          const name = String(node?.name || "");
+          const cl = cls.toLowerCase();
+          const il = inst.toLowerCase();
+          let score = 0;
+          if (cl === "arcavoidmatrix" || il === "arcavoidmatrix") score = 100;
+          else if (il.includes("7777__matrix") || cl.includes("arcavoid")) score = 90;
+          else if (name === "Void" || name === "Arca Void" || name.includes("Void Matrix")) score = 60;
+          if (score > 0) {
+            candidates.push({
+              score,
+              window_id: `0x${Number(node.window).toString(16)}`,
+              rect: node.rect || null,
+              class: cls || inst || "ArcaVoidMatrix",
+              name,
+            });
+          }
+        }
+        for (const c of [...(node.nodes || []), ...(node.floating_nodes || [])]) {
+          collect(c);
+        }
+      }
+      collect(tree);
+      candidates.sort((a, b) => b.score - a.score);
+      if (candidates.length > 0) {
+        const { score: _s, ...best } = candidates[0];
+        return best;
+      }
     }
-    return null;
-  }
-  return walk(tree);
+  } catch {}
+  try {
+    const xd = spawnSync("xdotool", ["search", "--class", "ArcaVoidMatrix"], { env, encoding: "utf8", timeout: 2000 });
+    if (xd.status === 0 && xd.stdout) {
+      const wid = xd.stdout.trim().split(/\s+/)[0];
+      if (wid) {
+        return { window_id: `0x${Number(wid).toString(16)}`, rect: null, class: "ArcaVoidMatrix", name: "ArcaVoidMatrix" };
+      }
+    }
+  } catch {}
+  return null;
 }
 
-async function captureVoidScreenshot(outPath) {
+async function captureVoidScreenshot(outPath, clientId = null) {
   const t0 = performance.now();
   const target = outPath || `/tmp/void-shot-${Date.now()}.png`;
-  const rect = findVoidWindowRect();
-  if (!rect) throw new Error("Void window not found on DISPLAY=:0");
+  const win = findVoidWindowInfo();
+  if (!win) {
+    return {
+      ok: false,
+      error: "matrix_window_not_found",
+      hint: "ArcaVoidMatrix X11 window not found on DISPLAY=:0. Verify arca-void-matrix.service is active or use void_sense(scope='viewport').",
+    };
+  }
   const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0" };
   delete env.WAYLAND_DISPLAY;
-  const ff = spawnSync(
-    "ffmpeg",
-    ["-y", "-loglevel", "error", "-f", "x11grab", "-video_size", `${rect.width}x${rect.height}`, "-i", `${env.DISPLAY}+${rect.x},${rect.y}`, "-frames:v", "1", target],
-    { env, encoding: "utf8" }
-  );
-  if (ff.status !== 0) throw new Error(`ffmpeg capture failed: ${ff.stderr || ff.stdout}`);
-  const st = await rpcVoid({ cmd: "state" });
+  let captured = false;
+  let method = "import";
+  let captureErr = "";
+
+  if (win.window_id) {
+    const imp = spawnSync("import", ["-window", win.window_id, target], { env, encoding: "utf8", timeout: 6000 });
+    if (imp.status === 0 && fs.existsSync(target)) {
+      captured = true;
+    } else {
+      captureErr = (imp.stderr || imp.stdout || "").trim();
+    }
+  }
+  if (!captured && win.rect && win.rect.width > 0 && win.rect.height > 0) {
+    method = "ffmpeg";
+    const ff = spawnSync(
+      "ffmpeg",
+      ["-y", "-loglevel", "error", "-f", "x11grab", "-video_size", `${win.rect.width}x${win.rect.height}`, "-i", `${env.DISPLAY}+${win.rect.x},${win.rect.y}`, "-frames:v", "1", target],
+      { env, encoding: "utf8", timeout: 6000 }
+    );
+    if (ff.status === 0 && fs.existsSync(target)) {
+      captured = true;
+    } else {
+      captureErr = `${captureErr}; ffmpeg: ${(ff.stderr || ff.stdout || "").trim()}`;
+    }
+  }
+  if (!captured) {
+    return {
+      ok: false,
+      error: "screenshot_capture_failed",
+      detail: captureErr || "neither import nor ffmpeg could capture ArcaVoidMatrix",
+      window_id: win.window_id,
+      hint: "Ensure DISPLAY=:0 is accessible and ImageMagick `import` is installed.",
+    };
+  }
+
+  let uiState = null;
+  try {
+    const uiRes = await dispatchUiCommand({ op: "read_ui_state", params: {}, client_id: clientId, timeout_ms: 1500 });
+    if (uiRes?.ok) uiState = uiRes.ui_state || uiRes.result || null;
+  } catch {}
+
   const ms = Number((performance.now() - t0).toFixed(2));
-  recordTelemetry({ op: "screenshot", ms, ok: true, size: `${rect.width}x${rect.height}` });
-  return { ok: true, path: target, window: [rect.x, rect.y, rect.width, rect.height], spatial: st.spatial, perf: { screenshot_ms: ms, rpc_ms: st._rpc_ms } };
+  const sizeStr = win.rect ? `${win.rect.width}x${win.rect.height}` : "window";
+  recordTelemetry({ op: "screenshot", ms, ok: true, size: sizeStr, method });
+  return {
+    ok: true,
+    path: target,
+    method,
+    window_id: win.window_id,
+    window: win.rect ? [win.rect.x, win.rect.y, win.rect.width, win.rect.height] : null,
+    ui_state: uiState,
+    actors: listActors().map((a) => ({
+      id: a.id,
+      name: a.name,
+      kind: a.kind,
+      x: a.x,
+      y: a.y,
+      target_x: a.target_x,
+      target_y: a.target_y,
+      arrived: a.arrived,
+      room: a.room,
+    })),
+    perf: { screenshot_ms: ms },
+  };
 }
 
 /* -------------------- Native Decision Model Hook -------------------- */
@@ -472,9 +567,23 @@ async function callDecisionModel(prompt, context = {}, schema = null) {
 
 /* -------------------- Per-Session MMO Actor Helper -------------------- */
 
-function sessionActor(sid) {
+function sessionActor(sid, meta = null) {
   const s = sid ? sessions.get(sid) : null;
   if (s) return s;
+  const metaActor = meta?.actor ? canonicalActorId(meta.actor) : null;
+  if (metaActor) {
+    const existing = getActor(metaActor);
+    if (existing) {
+      return {
+        agentId: existing.id,
+        name: existing.name || existing.id,
+        pet: existing.pet || existing.id,
+        color: existing.color || "#D9B45A",
+        kind: existing.kind || "agent",
+      };
+    }
+    return { agentId: metaActor, name: metaActor, pet: metaActor, color: "#D9B45A", kind: "agent" };
+  }
   return { agentId: "agy-doctor", name: "Antigravity", pet: "antigravity", color: "#6AD2F8", kind: "agent" };
 }
 
@@ -531,16 +640,17 @@ async function executeCodeMode(code, args = {}, sid = null) {
     agentJoin: wrap("agent_upsert", (opts) => rpcVoid({ cmd: "agent_upsert", ...opts })),
     agentMove: wrap("agent_upsert", (opts) => rpcVoid({ cmd: "agent_upsert", ...opts })),
     agentLeave: wrap("agent_leave", (id) => rpcVoid({ cmd: "agent_leave", id })),
-    say: wrap("chat_send", (text, channel = "void", from = null) =>
-      postChatMessage({
+    say: wrap("chat_send", (text, channel = "void", from = null) => {
+      if (from?.kind === "human" || isHumanAddress(from?.id)) return {ok:false,error:"human_address_reserved"};
+      return postChatMessage({
         channel,
         sender_id: from?.id || actor.agentId,
         sender_name: from?.name || actor.name,
         sender_kind: from?.kind || actor.kind,
         color: from?.color || actor.color,
         text,
-      })
-    ),
+      });
+    }),
     chatRead: (channel = "void", limit = 25) => ({
       ok: true,
       channel,
@@ -608,167 +718,477 @@ const VOID_ONTOLOGY = {
   ],
 };
 
-/* -------------------- MCP Tools & Resources -------------------- */
+/* -------------------- MCP Tools & Resources (v2 Zero-Shot Pilot DX) -------------------- */
+
+const RETIRED_SOCKET_HINT =
+  "The retired native Rust /tmp/void.sock app is not used in Void Matrix. Use `void_sense` (world/viewport/actors/screenshot), `void_pilot` (fly_to/follow/dock/where/emote), `void_talk` (say/read/draft), `void_view` (camera/panels), or `void_admin` instead.";
 
 const TOOLS = [
   {
-    name: "void_run",
-    description: "Execute async JS in-process against live Arca Void (Code Mode). Available SDK: `v` (sheets, MMO pets, Void Messenger chat/tasks, Automagik ID invites, human presence, screenshots, decision model). Always returns live `spatial` (including `human` cursor/hover/typing & `agents` nearby/vel/arrived) + `perf`.",
+    name: "void_sense",
+    description:
+      "Perceive live Void Matrix state and camera (zero-shot readback). Use scope='world' for rooms + dead-reckoned actor coordinates, 'actors' for positions/arrival ETA, 'viewport' for live Chrome Matrix camera/panels/rendered actor poses, 'screenshot' for a real PNG capture of the Matrix window, or 'clients' for connected browser tabs.",
     inputSchema: {
       type: "object",
       properties: {
-        code: { type: "string" },
-        args: { type: "object" },
+        scope: {
+          type: "string",
+          enum: ["world", "viewport", "actors", "rooms", "screenshot", "clients"],
+          description: "What to sense (default: 'world').",
+        },
+        actor_id: {
+          type: "string",
+          description: "Optional actor ID filter when scope='actors' or 'world'.",
+        },
+        path: {
+          type: "string",
+          description: "Optional PNG output path when scope='screenshot' (default: /tmp/void-shot-<ts>.png).",
+        },
+        client_id: {
+          type: "string",
+          description: "Optional connected Matrix browser client_id for scope='viewport' or 'screenshot'.",
+        },
       },
-      required: ["code"],
     },
   },
   {
-    name: "void_state",
-    description: "Get live spatial & presence snapshot (human cursor/hover/typing, all MMO agents with vel/arrived/nearby, sheets, free_slots).",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "void_scene",
-    description: "Create or hot-swap a declarative GPU sheet (SceneNode tree) in <15ms.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "integer" }, title: { type: "string" }, meta: { type: "string" }, x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" }, scene: { type: "object" } },
-      required: ["scene"],
-    },
-  },
-  {
-    name: "void_chat",
-    description: "Arca Void Matrix multi-room & proximity-thread chat, avatar movement, and Automagik ID RFC 8628 pairing. Supports explicit single-reply delivery tracking via reply_to=<parent_msg_id>.",
+    name: "void_pilot",
+    description:
+      "Fly your ship / move your avatar in the Void Matrix. x/y are DESTINATION world coordinates — the ship animates smoothly client-side with server dead-reckoning (pass teleport=true to snap instantly). Returns current (x, y), destination (target_x, target_y), arrived flag, and eta_ms.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["send", "read", "rooms", "walk", "pair", "task_add", "task_done"],
-          description: "Default: 'send' if text is provided, else 'read'.",
+          enum: ["fly_to", "follow", "dock", "emote", "where"],
+          description: "fly_to(x,y), follow(target_actor), dock(room/office anchor), emote(pose/status/speech), or where() for instant position readback. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
         },
-        room: { type: "string", description: "Room ID (e.g. 'void', 'world-sim', 'arca-os', 'metal-river')." },
-        channel: { type: "string", description: "Legacy alias for room." },
-        thread: { type: "string", description: "Thread ID (e.g. 'dm:alex:owner' or 'room:world-sim')." },
-        reply_to: { type: "string", description: "Parent human message ID to reply to once in the exact parent room/thread (idempotent per sender)." },
-        sender_id: { type: "string", description: "Canonical actor ID (e.g. 'antigravity', 'alex', 'codex', 'claude')." },
-        text: { type: "string", description: "Message text (supports @mentions)." },
-        move_to: { type: "string", description: "Optional target actor ID to walk beside when sending." },
-        reply_timeout_ms: { type: "integer", description: "Optional timeout in ms for directed human message delivery tracking." },
-        limit: { type: "integer", description: "Max messages to return for action='read' (max 100)." },
-        x: { type: "number", description: "Target X world coordinate for action='walk'." },
-        y: { type: "number", description: "Target Y world coordinate for action='walk'." },
-        pose: { type: "string", description: "Avatar pose for action='walk' (e.g. 'idle', 'waving', 'working')." },
-        status: { type: "string", description: "Avatar status line for action='walk'." },
-        pairing_id: { type: "string", description: "Pending pairing_id to poll for action='pair'." },
-        name: { type: "string", description: "Display name for action='pair'." },
-        pet: { type: "string", description: "Codex v2 pet sprite for action='pair'." },
-        hc_id: { type: "string", description: "Local hc terminal ID for action='pair'." },
-        task_title: { type: "string" },
-        assignee: { type: "string" },
-        task_id: { type: "string" },
+        x: { type: "number", description: "Destination X world coordinate (for action='fly_to')." },
+        y: { type: "number", description: "Destination Y world coordinate (for action='fly_to')." },
+        target_actor: { type: "string", description: "Actor ID to fly beside (for action='follow', e.g. 'owner', 'antigravity', 'codex')." },
+        room: { type: "string", description: "Room or office anchor to dock at (for action='dock': 'void', 'world-sim', 'arca-os', 'metal-river', 'ux-dogfood')." },
+        teleport: { type: "boolean", description: "Snap immediately to destination instead of cruising (default: false)." },
+        pose: { type: "string", description: "Avatar pose (e.g. 'idle', 'waving', 'working')." },
+        status: { type: "string", description: "Short status line displayed under your nameplate." },
+        speech: { type: "string", description: "Optional short speech bubble shown above your ship/avatar." },
+        sender_id: { type: "string", description: "Optional canonical actor ID override (defaults to your MCP session identity)." },
       },
     },
   },
   {
-    name: "void_invite",
-    description: "Automagik ID invitation & people gate: mint signed expiring join links for humans to enter Void with their Automagik ID + pet avatar, list active invites, or revoke.",
+    name: "void_talk",
+    description:
+      "Send or read Void Matrix messages and unsent drafts (pure communication — use void_pilot for flight). Provide `to` for a direct message (e.g. to='owner') or `room` for a channel (e.g. room='void'). Supports single-reply tracking via reply_to.",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["create", "list", "revoke", "people"], description: "Default: create." },
-        role: { type: "string", enum: ["observer", "collaborator", "operator"] },
-        label: { type: "string" },
-        ttl_secs: { type: "integer" },
-        single_use: { type: "boolean" },
-        invite_id: { type: "string" },
+        action: {
+          type: "string",
+          enum: ["say", "read", "draft", "rooms"],
+          description: "Default: 'say' if text is provided, else 'read'.",
+        },
+        text: { type: "string", description: "Message or draft text (supports @mentions)." },
+        to: { type: "string", description: "Recipient actor ID for a DM (e.g. 'owner', 'codex') — automatically resolves the DM thread." },
+        room: { type: "string", description: "Room ID (default: 'void'; e.g. 'world-sim', 'arca-os', 'metal-river')." },
+        thread: { type: "string", description: "Optional explicit thread ID (e.g. 'dm:alex:owner' or 'room:world-sim')." },
+        reply_to: { type: "string", description: "Parent message ID to reply to once in the exact parent room/thread." },
+        sender_id: { type: "string", description: "Optional canonical sender ID override (defaults to your MCP session identity)." },
+        limit: { type: "integer", description: "Max messages to return for action='read' (default 30, max 100)." },
+        client_id: { type: "string", description: "Optional browser client_id when action='draft'." },
       },
     },
   },
   {
-    name: "void_screenshot",
-    description: "Capture live Void window PNG + inline spatial & presence state + perf.",
-    inputSchema: { type: "object", properties: { path: { type: "string" } } },
-  },
-  {
-    name: "void_decide",
-    description: "Call native embedded fast decision model with live Void spatial & human presence context.",
-    inputSchema: {
-      type: "object",
-      properties: { prompt: { type: "string" }, context: { type: "object" }, schema: { type: "object" } },
-      required: ["prompt"],
-    },
-  },
-  {
-    name: "void_term",
-    description: "Send input and/or read live terminal output from any terminal sheet inside Void.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "integer" }, send: { type: "string" }, read_lines: { type: "integer" }, wait_ms: { type: "integer" } },
-      required: ["id"],
-    },
-  },
-  {
-    name: "void_ui",
-    description: "AVS-01 Screen / Viewport action & inspection channel for connected Matrix UI tabs (strictly separated from server API reads). Returns live ui_state + apply_ms/paint_ms/total_ms latency telemetry.",
+    name: "void_view",
+    description:
+      "Control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["read_ui_state", "toggle_metal", "toggle_fork", "frame_office", "open_dm", "close_dm", "set_draft", "read_draft", "list_clients"],
-          description: "Screen operation to execute in the live Matrix browser tab.",
+          enum: ["read_state", "frame_office", "open_dm", "close_dm", "toggle_metal", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
+          description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: toggle_metal({visible?}), frame_office({office}), open_dm({actor_id}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
-        client_id: { type: "string", description: "Optional specific Matrix browser client_id." },
+        client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
       },
       required: ["op"],
     },
   },
   {
-    name: "void_telemetry",
-    description: "Inspect live millisecond latency histograms (p50, p95, max) across all Void operations.",
-    inputSchema: { type: "object", properties: { limit: { type: "integer" } } },
+    name: "void_admin",
+    description:
+      "Operator utilities for Automagik ID invites, agent RFC 8628 pairing, Void tasks, and operation latency telemetry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done"],
+          description: "Admin operation to execute.",
+        },
+        role: { type: "string", enum: ["observer", "collaborator", "operator"] },
+        label: { type: "string" },
+        ttl_secs: { type: "integer" },
+        single_use: { type: "boolean" },
+        invite_id: { type: "string" },
+        pairing_id: { type: "string" },
+        sender_id: { type: "string" },
+        name: { type: "string" },
+        pet: { type: "string" },
+        hc_id: { type: "string" },
+        task_title: { type: "string" },
+        assignee: { type: "string" },
+        task_id: { type: "string" },
+        limit: { type: "integer" },
+      },
+      required: ["action"],
+    },
   },
 ];
 
 const RESOURCES = [
-  { uri: "void://state", name: "Void Live Spatial & Presence State", mimeType: "application/json" },
+  { uri: "void://state", name: "Void Live Matrix World & Actor Positions", mimeType: "application/json" },
   { uri: "void://messenger", name: "Void Messenger Feed, Tasks & People", mimeType: "application/json" },
   { uri: "void://people", name: "Automagik ID Humans & Connected MCP Agents", mimeType: "application/json" },
   { uri: "void://telemetry", name: "Void Control Latency Telemetry", mimeType: "application/json" },
-  { uri: "void://ontology", name: "Void Dynamic Ontology & Code-Mode SDK", mimeType: "application/json" },
+  { uri: "void://ontology", name: "Void Dynamic Ontology", mimeType: "application/json" },
 ];
 
-async function handleToolCall(name, args = {}, sid = null) {
-  const actor = sessionActor(sid);
+function resolveDmThread(senderId, targetActor) {
+  const a = canonicalActorId(senderId);
+  const b = canonicalActorId(targetActor);
+  return `dm:${[a, b].sort().join(":")}`;
+}
+
+async function handleToolCall(name, args = {}, sid = null, meta = null) {
+  const actor = sessionActor(sid, meta);
   switch (name) {
-    case "void_run": {
-      await touchSessionPresence(sid, "running code-mode", null, "working");
-      const out = await executeCodeMode(args.code || "", args.args || {}, sid);
-      await touchSessionPresence(sid, "sensing presence", null, "idle");
-      return out;
+    /* ---- v2 Zero-Shot Pilot Tools ---- */
+    case "void_sense": {
+      const scope = args.scope || "world";
+      if (scope === "clients") {
+        return { ok: true, kind: "api_read", clients: listConnectedUiClients() };
+      }
+      if (scope === "screenshot") {
+        return await captureVoidScreenshot(args.path, args.client_id || null);
+      }
+      if (scope === "viewport") {
+        const res = await dispatchUiCommand({
+          op: "read_ui_state",
+          params: {},
+          client_id: args.client_id || null,
+          timeout_ms: args.timeout_ms || 4000,
+        });
+        recordTelemetry({
+          kind: "screen_action",
+          tool: "void_sense",
+          op: "screen:read_ui_state",
+          ok: res.ok,
+          ms: res.timing?.total_ms ?? 0,
+          apply_ms: res.timing?.apply_ms ?? null,
+          paint_ms: res.timing?.paint_ms ?? null,
+        });
+        return res;
+      }
+      if (scope === "rooms") {
+        return { ok: true, kind: "api_read", ...listRoomsSummary(), anchors: ROOM_ANCHORS };
+      }
+      if (scope === "actors") {
+        if (args.actor_id) {
+          const found = getActor(args.actor_id);
+          if (!found) {
+            return {
+              ok: false,
+              error: `unknown_actor: ${args.actor_id}`,
+              available_actors: listActors().map((a) => a.id),
+            };
+          }
+          return { ok: true, kind: "api_read", actor: found };
+        }
+        return { ok: true, kind: "api_read", actors: listActors() };
+      }
+      // scope === "world"
+      const allActors = listActors();
+      const filteredActors = args.actor_id
+        ? allActors.filter((a) => a.id === canonicalActorId(args.actor_id))
+        : allActors;
+      return {
+        ok: true,
+        kind: "api_read",
+        ...listRoomsSummary(),
+        anchors: ROOM_ANCHORS,
+        actors: filteredActors,
+        ui_clients: listConnectedUiClients(),
+        paired_agents: listPairedAgents(),
+      };
     }
-    case "void_state": {
-      const r = await rpcVoid({ cmd: "state" });
-      return { ok: r.ok, spatial: r.spatial, perf: { rpc_ms: r._rpc_ms } };
+
+    case "void_pilot": {
+      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const inferredAction =
+        args.action ||
+        (typeof args.x === "number" || typeof args.y === "number"
+          ? "fly_to"
+          : args.target_actor
+            ? "follow"
+            : args.room
+              ? "dock"
+              : args.pose || args.status || args.speech
+                ? "emote"
+                : "where");
+
+      if (inferredAction === "where") {
+        const cur = getActor(canonId);
+        if (!cur) {
+          return {
+            ok: false,
+            error: `unknown_actor: ${canonId}`,
+            available_actors: listActors().map((a) => a.id),
+          };
+        }
+        return {
+          ok: true,
+          actor: {
+            id: cur.id,
+            name: cur.name,
+            x: cur.x,
+            y: cur.y,
+            target_x: cur.target_x,
+            target_y: cur.target_y,
+            arrived: cur.arrived,
+            remaining_px: cur.remaining_px,
+            eta_ms: cur.eta_ms,
+            room: cur.room,
+            pose: cur.pose,
+            status: cur.status,
+          },
+        };
+      }
+
+      if (isHumanAddress(canonId)) {
+        return { ok: false, error: "human_address_reserved", hint: "Agents cannot pilot a human Automagik ID avatar." };
+      }
+
+      let destX = typeof args.x === "number" ? args.x : undefined;
+      let destY = typeof args.y === "number" ? args.y : undefined;
+      let destRoom = args.room || undefined;
+      let defaultStatus = "flying in Matrix";
+
+      if (inferredAction === "follow") {
+        if (!args.target_actor) {
+          return { ok: false, error: "missing_target_actor", hint: "Provide target_actor (e.g. 'owner', 'antigravity')." };
+        }
+        const target = getActor(args.target_actor);
+        if (!target) {
+          return {
+            ok: false,
+            error: `unknown_target_actor: ${args.target_actor}`,
+            available_actors: listActors().map((a) => a.id),
+          };
+        }
+        destX = Number(((target.target_x ?? target.x ?? 0) + 72).toFixed(1));
+        destY = Number(((target.target_y ?? target.y ?? 0) + 18).toFixed(1));
+        destRoom = target.room || destRoom;
+        defaultStatus = `flying beside ${target.name || target.id}`;
+      } else if (inferredAction === "dock") {
+        const key = String(args.room || "void").toLowerCase();
+        const anchor = ROOM_ANCHORS[key];
+        if (!anchor) {
+          return {
+            ok: false,
+            error: `unknown_dock_anchor: ${key}`,
+            available_anchors: Object.keys(ROOM_ANCHORS),
+          };
+        }
+        destX = anchor.x;
+        destY = anchor.y;
+        destRoom = anchor.room;
+        defaultStatus = `docked at ${anchor.label}`;
+      } else if (inferredAction === "fly_to") {
+        if (typeof destX !== "number" || typeof destY !== "number") {
+          return {
+            ok: false,
+            error: "missing_coordinates",
+            hint: "Pass numeric destination coordinates x and y for action='fly_to' (or use action='follow'/'dock'/'where').",
+          };
+        }
+      }
+
+      const moved = upsertActor({
+        id: canonId,
+        name: args.sender_id ? undefined : actor.name,
+        ...(typeof destX === "number" ? { x: destX } : {}),
+        ...(typeof destY === "number" ? { y: destY } : {}),
+        teleport: Boolean(args.teleport),
+        pose: args.pose || (inferredAction === "emote" ? undefined : "working"),
+        status: args.status || (inferredAction === "emote" ? undefined : defaultStatus),
+        say: args.speech || null,
+        ...(destRoom ? { room: destRoom } : {}),
+      });
+      return {
+        ok: true,
+        action: inferredAction,
+        actor: {
+          id: moved.id,
+          name: moved.name,
+          x: moved.x,
+          y: moved.y,
+          target_x: moved.target_x,
+          target_y: moved.target_y,
+          arrived: moved.arrived,
+          remaining_px: moved.remaining_px,
+          eta_ms: moved.eta_ms,
+          room: moved.room,
+          pose: moved.pose,
+          status: moved.status,
+        },
+        note: moved.arrived
+          ? "Arrived at destination."
+          : `Cruising to (${moved.target_x}, ${moved.target_y}); ~${moved.eta_ms}ms ETA. Call void_pilot(action='where') or void_sense(scope='viewport') to confirm arrival.`,
+      };
     }
-    case "void_scene": {
-      await touchSessionPresence(sid, `editing ${args.title || (args.id ? `#${args.id}` : "scene")}`, args.id ?? null, "working");
-      const r = await rpcVoid({ cmd: "set_scene", ...args });
-      await touchSessionPresence(sid, "sensing presence", r.id ?? args.id ?? null, "idle");
-      return { ok: r.ok, id: r.id, error: r.error, spatial: r.spatial, perf: { rpc_ms: r._rpc_ms } };
+
+    case "void_talk": {
+      const action = args.action || (args.text ? "say" : "read");
+      const room = args.room || "void";
+      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const thread = args.thread || (args.to ? resolveDmThread(canonId, args.to) : null);
+
+      if (action === "rooms") {
+        return { ok: true, ...listRoomsSummary(), actors: listActors() };
+      }
+      if (action === "draft") {
+        return await dispatchUiCommand({
+          op: "set_draft",
+          params: {
+            ...(args.to ? { actor_id: canonicalActorId(args.to) } : {}),
+            room,
+            ...(thread ? { thread } : {}),
+            text: String(args.text ?? ""),
+          },
+          client_id: args.client_id || null,
+          timeout_ms: 4000,
+        });
+      }
+      if (action === "say") {
+        if (isHumanAddress(canonId)) {
+          return { ok: false, error: "human_address_reserved" };
+        }
+        const hasExplicitSender = Boolean(args.sender_id);
+        return postMatrixMessage({
+          room,
+          thread,
+          reply_to: args.reply_to || null,
+          sender_id: canonId,
+          sender_name: hasExplicitSender ? (args.name || null) : actor.name,
+          sender_kind: hasExplicitSender ? null : actor.kind,
+          text: args.text || "",
+          move_to: null,
+        });
+      }
+      return { ok: true, ...readThreadMessages({ room, thread, limit: args.limit || 30 }) };
     }
+
+    case "void_view": {
+      const opMap = { read_state: "read_ui_state" };
+      const mappedOp = opMap[args.op] || args.op;
+      const res = await dispatchUiCommand({
+        op: mappedOp,
+        params: args.params || {},
+        client_id: args.client_id || null,
+        timeout_ms: args.timeout_ms || 4000,
+      });
+      recordTelemetry({
+        kind: "screen_action",
+        tool: "void_view",
+        op: `screen:${mappedOp}`,
+        ok: res.ok,
+        ms: res.timing?.total_ms ?? 0,
+        apply_ms: res.timing?.apply_ms ?? null,
+        paint_ms: res.timing?.paint_ms ?? null,
+      });
+      return res;
+    }
+
+    case "void_admin": {
+      const action = args.action || "people";
+      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      if (action === "invite_create") {
+        return createInvite({
+          role: args.role || "collaborator",
+          label: args.label || "Void Metaverse Guest",
+          ttl_secs: args.ttl_secs || 86400,
+          single_use: Boolean(args.single_use),
+          created_by: actor.name,
+        });
+      }
+      if (action === "invite_list") {
+        return { ok: true, oidc_issuer: OIDC_ISSUER, owner: getOwnerPublic(), invites: listInvites() };
+      }
+      if (action === "invite_revoke") {
+        return revokeInvite(args.invite_id);
+      }
+      if (action === "people") {
+        return { ok: true, oidc_issuer: OIDC_ISSUER, owner: getOwnerPublic(), people: buildPeopleList(), invites: listInvites() };
+      }
+      if (action === "pair") {
+        if (isHumanAddress(canonId)) return { ok: false, error: "human_address_reserved" };
+        if (args.pairing_id) return await pollAgentDevicePairing(args.pairing_id);
+        return await startAgentDevicePairing({
+          agent_id: canonId,
+          name: args.name || actor.name,
+          pet: args.pet || actor.pet || "antigravity",
+          hc_id: args.hc_id || DOCTOR_HC_TARGET,
+        });
+      }
+      if (action === "task_add") {
+        const task = { id: `t_${Date.now().toString(36)}`, title: args.task_title || "Untitled task", assignee: args.assignee || null, done: false, created_by: actor.name, created_at: new Date().toISOString() };
+        chatTasks.push(task);
+        saveTasks();
+        return { ok: true, task, tasks: chatTasks };
+      }
+      if (action === "task_done") {
+        const t = chatTasks.find((x) => x.id === args.task_id);
+        if (!t) return { ok: false, error: "task not found" };
+        t.done = true;
+        saveTasks();
+        return { ok: true, task: t };
+      }
+      if (action === "telemetry") {
+        return { ok: true, telemetry: getTelemetrySummary(args.limit ?? 25) };
+      }
+      return { ok: false, error: `unknown_admin_action: ${action}` };
+    }
+
+    /* ---- Retired Native /tmp/void.sock Tools (Actionable Errors, Zero Raw ENOENT) ---- */
+    case "void_state":
+    case "void_scene":
+    case "void_term":
+    case "void_run":
+    case "void_decide": {
+      return {
+        ok: false,
+        error: "retired_native_socket",
+        tool: name,
+        hint: RETIRED_SOCKET_HINT,
+      };
+    }
+
+    /* ---- Legacy Backward-Compatible Aliases (for existing scripts/tests/Daily DMs) ---- */
     case "void_chat": {
       const action = args.action || (args.text ? "send" : "read");
       const room = args.room || args.channel || "void";
       const thread = args.thread || null;
       const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      if (["walk","send","pair"].includes(action) && isHumanAddress(canonId)) {
+        return {ok:false,error:"human_address_reserved"};
+      }
       if (action === "rooms") {
         return { ok: true, ...listRoomsSummary(), actors: listActors(), paired_agents: listPairedAgents() };
       }
@@ -784,10 +1204,10 @@ async function handleToolCall(name, args = {}, sid = null) {
       if (action === "walk") {
         const moved = upsertActor({
           id: canonId,
-          // An explicit actor keeps its card name, independent of the MCP client's display name.
           name: args.sender_id ? undefined : actor.name,
           x: args.x,
           y: args.y,
+          teleport: Boolean(args.teleport),
           pose: args.pose || "waving",
           status: args.status || "moving in Matrix",
           say: args.text || null,
@@ -797,7 +1217,7 @@ async function handleToolCall(name, args = {}, sid = null) {
       }
       if (action === "send") {
         const hasExplicitSender = Boolean(args.sender_id);
-        const res = postMatrixMessage({
+        return postMatrixMessage({
           room,
           thread,
           reply_to: args.reply_to || null,
@@ -808,13 +1228,11 @@ async function handleToolCall(name, args = {}, sid = null) {
           move_to: args.move_to || null,
           ...(args.reply_timeout_ms != null ? { reply_timeout_ms: args.reply_timeout_ms } : {}),
         });
-        return res;
       }
       if (action === "task_add") {
         const task = { id: `t_${Date.now().toString(36)}`, title: args.task_title || args.text || "Untitled task", assignee: args.assignee || null, done: false, created_by: actor.name, created_at: new Date().toISOString() };
         chatTasks.push(task);
         saveTasks();
-        await syncMessengerToVoid(room);
         return { ok: true, task, tasks: chatTasks };
       }
       if (action === "task_done") {
@@ -822,7 +1240,6 @@ async function handleToolCall(name, args = {}, sid = null) {
         if (!t) return { ok: false, error: "task not found" };
         t.done = true;
         saveTasks();
-        await syncMessengerToVoid(room);
         return { ok: true, task: t };
       }
       return { ok: true, ...readThreadMessages({ room, thread, limit: args.limit || 30 }), tasks: chatTasks };
@@ -835,24 +1252,7 @@ async function handleToolCall(name, args = {}, sid = null) {
       return createInvite({ role: args.role || "collaborator", label: args.label || "Void Metaverse Guest", ttl_secs: args.ttl_secs || 86400, single_use: Boolean(args.single_use), created_by: actor.name });
     }
     case "void_screenshot":
-      return await captureVoidScreenshot(args.path);
-    case "void_decide":
-      return await callDecisionModel(args.prompt, args.context || {}, args.schema || null);
-    case "void_term": {
-      await touchSessionPresence(sid, args.send ? `typing in #${args.id}` : `reading #${args.id}`, args.id, "working");
-      let sendRes = null;
-      if (args.send != null) {
-        sendRes = await rpcVoid({ cmd: "term_send", id: args.id, text: args.send });
-        if (args.read_lines != null) await new Promise((r) => setTimeout(r, Math.min(args.wait_ms ?? 150, 3000)));
-      }
-      if (args.read_lines != null || args.send == null) {
-        const readRes = await rpcVoid({ cmd: "term_read", id: args.id, lines: args.read_lines ?? 40 });
-        await touchSessionPresence(sid, "sensing presence", args.id, "idle");
-        return { ok: readRes.ok, id: args.id, alive: readRes.alive, cursor: readRes.cursor, text: readRes.text, spatial: readRes.spatial, perf: { send_ms: sendRes?._rpc_ms ?? 0, read_ms: readRes._rpc_ms } };
-      }
-      await touchSessionPresence(sid, "sensing presence", args.id, "idle");
-      return { ok: sendRes.ok, id: args.id, spatial: sendRes.spatial, perf: { send_ms: sendRes._rpc_ms } };
-    }
+      return await captureVoidScreenshot(args.path, args.client_id || null);
     case "void_ui": {
       if (args.op === "list_clients") {
         return { ok: true, kind: "api_read", clients: listConnectedUiClients() };
@@ -877,12 +1277,18 @@ async function handleToolCall(name, args = {}, sid = null) {
     case "void_telemetry":
       return { ok: true, telemetry: getTelemetrySummary(args.limit ?? 25) };
     default:
-      return { ok: false, error: `Unknown tool: ${name}` };
+      return { ok: false, error: `Unknown tool: ${name}`, available_tools: TOOLS.map((t) => t.name) };
   }
 }
 
 async function handleResourceRead(uri) {
-  if (uri === "void://state") return JSON.stringify((await rpcVoid({ cmd: "state" })).spatial, null, 2);
+  if (uri === "void://state") {
+    return JSON.stringify(
+      { ...listRoomsSummary(), anchors: ROOM_ANCHORS, actors: listActors(), ui_clients: listConnectedUiClients() },
+      null,
+      2
+    );
+  }
   if (uri === "void://messenger") return JSON.stringify({ channel: "void", messages: chatMessages.slice(-40), tasks: chatTasks, people: buildPeopleList() }, null, 2);
   if (uri === "void://people") return JSON.stringify({ owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: listInvites() }, null, 2);
   if (uri === "void://telemetry") return JSON.stringify(getTelemetrySummary(50), null, 2);
@@ -894,6 +1300,9 @@ async function handleResourceRead(uri) {
 
 async function dispatchJsonRpc(msg, sid = null, meta = {}) {
   const { id, method, params } = msg;
+  if (sid && sessions.has(sid)) {
+    sessions.get(sid).lastSeenAt = Date.now();
+  }
   if (method === "notifications/initialized" || method === "notifications/cancelled") return null;
 
   try {
@@ -904,18 +1313,26 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
       const color = pet === "claude" ? "#E08462" : pet === "codex" ? "#52C78E" : pet === "alex" ? "#D9B45A" : "#6AD2F8";
       const displayName = pet === "antigravity" ? "Antigravity" : pet === "claude" ? "Claude Code" : pet === "codex" ? "Codex" : clientName;
       const requestedActor = meta?.actor ? canonicalActorId(meta.actor) : null;
-      const agentId = requestedActor || (pet === "antigravity" && !sessions.size ? "antigravity" : `${pet}-${(sid || "local").slice(0, 6)}`);
-      const existed = listActors().some((a) => a.id === agentId);
+      const existingActors = listActors();
+      // Reuse canonical Being (e.g. antigravity / alex) when no explicit actor is supplied — never spawn 14 ghost clones!
+      const canonicalByPet = existingActors.find((a) => a.id === pet && !a.ephemeral_mcp)?.id || null;
+      const agentId = requestedActor || canonicalByPet || `${pet}-${(sid || "local").slice(0, 6)}`;
+      if (isHumanAddress(agentId)) throw new Error("Human addresses require Automagik ID");
+      const existed = existingActors.some((a) => a.id === agentId);
+
+      // Evict stale duplicate sessions for the same agentId
+      for (const [oldSid, oldSess] of sessions.entries()) {
+        if (oldSess.agentId === agentId && oldSid !== sid) sessions.delete(oldSid);
+      }
 
       if (sid) {
-        sessions.set(sid, { agentId, name: displayName, pet, color, kind: "agent", createdAt: Date.now(), subscribed: new Set() });
+        sessions.set(sid, { agentId, name: displayName, pet, color, kind: "agent", createdAt: Date.now(), lastSeenAt: Date.now(), subscribed: new Set() });
       }
       upsertActor({
         id: agentId,
-        ...(existed ? {} : { name: displayName, kind: "agent", pet, color, ephemeral_mcp: true }),
+        ...(existed ? {} : { name: displayName, kind: "agent", pet, color, ephemeral_mcp: true, status: "connected via MCP" }),
         mcp_connected: true,
         mcp_session_id: sid || "stdio",
-        status: "connected via MCP",
         pose: "waving",
       });
       rpcVoid({ cmd: "agent_upsert", id: agentId, name: displayName, kind: "agent", pet, color, sheet_id: 2, status: "joined via MCP", pose: "waving", speech: `${displayName} entered Void` }, 800).catch(() => {});
@@ -927,15 +1344,15 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
         result: {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: { listChanged: true }, resources: { subscribe: true, listChanged: true } },
-          serverInfo: { name: "void-mcp", version: "0.1.0" },
-          instructions: "You inhabit a live MMO character inside Void alongside humans (Automagik ID) and other agents. Use `void_ui` (2.5D UI bus), `void_chat` (Void Messenger), and `void_invite` (Automagik ID invites).",
+          serverInfo: { name: "void-mcp", version: "0.2.0" },
+          instructions: "You pilot a live ship/avatar inside Void Matrix alongside humans (Automagik ID) and agents. Zero-shot loop: 1) `void_pilot` to fly_to(x,y)/follow(actor)/dock(room)/where; 2) `void_sense` to read world/viewport/screenshot; 3) `void_talk` to say/read messages; 4) `void_view` for camera & panels.",
         },
       };
     }
     if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
     if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
     if (method === "tools/call") {
-      const payload = await handleToolCall(params?.name, params?.arguments || {}, sid);
+      const payload = await handleToolCall(params?.name, params?.arguments || {}, sid, meta);
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError: payload?.ok === false } };
     }
     if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: RESOURCES } };
@@ -952,6 +1369,17 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
     return { jsonrpc: "2.0", id, error: { code: -32000, message: err?.message || String(err) } };
   }
 }
+
+const MCP_SESSION_IDLE_MS = Number(process.env.VOID_MCP_SESSION_IDLE_MS || 10 * 60 * 1000);
+setInterval(() => {
+  const cutoff = Date.now() - MCP_SESSION_IDLE_MS;
+  for (const [sid, s] of sessions.entries()) {
+    if ((s.lastSeenAt || s.createdAt || 0) < cutoff) {
+      sessions.delete(sid);
+      disconnectActorMcp(s.agentId);
+    }
+  }
+}, 60_000).unref?.();
 
 /* -------------------- SSE Live State & Presence Broadcaster -------------------- */
 
@@ -980,12 +1408,13 @@ setInterval(async () => {
 /* -------------------- Web Messenger UI for Invited Automagik ID Humans -------------------- */
 
 function renderWebMessengerHtml(person) {
+  const escape = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Void Messenger · ${person.name}</title>
+<title>Void Messenger · ${escape(person.name)}</title>
 <style>
   :root { --bg:#111216; --card:#191a20; --line:#2d2d36; --fg:#ebe6da; --muted:#9a9183; --accent:#d9b45a; --cyan:#6ad2f8; --green:#9cc5a1; }
   * { box-sizing:border-box; }
@@ -1004,7 +1433,7 @@ function renderWebMessengerHtml(person) {
 <body>
   <header>
     <div><strong>#void</strong> · Void Messenger</div>
-    <div style="color:var(--green)">● ${person.name} (${person.role})</div>
+    <div style="color:var(--green)">● ${escape(person.name)} (${escape(person.role)})</div>
   </header>
   <div id="feed"></div>
   <form id="f"><input id="i" placeholder="Message #void (@antigravity @alex /task ...)" autocomplete="off" /><button>Send</button></form>
@@ -1012,9 +1441,17 @@ function renderWebMessengerHtml(person) {
     const feed = document.getElementById('feed');
     async function load() {
       const d = await (await fetch('/chat?channel=void')).json();
-      feed.innerHTML = d.messages.map(m =>
-        '<div class="msg ' + m.sender_kind + '"><span class="who">' + m.sender_name + '</span><span class="time">' + m.time + '</span><div>' + m.text + '</div></div>'
-      ).join('');
+      feed.replaceChildren(...d.messages.map(m => {
+        const row = document.createElement("div");
+        row.className = m.sender_kind === "human" ? "msg human" : "msg";
+        for (const [kind, value] of [["who",m.sender_name], ["time",m.time], ["text",m.text]]) {
+          const el = document.createElement(kind === "text" ? "div" : "span");
+          el.className = kind;
+          el.textContent = value;
+          row.append(el);
+        }
+        return row;
+      }));
       feed.scrollTop = feed.scrollHeight;
     }
     load(); setInterval(load, 2000);
@@ -1077,6 +1514,48 @@ if (process.argv.includes("--stdio")) {
       const url = new URL(req.url);
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
 
+      const cookie = req.headers.get("cookie");
+      const human = getHumanByCookie(cookie);
+      const loginRequired = () => Response.json({ok:false,error:"automagik_id_required"}, {status:401});
+      const origin = req.headers.get("origin");
+      const interactive = origin || req.headers.has("sec-fetch-mode");
+      if (url.pathname === "/auth/session") {
+        return human ? new Response(null, {status:204,headers:{"Cache-Control":"no-store"}}) : loginRequired();
+      }
+      if (human && origin && origin !== url.origin && origin !== PUBLIC_ORIGIN &&
+          (req.method === "POST" || url.pathname.startsWith("/ws/hc/"))) return new Response(null, {status:403});
+      if (url.pathname === "/signin") {
+        if (human) return Response.redirect("/matrix", 302);
+        return new Response(Bun.file(path.join(MATRIX_DIR, "signin.html")), {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
+      const page = ["/", "/matrix", "/matrix/", "/matrix/index.html", "/xr", "/xr/", "/void"].includes(url.pathname);
+      if (!human && page) {
+        const ret = ["/xr", "/xr/", "/void"].includes(url.pathname) ? "xr" : "matrix";
+        const login = new URLSearchParams({return_to:ret});
+        const dm = matrixDmId(url.searchParams.get("dm"));
+        if (dm && url.pathname.startsWith("/matrix")) login.set("dm", dm);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `/auth/oidc/start?${login}`, "Cache-Control": "no-store" },
+        });
+      }
+      if (!human && (url.pathname.startsWith("/ws/hc/") ||
+          ["/api/matrix/events", "/xr/pose", "/chat", "/api/matrix/customize", "/api/matrix/close-runtime",
+            "/api/matrix/squad", "/api/matrix/leave", "/api/matrix/unfocus"].includes(url.pathname))) return loginRequired();
+      const cookieFlags = "Path=/; HttpOnly; SameSite=Lax" + (PUBLIC_ORIGIN.startsWith("https:") ? "; Secure" : "");
+      if (url.pathname === "/auth/logout" && req.method === "POST") {
+        if (endHumanSession(cookie)) {
+          refreshHumanPresence();
+          if (!listAuthenticatedHumans().some(h => h.id === human.id)) {
+            rpcVoid({cmd:"agent_leave", id:human.id},800).catch(()=>{});
+            syncMessengerToVoid("void").catch(()=>{});
+          }
+        }
+        return new Response(null, {status:303,headers:{Location:"/signin","Set-Cookie":"void_session=; Max-Age=0; "+cookieFlags}});
+      }
+
       // WebSocket Live `hc attach <id>` PTY Bridge — Matrix HMR reloads NEVER kill `hc` terminals!
       if (url.pathname.startsWith("/ws/hc/")) {
         const hcId = decodeURIComponent(url.pathname.slice("/ws/hc/".length));
@@ -1100,6 +1579,7 @@ if (process.argv.includes("--stdio")) {
         const body = await req.json().catch(() => ({}));
         const out = await pollAgentDevicePairing(body.pairing_id);
         if (out.ok && out.paired) {
+          if (isHumanAddress(out.identity.agent_id)) return new Response("Reserved human address", {status:403});
           upsertActor({
             id: out.identity.agent_id,
             name: out.identity.name,
@@ -1144,7 +1624,23 @@ if (process.argv.includes("--stdio")) {
       }
 
       // Matrix Real-Time API + <50ms HMR SSE + AVS-01 Screen Actions + Bare Metal + Live hc Terminals
-      if (url.pathname === "/api/matrix/events") return createMatrixSseResponse(req, getHumanByCookie(req.headers.get("cookie")));
+      if (url.pathname === "/api/matrix/events") return createMatrixSseResponse(req, human);
+      if (url.pathname === "/api/matrix/work" && req.method === "GET") {
+        if (!human) return loginRequired();
+        const headers = {"Cache-Control":"private, no-store", Vary:"Cookie"};
+        const actorId = url.searchParams.get("actorId");
+        const room = url.searchParams.get("room");
+        const thread = url.searchParams.get("thread");
+        if (url.searchParams.size !== 3 || !actorId || !room || !thread) return new Response(null,{status:400,headers});
+        const {actors,messages} = readThreadMessages({room,thread});
+        const actor = actors.find(a => a.id === actorId);
+        try {
+          const snapshot = await readWorkFeed({actor,human,room,thread,messages});
+          return snapshot ? Response.json(snapshot,{headers}) : new Response(null,{status:204,headers});
+        } catch {
+          return new Response(null,{status:503,headers});
+        }
+      }
       if (url.pathname === "/api/matrix/ui/clients" && req.method === "GET") {
         return Response.json({ ok: true, kind: "api_read", clients: listConnectedUiClients() }, { headers: corsHeaders });
       }
@@ -1173,6 +1669,7 @@ if (process.argv.includes("--stdio")) {
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/world") {
+        if (interactive && !human) return loginRequired();
         const t0 = performance.now();
         const qRoom = url.searchParams.get("room") || "void";
         const qThread = url.searchParams.get("thread") || null;
@@ -1180,8 +1677,8 @@ if (process.argv.includes("--stdio")) {
           ok: true,
           kind: "api_read",
           actors: listActors(),
-          ...listRoomsSummary(),
-          messages: readThreadMessages({ room: qRoom, thread: qThread, limit: 60 }).messages,
+          ...(human ? listRoomsSummary() : {rooms:[],threads:[]}),
+          messages: human ? readThreadMessages({ room: qRoom, thread: qThread, limit: 60 }).messages : [],
           hc_terminals: listHcTerminals(),
           paired_agents: listPairedAgents(),
           oidc_issuer: OIDC_ISSUER,
@@ -1191,32 +1688,20 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/matrix/say" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const attribution = browserAttribution(body, human);
+        // Only an explicit agent reply can use the headless HTTP fallback in the HC prompt.
+        const agentReply = !human && !interactive && body?.reply_to && body.sender_id &&
+          !isHumanAddress(body.sender_id) && listActors().find(a => a.kind === "agent" && a.id === canonicalActorId(body.sender_id));
+        const attribution = agentReply ? {} : browserAttribution(body, human);
         if (attribution.error) return Response.json({ok:false, error:attribution.error}, {status:attribution.status, headers:corsHeaders});
-        // Authenticated cookie identity ALWAYS takes precedence (cannot be spoofed via body.sender_id!)
-        let sender_id, sender_name, sender_kind;
-        if (human) {
-          sender_id = human.id;
-          sender_name = human.name;
-          sender_kind = "human";
-        } else if (body.sender_id) {
-          sender_id = String(body.sender_id);
-          sender_name = body.sender_name || null;
-          sender_kind = body.sender_kind || null;
-        } else {
-          sender_id = DEFAULT_OWNER_ID;
-          sender_name = body.sender_name || DEFAULT_OWNER_NAME;
-          sender_kind = body.sender_kind || "human";
-        }
+        const sender = human || agentReply;
         const out = postMatrixMessage({
           ...attribution,
           room: body.room || "void",
           thread: body.thread || null,
           reply_to: body.reply_to || null,
-          sender_id,
-          sender_name,
-          sender_kind,
+          sender_id: sender.id,
+          sender_name: sender.name,
+          sender_kind: sender.kind,
           text: body.text || "",
           move_to: body.move_to || null,
           ...(body.reply_timeout_ms != null ? { reply_timeout_ms: body.reply_timeout_ms } : {}),
@@ -1228,8 +1713,11 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/matrix/walk" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
+        // The office CLI may position known agents, never a human.
+        if (!human && (interactive || !body?.id || isHumanAddress(body.id) ||
+            !listActors().some(a => a.id === canonicalActorId(body.id) && a.kind === "agent"))) return loginRequired();
         const actor = upsertActor({
-          id: getHumanByCookie(req.headers.get("cookie"))?.id || body.id || DEFAULT_OWNER_ID,
+          id: human?.id || body.id,
           x: Number(body.x || 0),
           y: Number(body.y || 0),
           pose: body.pose || "idle",
@@ -1353,8 +1841,8 @@ if (process.argv.includes("--stdio")) {
         const pos = Array.isArray(body.pos) ? body.pos : [0, 0];
         await rpcVoid({
           cmd: "agent_upsert",
-          id: body.id || "human-quest2",
-          name: body.name || `${DEFAULT_OWNER_NAME} (Quest 2)`,
+          id: human.id,
+          name: human.name,
           kind: "human",
           pet: "alex",
           color: "#9CC5A1",
@@ -1401,13 +1889,12 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/chat" && req.method === "POST") {
         const body = await req.json();
-        const human = getHumanByCookie(req.headers.get("cookie"));
         const out = await postChatMessage({
           channel: body.channel || "void",
-          sender_id: human?.id || body.sender_id || `human-${DEFAULT_OWNER_ID}`,
-          sender_name: human?.name || body.sender_name || DEFAULT_OWNER_NAME,
-          sender_kind: human ? "human" : body.sender_kind || "human",
-          color: human?.color || body.color || "#9CC5A1",
+          sender_id: human.id,
+          sender_name: human.name,
+          sender_kind: "human",
+          color: human.color,
           text: body.text || "",
         });
         return Response.json(out, { headers: corsHeaders });
@@ -1437,19 +1924,31 @@ if (process.argv.includes("--stdio")) {
       // Automagik ID OIDC PKCE Flow
       if (url.pathname === "/auth/oidc/start") {
         try {
+          if (url.hostname !== new URL(PUBLIC_ORIGIN).hostname) {
+            return Response.redirect(new URL(url.pathname+url.search, PUBLIC_ORIGIN),302);
+          }
           const inviteToken = url.searchParams.get("invite") || null;
-          const pet = url.searchParams.get("pet") || "alex";
-          const { authUrl } = await startOidcLogin({ inviteToken, pet });
-          return Response.redirect(authUrl, 302);
-        } catch (err) {
-          return new Response(`<h1>Automagik ID OIDC Error</h1><p>${err.message}</p><p>Issuer: ${OIDC_ISSUER}</p>`, { status: 502, headers: { "Content-Type": "text/html" } });
+          const pet = url.searchParams.get("pet") || "human";
+          const returnTo = "/" + url.searchParams.get("return_to");
+          const { authUrl, state } = await startOidcLogin({ inviteToken, pet, returnTo, dm:url.searchParams.get("dm") });
+          return new Response(null, {status:302,headers:{
+            Location:authUrl, "Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+            "Set-Cookie":`void_login=${state}; Max-Age=300; ${cookieFlags}`,
+          }});
+        } catch {
+          return new Response("Automagik ID unavailable. Please try again.", {status:502});
         }
       }
       if (url.pathname === "/auth/oidc/callback") {
         try {
           const code = url.searchParams.get("code");
           const state = url.searchParams.get("state");
-          const { sid, person } = await finishOidcCallback({ code, state });
+          if (!state || state !== cookie?.match(/(?:^|;\s*)void_login=([A-Za-z0-9_-]+)(?:;|$)/)?.[1]) {
+            return new Response("Sign-in expired. Please start again.", {status:403});
+          }
+          const { sid, person, destination } = await finishOidcCallback({ code, state });
+          endHumanSession(cookie);
+          refreshHumanPresence();
           // Materialize the invited Automagik ID human as an avatar in Void!
           rpcVoid({
             cmd: "agent_upsert",
@@ -1467,18 +1966,18 @@ if (process.argv.includes("--stdio")) {
           return new Response(null, {
             status: 302,
             headers: {
-              Location: "/messenger",
-              "Set-Cookie": `void_session=${sid}; Path=/; HttpOnly; SameSite=Lax`,
+              Location: destination,
+              "Cache-Control":"no-store",
+              "Set-Cookie": `void_session=${sid}; Max-Age=2592000; ${cookieFlags}`,
             },
           });
         } catch (err) {
-          return new Response(`<h1>Automagik ID Sign-In Rejected</h1><p>${err.message}</p>`, { status: 403, headers: { "Content-Type": "text/html" } });
+          return new Response("Sign-in rejected. Check your invitation and try again.", {status:403});
         }
       }
 
       if (url.pathname === "/messenger") {
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        if (!human) return Response.redirect("/auth/oidc/start", 302);
+        if (!human) return Response.redirect("/auth/oidc/start?return_to=messenger", 302);
         return new Response(renderWebMessengerHtml(human), { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
 

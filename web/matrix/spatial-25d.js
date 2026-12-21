@@ -1,186 +1,279 @@
-/**
- * Void 2.5D Spatial Engine Layer
- *
- * Single-renderer 2.5D depth enhancement over the Void Matrix:
- * - Layered depth planes (ground grid -> floating office decks -> raised agent bodies -> HUD)
- * - Gentle pointer-tracked perspective tilt (never interferes with drag, zoom, or text selection)
- * - Ambient GPU horizon grid & volumetric depth particles (WebGPU-capable / WebGL2 / 2D fallback)
- * - Exposes `window.VoidSpatial25D` for the AVS-01 `toggle_25d` UI command bus
- */
-
-const STORAGE_KEY = "void.spatial.25d";
-
-let enabled = false;
-let canvas = null;
-let ctx = null;
-let rafId = 0;
-let gpuBackend = "2d-horizon";
-let tiltX = 26; // architectural 2.5D diorama floor angle (deg)
-let tiltY = 0;
-let targetTiltX = 26;
-let targetTiltY = 0;
-
-function ensureCanvas() {
-  if (canvas) return canvas;
-  canvas = document.createElement("canvas");
-  canvas.id = "void-25d-canvas";
-  canvas.setAttribute("aria-hidden", "true");
-  document.body.prepend(canvas);
-  ctx = canvas.getContext("2d");
+// Keep the existing AVS switch. Depth now controls drift, banking and wakes.
+(() => {
+  const canvas = document.getElementById("dust");
+  const ctx = canvas.getContext("2d");
+  const reduced = VoidClay.reduced;
+  // Seed a volume of soft motes. Near particles travel faster and subtend
+  // a larger angle. Zoom around the world origin without sliding the sky.
+  const motes = Array.from({length:900}, () => ({
+    x:Math.random(), y:Math.random(), depth:.09+.88*Math.random()**2,
+    hue:Math.random(), radius:.6+Math.random()**4*3.3,
+  }));
+  let enabled = true, count;
+  function resize() {
+    const dpr = Math.min(devicePixelRatio, 2);
+    canvas.width = innerWidth*dpr;
+    canvas.height = innerHeight*dpr;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    count = Math.min(motes.length, Math.max(125,Math.round(innerWidth*innerHeight/4300)));
+  }
+  addEventListener("resize", resize);
   resize();
-  window.addEventListener("resize", resize);
-  detectGpuCapability();
-  return canvas;
-}
 
-async function detectGpuCapability() {
-  try {
-    if (navigator.gpu) {
-      const adapter = await navigator.gpu.requestAdapter();
-      if (adapter) {
-        gpuBackend = "webgpu-ready";
-        return;
-      }
+  function setEnabled(next) {
+    enabled = !!next;
+    document.body.classList.toggle("mode-25d", enabled);
+    document.getElementById("btn-25d").setAttribute("aria-pressed",String(enabled));
+    try { localStorage.setItem("void.flight.depth", String(+enabled)); } catch {}
+    return { enabled };
+  }
+  document.getElementById("btn-25d").onclick = () => setEnabled(!enabled);
+  try { enabled = localStorage.getItem("void.flight.depth") !== "0"; } catch {}
+  setEnabled(enabled);
+  window.VoidSpatial25D = {setEnabled, isEnabled:()=>enabled, getBackend:()=>window.VoidFleet ? "webgl2" : "2d"};
+
+  function warpFactor(rp) {
+    return rp ? Math.max(0,Math.min(1,(Math.hypot(rp.vx,rp.vy)-900)/3200)) : 0;
+  }
+  const wrap = (n,w) => (n%w+w)%w;
+  function fog(color) {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 128;
+    const c = tile.getContext("2d");
+    const gradient = c.createRadialGradient(64,64,0,64,64,64);
+    gradient.addColorStop(0,color);
+    gradient.addColorStop(.55,color+"50");
+    gradient.addColorStop(1,color+"00");
+    c.fillStyle = gradient;
+    c.fillRect(0,0,128,128);
+    return tile;
+  }
+  const haze = ["#70e1e5","#a9a2fa","#f9b1c5"].map(fog);
+  function sky(now,cam,pilot) {
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    if (!enabled) return;
+    const day = document.documentElement.dataset.theme === "day";
+    const time = reduced.matches ? 0 : now*.001;
+    const warp = reduced.matches ? 0 : warpFactor(pilot);
+    const speed = warp ? Math.hypot(pilot.vx,pilot.vy) : 1;
+    const dx = warp ? pilot.vx/speed : 0, dy = warp ? pilot.vy/speed : 0;
+    const w = innerWidth+240, h = innerHeight+240;
+    const palette = day ? ["#7164ad","#6592bc","#bd7a98"] : ["#c3baf7","#9ddefb","#ffd2e4"];
+    const z = Math.log(cam.zoom);
+    // Layers of distant, diffuse colour give the eye depth cues in the void.
+    ctx.globalAlpha = day ? .112 : .068;
+    for (let i=0; i<12; i++) {
+      const depth = .022+.013*(i%4);
+      const x = wrap(i*677+cam.x*depth,innerWidth+900)-450;
+      const y = wrap(i*439+cam.y*depth,innerHeight+520)-260;
+      ctx.drawImage(haze[i%3],x-440,y-250,880,500);
     }
-  } catch {}
-  try {
-    const test = document.createElement("canvas");
-    if (test.getContext("webgl2")) gpuBackend = "webgl2-ready";
-  } catch {}
-}
-
-function resize() {
-  if (!canvas) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
-  canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
-  if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-
-const particles = Array.from({ length: 48 }, (_, i) => ({
-  x: ((i * 73) % 100) / 100,
-  y: ((i * 41) % 100) / 100,
-  z: 0.25 + ((i * 29) % 75) / 100,
-  r: 0.8 + (i % 3) * 0.55,
-}));
-
-function drawDepthStage(ts) {
-  if (!enabled || !ctx || !canvas) {
-    rafId = 0;
-    return;
-  }
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  ctx.clearRect(0, 0, w, h);
-
-  tiltX += (targetTiltX - tiltX) * 0.08;
-  tiltY += (targetTiltY - tiltY) * 0.08;
-
-  // Apply subtle 2.5D depth angle to the world container without fighting pan/zoom camera
-  const vp = document.getElementById("viewport");
-  if (vp) {
-    vp.style.setProperty("--void-tilt-x", `${tiltX.toFixed(2)}deg`);
-    vp.style.setProperty("--void-tilt-y", `${tiltY.toFixed(2)}deg`);
+    const angle = Math.atan2(dy,dx);
+    for (let i=0; i<count; i++) {
+      const p = motes[i], d = p.depth;
+      const x = wrap(p.x*w + d*(cam.x*.69 + time*4 + (p.x-.5)*w*z*.25),w)-120;
+      const y = wrap(p.y*h + d*(cam.y*.69 + time*1.5 + (p.y-.5)*h*z*.25),h)-120;
+      const r = (.47+d)*p.radius;
+      ctx.fillStyle = palette[Math.floor(p.hue*3)];
+      if (r > 2.7 && warp === 0) {
+        ctx.globalAlpha = day ? .27 : .4;
+        ctx.drawImage(haze[i%3],x-r*2.4,y-r*2.4,r*4.8,r*4.8);
+        continue;
+      }
+      ctx.globalAlpha = (.16+d*.19+warp*.22)*(day ? 1 : 1.5);
+      ctx.beginPath();
+      if (warp) {
+        const reach = r+warp*d*115;
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.rotate(angle);
+        ctx.drawImage(haze[i%3],-reach,-r*1.8,reach*2,r*3.6);
+        ctx.restore();
+        continue;
+      }
+      ctx.arc(x,y,r,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
-  const horizonY = h * 0.30 + (tiltX - 26) * 2.5;
-  const cx = w * 0.5 + tiltY * 18;
-  const isLight = document.documentElement.dataset.theme === "sand";
-  const gridStroke = isLight ? "rgba(28, 36, 30, 0.13)" : "rgba(106, 210, 248, 0.16)";
-  const accentGlow = isLight ? "rgba(51, 146, 108, 0.12)" : "rgba(51, 214, 168, 0.14)";
-
-  // Subtle horizon glow
-  const grad = ctx.createRadialGradient(cx, horizonY, 10, cx, horizonY, Math.max(w, h) * 0.55);
-  grad.addColorStop(0, accentGlow);
-  grad.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  // 2.5D perspective floor grid
-  ctx.strokeStyle = gridStroke;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = -8; i <= 8; i++) {
-    const xBottom = cx + i * (w * 0.14);
-    const xTop = cx + i * (w * 0.032);
-    ctx.moveTo(xTop, horizonY);
-    ctx.lineTo(xBottom, h);
+  // Direct piloting and point-to-point navigation share velocity and thrust
+  // limits. Cap the change in velocity, including on diagonal course changes.
+  function accelerate(rp,vx,vy,force,dt) {
+    const ax = vx-rp.vx, ay = vy-rp.vy;
+    const gain = Math.min(1,force*dt/(Math.hypot(ax,ay)||1));
+    rp.vx += ax*gain;
+    rp.vy += ay*gain;
+    rp.x += rp.vx*dt;
+    rp.y += rp.vy*dt;
   }
-  for (let r = 1; r <= 9; r++) {
-    const t = (r / 9) ** 1.65;
-    const y = horizonY + t * (h - horizonY);
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
+  const cruise = 820, warpSpeed = 4800;
+  function thrust(rp,x,y,warp,dt) {
+    const len = Math.hypot(x,y);
+    const speed = (warp ? warpSpeed : cruise)/(len||1);
+    const exiting = Math.hypot(rp.vx,rp.vy)>cruise+1;
+    const force = len && warp ? 20500 : exiting ? 31000 : len ? 4900 : 3400;
+    accelerate(rp,x*speed,y*speed,force,dt);
   }
-  ctx.stroke();
-
-  // Floating depth dust parallax
-  const drift = ts * 0.00004;
-  ctx.fillStyle = isLight ? "rgba(180, 140, 58, 0.24)" : "rgba(217, 180, 90, 0.28)";
-  for (const p of particles) {
-    const px = ((p.x + drift * p.z) % 1) * w + tiltY * p.z * 18;
-    const py = p.y * h + Math.sin(ts * 0.0006 + p.x * 12) * 4 * p.z;
-    ctx.beginPath();
-    ctx.arc(px, py, p.r * (0.6 + p.z), 0, Math.PI * 2);
-    ctx.fill();
+  function steer(rp,tx,ty,dt,warp) {
+    const dx = tx-rp.x, dy = ty-rp.y, d = Math.hypot(dx,dy);
+    if (reduced.matches || (d < .45 && Math.hypot(rp.vx,rp.vy)<12)) {
+      rp.x = tx; rp.y = ty; rp.vx = rp.vy = 0;
+      return;
+    }
+    const force = warp || Math.hypot(rp.vx,rp.vy)>cruise+1 ? 24000 : 4900;
+    // v² = 2ad. Reserve braking margin for the discrete integration step.
+    const speed = Math.min(warp ? warpSpeed : cruise, Math.sqrt(1.62*force*d), d*(warp ? 23 : 14));
+    accelerate(rp,dx/(d||1)*speed,dy/(d||1)*speed,force,dt);
   }
 
-  rafId = requestAnimationFrame(drawDepthStage);
-}
+  function project(rp, cam, pose, now, dt, facing) {
+    const animate = enabled && !reduced.matches;
+    const speed = Math.hypot(rp.vx,rp.vy);
+    const moving = Math.min(1,speed/185);
+    if ((!rp.pinned && !rp.el.hasAttribute("data-orbit")) || moving > .1) rp.clock = (rp.clock ?? now*.001) + dt;
+    const t = animate ? (rp.clock || 0)*.49 + rp.phase : rp.phase;
+    const drift = animate ? 1-moving : 0;
+    if (!rp.pinned) rp.float += (drift-rp.float)*Math.min(1,dt*5);
+    const amplitude = animate ? rp.float*(rp.dock ? .17 : 1) : 0;
+    const x = rp.x + amplitude * (cam.zoom>1.8 ? 48 : 25)*Math.sin(t);
+    const y = rp.y + amplitude * 19*Math.sin(t*1.55);
+    rp.sx = innerWidth/2 + cam.x + x*cam.zoom;
+    rp.sy = innerHeight/2 + cam.y + y*cam.zoom;
+    rp.layer = Math.round(100+30*Math.cos(t*.8)+Math.max(-50,Math.min(50,rp.y*.05)));
+    rp.scale = Math.max(16, 32*Math.pow(cam.zoom,.78)) * (1 + .085*Math.cos(t*.8));
+    rp.visible = rp.sx > -rp.scale*5 && rp.sx < innerWidth+rp.scale*5 &&
+      rp.sy > -rp.scale*5 && rp.sy < innerHeight+rp.scale*5;
+    if (Math.abs(rp.vx)>40) rp.side = Math.sign(rp.vx);
+    const turn = moving > .15 ? Math.max(-1, Math.min(1,rp.vx/100)) : facing || rp.side;
+    const desired = turn * (.635+.405*moving) + .08*Math.sin(t) + pose.glance*.02;
+    const blend = animate ? 1 - Math.exp(-dt*(6+moving*9)) : 1;
+    rp.yaw += (desired-rp.yaw)*blend;
+    const bank = (-.095+.345*moving)*turn - .55*rp.vy/(speed||1)*turn*moving + .065*Math.cos(t*1.4);
+    rp.roll += (bank-rp.roll)*blend;
+    const climb = moving * rp.vy/(speed||1);
+    const pitch = .315 + (pose.pitch/180)*Math.PI + .65*climb - (animate ? .08*Math.sin(t) : 0);
+    rp.pitch = (rp.pitch ?? pitch) + (pitch-(rp.pitch ?? pitch))*blend;
+    rp.power = animate ? .22+.10*Math.cos(t*3)+.69*moving+warpFactor(rp)*2.6 : 0;
+    rp.seam = pose.seam;
 
-function setEnabled(next) {
-  enabled = Boolean(next);
-  document.body.classList.toggle("mode-25d", enabled);
-  const btn = document.getElementById("btn-25d");
-  if (btn) btn.setAttribute("aria-pressed", String(enabled));
-  try {
-    localStorage.setItem(STORAGE_KEY, enabled ? "1" : "0");
-  } catch {}
-  if (enabled) {
-    ensureCanvas();
-    if (!rafId) rafId = requestAnimationFrame(drawDepthStage);
-  } else if (rafId) {
-    cancelAnimationFrame(rafId);
-    rafId = 0;
+    const size = rp.scale*3.25/cam.zoom;
+    const style = rp.el.style;
+    // Keep a passing pilot's label clear of station titles below it.
+    if (rp.visible && rp.target.fixed) {
+      let near = false;
+      for (const p of VoidPlaces.current.values()) {
+        const down = (p.y-y)*cam.zoom;
+        if (Math.abs((p.x-x)*cam.zoom)<165 && down>0 && down<rp.scale*1.4+85+cam.zoom*82) {
+          near = true;
+          break;
+        }
+      }
+      rp.el.toggleAttribute("data-near-station",near);
+    } else rp.el.removeAttribute("data-near-station");
+    style.setProperty("--caption-visibility",rp.sy<60 || rp.sy>innerHeight-90 ? "hidden" : "visible");
+    style.transform = "translate("+x.toFixed(2)+"px,"+y.toFixed(2)+"px)";
+    style.zIndex = rp.layer;
+    style.setProperty("--size",size.toFixed(1)+"px");
+    style.setProperty("--bank",(-rp.roll).toFixed(3)+"rad");
+    // The terminal glyph must stay readable when a fallback sprite turns left.
+    const left = rp.yaw < 0;
+    const codex = rp.el.dataset.profile === "codex";
+    if (codex && !document.body.classList.contains("has-fleet")) {
+      const preview = rp.el.querySelector("img");
+      const src = left ? "/matrix/ships/codex-left.png" : "/matrix/ships/codex.png";
+      if (preview.getAttribute("src") !== src) preview.src = src;
+    }
+    style.setProperty("--direction",left && !codex ? -1 : 1);
+    if (rp.dock) {
+      rp.power = 0;
+      rp.track.length = 0;
+      if (rp.visible) field(rp,cam,now);
+    } else if (animate && rp.visible) wake(rp, cam, now, moving);
+    else rp.track.length = 0;
   }
-  window.VoidApplyCamera?.();
-  return { enabled, gpuBackend };
-}
 
-function init() {
-  const btn = document.getElementById("btn-25d");
-  if (btn) {
-    btn.addEventListener("click", () => setEnabled(!enabled));
+  // A soft column links a settled ship to the emitter on its station.
+  // Endpoints use the same camera transform as the meshes, including bobbing.
+  function field(rp,cam,now) {
+    const x = innerWidth/2+cam.x+rp.dock.x*cam.zoom;
+    const y = innerHeight/2+cam.y+(rp.dock.y+39)*cam.zoom;
+    const dx = rp.sx-x, dy = rp.sy-y, length = Math.hypot(dx,dy);
+    if (length<1) return;
+    const width = Math.max(5,rp.scale*.52);
+    const tint = VoidPlaces.colors[rp.dock.type];
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(-Math.atan2(dx,dy));
+    const gradient = ctx.createLinearGradient(-width,0,width,0);
+    gradient.addColorStop(0,tint+"00");
+    gradient.addColorStop(.4,tint+"54");
+    gradient.addColorStop(.5,"#e4fbffed");
+    gradient.addColorStop(.6,tint+"54");
+    gradient.addColorStop(1,tint+"00");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-width,0,width*2,length);
+    ctx.lineWidth = Math.max(.85,cam.zoom*1.5);
+    ctx.strokeStyle = tint+"90";
+    for (const sign of [-1,1]) {
+      ctx.beginPath();
+      ctx.moveTo(0,0);
+      ctx.bezierCurveTo(sign*width*.75,length*.33,sign*width*.15,length*.63,sign*width,length);
+      ctx.stroke();
+    }
+    // Field lines remain visible with reduced motion.
+    const cycle = reduced.matches || !enabled ? .25 : now/2300+rp.phase;
+    for (let i=0;i<3;i++) {
+      const t = (cycle+i/3)%1;
+      ctx.globalAlpha = Math.sin(Math.PI*t)*.88;
+      ctx.beginPath();
+      ctx.ellipse(0,length*t,width*(.5+.6*t),width*.2,0,0,Math.PI*2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
-  window.addEventListener(
-    "pointermove",
-    (e) => {
-      if (!enabled) return;
-      const nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
-      const ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
-      targetTiltY = nx * 5.0;
-      targetTiltX = 26 - ny * 4.5;
-    },
-    { passive: true },
-  );
 
-  // Default 2.5D ON unless explicitly disabled by user
-  let saved = "1";
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === "0" || raw === "1") saved = raw;
-  } catch {}
-  if (saved === "1") setEnabled(true);
-
-  window.VoidSpatial25D = {
-    setEnabled,
-    isEnabled: () => enabled,
-    getBackend: () => gpuBackend,
-  };
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
-} else {
-  init();
-}
+  function wake(rp, cam, now, moving) {
+    const warp = warpFactor(rp);
+    const color = warp ? "#55bdff" : rp.seam || VoidClay.profiles[rp.el.dataset.profile].color;
+    const scale = rp.scale;
+    const track = rp.track;
+    if (!track.length || now-track[track.length-1].time >= 22) {
+      track.push({ x:rp.x, y:rp.y, time:now });
+    }
+    while (track.length>1 && track[0].time < now-380) track.shift();
+    // Twin ion plumes. Derive each nozzle from the same rotation as the hull.
+    const cr = Math.cos(rp.roll), sr = Math.sin(rp.roll);
+    const cy = Math.cos(rp.yaw), sy = Math.sin(rp.yaw);
+    const pitch = Math.sin(rp.pitch);
+    const z = rp.el.dataset.profile === "codex" ? -1.53 : -1.35;
+    for (const side of [-1,1]) {
+      const a = .84*side*cy+z*sy, b = (.84*side*sy-z*cy)*pitch;
+      const x = rp.sx + scale*(cr*a-sr*b), y = rp.sy - scale*(sr*a+cr*b);
+      const dx = (-sy*cr - cy*pitch*sr)*scale, dy = (sy*sr-cy*pitch*cr)*scale;
+      const glow = ctx.createRadialGradient(x,y,0,x,y,scale*.52);
+      glow.addColorStop(0,color+"a6"); glow.addColorStop(1,color+"00");
+      ctx.fillStyle = glow;
+      ctx.fillRect(x-scale,y-scale,scale*2,scale*2);
+      ctx.beginPath(); ctx.moveTo(x,y);
+      const endX = x+dx*3.5, endY = y+dy*2.9+scale*.72;
+      const traveling = moving >= .1 || Math.hypot(track[0].x-rp.x,track[0].y-rp.y)>=5;
+      if (!traveling) {
+        ctx.bezierCurveTo(x+dx,y+dy,x+dx*2,y+dy*2.1,endX,endY);
+      } else {
+        ctx.lineTo(x+dx*.6, y+dy*.6);
+        for (let i=track.length-1; i>=0; i--) {
+          const p = track[i];
+          ctx.lineTo(x+dx*.6+(p.x-rp.x)*cam.zoom,y+dy*.6+(p.y-rp.y)*cam.zoom);
+        }
+      }
+      const fade = ctx.createLinearGradient(x,y,
+        traveling ? x+(track[0].x-rp.x)*cam.zoom+dx : endX,
+        traveling ? y+(track[0].y-rp.y)*cam.zoom+dy : endY);
+      fade.addColorStop(0,color+"a0"); fade.addColorStop(1,color+"00");
+      ctx.lineCap="round"; ctx.strokeStyle=fade; ctx.lineWidth=Math.max(1,scale*(.028+.05*warp)); ctx.stroke();
+      ctx.globalAlpha=.12; ctx.lineWidth=scale*(.14+warp*.25); ctx.stroke(); ctx.globalAlpha=1;
+    }
+  }
+  window.VoidFlight = {sky,steer,project,thrust,warpFactor};
+})();

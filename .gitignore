@@ -19,3 +19,5 @@ agent_identities.json
 .DS_Store
 Thumbs.db
 *.swp
+.codex/
+bridge/bun.lock
