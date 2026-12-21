@@ -90,6 +90,8 @@ const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
 const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_HTTPS_PORT || 7743);
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
+const OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
+const OWNER_NAME = (process.env.VOID_OWNER_NAME || "Owner").trim();
 const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 
 const copilotManager = createCopilotManager({
