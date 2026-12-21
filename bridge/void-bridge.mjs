@@ -87,6 +87,36 @@ const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
 const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_HTTPS_PORT || 7743);
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
+const COPILOT_FILE = path.join(STATE_DIR, "copilot.json");
+
+const COPILOT_OPTIONS = [
+  { id: "alex", name: "Alex", subtitle: "Autonomous hands", color: "#24D7B2" },
+  { id: "antigravity", name: "Antigravity", subtitle: "Google harness", color: "#AC8AFF" },
+  { id: "claude", name: "Claude", subtitle: "Claude Code", color: "#FF8754" },
+  { id: "codex", name: "Codex", subtitle: "OpenAI Codex", color: "#438EFF" },
+];
+
+function readPairedCopilot() {
+  try {
+    if (!fs.existsSync(COPILOT_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(COPILOT_FILE, "utf8"));
+    if (!raw?.id) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function writePairedCopilot(rec) {
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    if (!rec) {
+      if (fs.existsSync(COPILOT_FILE)) fs.unlinkSync(COPILOT_FILE);
+    } else {
+      fs.writeFileSync(COPILOT_FILE, JSON.stringify(rec, null, 2));
+    }
+  } catch {}
+}
 
 function getLiveStations() {
   if (process.env.VOID_EMPTY === "1") return [];
@@ -2101,6 +2131,70 @@ if (process.argv.includes("--stdio")) {
         });
         if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
         return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot" && req.method === "GET") {
+        return Response.json({
+          ok: true,
+          paired: readPairedCopilot(),
+          options: COPILOT_OPTIONS,
+        }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const choice = COPILOT_OPTIONS.find((o) => o.id === String(body.id || "").trim().toLowerCase());
+        if (!choice) {
+          return Response.json({ ok: false, error: "choose alex, antigravity, claude, or codex" }, { status: 400, headers: corsHeaders });
+        }
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const liveTerms = listHcTerminals();
+        const terms = Array.isArray(liveTerms?.terminals) ? liveTerms.terminals : (Array.isArray(liveTerms) ? liveTerms : []);
+        const matchHc = terms.find((t) => {
+          const hay = `${t.agent || ""} ${t.name || ""}`.toLowerCase();
+          if (choice.id === "antigravity") return hay.includes("antigravity") || (process.env.VOID_DOCTOR_HC && t.address === process.env.VOID_DOCTOR_HC);
+          if (choice.id === "alex") return hay.includes("alex-void") || t.agent === "alex";
+          if (choice.id === "claude") return hay.includes("claude");
+          if (choice.id === "codex") return hay.includes("codex");
+          return false;
+        });
+        const paired = {
+          ...choice,
+          owner_id: human?.id || OWNER_ID,
+          hc_id: matchHc?.address || matchHc?.id || (choice.id === "antigravity" ? (process.env.VOID_DOCTOR_HC || null) : null),
+          paired_at: new Date().toISOString(),
+        };
+        writePairedCopilot(paired);
+        // Sync copilot being into the live Rust World Node (if online)
+        fetchJsonSafe(`${KERNEL_URL}/beings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: `copilot:${paired.id}`,
+            name: paired.name,
+            kind: "copilot",
+            role: "ship_copilot",
+            x: 0,
+            y: 0,
+            pose: "ready",
+            status: `paired with ${paired.owner_id}`,
+          }),
+        }).catch(() => {});
+        // Also ensure human's ship actor carries copilot metadata without spawning a stray second ship
+        const humanId = human?.id || OWNER_ID;
+        const me = getActor(humanId);
+        if (me) {
+          upsertActor({
+            id: humanId,
+            purpose: `Copilot · ${paired.name}`,
+            status: `paired with ${paired.name}`,
+          });
+        }
+        broadcastMatrixEvent({ type: "copilot_paired", copilot: paired });
+        return Response.json({ ok: true, paired }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot" && req.method === "DELETE") {
+        writePairedCopilot(null);
+        broadcastMatrixEvent({ type: "copilot_paired", copilot: null });
+        return Response.json({ ok: true, paired: null }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/world/stations") {
         return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });

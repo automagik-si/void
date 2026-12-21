@@ -465,6 +465,12 @@ function updateTargetChip() {
     $("composer-input").placeholder = remoteSeat(partner)
       ? "Somente no Matrix"
       : innerWidth <= 1120 ? "Mensagem…" : `Mensagem para ${presenceLabel(partner)}…`;
+  } else if (window.VoidCopilot?.get?.()) {
+    const c = window.VoidCopilot.get();
+    chip.innerHTML = `<span class="copilot-dot" style="background:${c.color}"></span>${c.name}`;
+    chip.title = `Copilot: ${c.name} (click to switch)`;
+    chip.classList.remove("dm");
+    $("composer-input").placeholder = `Talk to ${c.name}…`;
   } else {
     chip.textContent = roomLabel();
     chip.title = "Room · " + roomLabel();

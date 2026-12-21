@@ -23,11 +23,12 @@
   function setEnabled(next) {
     enabled = !!next;
     document.body.classList.toggle("mode-25d", enabled);
-    document.getElementById("btn-25d").setAttribute("aria-pressed",String(enabled));
+    document.getElementById("btn-25d")?.setAttribute("aria-pressed", String(enabled));
     try { localStorage.setItem("void.flight.depth", String(+enabled)); } catch {}
     return { enabled };
   }
-  document.getElementById("btn-25d").onclick = () => setEnabled(!enabled);
+  const btn25d = document.getElementById("btn-25d");
+  if (btn25d) btn25d.onclick = () => setEnabled(!enabled);
   try { enabled = localStorage.getItem("void.flight.depth") !== "0"; } catch {}
   setEnabled(enabled);
   window.VoidSpatial25D = {setEnabled, isEnabled:()=>enabled, getBackend:()=>window.VoidFleet ? "webgl2" : "2d"};
@@ -54,9 +55,10 @@
     if (!enabled) return;
     const day = document.documentElement.dataset.theme === "day";
     const time = reduced.matches ? 0 : now*.001;
+    const cruising = document.body.classList.contains("cruise-up");
     const warp = reduced.matches ? 0 : warpFactor(pilot);
     const speed = warp ? Math.hypot(pilot.vx,pilot.vy) : 1;
-    const dx = warp ? pilot.vx/speed : 0, dy = warp ? pilot.vy/speed : 0;
+    const dx = warp ? pilot.vx/speed : 0, dy = warp ? pilot.vy/speed : (cruising ? -1 : 0);
     const w = innerWidth+240, h = innerHeight+240;
     const palette = day ? ["#7164ad","#6592bc","#bd7a98"] : ["#c3baf7","#9ddefb","#ffd2e4"];
     const z = Math.log(cam.zoom);
@@ -65,14 +67,14 @@
     for (let i=0; i<12; i++) {
       const depth = .022+.013*(i%4);
       const x = wrap(i*677+cam.x*depth,innerWidth+900)-450;
-      const y = wrap(i*439+cam.y*depth,innerHeight+520)-260;
+      const y = wrap(i*439+(cam.y + (cruising ? time*210 : 0))*depth,innerHeight+520)-260;
       ctx.drawImage(haze[i%3],x-440,y-250,880,500);
     }
     const angle = Math.atan2(dy,dx);
     for (let i=0; i<count; i++) {
       const p = motes[i], d = p.depth;
-      const x = wrap(p.x*w + d*(cam.x*.69 + time*4 + (p.x-.5)*w*z*.25),w)-120;
-      const y = wrap(p.y*h + d*(cam.y*.69 + time*1.5 + (p.y-.5)*h*z*.25),h)-120;
+      const x = wrap(p.x*w + d*(cam.x*.69 + time*(cruising ? 0.6 : 4) + (p.x-.5)*w*z*.25),w)-120;
+      const y = wrap(p.y*h + d*(cam.y*.69 + time*(cruising ? 135 : 1.5) + (p.y-.5)*h*z*.25),h)-120;
       const r = (.47+d)*p.radius;
       ctx.fillStyle = palette[Math.floor(p.hue*3)];
       if (r > 2.7 && warp === 0) {
@@ -135,9 +137,10 @@
     const t = animate ? (rp.clock || 0)*.49 + rp.phase : rp.phase;
     const drift = animate ? 1-moving : 0;
     if (!rp.pinned) rp.float += (drift-rp.float)*Math.min(1,dt*5);
-    const amplitude = animate ? rp.float*(rp.dock ? .17 : 1) : 0;
+    const cruisingSelf = document.body.classList.contains("cruise-up") && rp.el.dataset.self === "true";
+    const amplitude = animate ? rp.float*(rp.dock ? .17 : cruisingSelf ? .45 : 1) : 0;
     const x = rp.x + amplitude * (cam.zoom>1.8 ? 48 : 25)*Math.sin(t);
-    const y = rp.y + amplitude * 19*Math.sin(t*1.55);
+    const y = rp.y + (cruisingSelf ? -72 : 0) + amplitude * (cruisingSelf ? 11 : 19)*Math.sin(t*1.55);
     rp.sx = innerWidth/2 + cam.x + x*cam.zoom;
     rp.sy = innerHeight/2 + cam.y + y*cam.zoom;
     rp.layer = Math.round(100+30*Math.cos(t*.8)+Math.max(-50,Math.min(50,rp.y*.05)));
@@ -146,15 +149,15 @@
       rp.sy > -rp.scale*5 && rp.sy < innerHeight+rp.scale*5;
     if (Math.abs(rp.vx)>40) rp.side = Math.sign(rp.vx);
     const turn = moving > .15 ? Math.max(-1, Math.min(1,rp.vx/100)) : facing || rp.side;
-    const desired = turn * (.635+.405*moving) + .08*Math.sin(t) + pose.glance*.02;
+    const desired = cruisingSelf ? .09*Math.sin(t*.8) : turn * (.635+.405*moving) + .08*Math.sin(t) + pose.glance*.02;
     const blend = animate ? 1 - Math.exp(-dt*(6+moving*9)) : 1;
     rp.yaw += (desired-rp.yaw)*blend;
-    const bank = (-.095+.345*moving)*turn - .55*rp.vy/(speed||1)*turn*moving + .065*Math.cos(t*1.4);
+    const bank = cruisingSelf ? .055*Math.cos(t*1.1) : (-.095+.345*moving)*turn - .55*rp.vy/(speed||1)*turn*moving + .065*Math.cos(t*1.4);
     rp.roll += (bank-rp.roll)*blend;
     const climb = moving * rp.vy/(speed||1);
-    const pitch = .315 + (pose.pitch/180)*Math.PI + .65*climb - (animate ? .08*Math.sin(t) : 0);
+    const pitch = cruisingSelf ? -.42 - .04*Math.sin(t*1.3) : .315 + (pose.pitch/180)*Math.PI + .65*climb - (animate ? .08*Math.sin(t) : 0);
     rp.pitch = (rp.pitch ?? pitch) + (pitch-(rp.pitch ?? pitch))*blend;
-    rp.power = animate ? .22+.10*Math.cos(t*3)+.69*moving+warpFactor(rp)*2.6 : 0;
+    rp.power = animate ? (cruisingSelf ? .78+.14*Math.cos(t*2.6) : .22+.10*Math.cos(t*3)+.69*moving+warpFactor(rp)*2.6) : 0;
     rp.seam = pose.seam;
 
     const size = rp.scale*3.25/cam.zoom;
@@ -162,7 +165,7 @@
     // Keep a passing pilot's label clear of station titles below it.
     if (rp.visible && rp.target.fixed) {
       let near = false;
-      for (const p of VoidPlaces.current.values()) {
+      for (const p of window.VoidPlaces?.current?.values() || []) {
         const down = (p.y-y)*cam.zoom;
         if (Math.abs((p.x-x)*cam.zoom)<165 && down>0 && down<rp.scale*1.4+85+cam.zoom*82) {
           near = true;

@@ -1,0 +1,112 @@
+/* First-Time Void Experience: Upward Cruise Control & Partial-Disclosure Copilot Pairing */
+
+/* Hide cockpit controls until a copilot is paired (partial disclosure — no human flies alone) */
+body.cruise-up #composer-dock,
+body.cruise-up #btn-workbench {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+
+body:not(.cruise-up) #composer-dock {
+  opacity: 1;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+/* Calm, centered pairing prompt beneath the gently ascending ship */
+#copilot-gate {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(54px, 14vh, 136px);
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(560px, calc(100vw - 36px));
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  pointer-events: auto;
+  animation: copilotFadeIn 0.55s ease both;
+}
+#copilot-gate[hidden] {
+  display: none !important;
+}
+
+@keyframes copilotFadeIn {
+  from { opacity: 0; transform: translate(-50%, 14px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.cg-title {
+  margin: 0;
+  font: 600 clamp(20px, 2.4vw, 25px)/1.25 "DM Sans", sans-serif;
+  letter-spacing: -0.02em;
+  color: var(--space-ink, #23202a);
+}
+.cg-sub {
+  margin: -10px 0 2px;
+  font: 400 14px/1.4 "DM Sans", sans-serif;
+  color: var(--space-muted, #6f687a);
+}
+
+.cg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+@media (max-width: 600px) {
+  .cg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.cg-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 15px 10px;
+  border-radius: 18px;
+  background: var(--glass, rgba(255, 255, 255, 0.72));
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  backdrop-filter: blur(16px);
+  box-shadow: var(--lift, 0 10px 28px rgba(0, 0, 0, 0.08));
+  color: var(--space-ink, #23202a);
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.cg-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--cg-accent, #6ad2f8);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.14);
+}
+.cg-card:active {
+  transform: translateY(0);
+}
+.cg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cg-accent, #6ad2f8);
+  box-shadow: 0 0 12px var(--cg-accent, #6ad2f8);
+  margin-bottom: 2px;
+}
+.cg-name {
+  font: 650 14.5px/1.2 "DM Sans", sans-serif;
+}
+.cg-desc {
+  font: 400 11.5px/1.2 "DM Sans", sans-serif;
+  color: var(--space-muted, #766e80);
+}
+
+/* Quiet paired copilot badge inside the composer target chip */
+.copilot-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
