@@ -2119,6 +2119,9 @@ if (process.argv.includes("--stdio")) {
           options: copilotManager.catalog,
         }, { headers: corsHeaders });
       }
+      if (url.pathname === "/api/copilot/status" && req.method === "GET") {
+        return Response.json(copilotManager.pollLiveStatus(), { headers: corsHeaders });
+      }
       if (url.pathname === "/api/copilot/preflight" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const out = await copilotManager.preflight(body.id);

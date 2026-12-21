@@ -69,6 +69,31 @@ function whichBin(name) {
   return r.status === 0 ? (r.stdout || "").trim() : null;
 }
 
+function parseHcRunId(stdout, fallback) {
+  const raw = String(stdout || "").trim();
+  if (!raw) return fallback;
+  if (raw.startsWith("{")) {
+    try {
+      const obj = JSON.parse(raw);
+      if (obj?.address) return String(obj.address).trim();
+      if (obj?.id) return String(obj.id).trim();
+    } catch {}
+  }
+  const tok = raw.split(/\s+/)[0];
+  return /^t[a-z0-9]+$/i.test(tok) ? tok : fallback;
+}
+
+function inspectHcTerminal(hcId) {
+  if (!hcId || !/^[a-zA-Z0-9._-]+$/.test(hcId)) return null;
+  const r = spawnSync("hc", ["get", hcId, "--json"], { env: HC_ENV, encoding: "utf8", timeout: 1500 });
+  if (r.status !== 0 || !r.stdout) return null;
+  try {
+    return JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+}
+
 function fileNonEmpty(p) {
   try {
     return fs.existsSync(p) && fs.statSync(p).size > 4;
@@ -216,7 +241,7 @@ export function createCopilotManager({
     if (run.status !== 0) {
       return { ok: false, status: 500, error: (run.stderr || run.stdout || "hc_login_failed").trim() };
     }
-    const hcId = (run.stdout || "").trim().split(/\s+/)[0] || termName;
+    const hcId = parseHcRunId(run.stdout, termName);
     return { ok: true, hc_id: hcId, name: termName, cmd: spec.loginArgs.join(" ") };
   }
 
@@ -281,7 +306,6 @@ export function createCopilotManager({
         "claude",
         "--mcp-config", mcpPath,
         "--append-system-prompt-file", briefPath,
-        "--dangerously-skip-permissions",
         kickoff,
       ];
     } else if (spec.id === "codex") {
@@ -305,7 +329,7 @@ export function createCopilotManager({
     if (run.status !== 0) {
       return { ok: false, status: 500, error: (run.stderr || run.stdout || "hc_launch_failed").trim() };
     }
-    const hcId = (run.stdout || "").trim().split(/\s+/)[0] || termName;
+    const hcId = parseHcRunId(run.stdout, termName);
 
     if (spec.id === "alex") {
       setTimeout(() => {
@@ -424,9 +448,23 @@ export function createCopilotManager({
     return { ok: true, session: null };
   }
 
+  function pollLiveStatus() {
+    const cur = readState();
+    if (!cur) return { ok: true, session: null, hc: null };
+    const info = cur.hc_id ? inspectHcTerminal(cur.hc_id) : null;
+    const hcStatus = info?.status || info?.state || null;
+    const blocked = hcStatus === "blocked";
+    return {
+      ok: true,
+      session: cur,
+      hc: info ? { id: cur.hc_id, state: info.state, status: hcStatus, blocked } : null,
+    };
+  }
+
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    pollLiveStatus,
     preflight,
     startInlineLogin,
     launch,

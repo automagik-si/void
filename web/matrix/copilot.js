@@ -14,6 +14,8 @@
   let chosen = null;      // currently selected copilot option during preflight/login
   let preflightRes = null;
   let loginTerm = null;   // { term, ws, fit, hcId }
+  let statusPoller = null;
+  let inlinePromptHcId = null;
   let hitsEl = null;
   let stripEl = null;
   let rafId = 0;
@@ -37,10 +39,81 @@
   }
 
   function disposeLoginTerm() {
+    if (statusPoller) { clearInterval(statusPoller); statusPoller = null; }
+    inlinePromptHcId = null;
     if (!loginTerm) return;
     try { loginTerm.ws?.close(); } catch {}
     try { loginTerm.term?.dispose(); } catch {}
     loginTerm = null;
+  }
+
+  function attachEmbeddedTerm(mountEl, hcId) {
+    if (!mountEl || !window.Terminal || !hcId) return;
+    if (loginTerm?.hcId === hcId) return;
+    if (loginTerm) {
+      try { loginTerm.ws?.close(); } catch {}
+      try { loginTerm.term?.dispose(); } catch {}
+      loginTerm = null;
+    }
+    const term = new window.Terminal({
+      cursorBlink: true,
+      fontSize: 12.5,
+      fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
+      theme: { background: "#0d0e14", foreground: "#e8eef8" },
+    });
+    const fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
+    if (fit) term.loadAddon(fit);
+    term.open(mountEl);
+    setTimeout(() => { fit?.fit(); term.focus(); }, 60);
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws/term/${encodeURIComponent(hcId)}`);
+    ws.onmessage = (ev) => term.write(ev.data);
+    term.onData((data) => { if (ws.readyState === 1) ws.send(data); });
+    loginTerm = { term, ws, fit, hcId };
+  }
+
+  function startConnectingPoll(sess) {
+    if (statusPoller) clearInterval(statusPoller);
+    if (!sess?.hc_id || sess.status === "connected") return;
+    statusPoller = setInterval(async () => {
+      if (phase !== "connecting" || !session?.hc_id) {
+        clearInterval(statusPoller);
+        statusPoller = null;
+        return;
+      }
+      try {
+        const d = await (await fetch("/api/copilot/status", { cache: "no-store" })).json();
+        if (d.session && (d.session.status === "connected" || (d.session.messages || []).length > 0)) {
+          clearInterval(statusPoller);
+          statusPoller = null;
+          disposeLoginTerm();
+          session = d.session;
+          renderStripSession(session);
+          setTimeout(() => document.getElementById("cs-input")?.focus(), 80);
+          return;
+        }
+        const box = stripEl?.querySelector("#cs-blocked-box");
+        if (d.hc?.blocked && box) {
+          if (box.hidden) {
+            box.hidden = false;
+            box.innerHTML = `
+              <div class="cs-login-bar"><span>${esc(session.name)} needs confirmation (e.g. Trust Workspace) — confirm below:</span></div>
+              <div class="cs-login-term" id="cs-blocked-term"></div>
+            `;
+            inlinePromptHcId = session.hc_id;
+            attachEmbeddedTerm(box.querySelector("#cs-blocked-term"), session.hc_id);
+          }
+        } else if (!d.hc?.blocked && box && !box.hidden) {
+          box.hidden = true;
+          inlinePromptHcId = null;
+          if (loginTerm) {
+            try { loginTerm.ws?.close(); } catch {}
+            try { loginTerm.term?.dispose(); } catch {}
+            loginTerm = null;
+          }
+        }
+      } catch {}
+    }, 1100);
   }
 
   function syncHangarHits() {
@@ -313,6 +386,7 @@
     const msgs = Array.isArray(sess.messages) ? sess.messages : [];
     const connected = sess.status === "connected" || msgs.length > 0;
     phase = connected ? "connected" : "connecting";
+    if (connected) disposeLoginTerm();
 
     stripEl.innerHTML = `
       <div class="cs-shell ${connected ? "connected" : ""}" style="--cs-accent:${esc(sess.color || "#6ad2f8")}">
@@ -327,6 +401,7 @@
             <button type="button" class="cs-mini-btn" id="cs-switch">Switch</button>
           </div>
         </div>
+        ${!connected ? `<div class="cs-login-box" id="cs-blocked-box" hidden></div>` : ""}
         ${msgs.length ? `
           <div class="cs-messages" id="cs-messages">
             ${msgs.map((m) => `
@@ -364,6 +439,7 @@
       session = null;
       renderSelect();
     };
+    if (!connected && sess.hc_id) startConnectingPoll(sess);
     const form = stripEl.querySelector("#cs-form");
     if (form) {
       form.onsubmit = async (e) => {
