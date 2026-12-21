@@ -403,4 +403,37 @@ mod tests {
         assert!(!intr.outcome.human_interrupted);
         assert_ne!(batch.recommended_action, "interrupt");
     }
+
+    #[test]
+    fn merge_pr_strictly_blocks_when_ci_not_green() {
+        let scenario = ForkScenario {
+            root_seed: 77,
+            decision: "merge_pr".to_string(),
+            ci_green: false,
+            ..ForkScenario::default()
+        };
+        let batch = fork_futures(&scenario, &["wait", "inspect", "interrupt"]);
+        assert!(batch.order_invariant_verified);
+        let merge = batch.branches.iter().find(|b| b.action == "interrupt").unwrap();
+        assert_eq!(merge.label, contract::BranchLabel::ExactUnderRules);
+        assert_eq!(
+            merge.blocked_actions.get("interrupt").map(|s| s.as_str()),
+            Some("ci_not_green_rule_gate")
+        );
+        assert_ne!(batch.recommended_action, "interrupt");
+    }
+
+    #[test]
+    fn restart_bridge_avoids_stomping_active_editors() {
+        let scenario = ForkScenario {
+            root_seed: 123,
+            decision: "restart_bridge".to_string(),
+            active_editors: 2,
+            dirty_files: 6,
+            ..ForkScenario::default()
+        };
+        let batch = fork_futures(&scenario, &["wait", "inspect", "interrupt"]);
+        assert!(batch.order_invariant_verified);
+        assert_ne!(batch.recommended_action, "interrupt");
+    }
 }

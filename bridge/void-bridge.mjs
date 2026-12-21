@@ -79,7 +79,11 @@ import {
   dispatchUiCommand,
   ackUiCommand,
   listConnectedUiClients,
+  broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
+import { buildStationsSnapshot } from "./station-context.mjs";
+import { createArtifactStore } from "./world-artifacts.mjs";
+import { createScriptEngine } from "./world-script.mjs";
 import {
   PET_ENGINE_DIR,
   getUnifiedPetCatalog,
@@ -93,6 +97,73 @@ const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
 const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_HTTPS_PORT || 7743);
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
+
+function getLiveStations() {
+  return buildStationsSnapshot({ beings: loadBeingsFromDisk(), actors: listActors() });
+}
+
+function runContextualFork(opts = {}) {
+  const stations = getLiveStations();
+  const st = opts.station ? stations.find((s) => s.id === opts.station) : null;
+  return runThreeFutureFork({
+    ...opts,
+    station: st?.id || opts.station || null,
+    dirty_files: opts.dirty_files ?? st?.git?.dirty_count ?? 0,
+    active_editors: opts.active_editors ?? st?.collision_radar?.active_editors ?? 0,
+  });
+}
+
+const artifactStore = createArtifactStore({
+  stateDir: STATE_DIR,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+});
+
+const scriptEngine = createScriptEngine({
+  stateDir: STATE_DIR,
+  getWorldState: (scope, actorId) => {
+    const actors = listActors();
+    const stations = getLiveStations();
+    const artifacts = artifactStore.list();
+    if (scope === "actors") return { actors };
+    if (scope === "stations") return { stations };
+    if (scope === "artifacts") return { artifacts };
+    if (scope === "locks") return { locks: stations.map((s) => ({ station: s.id, ...s.collision_radar })) };
+    return { me: actorId, actors, stations, artifacts, ...listRoomsSummary() };
+  },
+  flyActor: (actorId, pos) => {
+    if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
+    return upsertActor({
+      id: canonicalActorId(actorId),
+      x: pos.x,
+      y: pos.y,
+      teleport: Boolean(pos.teleport),
+      pose: pos.pose || "working",
+      status: pos.status || "scripted flight",
+    });
+  },
+  dockActor: (actorId, stationId, opts = {}) => {
+    if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
+    const st = getLiveStations().find((s) => s.id === stationId) || ROOM_ANCHORS[stationId];
+    if (!st) return { ok: false, error: `unknown station: ${stationId}` };
+    return upsertActor({
+      id: canonicalActorId(actorId),
+      x: st.x,
+      y: st.y + 160,
+      room: st.room || st.id,
+      pose: opts.pose || "working",
+      status: opts.status || `docked at ${st.title || st.label || stationId}`,
+    });
+  },
+  talk: (actorId, text, opts = {}) => {
+    if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
+    const canonId = canonicalActorId(actorId);
+    const room = opts.room || "void";
+    const thread = opts.thread || (opts.to ? resolveDmThread(canonId, opts.to) : null);
+    return postMatrixMessage({ room, thread, sender_id: canonId, text, move_to: null });
+  },
+  dropArtifact: (spec) => artifactStore.drop({ ...spec, stations: getLiveStations() }),
+  runFork: (opts) => runContextualFork(opts),
+});
 const TLS_CERT = path.join(STATE_DIR, "tls/cert.pem");
 const TLS_KEY = path.join(STATE_DIR, "tls/key.pem");
 const WEB_XR_HTML = path.join(REPO_ROOT, "web/xr/index.html");
@@ -733,8 +804,8 @@ const TOOLS = [
       properties: {
         scope: {
           type: "string",
-          enum: ["world", "viewport", "actors", "rooms", "screenshot", "clients"],
-          description: "What to sense (default: 'world').",
+          enum: ["world", "viewport", "actors", "stations", "artifacts", "rooms", "screenshot", "clients"],
+          description: "What to sense (default: 'world' — includes live stations, git/collision radar, actors & spatial artifacts).",
         },
         actor_id: {
           type: "string",
@@ -829,8 +900,8 @@ const TOOLS = [
       properties: {
         action: {
           type: "string",
-          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done"],
-          description: "Admin operation to execute.",
+          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done", "artifact_drop", "artifact_list", "artifact_resolve", "fork"],
+          description: "Admin / world-simulator operation to execute.",
         },
         role: { type: "string", enum: ["observer", "collaborator", "operator"] },
         label: { type: "string" },
@@ -848,6 +919,26 @@ const TOOLS = [
         limit: { type: "integer" },
       },
       required: ["action"],
+    },
+  },
+  {
+    name: "void_script",
+    description:
+      "Free-the-model sandboxed world scripting: write creative one-shot or reactive JS behaviors using `world` SDK (`world.sense`, `world.fly`, `world.follow`, `world.dock`, `world.dropArtifact`, `world.fork`, `world.talk`, `world.on('tick', fn)`). Every run logs a replayable trace for the World Simulator.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["run", "list", "stop", "traces"],
+          description: "Default: 'run' if code is provided, else 'list'.",
+        },
+        intent: { type: "string", description: "Short description of what this script does (recorded in world trace)." },
+        code: { type: "string", description: "Sandboxed JS body with `world` SDK available (no fs/process/fetch)." },
+        ttl_ms: { type: "integer", description: "Max lifetime for reactive tick scripts in ms (default 20000, max 120000)." },
+        script_id: { type: "string", description: "Script ID to stop (for action='stop')." },
+        limit: { type: "integer", description: "Max trace records to return (for action='traces')." },
+      },
     },
   },
 ];
@@ -896,8 +987,14 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         });
         return res;
       }
+      if (scope === "stations") {
+        return { ok: true, kind: "api_read", stations: getLiveStations() };
+      }
+      if (scope === "artifacts") {
+        return { ok: true, kind: "api_read", artifacts: artifactStore.list() };
+      }
       if (scope === "rooms") {
-        return { ok: true, kind: "api_read", ...listRoomsSummary(), anchors: ROOM_ANCHORS };
+        return { ok: true, kind: "api_read", ...listRoomsSummary(), anchors: ROOM_ANCHORS, stations: getLiveStations() };
       }
       if (scope === "actors") {
         if (args.actor_id) {
@@ -923,6 +1020,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         kind: "api_read",
         ...listRoomsSummary(),
         anchors: ROOM_ANCHORS,
+        stations: getLiveStations(),
+        artifacts: artifactStore.list(),
         actors: filteredActors,
         ui_clients: listConnectedUiClients(),
         paired_agents: listPairedAgents(),
@@ -998,12 +1097,15 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         defaultStatus = `flying beside ${target.name || target.id}`;
       } else if (inferredAction === "dock") {
         const key = String(args.room || "void").toLowerCase();
-        const anchor = ROOM_ANCHORS[key];
+        const liveStation = getLiveStations().find((s) => s.id.toLowerCase() === key);
+        const anchor = liveStation
+          ? { x: liveStation.x, y: liveStation.y + 165, room: liveStation.id, label: liveStation.title }
+          : ROOM_ANCHORS[key];
         if (!anchor) {
           return {
             ok: false,
             error: `unknown_dock_anchor: ${key}`,
-            available_anchors: Object.keys(ROOM_ANCHORS),
+            available_anchors: [...new Set([...getLiveStations().map((s) => s.id), ...Object.keys(ROOM_ANCHORS)])],
           };
         }
         destX = anchor.x;
@@ -1163,7 +1265,33 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "telemetry") {
         return { ok: true, telemetry: getTelemetrySummary(args.limit ?? 25) };
       }
+      if (action === "artifact_drop") {
+        return artifactStore.drop({ ...args, author: canonId, stations: getLiveStations() });
+      }
+      if (action === "artifact_list") {
+        return { ok: true, artifacts: artifactStore.list({ station: args.station || null, includeResolved: Boolean(args.include_resolved) }) };
+      }
+      if (action === "artifact_resolve") {
+        return artifactStore.resolve(args.artifact_id || args.id, { remove: Boolean(args.remove) });
+      }
+      if (action === "fork") {
+        return runContextualFork(args);
+      }
       return { ok: false, error: `unknown_admin_action: ${action}` };
+    }
+
+    case "void_script": {
+      const action = args.action || (args.code ? "run" : "list");
+      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      if (action === "list") return { ok: true, scripts: scriptEngine.listScripts() };
+      if (action === "stop") return scriptEngine.stopScript(args.script_id);
+      if (action === "traces") return { ok: true, traces: scriptEngine.readTraces(args.limit ?? 30) };
+      return scriptEngine.runScript({
+        author: canonId,
+        intent: args.intent || "",
+        code: args.code || "",
+        ttl_ms: args.ttl_ms,
+      });
     }
 
     /* ---- Retired Native /tmp/void.sock Tools (Actionable Errors, Zero Raw ENOENT) ---- */
@@ -1780,14 +1908,66 @@ if (process.argv.includes("--stdio")) {
         }
         return new Response("Pet engine module not found", { status: 404, headers: corsHeaders });
       }
+      if (url.pathname === "/api/world/stations") {
+        return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/artifacts" && req.method === "GET") {
+        return Response.json({
+          ok: true,
+          artifacts: artifactStore.list({
+            station: url.searchParams.get("station") || null,
+            includeResolved: url.searchParams.get("all") === "1",
+          }),
+        }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/artifacts" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const out = artifactStore.drop({
+          ...body,
+          author: human?.name || body.author || "agent",
+          stations: getLiveStations(),
+        });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/artifacts/resolve" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = artifactStore.resolve(body.id, { remove: Boolean(body.remove) });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/scripts" && req.method === "GET") {
+        return Response.json({ ok: true, scripts: scriptEngine.listScripts() }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/scripts" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const out = scriptEngine.runScript({
+          author: human?.id || body.author || "agent",
+          intent: body.intent || "",
+          code: body.code || "",
+          ttl_ms: body.ttl_ms,
+        });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/scripts/stop" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = scriptEngine.stopScript(body.script_id || body.id);
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/world/traces") {
+        return Response.json({ ok: true, traces: scriptEngine.readTraces(Number(url.searchParams.get("limit") || 30)) }, { headers: corsHeaders });
+      }
       if (url.pathname === "/api/sim/fork") {
         const body = req.method === "POST" ? await req.json().catch(() => ({})) : {
+          decision: url.searchParams.get("decision") || "interrupt_human",
+          station: url.searchParams.get("station") || null,
           stale: url.searchParams.get("stale") !== "0",
           tight: url.searchParams.get("tight") !== "0",
+          ci_green: url.searchParams.get("ci_green") !== "0",
           lookup_reliability: Number(url.searchParams.get("rel") || 0.91),
           seed: url.searchParams.get("seed") ? Number(url.searchParams.get("seed")) : undefined,
         };
-        return Response.json(runThreeFutureFork(body), { headers: corsHeaders });
+        return Response.json(runContextualFork(body), { headers: corsHeaders });
       }
       if (url.pathname === "/api/metal") {
         const t0 = performance.now();

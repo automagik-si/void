@@ -45,7 +45,7 @@ function startFlight() {
 function applyCamera() {
   const stage = $("stage");
   stage.style.setProperty("--label-zoom", Math.min(2.3,1/state.cam.zoom));
-  stage.style.setProperty("--caption-width",Math.min(248,246*state.cam.zoom)+"px");
+  stage.style.setProperty("--caption-width", Math.max(176, Math.min(264, 264 * state.cam.zoom)) + "px");
   stage.dataset.density = state.cam.zoom<.42 ? "overview" : state.cam.zoom<.88 ? "compact" : "detail";
   stage.style.setProperty("--hit-size", 44 / state.cam.zoom + "px");
   stage.style.transform = `translate(${state.cam.x}px, ${state.cam.y}px) scale(${state.cam.zoom})`;
@@ -1398,6 +1398,8 @@ function connectMatrixSse() {
       // A different client or late reply must not retarget a draft.
       syncActorsDom();
       if (data.message) onSpeech(data.message);
+    } else if (data.type === "artifact" || data.type === "artifact_updated" || data.type === "artifact_removed") {
+      window.dispatchEvent(new CustomEvent("void-sse-event", { detail: data }));
     } else if (data.type === "hmr") {
       if (data.file === "offices/world.json") {
         VoidPlaces.refresh();

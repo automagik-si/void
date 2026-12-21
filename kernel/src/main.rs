@@ -48,6 +48,22 @@ fn main() {
                         scenario.actor_id = args[i + 1].clone();
                         i += 2;
                     }
+                    "--decision" if i + 1 < args.len() => {
+                        scenario.decision = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--dirty-files" if i + 1 < args.len() => {
+                        scenario.dirty_files = args[i + 1].parse().unwrap_or(0);
+                        i += 2;
+                    }
+                    "--active-editors" if i + 1 < args.len() => {
+                        scenario.active_editors = args[i + 1].parse().unwrap_or(0);
+                        i += 2;
+                    }
+                    "--ci-green" if i + 1 < args.len() => {
+                        scenario.ci_green = parse_bool(&args[i + 1], true);
+                        i += 2;
+                    }
                     _ => i += 1,
                 }
             }

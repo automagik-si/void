@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 pub struct ForkScenario {
     pub root_seed: u64,
     pub actor_id: String,
+    /// Workspace decision class: `interrupt_human` | `restart_bridge` | `merge_pr` | `deploy_service`.
+    pub decision: String,
     /// Visible bit: no fresh signal from the task for an extended window.
     pub stale_signal: bool,
     /// Visible bit: deadline is close relative to remaining work.
@@ -23,6 +25,10 @@ pub struct ForkScenario {
     pub lookup_reliability: f64,
     /// Action legality overrides (e.g. missing approval blocks `interrupt`).
     pub interrupt_permitted: bool,
+    /// Live workspace context (fed from station git/editor/CI state).
+    pub dirty_files: u32,
+    pub active_editors: u32,
+    pub ci_green: bool,
     /// Loss weights (illustrative defaults matching World-Simulation.md §12).
     pub miss_loss: f64,
     pub interrupt_loss: f64,
@@ -34,10 +40,14 @@ impl Default for ForkScenario {
         Self {
             root_seed: 42,
             actor_id: "agent".to_string(),
+            decision: "interrupt_human".to_string(),
             stale_signal: true,
             tight_deadline: true,
             lookup_reliability: 0.91,
             interrupt_permitted: true,
+            dirty_files: 0,
+            active_editors: 0,
+            ci_green: true,
             miss_loss: 8.0,
             interrupt_loss: 2.0,
             inspect_loss: 0.25,
@@ -74,14 +84,80 @@ pub fn evaluate_branch(scenario: &ForkScenario, action: &str) -> DecisionRecord 
 
     let mut feasible = vec!["wait".to_string(), "inspect".to_string()];
     let mut blocked_actions = BTreeMap::new();
-    if scenario.interrupt_permitted {
+    let act_blocked = match scenario.decision.as_str() {
+        "merge_pr" | "deploy_service" => !scenario.ci_green || !scenario.interrupt_permitted,
+        _ => !scenario.interrupt_permitted,
+    };
+    if !act_blocked {
         feasible.push("interrupt".to_string());
     } else {
-        blocked_actions.insert("interrupt".to_string(), "capability_or_approval_missing".to_string());
+        let reason = if matches!(scenario.decision.as_str(), "merge_pr" | "deploy_service") && !scenario.ci_green {
+            "ci_not_green_rule_gate"
+        } else {
+            "capability_or_approval_missing"
+        };
+        blocked_actions.insert("interrupt".to_string(), reason.to_string());
     }
 
-    let (deadline_hit, human_interrupted, inspected, elapsed_ms, summary, label) = match action {
-        "wait" => {
+    // Real workspace decision adjustments (collision / dirty-tree / CI rules)
+    let collision_risk = scenario.active_editors > 0 || scenario.dirty_files > 8;
+    let (deadline_hit, human_interrupted, inspected, elapsed_ms, summary, label) = match (scenario.decision.as_str(), action) {
+        ("restart_bridge", "wait") => {
+            let hit = collision_risk || (!is_blocked && !is_slow);
+            let note = if collision_risk {
+                format!("Waited cleanly while {} active editor(s) / {} dirty file(s) settled.", scenario.active_editors, scenario.dirty_files)
+            } else if hit {
+                "Bridge stayed healthy without restart.".to_string()
+            } else {
+                "Stale bridge drifted while waiting; missed SLA.".to_string()
+            };
+            (hit, false, false, if hit { 15_000 } else { 55_000 }, note, BranchLabel::SampledUnderAssumptions)
+        }
+        ("restart_bridge", "inspect") => {
+            let hit = lookup_ok || !collision_risk;
+            let note = format!(
+                "Inspected {} dirty file(s) & {} active editor(s) before restarting — zero stomp.",
+                scenario.dirty_files, scenario.active_editors
+            );
+            (hit, false, true, 12_000, note, BranchLabel::SampledUnderAssumptions)
+        }
+        ("restart_bridge", "interrupt") => {
+            if act_blocked {
+                (false, false, false, 0, "Blocked by Rust capability gate: restart requires approval.".to_string(), BranchLabel::ExactUnderRules)
+            } else if collision_risk {
+                (false, true, false, 6_000, format!("Immediate restart interrupted {} active editor(s) mid-edit!", scenario.active_editors), BranchLabel::SampledUnderAssumptions)
+            } else {
+                (true, true, false, 4_000, "Clean immediate restart with zero active editors.".to_string(), BranchLabel::SampledUnderAssumptions)
+            }
+        }
+        ("merge_pr" | "deploy_service", "interrupt") => {
+            if act_blocked {
+                (false, false, false, 0, "Blocked by Rust rule gate: CI must be green before merge/deploy.".to_string(), BranchLabel::ExactUnderRules)
+            } else if scenario.dirty_files > 0 && scenario.active_editors > 0 {
+                (false, true, false, 8_000, "Merged/deployed over active uncommitted work — rework triggered.".to_string(), BranchLabel::SampledUnderAssumptions)
+            } else {
+                (true, true, false, 5_000, "CI green and workspace clean — merge/deploy landed safely.".to_string(), BranchLabel::SampledUnderAssumptions)
+            }
+        }
+        ("merge_pr" | "deploy_service", "inspect") => {
+            let hit = scenario.ci_green && lookup_ok;
+            let note = if !scenario.ci_green {
+                "Inspected failing CI checks — surfaced root cause without breaking main."
+            } else {
+                "Verified green checks & clean diff before handoff."
+            };
+            (hit, false, true, 14_000, note.to_string(), BranchLabel::SampledUnderAssumptions)
+        }
+        ("merge_pr" | "deploy_service", "wait") => {
+            let hit = scenario.ci_green && !scenario.tight_deadline;
+            let note = if !scenario.ci_green {
+                "Waiting for CI checks to finish before attempting merge/deploy."
+            } else {
+                "Held merge/deploy while monitoring queue."
+            };
+            (hit, false, false, 30_000, note.to_string(), BranchLabel::SampledUnderAssumptions)
+        }
+        (_, "wait") => {
             let hit = !is_blocked && !is_slow;
             let elapsed = if hit { 12_000 } else { 60_000 };
             let note = if hit {
@@ -93,8 +169,7 @@ pub fn evaluate_branch(scenario: &ForkScenario, action: &str) -> DecisionRecord 
             };
             (hit, false, false, elapsed, note.to_string(), BranchLabel::SampledUnderAssumptions)
         }
-        "inspect" => {
-            // Inspection discovers and recovers a blocker when the status source is reliable.
+        (_, "inspect") => {
             let recovered = is_blocked && lookup_ok;
             let hit = (!is_blocked || recovered) && (!is_slow || !scenario.tight_deadline);
             let elapsed = if lookup_ok { 18_000 } else { 48_000 };
@@ -109,8 +184,8 @@ pub fn evaluate_branch(scenario: &ForkScenario, action: &str) -> DecisionRecord 
             };
             (hit, false, true, elapsed, note.to_string(), BranchLabel::SampledUnderAssumptions)
         }
-        "interrupt" => {
-            if !scenario.interrupt_permitted {
+        (_, "interrupt") => {
+            if act_blocked {
                 (
                     false,
                     false,
@@ -130,7 +205,7 @@ pub fn evaluate_branch(scenario: &ForkScenario, action: &str) -> DecisionRecord 
                 (hit, true, false, elapsed, note.to_string(), BranchLabel::SampledUnderAssumptions)
             }
         }
-        other => (
+        (_, other) => (
             false,
             false,
             false,

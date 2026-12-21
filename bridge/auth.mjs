@@ -355,7 +355,11 @@ export async function finishOidcCallback({ code, state }) {
   const email = field("email");
   if (email.endsWith("@id.invalid")) throw new Error("Synthetic email rejected");
   const username = field("preferred_username");
-  const name = field("name") || [field("given_name"),field("family_name")].filter(Boolean).join(" ") || username || "Human";
+  const rawName = field("name") || [field("given_name"),field("family_name")].filter(Boolean).join(" ") || username || "Human";
+  const ownerDisplayOverride = (process.env.VOID_OWNER_NAME || "").trim();
+  const resolveDisplayName = (n, ownerFlag) =>
+    ownerFlag && ownerDisplayOverride && (!n || /^automagik\s+user$/i.test(n)) ? ownerDisplayOverride : n;
+  const name = rawName;
   let picture = "";
   if (URL.canParse(field("picture"))) {
     const url = new URL(field("picture"));
@@ -379,7 +383,7 @@ export async function finishOidcCallback({ code, state }) {
   const alias = crypto.createHmac("sha256", HMAC_SECRET).update(JSON.stringify([claims.iss,claims.sub])).digest("hex").slice(0,24);
   const person = {
     id: isOwner ? (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase() : "human-"+alias,
-    name, email, username, picture, role,
+    name: resolveDisplayName(name, isOwner), email, username, picture, role,
     pet: flow.pet || "human", color: "#9CC5A1", kind: "human", auth: "automagik-id",
     joinedAt: new Date().toISOString(),
     expiresAt: Date.now() + HUMAN_SESSION_TTL_MS,
@@ -405,6 +409,10 @@ export function getHumanByCookie(cookieHeader) {
     humanSessions.delete(sid);
     saveHumanSessions();
     return null;
+  }
+  const ownerDisplayOverride = (process.env.VOID_OWNER_NAME || "").trim();
+  if (person.role === "owner" && ownerDisplayOverride && (!person.name || /^automagik\s+user$/i.test(person.name))) {
+    person.name = ownerDisplayOverride;
   }
   return person;
 }

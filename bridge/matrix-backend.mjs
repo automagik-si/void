@@ -1665,14 +1665,23 @@ function namedStreamFloat(seed, streamName) {
 }
 
 export function runThreeFutureFork({
+  decision = "interrupt_human",
   stale = true,
   tight = true,
   lookup_reliability = 0.91,
   seed = Math.floor(Date.now() % 100000),
   interrupt_permitted = true,
+  dirty_files = 0,
+  active_editors = 0,
+  ci_green = true,
+  station = null,
 } = {}) {
   const s = Number(seed) || 42;
   const rel = Math.max(0.05, Math.min(0.99, Number(lookup_reliability) || 0.91));
+  const cleanDecision = String(decision || "interrupt_human").trim();
+  const dirtyN = Math.max(0, Math.trunc(Number(dirty_files) || 0));
+  const editorsN = Math.max(0, Math.trunc(Number(active_editors) || 0));
+  const ciOk = ci_green !== false;
 
   // Prefer the standalone Rust World Kernel (`void-kernel`) when built!
   if (RUST_KERNEL_BIN && fs.existsSync(RUST_KERNEL_BIN)) {
@@ -1682,10 +1691,14 @@ export function runThreeFutureFork({
         [
           "fork",
           "--seed", String(Math.abs(Math.trunc(s))),
+          "--decision", cleanDecision,
           "--stale", String(Boolean(stale)),
           "--tight", String(Boolean(tight)),
           "--reliability", String(rel),
           "--interrupt-permitted", String(Boolean(interrupt_permitted)),
+          "--dirty-files", String(dirtyN),
+          "--active-editors", String(editorsN),
+          "--ci-green", String(ciOk),
         ],
         { encoding: "utf8", timeout: 2500 },
       );
@@ -1694,6 +1707,9 @@ export function runThreeFutureFork({
         return {
           ok: true,
           engine: "rust:void-kernel",
+          decision: cleanDecision,
+          station,
+          workspace_context: { dirty_files: dirtyN, active_editors: editorsN, ci_green: ciOk },
           office: "More Green, Less Screen",
           seed: rustOut.root_seed,
           provenance: "isolated_sandbox_zero_real_effects",
@@ -1710,6 +1726,7 @@ export function runThreeFutureFork({
             branch: b.branch_id || `alt-${idx}`,
             action: b.action,
             label: b.label,
+            blocked_actions: b.blocked_actions || {},
             effect: { mode: "isolated", status: "simulated", live_effects_enabled: b.live_effects_enabled },
             outcome: {
               deadline_hit: b.outcome?.deadline_hit ? 1 : 0,
