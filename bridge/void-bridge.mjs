@@ -79,6 +79,7 @@ import {
 import { buildStationsSnapshot } from "./station-context.mjs";
 import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
+import { createCopilotManager } from "./copilot.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -87,36 +88,14 @@ const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
 const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_HTTPS_PORT || 7743);
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
-const COPILOT_FILE = path.join(STATE_DIR, "copilot.json");
+const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 
-const COPILOT_OPTIONS = [
-  { id: "alex", name: "Alex", subtitle: "Autonomous hands", color: "#24D7B2" },
-  { id: "antigravity", name: "Antigravity", subtitle: "Google harness", color: "#AC8AFF" },
-  { id: "claude", name: "Claude", subtitle: "Claude Code", color: "#FF8754" },
-  { id: "codex", name: "Codex", subtitle: "OpenAI Codex", color: "#438EFF" },
-];
-
-function readPairedCopilot() {
-  try {
-    if (!fs.existsSync(COPILOT_FILE)) return null;
-    const raw = JSON.parse(fs.readFileSync(COPILOT_FILE, "utf8"));
-    if (!raw?.id) return null;
-    return raw;
-  } catch {
-    return null;
-  }
-}
-
-function writePairedCopilot(rec) {
-  try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
-    if (!rec) {
-      if (fs.existsSync(COPILOT_FILE)) fs.unlinkSync(COPILOT_FILE);
-    } else {
-      fs.writeFileSync(COPILOT_FILE, JSON.stringify(rec, null, 2));
-    }
-  } catch {}
-}
+const copilotManager = createCopilotManager({
+  stateDir: STATE_DIR,
+  repoRoot: REPO_ROOT,
+  kernelUrl: KERNEL_URL,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+});
 
 function getLiveStations() {
   if (process.env.VOID_EMPTY === "1") return [];
@@ -138,8 +117,6 @@ const artifactStore = createArtifactStore({
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
-
-const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 
 function kernelSyncGet(endpoint) {
   try {
@@ -1255,6 +1232,9 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         if (isHumanAddress(canonId)) {
           return { ok: false, error: "human_address_reserved" };
         }
+        if (canonId.startsWith("copilot-")) {
+          copilotManager.recordCopilotSay(args.text || "", canonId);
+        }
         const hasExplicitSender = Boolean(args.sender_id);
         return postMatrixMessage({
           room,
@@ -2135,66 +2115,47 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/api/copilot" && req.method === "GET") {
         return Response.json({
           ok: true,
-          paired: readPairedCopilot(),
-          options: COPILOT_OPTIONS,
+          paired: copilotManager.getState(),
+          options: copilotManager.catalog,
         }, { headers: corsHeaders });
       }
-      if (url.pathname === "/api/copilot" && req.method === "POST") {
+      if (url.pathname === "/api/copilot/preflight" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const choice = COPILOT_OPTIONS.find((o) => o.id === String(body.id || "").trim().toLowerCase());
-        if (!choice) {
-          return Response.json({ ok: false, error: "choose alex, antigravity, claude, or codex" }, { status: 400, headers: corsHeaders });
-        }
+        const out = await copilotManager.preflight(body.id);
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/login" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = copilotManager.startInlineLogin(body.id);
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if ((url.pathname === "/api/copilot/launch" || url.pathname === "/api/copilot") && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
-        const liveTerms = listHcTerminals();
-        const terms = Array.isArray(liveTerms?.terminals) ? liveTerms.terminals : (Array.isArray(liveTerms) ? liveTerms : []);
-        const matchHc = terms.find((t) => {
-          const hay = `${t.agent || ""} ${t.name || ""}`.toLowerCase();
-          if (choice.id === "antigravity") return hay.includes("antigravity") || (process.env.VOID_DOCTOR_HC && t.address === process.env.VOID_DOCTOR_HC);
-          if (choice.id === "alex") return hay.includes("alex-void") || t.agent === "alex";
-          if (choice.id === "claude") return hay.includes("claude");
-          if (choice.id === "codex") return hay.includes("codex");
-          return false;
+        const out = await copilotManager.launch(body.id, {
+          ownerId: human?.id || OWNER_ID,
+          ownerName: human?.name || OWNER_NAME,
+          mcpOrigin: `http://127.0.0.1:${PORT}`,
         });
-        const paired = {
-          ...choice,
-          owner_id: human?.id || OWNER_ID,
-          hc_id: matchHc?.address || matchHc?.id || (choice.id === "antigravity" ? (process.env.VOID_DOCTOR_HC || null) : null),
-          paired_at: new Date().toISOString(),
-        };
-        writePairedCopilot(paired);
-        // Sync copilot being into the live Rust World Node (if online)
-        fetchJsonSafe(`${KERNEL_URL}/beings`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: `copilot:${paired.id}`,
-            name: paired.name,
-            kind: "copilot",
-            role: "ship_copilot",
-            x: 0,
-            y: 0,
-            pose: "ready",
-            status: `paired with ${paired.owner_id}`,
-          }),
-        }).catch(() => {});
-        // Also ensure human's ship actor carries copilot metadata without spawning a stray second ship
-        const humanId = human?.id || OWNER_ID;
-        const me = getActor(humanId);
-        if (me) {
-          upsertActor({
-            id: humanId,
-            purpose: `Copilot · ${paired.name}`,
-            status: `paired with ${paired.name}`,
-          });
-        }
-        broadcastMatrixEvent({ type: "copilot_paired", copilot: paired });
-        return Response.json({ ok: true, paired }, { headers: corsHeaders });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/message" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const out = copilotManager.sendHumanMessage(body.text, {
+          ownerName: human?.name || OWNER_NAME,
+          mcpOrigin: `http://127.0.0.1:${PORT}`,
+        });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/say" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = copilotManager.recordCopilotSay(body.text, body.copilot_id || body.id || null);
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot" && req.method === "DELETE") {
-        writePairedCopilot(null);
-        broadcastMatrixEvent({ type: "copilot_paired", copilot: null });
-        return Response.json({ ok: true, paired: null }, { headers: corsHeaders });
+        const out = copilotManager.unpair();
+        return Response.json(out, { headers: corsHeaders });
       }
       if (url.pathname === "/api/world/stations") {
         return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });
@@ -2481,6 +2442,9 @@ if (process.argv.includes("--stdio")) {
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
           const meta = { actor: url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
+          if (isInit && meta.actor && String(meta.actor).startsWith("copilot-")) {
+            copilotManager.markConnected(String(meta.actor));
+          }
           if (Array.isArray(body)) {
             const replies = [];
             for (const item of body) { const r = await dispatchJsonRpc(item, sid, meta); if (r) replies.push(r); }

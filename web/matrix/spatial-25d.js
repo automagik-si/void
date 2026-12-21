@@ -96,6 +96,31 @@
       ctx.arc(x,y,r,0,Math.PI*2);
       ctx.fill();
     }
+    // Soft downward ion plumes behind any cruising hangar ships during onboarding
+    if (cruising && window.VoidHangarScreen) {
+      for (const info of Object.values(window.VoidHangarScreen)) {
+        if (!info.visible) continue;
+        const sc = info.scale;
+        for (const side of [-1, 1]) {
+          const ex = info.sx + side * sc * 0.82;
+          const ey = info.sy + sc * 1.12;
+          const fade = ctx.createLinearGradient(ex, ey, ex, ey + sc * 3.9);
+          fade.addColorStop(0, info.color + "b0");
+          fade.addColorStop(1, info.color + "00");
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex, ey + sc * 3.9);
+          ctx.lineCap = "round";
+          ctx.strokeStyle = fade;
+          ctx.lineWidth = Math.max(1.5, sc * 0.065);
+          ctx.stroke();
+          ctx.globalAlpha = 0.15;
+          ctx.lineWidth = sc * 0.22;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
     ctx.globalAlpha = 1;
   }
 
