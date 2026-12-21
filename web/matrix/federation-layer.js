@@ -176,13 +176,10 @@ return { spawned: "war-room-rfc", progress: room.progress };`;
 
   function panCameraTo(x, y) {
     if (typeof state === "undefined" || !state.cam) return;
-    const vp = document.getElementById("viewport");
-    const vw = vp ? vp.clientWidth : window.innerWidth;
-    const vh = vp ? vp.clientHeight : window.innerHeight;
-    const z = state.cam.z || 1;
-    state.cam.x = vw / 2 - x * z;
-    state.cam.y = vh / 2 - y * z;
-    if (typeof applyCam === "function") applyCam();
+    const z = state.cam.zoom || 1;
+    state.cam.x = -x * z;
+    state.cam.y = -y * z;
+    if (typeof window.VoidApplyCamera === "function") window.VoidApplyCamera();
   }
 
   async function crossToNode(targetEntry, { moveShip = true } = {}) {

@@ -76,6 +76,7 @@ export function loadBeingsFromDisk() {
 }
 
 function seedDefaultActors() {
+  if (process.env.VOID_EMPTY === "1") return;
   const paired = loadAgentIdentities();
   // Load every portable Being from ~/.agents/beings/*/card.json!
   const diskBeings = loadBeingsFromDisk();

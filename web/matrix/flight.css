@@ -86,12 +86,17 @@ body:has(#term-sheet:not([hidden])) #fleet-actions, body.slider-open #fleet-acti
 }
 #room-stream { top:auto; bottom:155px; background:var(--glass); padding:10px; border-radius:12px; }
 #authorship {
-  border:0; box-shadow:none; background:transparent; padding:0; bottom:24px; left:22px;
+  position: fixed; z-index: 56; border:0; box-shadow:none; background:transparent; padding:0; bottom:24px; left:22px;
 }
-#authorship #author-pet { border:0; background:none; }
+#authorship button {
+  cursor:pointer; padding:4px 8px; color:inherit; border:1px solid transparent; border-radius:12px; background:none;
+}
+#authorship #inspect-author { display:flex; align-items:center; gap:10px; text-align:left; }
+#authorship #author-pet { flex:none; width:38px; height:38px; border-radius:50%; border:0; background:none; }
+#authorship strong { display:block; font:650 14px/1.2 "DM Sans",sans-serif; color:var(--space-ink); }
 #author-pet .human-avatar { box-shadow:none; background:linear-gradient(140deg,#78ebc6,#26ab9c); color:#163c44; }
 #authorship button[data-author] { border:none; font:500 13px "DM Sans",sans-serif; text-align:left; padding:4px 12px; margin:0; }
-#authorship small { color:var(--space-muted); }
+#authorship small { display:block; font:400 12px/1.2 "DM Sans",sans-serif; color:var(--space-muted); }
 #composer-dock { bottom:20px; }
 #composer-dock .chatbar {
   background:var(--glass); box-shadow:var(--lift); border:1px solid var(--hair); padding:9px 12px 9px 16px;
@@ -99,6 +104,7 @@ body:has(#term-sheet:not([hidden])) #fleet-actions, body.slider-open #fleet-acti
 }
 #composer-dock .chatbar textarea { font:400 16px/24px "DM Sans",sans-serif; padding-block:10px; }
 #target-chip { border:0; font:600 13px/1.2 "DM Sans",sans-serif; color:var(--space-accent); background:none; }
+#composer-hint { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px 14px; }
 #composer-hint, #composer-hint kbd, #chat-launch { font:400 13px "DM Sans",sans-serif; color:var(--space-muted); }
 #composer-hint kbd { color:var(--space-ink); }
 #chat-launch { padding:3px 7px; }

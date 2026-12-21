@@ -1486,11 +1486,10 @@ function initControls() {
     const me = state.actors.get(viewerId());
     const x = me ? me.x : 0;
     const y = me ? me.y : 0;
-    const vp = $("viewport");
-    const z = state.cam.z || 1;
-    state.cam.x = (vp ? vp.clientWidth : window.innerWidth) / 2 - x * z;
-    state.cam.y = (vp ? vp.clientHeight : window.innerHeight) / 2 - y * z;
-    applyCam();
+    const z = state.cam.zoom || 1;
+    state.cam.x = -x * z;
+    state.cam.y = -y * z;
+    applyCamera();
   });
   $("btn-fork-run")?.addEventListener("click", () => runWorldFork(true));
   $("ctx-stale")?.addEventListener("click", () => {

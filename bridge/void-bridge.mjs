@@ -89,6 +89,7 @@ const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_H
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
 
 function getLiveStations() {
+  if (process.env.VOID_EMPTY === "1") return [];
   return buildStationsSnapshot({ beings: loadBeingsFromDisk(), actors: listActors() });
 }
 
