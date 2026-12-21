@@ -1,274 +1,141 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="day">
+<html lang="en" data-theme="day">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Void · Spatial OS · More Green, Less Screen</title>
+  <title>Void · Spatial World Simulator</title>
   <link rel="stylesheet" href="/ds/fonts.css" />
   <link rel="stylesheet" href="/ds/tokens.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="/matrix/matrix.css" id="matrix-css" />
-  <link rel="stylesheet" href="/matrix/pet-studio-void.css" id="pet-studio-css" />
-  <link rel="stylesheet" href="/matrix/offices/office.css" />
   <link rel="stylesheet" href="/matrix/flight.css" />
-  <link rel="stylesheet" href="/matrix/workstream.css" />
   <link rel="stylesheet" href="/matrix/world-layer.css" />
   <link rel="stylesheet" href="/matrix/federation-layer.css" />
   <link rel="stylesheet" href="/matrix/workbench.css" />
 </head>
 <body>
-  <!-- Living ambient dust field (authentic unfold ground) -->
+  <!-- Living ambient sky & 3D ceramic fleet -->
   <canvas id="dust" aria-hidden="true"></canvas>
   <canvas id="fleet" aria-hidden="true"></canvas>
 
-  <!-- Quiet Unfold top bar -->
+  <!-- Minimal partial-disclosure top bar -->
   <header class="topbar">
     <div class="brand">
-      <button class="wordmark" onclick="frameOffice(null)" title="Ver toda a frota">Void</button>
-      <nav class="rooms" id="rooms-nav">
-        <button class="room-pill active" data-room="void">#commons</button>
-        <button class="room-pill" data-room="world-sim">#world-sim</button>
-      </nav>
+      <button class="wordmark" id="btn-home-sky" title="Center on your ship">Void</button>
     </div>
 
     <div class="top-actions">
-      <button class="quiet-pill" id="build-open" popovertarget="builder">Construir</button>
-      <button class="quiet-pill" id="btn-theme" title="Alternar luz">Noite</button>
-      <a class="quiet-pill" id="btn-xr" href="/xr" target="_blank" rel="noopener" title="Meta Quest WebXR">XR</a>
+      <div class="lens-switch" id="lens-switch" role="group" aria-label="Space Lens">
+        <button type="button" class="lens-btn active" data-lens="sky">Sky</button>
+        <button type="button" class="lens-btn" data-lens="workspace">Workspace</button>
+        <button type="button" class="lens-btn" data-lens="mission_control">Mission</button>
+      </div>
       <div class="squad-wrap">
-        <button class="quiet-pill" id="btn-squad" title="Summon hc squad agent">+ Squad</button>
+        <button class="quiet-pill" id="btn-squad" title="Spawn or attach live terminal">+ Squad</button>
         <div class="dropdown" id="squad-menu" hidden>
-          <div class="dd-eyebrow"><span id="squad-destination">Nova sessão · sem time definido</span></div>
+          <div class="dd-eyebrow"><span id="squad-destination">Spawn agent or terminal</span></div>
           <button data-spawn="claude">+ Claude Code <span class="mono-dim">hc run</span></button>
           <button data-spawn="agy">+ Antigravity <span class="mono-dim">hc run</span></button>
           <button data-spawn="codex">+ Codex <span class="mono-dim">hc run</span></button>
           <button data-spawn="terminal">+ Terminal <span class="mono-dim">bash</span></button>
           <div class="dd-div"></div>
-          <div class="dd-eyebrow">Sessões locais · hc</div>
-          <input type="search" id="hc-filter" placeholder="Buscar por nome ou ID" aria-label="Buscar terminal" />
+          <div class="dd-eyebrow">Live local sessions · hc</div>
+          <input type="search" id="hc-filter" placeholder="Filter by name or ID" aria-label="Filter terminal" />
           <div id="hc-live-list"></div>
         </div>
       </div>
-      <button id="tools-open" class="quiet-pill" popovertarget="tools" aria-label="Ferramentas">•••</button>
-      <div id="tools" popover>
-        <button class="quiet-pill" id="btn-25d" aria-pressed="true">Movimento e rastros</button>
-        <button class="quiet-pill" id="btn-fork" aria-controls="fork-card" aria-expanded="false">World Fork</button>
-        <button class="quiet-pill" id="btn-metal" aria-controls="metal-card" aria-expanded="false">Metal</button>
-        <button class="quiet-pill" id="btn-pair">Automagik ID</button>
-      </div>
+      <button class="quiet-pill" id="btn-theme" title="Toggle light / dark">Noite</button>
+      <button class="quiet-pill" id="btn-pair" title="Automagik ID & invites">ID</button>
+      <a class="quiet-pill" id="btn-xr" href="/xr" target="_blank" rel="noopener" title="Meta Quest WebXR">XR</a>
       <span class="hmr-badge" id="hmr-badge" title="Live SSE Hot-Reload">LIVE</span>
     </div>
   </header>
-  <form id="builder" popover>
-    <strong>Construir no espaço</strong>
-    <label>Nome <input required maxlength="48" id="place-name" placeholder="Nome do lugar"></label>
-    <label>Estação <select id="place-type"></select></label>
-    <small>Salvo neste navegador. Exporte o mapa para compartilhar.</small>
-    <button type="submit">Escolher posição</button>
-    <div id="custom-places"></div>
-    <button type="button" id="export-map">Exportar world.json</button>
-  </form>
-  <button id="placing" hidden>Toque no espaço para construir · Cancelar</button>
-  <nav id="office-nav" aria-label="Lugares"></nav>
-  <section id="fleet-actions" aria-label="Ações da frota" hidden></section>
+
   <div id="room-attention" role="status"></div>
   <div id="room-stream" aria-live="polite"></div>
 
-  <div id="panel-area" hidden>
-    <div id="world-panels">
-      <!-- Real ≈ Metal River Spatial Card (Hidden by default — summonable on demand!) -->
-      <section class="card metal-card" id="metal-card" hidden aria-label="Metal River">
-        <div class="card-head drag-handle">
-          <div class="card-title">≈ Metal River</div>
-          <div class="card-meta" id="metal-meta">local host · bare metal</div>
-        </div>
-        <div class="metal-kpis">
-          <div class="kpi">
-            <div class="kpi-l">CPU</div>
-            <div class="kpi-v"><span id="m-cpu">--</span><small>%</small></div>
-            <div class="kpi-s" id="m-cpu-sub">--°C · load --</div>
-            <svg class="spark" id="sp-cpu" viewBox="0 0 120 24"></svg>
-          </div>
-          <div class="kpi">
-            <div class="kpi-l">RAM</div>
-            <div class="kpi-v"><span id="m-ram">--</span><small>GB</small></div>
-            <div class="kpi-s" id="m-ram-sub">of -- G</div>
-            <svg class="spark" id="sp-ram" viewBox="0 0 120 24"></svg>
-          </div>
-          <div class="kpi">
-            <div class="kpi-l">GPU BUSY</div>
-            <div class="kpi-v"><span id="m-gpu">--</span><small>%</small></div>
-            <div class="kpi-s" id="m-gpu-sub">--W · --°C</div>
-            <svg class="spark" id="sp-gpu" viewBox="0 0 120 24"></svg>
-          </div>
-          <div class="kpi">
-            <div class="kpi-l">NPU · PSI</div>
-            <div class="kpi-v"><span class="npu-lbl">XDNA2</span></div>
-            <div class="kpi-s" id="m-psi">cpu 0 · mem 0 · io 0</div>
-          </div>
-        </div>
-        <div class="metal-mid">
-          <div class="threads-box">
-            <div class="sub-head"><span>CPU THREADS</span><span id="m-up">--</span></div>
-            <div class="heatmap" id="m-heatmap"></div>
-          </div>
-          <div class="bars-box">
-            <div class="sub-head"><span>MEMORY · RADEON 890M</span><span id="m-vram-lbl">--</span></div>
-            <div class="bar-row">
-              <div class="bar-cap"><span>RAM</span><span id="b-ram-t">--</span></div>
-              <div class="bar-track"><div class="bar-fill bar-purple" id="b-ram"></div></div>
-            </div>
-            <div class="bar-row">
-              <div class="bar-cap"><span>VRAM</span><span id="b-vram-t">--</span></div>
-              <div class="bar-track"><div class="bar-fill bar-green" id="b-vram"></div></div>
-            </div>
-            <div class="bar-row">
-              <div class="bar-cap"><span>UMA GTT</span><span id="b-gtt-t">--</span></div>
-              <div class="bar-track"><div class="bar-fill bar-cyan" id="b-gtt"></div></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Live 3-Future World Simulation Bench (Isolated Sandbox · Zero Real Side Effects!) -->
-      <section class="card fork-card" id="fork-card" hidden aria-label="World Fork">
-        <div class="card-head drag-handle">
-          <div>
-            <div class="card-title">⑂ World Fork</div>
-            <div class="card-meta" id="fork-meta">Simulação isolada</div>
-          </div>
-          <div class="conv-btns">
-            <button class="pill-mini" id="btn-fork-rel" title="Toggle lookup reliability 91% vs 35%">lookup 91%</button>
-            <button class="pill-mini green" id="btn-fork-run" title="Fork 3 parallel futures from one checkpoint">Rodar 3 cenários ↻</button>
-          </div>
-        </div>
-        <div class="fork-context">
-          <button class="ctx-tag active" id="ctx-stale">stale signal</button>
-          <button class="ctx-tag active" id="ctx-tight">tight deadline</button>
-          <span class="fork-proof" id="fork-proof">seed -- · [A,B,C] ≡ [C,B,A]</span>
-        </div>
-        <div class="fork-branches" id="fork-branches"></div>
-      </section>
-    </div>
-  </div>
-
-  <!-- Infinite Spatial Matrix Canvas -->
-  <main id="viewport">
-    <div id="stage">
-      <div id="places"></div>
-      <div id="actors-layer"></div>
-
-      <!-- Live Expanded `hc attach` Terminal Sheet -->
-      <section class="card term-sheet" id="term-sheet" hidden style="left: 190px; top: -210px;">
-        <div class="card-head drag-handle" data-drag="term-sheet">
-          <div class="term-head-left">
-            <span class="term-dot"></span>
-            <span class="card-title" id="term-title">Terminal</span>
-            <span class="card-meta" id="term-meta">hc attach · live harness</span>
-          </div>
-          <div class="conv-btns">
-            <button class="pill-mini" id="term-chat" hidden>Conversar</button>
-            <button class="pill-mini" id="btn-term-max">Full</button>
-            <button class="pill-mini" id="btn-term-close">Collapse ×</button>
-          </div>
-        </div>
-        <div class="term-mount" id="term-mount"></div>
-      </section>
+  <!-- Pure Empty Sky Spatial Viewport (Left-click drag pan · Wheel zoom · WASD fly) -->
+  <main class="viewport" id="viewport">
+    <div class="stage" id="stage">
+      <div class="actors-layer" id="actors-layer"></div>
     </div>
   </main>
 
-  <dialog id="quick-chat" aria-labelledby="chat-heading">
-    <div class="quick-head">
-      <h2 id="chat-heading">Conversar com quem?</h2>
-      <button id="chat-cancel" aria-label="Fechar busca">Esc</button>
-    </div>
-    <input id="chat-search" type="text" role="combobox" aria-expanded="true" aria-controls="chat-options"
-      aria-label="Buscar agente" placeholder="Nome, @agente ou ID da sessão" autocomplete="off" autofocus>
-    <div id="chat-options" role="listbox" aria-label="Agentes"></div>
-    <div id="chat-empty" role="status"></div>
-    <div class="quick-help">↑ ↓ Escolher · Enter Abrir conversa</div>
-  </dialog>
+  <!-- Pluggable Non-Game Lens Mount (Workspace / Slack & Mission Control over the exact same Rust World Node) -->
+  <section id="lens-view" hidden aria-label="Space Lens View"></section>
 
-  <!-- Direct conversation with the selected agent -->
-  <aside class="conv-popover slider" id="conv-popover" hidden>
+  <!-- Focused Conversation / Copilot Drawer -->
+  <aside class="conv-popover" id="conv-popover" hidden>
     <div class="conv-head">
       <div class="conv-who">
         <span class="conv-dot" id="conv-dot"></span>
-        <span class="conv-title" id="conv-title">Antigravity</span>
-        <span class="conv-id" id="conv-id">live</span>
+        <span class="conv-title" id="conv-title">Alex · Ship Copilot</span>
+        <span class="conv-id" id="conv-id"></span>
       </div>
-      <div class="conv-btns">
-        <button class="icon-btn gold" id="btn-expand-term" title="Open live hc terminal">
-          <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      <div class="conv-actions">
+        <button class="icon-btn" id="btn-expand-term" title="Open live terminal in Workbench" aria-label="Open terminal">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </button>
-        <button class="icon-btn" id="btn-close-conv" title="Close slider (Esc)">
-          <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
-        </button>
+        <button class="icon-btn" id="btn-close-conv" title="Close (Esc)" aria-label="Close">×</button>
       </div>
     </div>
     <div class="conv-feed" id="conv-feed"></div>
-    <section id="workstream" aria-label="Atividade da equipe" hidden>
-      <button type="button" id="work-toggle" aria-expanded="false" aria-controls="work-log">
-        <span id="work-context"></span>
-        <span id="work-signal" aria-hidden="true"></span>
-        <strong id="work-title" role="status"></strong>
-        <span id="work-time"></span>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10l5-5 5 5"/></svg>
-        <span id="work-latest"></span>
-      </button>
-      <div id="work-crew" role="group" aria-label="Subagentes"></div>
-      <div id="work-log" hidden>
-        <div id="work-selection">
-          <strong id="work-agent"></strong>
-          <button type="button" id="work-ask">Perguntar</button>
-        </div>
-        <ol id="work-events" tabindex="0" aria-label="Atividade recente"></ol>
-      </div>
-    </section>
   </aside>
 
-  <!-- Authentic Unfold Bottom-Center Dust Composer (`> _` + mic + voice + @mentions!) -->
-  <aside id="authorship" aria-label="Meu perfil">
-    <button id="inspect-author" popovertarget="profile-panel" aria-label="Meu perfil · Automagik ID">
+  <!-- Legacy fallback single terminal drawer (superseded by Dockable Split Workbench) -->
+  <aside class="term-sheet" id="term-sheet" hidden>
+    <div class="term-head">
+      <div class="term-who">
+        <span class="term-title" id="term-title">Terminal</span>
+        <span class="term-meta" id="term-meta">live PTY</span>
+      </div>
+      <div class="term-actions">
+        <button class="pill-mini" id="btn-term-max">Full</button>
+        <button class="pill-mini" id="btn-term-close">×</button>
+      </div>
+    </div>
+    <div class="term-mount" id="term-mount"></div>
+    <div class="term-chat" id="term-chat"></div>
+  </aside>
+
+  <!-- Quiet Bottom-Left Automagik ID Profile -->
+  <aside id="authorship" aria-label="Profile">
+    <button id="inspect-author" popovertarget="profile-panel" aria-label="Automagik ID Profile">
       <span id="author-pet" aria-hidden="true"></span>
-      <span><strong id="author-label">Entrar</strong><small id="author-account">Automagik ID</small></span>
+      <span><strong id="author-label">Sign in</strong><small id="author-account">Automagik ID</small></span>
     </button>
-    <section id="profile-panel" popover aria-label="Meu perfil">
+    <section id="profile-panel" popover aria-label="Profile">
       <header>
         <span id="profile-photo" aria-hidden="true"></span>
-        <div><small>Automagik ID</small><strong id="profile-name">Meu perfil</strong></div>
+        <div><small>Automagik ID</small><strong id="profile-name">Profile</strong></div>
       </header>
       <p id="profile-source"></p>
       <dl id="profile-details" hidden></dl>
-      <div id="profile-attribution" hidden>
-        <small>Autoria nesta aba</small>
-        <button data-author="self" aria-pressed="false">Eu</button>
-        <button data-author="assisted" aria-pressed="false">Desktop Assistant</button>
-      </div>
       <form method="post" action="/auth/logout" id="logout" hidden>
-        <button type="submit">Sair do Void</button>
+        <button type="submit">Sign out</button>
       </form>
     </section>
   </aside>
+
+  <!-- Bottom-Center Ship Copilot / Space Composer -->
   <section class="say" id="composer-dock" data-composer data-empty>
     <div class="mention-popup" id="mention-popup" hidden></div>
     <div class="chatbar" id="chatbar">
-
-      <button class="target-chip" id="target-chip" title="Click to switch between DM and open room">#void</button>
+      <button class="target-chip" id="target-chip" title="Alex · Ship Copilot">Alex</button>
       <span class="prompt">&gt;</span>
       <span class="caret">_</span>
       <span class="rec-meter" id="rec-meter" hidden></span>
       <textarea
         id="composer-input"
         rows="1"
-        placeholder="Escreva para a sala ou mencione um agente…"
+        placeholder="Ask Alex (your ship copilot) to spawn a team, create a war room, or shape this space…"
         spellcheck="false"
       ></textarea>
       <span class="rec" id="rec-pill" hidden>
         <button class="rec-stop" id="btn-rec-stop" title="Stop dictation">■</button>
         <span class="rec-time" id="rec-time">0:00</span>
       </span>
-      <button class="mic" id="btn-mic" title="Voice dictation (hold or click)">
+      <button class="mic" id="btn-mic" title="Voice dictation">
         <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
       </button>
       <button class="voice" id="btn-voice" title="Voice talk mode">
@@ -279,25 +146,21 @@
       </button>
     </div>
     <div class="composer-hint" id="composer-hint">
-      <button id="chat-launch" aria-haspopup="dialog" aria-controls="quick-chat" aria-keyshortcuts="Control+Space">
-        Conversar <kbd>Ctrl + Espaço</kbd>
-      </button>
-      <span><kbd>/</kbd> Escrever</span>
-      <span><kbd>Esc</kbd> Voltar</span>
-      <span class="walk-hint"><kbd>WASD</kbd> Voar · <kbd>Shift</kbd> Dobra</span>
+      <span><kbd>/</kbd> Talk to Alex</span>
+      <span><kbd>Ctrl+Shift+B</kbd> Workbench</span>
+      <span class="walk-hint"><kbd>WASD</kbd> Fly · <kbd>Shift</kbd> Warp</span>
     </div>
   </section>
 
-  <!-- Automagik ID Agent Pairing Modal (RFC 8628 Device Flow) -->
+  <!-- Automagik ID Pairing & Invites Modal -->
   <div class="modal-backdrop" id="pair-modal" hidden>
     <div class="modal-card">
       <div class="card-head">
-        <div class="card-title">Automagik ID · Agent &amp; Human Pairing</div>
+        <div class="card-title">Automagik ID · People &amp; Agent Pairing</div>
         <button class="pill-mini" id="btn-pair-close">×</button>
       </div>
       <div class="modal-body" id="pair-body">
         <p class="prose-sm" id="pair-account"></p>
-        <button class="pill-mini" id="switch-author">Trocar autoria nesta aba</button>
         <div class="pair-list" id="pair-agents-list"></div>
         <div class="pair-actions">
           <button class="pill-mini gold" id="btn-pair-agy">Pair @antigravity</button>
@@ -311,22 +174,15 @@
 
   <script src="/vendor/xterm/xterm/lib/xterm.js"></script>
   <script src="/vendor/xterm/addon-fit/lib/addon-fit.js"></script>
-  <script type="module" src="/matrix/pet-studio-void.js"></script>
-  <script src="/matrix/offices/places.js"></script>
   <script src="/matrix/clay.js"></script>
   <script src="/matrix/spatial-25d.js"></script>
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
   </script>
   <script type="module" async src="/matrix/fleet.js"></script>
-  <script src="/matrix/work-feed.js"></script>
-  <script src="/matrix/workstream.js"></script>
   <script src="/matrix/matrix.js"></script>
-  <script src="/matrix/offices/office.js"></script>
-  <script src="/matrix/offices/quick-chat.js"></script>
   <script src="/matrix/workbench.js"></script>
   <script src="/matrix/federation-layer.js"></script>
   <script src="/matrix/world-layer.js"></script>
-
 </body>
 </html>

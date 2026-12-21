@@ -161,9 +161,9 @@ function setOperator(mode) {
   $("profile-source").textContent = signedIn ? (account.email || "") :
     "Esta sessão ainda usa a ponte anterior. O perfil e a foto ficam disponíveis após a ativação do Automagik ID.";
   $("logout").hidden = !signedIn;
-  $("profile-attribution").hidden = !signedIn;
+  if ($("profile-attribution")) $("profile-attribution").hidden = !signedIn;
   $("pair-account").textContent = signedIn ? account.name+" · Automagik ID" : "Entre com Automagik ID para acessar seu perfil.";
-  $("switch-author").textContent = signedIn ? "Trocar autoria nesta aba" : "Meu perfil";
+  if ($("switch-author")) $("switch-author").textContent = signedIn ? "Trocar autoria nesta aba" : "Meu perfil";
   const details = $("profile-details");
   details.replaceChildren();
   if (signedIn) {
@@ -326,7 +326,7 @@ function changeDestination(room, conversation, mode = state.operator) {
     notice.textContent = "Não foi possível guardar o rascunho nesta aba.";
     return false;
   }
-  if (room !== state.room) $("room-stream").textContent = "";
+  if (room !== state.room && $("room-stream")) $("room-stream").textContent = "";
   state.room = room;
   state.activeConv = conversation;
   if (mode !== state.operator) setOperator(mode);
@@ -437,7 +437,7 @@ function updateAttention() {
     if (status === "blocked" || status === "error") notices.push(presenceLabel(actor) + " · " + activityLabels[status]);
   }
   const text = notices.join("  /  ");
-  if ($("room-attention").textContent !== text) $("room-attention").textContent = text;
+  if ($("room-attention") && $("room-attention").textContent !== text) $("room-attention").textContent = text;
 }
 
 let activityExpiry;
@@ -499,7 +499,7 @@ function actorAction(actor, action) {
   if (action === "gear") window.VoidPetStudio?.openHoodModal(actor);
   if (action === "chat") openRightSlider(actor.id);
   if (action === "term" && actor.hc_id && !remoteSeat(actor)) openHcTerminal(actor.hc_id, actor.name);
-  if (action === "id") $("btn-pair").click();
+  if (action === "id") $("btn-pair")?.click();
   if (action === "meet") onActorClicked(actor.id);
 }
 
@@ -944,7 +944,7 @@ function initComposer() {
       input.focus({preventScroll:true});
     });
   }
-  $("switch-author").addEventListener("click", () => {
+  $("switch-author")?.addEventListener("click", () => {
     $("pair-modal").hidden = true;
     $("profile-panel").showPopover();
   });
@@ -1107,6 +1107,7 @@ function sparkSvgPath(vals, color) {
 }
 
 async function pollMetal() {
+  if (!$("m-cpu")) return;
   try {
     const m = await (await fetch("/api/metal")).json();
     $("m-cpu").textContent = m.cpu.total;
@@ -1143,6 +1144,7 @@ async function pollMetal() {
 const forkState = { stale: true, tight: true, rel: 0.91, seed: 42 };
 
 async function runWorldFork(newSeed = false) {
+  if (!$("fork-branches")) return;
   if (newSeed) forkState.seed = Math.floor(100 + Math.random() * 9900);
   try {
     const res = await (await fetch("/api/sim/fork", {
@@ -1204,8 +1206,8 @@ function collectUiState() {
     };
   });
   return {
-    metal_visible: !$("metal-card").hidden,
-    fork_visible: !$("fork-card").hidden,
+    metal_visible: $("metal-card") ? !$("metal-card").hidden : false,
+    fork_visible: $("fork-card") ? !$("fork-card").hidden : false,
     office: sessionStorage.getItem("matrix.office") || null,
     cam: { x: Number(state.cam.x.toFixed(1)), y: Number(state.cam.y.toFixed(1)), zoom: Number(state.cam.zoom.toFixed(3)) },
     active_room: state.room,
@@ -1234,15 +1236,15 @@ function handleUiCommand(cmd) {
     if (op === "read_ui_state") {
       result = collectUiState();
     } else if (op === "toggle_metal") {
-      const cur = !$("metal-card").hidden;
+      const cur = $("metal-card") ? !$("metal-card").hidden : false;
       const want = typeof p.visible === "boolean" ? p.visible : !cur;
-      if (want !== cur) $("btn-metal").click();
-      result = { metal_visible: !$("metal-card").hidden };
+      if (want !== cur) $("btn-metal")?.click();
+      result = { metal_visible: $("metal-card") ? !$("metal-card").hidden : false };
     } else if (op === "toggle_fork") {
-      const cur = !$("fork-card").hidden;
+      const cur = $("fork-card") ? !$("fork-card").hidden : false;
       const want = typeof p.visible === "boolean" ? p.visible : !cur;
-      if (want !== cur) $("btn-fork").click();
-      result = { fork_visible: !$("fork-card").hidden };
+      if (want !== cur) $("btn-fork")?.click();
+      result = { fork_visible: $("fork-card") ? !$("fork-card").hidden : false };
     } else if (op === "toggle_25d") {
       const cur = window.VoidSpatial25D.isEnabled();
       const want = typeof p.enabled === "boolean" ? p.enabled : !cur;
@@ -1438,7 +1440,8 @@ function connectMatrixSse() {
 function initWorldPanels() {
   const area = $("panel-area");
   const panels = $("world-panels");
-  const controls = [$("btn-fork"), $("btn-metal")];
+  if (!area || !panels) return;
+  const controls = [$("btn-fork"), $("btn-metal")].filter(Boolean);
   let drag = null;
   let current;
   function place(x, y) {
@@ -1479,24 +1482,34 @@ function initWorldPanels() {
 
 function initControls() {
   initWorldPanels();
-  $("btn-fork-run").addEventListener("click", () => runWorldFork(true));
-  $("ctx-stale").addEventListener("click", () => {
+  $("btn-home-sky")?.addEventListener("click", () => {
+    const me = state.actors.get(viewerId());
+    const x = me ? me.x : 0;
+    const y = me ? me.y : 0;
+    const vp = $("viewport");
+    const z = state.cam.z || 1;
+    state.cam.x = (vp ? vp.clientWidth : window.innerWidth) / 2 - x * z;
+    state.cam.y = (vp ? vp.clientHeight : window.innerHeight) / 2 - y * z;
+    applyCam();
+  });
+  $("btn-fork-run")?.addEventListener("click", () => runWorldFork(true));
+  $("ctx-stale")?.addEventListener("click", () => {
     forkState.stale = !forkState.stale;
     $("ctx-stale").classList.toggle("active", forkState.stale);
     runWorldFork(false);
   });
-  $("ctx-tight").addEventListener("click", () => {
+  $("ctx-tight")?.addEventListener("click", () => {
     forkState.tight = !forkState.tight;
     $("ctx-tight").classList.toggle("active", forkState.tight);
     runWorldFork(false);
   });
-  $("btn-fork-rel").addEventListener("click", () => {
+  $("btn-fork-rel")?.addEventListener("click", () => {
     forkState.rel = forkState.rel > 0.5 ? 0.35 : 0.91;
     $("btn-fork-rel").textContent = `lookup ${Math.round(forkState.rel * 100)}%`;
     runWorldFork(false);
   });
 
-  $("btn-theme").addEventListener("click", () => {
+  $("btn-theme")?.addEventListener("click", () => {
     state.theme = state.theme === "night" ? "day" : "night";
     if (state.theme === "day") document.documentElement.setAttribute("data-theme", "day");
     else document.documentElement.removeAttribute("data-theme");
@@ -1554,7 +1567,7 @@ function initControls() {
         const id = t.address || t.id;
         const a = actors.get(id);
         return {id, label:a?.name || t.name || t.agent || "hc", state:t.state,
-          priority:a?.office_zone && a.office_zone === $("office-nav").querySelector('[aria-pressed="true"]')?.textContent ? 2 : a ? 1 : 0};
+          priority:a?.office_zone && a.office_zone === $("office-nav")?.querySelector('[aria-pressed="true"]')?.textContent ? 2 : a ? 1 : 0};
       }).filter(t => /^t[a-z0-9]+$/.test(t.id) && (!t.state || t.state === "live"))
         .sort((a,b) => b.priority-a.priority);
       showTerms();
@@ -1603,7 +1616,7 @@ function initControls() {
 
   // Automagik ID Pairing Modal (RFC 8628 Device Flow)
   const modal = $("pair-modal");
-  $("btn-pair").addEventListener("click", async () => {
+  $("btn-pair")?.addEventListener("click", async () => {
     modal.hidden = false;
     $("btn-pair-alex").disabled = !state.actors.get("alex")?.hc_id;
     const rows = Array.from(state.actors.values()).map((a) => `
@@ -1695,7 +1708,7 @@ function initKeyboardMovement() {
   }
 
   window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || e.isComposing || $("builder").matches(":popover-open") || $("profile-panel").matches(":popover-open") || $("quick-chat").open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.isComposing || $("builder")?.matches?.(":popover-open") || $("profile-panel")?.matches?.(":popover-open") || $("quick-chat")?.open || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!isTypingContext(document.activeElement)) {
       if (e.key === "Escape" && (state.convSlider || state.activeConv)) {
         e.preventDefault();

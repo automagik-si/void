@@ -1,4 +1,40 @@
-/* Void World-Node Federation Layer: Stitched Sky Territory Rings, Border Gates, Jump Portals & Governance HUD */
+/* Void Per-Space World Node Federation, Dynamic Space Tokens & Pluggable Lens Engine */
+
+/* Per-space dynamic sky aura driven purely by Rust void-kernel appearance.tokens! */
+html[data-space-styled="1"] body {
+  background:
+    radial-gradient(64% 58% at 22% 24%, var(--sky-glow-a, transparent), transparent 72%),
+    radial-gradient(56% 52% at 82% 76%, var(--sky-glow-b, transparent), transparent 70%),
+    var(--ground, #111116) !important;
+  color: var(--space-ink, #ebe6da);
+  transition: background 0.45s ease, color 0.3s ease;
+}
+
+/* Segmented Lens Switcher (Sky | Workspace | Mission) */
+.lens-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 99px;
+  background: var(--glass, rgba(22, 22, 27, 0.72));
+  border: 1px solid var(--hair, rgba(235, 230, 218, 0.14));
+  backdrop-filter: blur(12px);
+}
+.lens-btn {
+  border: 0;
+  background: transparent;
+  color: var(--space-muted, #9a9183);
+  font: 600 11.5px/1 "DM Sans", sans-serif;
+  padding: 6px 11px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.lens-btn:hover { color: var(--space-ink, #ebe6da); }
+.lens-btn.active {
+  background: var(--space-accent, #6ad2f8);
+  color: #0c0c12;
+}
 
 #federation-layer {
   position: absolute;
@@ -17,15 +53,15 @@
   transition: border-color 0.25s, box-shadow 0.25s;
 }
 .node-territory-ring.active {
-  border-color: rgba(106, 210, 248, 0.68);
-  box-shadow: inset 0 0 60px rgba(106, 210, 248, 0.06);
+  border-color: var(--space-accent, rgba(106, 210, 248, 0.72));
+  box-shadow: inset 0 0 70px rgba(106, 210, 248, 0.06);
 }
 .node-territory-ring.remote {
-  border-color: rgba(167, 139, 250, 0.42);
-  background: radial-gradient(circle at center, rgba(167, 139, 250, 0.05) 0%, rgba(167, 139, 250, 0) 68%);
+  border-color: var(--peer-accent, rgba(255, 79, 216, 0.48));
+  background: radial-gradient(circle at center, rgba(255, 79, 216, 0.06) 0%, rgba(255, 79, 216, 0) 68%);
 }
 .node-territory-ring.remote.active {
-  border-color: rgba(167, 139, 250, 0.85);
+  border-color: var(--peer-accent, rgba(255, 79, 216, 0.9));
 }
 
 .node-territory-label {
@@ -51,6 +87,42 @@
   margin-left: 6px;
 }
 
+/* Dynamic World Objects created in Rust void-kernel (ZERO hardcoded buildings!) */
+.dynamic-world-obj {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(var(--label-zoom, 1));
+  z-index: 18;
+  min-width: 170px;
+  max-width: 240px;
+  padding: 10px 13px;
+  border-radius: 16px;
+  background: var(--surface, rgba(22, 22, 27, 0.9));
+  border: 1.5px solid var(--space-accent, rgba(106, 210, 248, 0.45));
+  color: var(--space-ink, #ebe6da);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.dynamic-world-obj:hover { border-color: #ffdd57; }
+.dynamic-world-obj .dwo-kind {
+  font: 600 10px/1.1 "IBM Plex Mono", ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--space-accent, #6ad2f8);
+  margin-bottom: 4px;
+}
+.dynamic-world-obj .dwo-title {
+  font: 650 13px/1.25 "DM Sans", sans-serif;
+  margin-bottom: 4px;
+}
+.dynamic-world-obj .dwo-meta {
+  font: 11px/1.3 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-muted, #9a9183);
+}
+
 .node-portal-gate {
   position: absolute;
   transform: translate(-50%, -50%) scale(var(--label-zoom, 1));
@@ -58,22 +130,19 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 12px;
+  padding: 6px 13px;
   border-radius: 99px;
   background: var(--surface, #16161b);
-  border: 1.5px solid rgba(167, 139, 250, 0.65);
+  border: 1.5px solid rgba(255, 79, 216, 0.65);
   color: var(--space-ink, #ebe6da);
   font: 600 11.5px/1.2 "DM Sans", sans-serif;
-  box-shadow: 0 10px 26px rgba(102, 74, 212, 0.24);
+  box-shadow: 0 10px 26px rgba(102, 74, 212, 0.26);
   cursor: pointer;
   pointer-events: auto;
   white-space: nowrap;
   transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
-.node-portal-gate:hover {
-  border-color: #6ad2f8;
-  box-shadow: 0 12px 30px rgba(106, 210, 248, 0.3);
-}
+.node-portal-gate:hover { border-color: var(--space-accent, #6ad2f8); }
 .node-portal-gate .portal-dot {
   width: 7px;
   height: 7px;
@@ -81,10 +150,7 @@
   background: #24ae91;
   box-shadow: 0 0 8px rgba(36, 174, 145, 0.8);
 }
-.node-portal-gate.offline .portal-dot {
-  background: #d98218;
-  box-shadow: none;
-}
+.node-portal-gate.offline .portal-dot { background: #d98218; box-shadow: none; }
 .node-portal-gate .portal-sub {
   font: 500 10.5px/1 "IBM Plex Mono", ui-monospace, monospace;
   color: var(--space-muted, #9a9183);
@@ -112,7 +178,7 @@
   border-radius: 99px;
   background: var(--surface, #16161b);
   color: var(--space-ink, #ebe6da);
-  border: 1px solid rgba(167, 139, 250, 0.55);
+  border: 1px solid var(--space-accent, rgba(167, 139, 250, 0.55));
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
   font: 600 12.5px/1.3 "DM Sans", sans-serif;
   pointer-events: none;
@@ -121,6 +187,178 @@
 }
 #federation-toast.show { opacity: 1; }
 #federation-toast.deny { border-color: #de5267; color: #ff9eaa; }
+
+/* Pluggable Non-Game Lens Views (Workspace/Slack & Mission Control) */
+html[data-lens="workspace"] #viewport,
+html[data-lens="workspace"] #fleet,
+html[data-lens="workspace"] #composer-dock,
+html[data-lens="mission_control"] #viewport,
+html[data-lens="mission_control"] #fleet {
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+#lens-view {
+  position: fixed;
+  inset: 58px 16px 16px 16px;
+  z-index: 42;
+  display: grid;
+  border-radius: 20px;
+  background: var(--surface, #14141a);
+  color: var(--space-ink, #ebe6da);
+  border: 1px solid var(--hair, rgba(235, 230, 218, 0.14));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.38);
+  overflow: hidden;
+  font: 13.5px/1.45 "DM Sans", sans-serif;
+}
+#lens-view[hidden] { display: none !important; }
+
+/* Workspace (Slack-like — ZERO game graphics!) */
+.lens-workspace {
+  display: grid;
+  grid-template-columns: 248px 1fr;
+  height: 100%;
+  min-height: 0;
+}
+.lw-sidebar {
+  border-right: 1px solid var(--hair);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  background: var(--surface-raised, rgba(255, 255, 255, 0.03));
+}
+.lw-sec-title {
+  font: 700 10.5px/1 "IBM Plex Mono", ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--space-muted);
+  margin-bottom: 6px;
+}
+.lw-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--space-ink);
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  font: 500 13px/1.25 "DM Sans", sans-serif;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.lw-item:hover, .lw-item.active {
+  background: var(--surface, rgba(255, 255, 255, 0.08));
+  color: var(--space-accent, #6ad2f8);
+}
+.lw-main {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 0;
+}
+.lw-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.lw-feed {
+  padding: 16px 18px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lw-msg {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--surface-raised, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--hair);
+}
+.lw-msg-head {
+  font: 600 11.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-accent, #6ad2f8);
+  margin-bottom: 3px;
+}
+.lw-compose {
+  padding: 12px 16px;
+  border-top: 1px solid var(--hair);
+  display: flex;
+  gap: 8px;
+}
+.lw-compose input {
+  flex: 1;
+  border: 1px solid var(--hair);
+  border-radius: 11px;
+  padding: 9px 12px;
+  background: var(--surface-raised);
+  color: var(--space-ink);
+  font: 13.5px/1.3 "DM Sans", sans-serif;
+}
+
+/* Mission Control + Live TypeScript World Builder Lens */
+.lens-mission {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  height: 100%;
+  min-height: 0;
+}
+.lm-grid {
+  padding: 16px;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border-right: 1px solid var(--hair);
+}
+.lm-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+.lm-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--hair);
+}
+.lm-card h4 { margin: 0 0 4px; font-size: 13.5px; }
+.lm-card .lm-sub { font: 11px/1.35 "IBM Plex Mono", ui-monospace, monospace; color: var(--space-muted); }
+.lm-ts-panel {
+  padding: 16px;
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 10px;
+  min-height: 0;
+}
+.lm-ts-panel textarea {
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+  resize: none;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  background: #0d0d14;
+  color: #e6f1ff;
+  padding: 12px;
+  font: 12.5px/1.45 "IBM Plex Mono", ui-monospace, monospace;
+}
+.lm-ts-out {
+  max-height: 140px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  font: 11.5px/1.35 "IBM Plex Mono", ui-monospace, monospace;
+  white-space: pre-wrap;
+}
 
 .gov-form {
   display: grid;

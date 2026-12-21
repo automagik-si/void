@@ -11,19 +11,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
-const WORLD_JSON_PATH = path.join(REPO_ROOT, "web/matrix/offices/world.json");
 const CACHE_TTL_MS = 5000;
 const RECENT_EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 min
 
 const gitCache = new Map(); // repoPath -> { ts, data }
-
-function loadWorldManifest() {
-  try {
-    return JSON.parse(fs.readFileSync(WORLD_JSON_PATH, "utf8"));
-  } catch {
-    return { rooms: {}, buildings: [] };
-  }
-}
 
 function loadStationRepoMap() {
   const map = {};
@@ -91,7 +82,6 @@ function sampleRepoGit(repoPath) {
  * enriched with real git workspace status & active collision radar.
  */
 export function buildStationsSnapshot({ beings = [], actors = [], repoOverrides = null } = {}) {
-  const manifest = loadWorldManifest();
   const repoMap = { ...loadStationRepoMap(), ...(repoOverrides || {}) };
   const actorById = new Map(actors.map((a) => [a.id, a]));
   const places = new Map();
@@ -104,7 +94,7 @@ export function buildStationsSnapshot({ beings = [], actors = [], repoOverrides 
       places.set(id, {
         id,
         title: c.office_zone || id,
-        type: manifest.rooms?.[id] || "studio",
+        type: "space",
         members: [],
         xs: [],
         ys: [],
@@ -148,22 +138,6 @@ export function buildStationsSnapshot({ beings = [], actors = [], repoOverrides 
         risk: active_editors > 1 || (git?.recent_edits?.length || 0) > 0 ? "caution" : "clear",
       },
     });
-  }
-
-  for (const b of manifest.buildings || []) {
-    if (b?.id && !places.has(b.id)) {
-      stations.push({
-        id: b.id,
-        title: b.title || b.id,
-        type: b.type || "studio",
-        x: Number(b.x) || 0,
-        y: Number(b.y) || 0,
-        member_count: 0,
-        members: [],
-        git: sampleRepoGit(repoMap[b.id] || null),
-        collision_radar: { active_editors: 0, locked_files: [], risk: "clear" },
-      });
-    }
   }
 
   return stations;

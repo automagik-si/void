@@ -11,7 +11,8 @@
 use crate::WorldKernel;
 use crate::contract::{CapabilityGrant, CapabilityKind, VisibilityScope, WorldObject};
 use crate::federation::{
-    EntryPolicy, FederationState, GovernanceModel, LinkKind, NodeIdentity, PeerLink, TreatyLevel,
+    BeingState, EntryPolicy, FederationState, GovernanceModel, LinkKind, NodeIdentity, PeerLink,
+    TreatyLevel,
 };
 use crate::fork::{ForkScenario, fork_futures};
 use serde::{Deserialize, Serialize};
@@ -217,15 +218,114 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) {
             let out = serde_json::json!({
                 "ok": true,
                 "identity": st.federation.identity,
+                "appearance": st.federation.appearance,
                 "constitution": st.federation.constitution,
                 "peers": st.federation.peers.values().collect::<Vec<_>>(),
                 "visitors": st.federation.visitors.values().collect::<Vec<_>>(),
+                "beings": st.federation.beings.values().collect::<Vec<_>>(),
+                "messages": st.federation.messages,
                 "proposals": st.federation.proposals,
+                "ontology": st.ontology.values().collect::<Vec<_>>(),
+                "objects": st.kernel.objects.values().collect::<Vec<_>>(),
                 "ontology_count": st.ontology.len(),
                 "objects_count": st.kernel.objects.len(),
                 "tick": st.tick,
             });
             write_json(&mut stream, 200, "OK", &out);
+        }
+        ("POST", "/node/appearance") => {
+            let actor = body_json.get("actor_id").and_then(|v| v.as_str()).unwrap_or("owner");
+            let lens = body_json.get("lens").and_then(|v| v.as_str()).map(String::from);
+            let theme_name = body_json.get("theme_name").and_then(|v| v.as_str()).map(String::from);
+            let tagline = body_json.get("tagline").and_then(|v| v.as_str()).map(String::from);
+            let tokens = body_json.get("tokens").and_then(|v| v.as_object()).map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect::<BTreeMap<String, String>>()
+            });
+            match st.federation.update_appearance(actor, lens, theme_name, tagline, tokens) {
+                Ok(app) => {
+                    log_line(
+                        &node_id,
+                        "SPACE",
+                        "\x1b[35m",
+                        "appearance",
+                        &format!(
+                            "lens={} theme={} tokens={} by={} ({}µs)",
+                            app.lens,
+                            app.theme_name,
+                            app.tokens.len(),
+                            actor,
+                            t0.elapsed().as_micros()
+                        ),
+                    );
+                    write_json(&mut stream, 200, "OK", &serde_json::json!({ "ok": true, "appearance": app }));
+                }
+                Err(err) => {
+                    write_json(&mut stream, 403, "Forbidden", &serde_json::json!({ "ok": false, "error": err }));
+                }
+            }
+        }
+        ("GET", "/beings") => {
+            write_json(&mut stream, 200, "OK", &serde_json::json!({
+                "ok": true,
+                "beings": st.federation.beings.values().collect::<Vec<_>>(),
+            }));
+        }
+        ("POST", "/beings") => {
+            let id = body_json.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                write_json(&mut stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "id required" }));
+                return;
+            }
+            let being = BeingState {
+                id: id.clone(),
+                name: body_json.get("name").and_then(|v| v.as_str()).unwrap_or(&id).to_string(),
+                kind: body_json.get("kind").and_then(|v| v.as_str()).unwrap_or("agent").to_string(),
+                role: body_json.get("role").and_then(|v| v.as_str()).unwrap_or("member").to_string(),
+                x: body_json.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                y: body_json.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                pose: body_json.get("pose").and_then(|v| v.as_str()).unwrap_or("idle").to_string(),
+                status: body_json.get("status").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                updated_at_ms: st.kernel.logical_clock_ms,
+            };
+            let saved = st.federation.upsert_being(being);
+            log_line(
+                &node_id,
+                "BEING",
+                "\x1b[32m",
+                "upsert",
+                &format!("id={} kind={} pos=({:.0},{:.0}) ({}µs)", saved.id, saved.kind, saved.x, saved.y, t0.elapsed().as_micros()),
+            );
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "ok": true, "being": saved }));
+        }
+        ("GET", "/messages") => {
+            write_json(&mut stream, 200, "OK", &serde_json::json!({
+                "ok": true,
+                "messages": st.federation.messages,
+            }));
+        }
+        ("POST", "/messages") => {
+            let channel = body_json.get("channel").and_then(|v| v.as_str()).unwrap_or("general");
+            let author_id = body_json.get("author_id").and_then(|v| v.as_str()).unwrap_or("owner");
+            let author_name = body_json.get("author_name").and_then(|v| v.as_str()).unwrap_or(author_id);
+            let text = body_json.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let ts = st.kernel.logical_clock_ms;
+            match st.federation.append_message(channel, author_id, author_name, text, ts) {
+                Ok(msg) => {
+                    log_line(
+                        &node_id,
+                        "MSG",
+                        "\x1b[36m",
+                        channel,
+                        &format!("by={} len={} ({}µs)", author_id, msg.text.len(), t0.elapsed().as_micros()),
+                    );
+                    write_json(&mut stream, 200, "OK", &serde_json::json!({ "ok": true, "message": msg }));
+                }
+                Err(err) => {
+                    write_json(&mut stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": err }));
+                }
+            }
         }
         ("GET", "/governance") => {
             let out = serde_json::json!({

@@ -19,6 +19,14 @@ const MIN_TICK_MS = 350;
 const EXEC_TIMEOUT_MS = 80;
 const MAX_OPS_PER_TICK = 24;
 
+function transpileTypeScript(src) {
+  if (typeof globalThis.Bun !== "undefined" && typeof globalThis.Bun.Transpiler === "function") {
+    const transpiler = new globalThis.Bun.Transpiler({ loader: "ts" });
+    return transpiler.transformSync(src);
+  }
+  return src;
+}
+
 export function createScriptEngine({
   stateDir,
   getWorldState,
@@ -30,6 +38,8 @@ export function createScriptEngine({
   defineType = () => ({ ok: false, error: "ontology_unavailable" }),
   upsertObject = () => ({ ok: false, error: "kernel_unavailable" }),
   getNodeInfo = () => ({ ok: false, error: "kernel_unavailable" }),
+  setAppearance = () => ({ ok: false, error: "kernel_unavailable" }),
+  postNodeMessage = () => ({ ok: false, error: "kernel_unavailable" }),
   proposeGovernance = () => ({ ok: false, error: "kernel_unavailable" }),
   voteGovernance = () => ({ ok: false, error: "kernel_unavailable" }),
   linkPeerNode = () => ({ ok: false, error: "kernel_unavailable" }),
@@ -158,6 +168,19 @@ export function createScriptEngine({
         guardOp("node", "self");
         return getNodeInfo();
       },
+      setAppearance: (patch = {}) => {
+        guardOp("setAppearance", patch.lens || patch.theme_name || "tokens");
+        return setAppearance({ ...patch, actor_id: patch.actor_id || author });
+      },
+      postMessage: (spec = {}) => {
+        guardOp("postMessage", spec.channel || "general");
+        return postNodeMessage({
+          channel: spec.channel || "general",
+          author_id: author,
+          author_name: spec.author_name || author,
+          text: String(spec.text || ""),
+        });
+      },
       propose: (spec = {}) => {
         guardOp("propose", spec.title || "");
         return proposeGovernance({ ...spec, proposer: spec.proposer || author });
@@ -206,8 +229,9 @@ export function createScriptEngine({
     let error = null;
 
     try {
-      const wrapped = `(function(){\n"use strict";\n${src}\n})()`;
-      const script = new vm.Script(wrapped, { filename: `${scriptId}.void.js` });
+      const jsBody = transpileTypeScript(src);
+      const wrapped = `(function(){\n"use strict";\n${jsBody}\n})()`;
+      const script = new vm.Script(wrapped, { filename: `${scriptId}.void.ts` });
       returnValue = script.runInContext(ctx, { timeout: EXEC_TIMEOUT_MS });
     } catch (e) {
       ok = false;

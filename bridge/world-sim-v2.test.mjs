@@ -130,13 +130,27 @@ try {
   assert.equal(stopped.ok, true);
   assert.equal(engine.listScripts().length, 0);
 
-  // 3d. Replayable trace JSONL persisted
+  // 3d. Full TypeScript transpilation inside sandboxed void_script
+  const tsRun = engine.runScript({
+    author: "captain",
+    intent: "typescript interface test",
+    code: `
+      interface SpaceSpec { name: string; score: number; }
+      const spec: SpaceSpec = { name: "Midnight Gospel", score: 100 };
+      const double = (n: number): number => n * 2;
+      return { name: spec.name, value: double(spec.score) };
+    `,
+  });
+  assert.equal(tsRun.ok, true);
+  assert.deepEqual({ ...tsRun.result }, { name: "Midnight Gospel", value: 200 });
+
+  // 3e. Replayable trace JSONL persisted
   const traces = engine.readTraces(10);
-  assert.ok(traces.length >= 4, "traces must be recorded for runs & stop");
+  assert.ok(traces.length >= 5, "traces must be recorded for runs & stop");
   assert.equal(traces[0].schema, "void.script_trace.v1");
 
   engine.stopAll();
-  console.log("ALL VOID v0.2 WORLD-SIMULATOR TESTS PASSED (7/7)");
+  console.log("ALL VOID v0.2 WORLD-SIMULATOR TESTS PASSED (8/8)");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

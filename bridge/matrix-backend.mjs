@@ -13,17 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { workHint } from "./work-feed.mjs";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
-import {
-  computeTtlSnapshot,
-  taskProgress,
-  onTimeReceipt,
-  loadHumanPrefs,
-  persistActorCustomization,
-  closeRuntimeWithReceipt,
-  listDailyReports,
-} from "./pets-sow.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
@@ -111,19 +101,7 @@ function seedDefaultActors() {
       card_folder: folder,
       office_zone: card.office_zone || "Commons",
       task_id: runtime.task_id || null,
-      task_progress: taskProgress(runtime, tasks),
-      task_deadline_at: runtime.task_deadline_at || null,
-      dispatch_id: runtime.dispatch_id || null,
-      squad_id: runtime.squad_id || null,
-      generation: runtime.generation ?? 1,
       owner: runtime.owner || DEFAULT_OWNER_ID,
-      acceptance: runtime.acceptance || null,
-      started_at: runtime.started_at || null,
-      ttl_hours: Number(runtime.ttl_hours) || 24,
-      phase: runtime.phase || (runtime.hc_id ? "executar/observar" : "preparar"),
-      receipt: runtime.receipt || (runtime.hc_id ? "ready" : "pending"),
-      blocked_reason: runtime.blocked_reason || null,
-      blocked_owner: runtime.blocked_owner || null,
       automagik_sub: paired[id]?.automagik_sub || card.automagik_sub || null,
       paired: Boolean(paired[id]?.automagik_sub || card.automagik_sub),
       x: pos[0],
@@ -151,7 +129,7 @@ export function syncPairedIdentitiesIntoActors() {
       cur.automagik_sub = rec.automagik_sub || cur.automagik_sub;
       cur.paired = Boolean(rec.automagik_sub);
       if (rec.hc_id) cur.hc_id = rec.hc_id;
-    } else {
+    } else if (process.env.VOID_EMPTY !== "1") {
       actors.set(id, {
         id,
         name: rec.name || id,
@@ -179,11 +157,10 @@ export function syncPairedIdentitiesIntoActors() {
     if (actor.kind === "human" && !humans.has(id)) actors.delete(id);
   }
   for (const [id, h] of humans) {
-    const prefs = actors.has(id) ? {} : loadHumanPrefs(STATE_DIR, id);
     const actor = actors.get(id) || {
-      id, kind:"human", pet:prefs.pet || h.pet, color:prefs.color || h.color,
-      purpose:prefs.purpose || "", hc_id:null, paired:true,
-      x:-10, y:45, target_x:-10, target_y:45, pose:"idle",
+      id, kind:"human", pet:h.pet, color:h.color,
+      purpose:"Ship Captain · Alex Copilot", hc_id:null, paired:true,
+      x:0, y:0, target_x:0, target_y:0, pose:"idle",
       speech:null, speech_at:0, room:"void",
     };
     actor.name = h.name;
@@ -257,7 +234,7 @@ export function getActor(rawId) {
   if (!actor) return null;
   const now = Date.now();
   integrateActorPose(actor, now);
-  return { ...actor, ttl: computeTtlSnapshot(actor, now) };
+  return { ...actor };
 }
 
 export function upsertActor(patch = {}) {
@@ -319,7 +296,7 @@ export function upsertActor(patch = {}) {
   if (patch.say) { existing.speech = String(patch.say).slice(0, 180); existing.speech_at = now; }
   if (patch.room) existing.room = patch.room;
   actors.set(id, existing);
-  const enriched = { ...existing, ttl: computeTtlSnapshot(existing, now) };
+  const enriched = { ...existing };
   broadcastMatrixEvent({ type: "actor", actor: enriched });
   return enriched;
 }
@@ -329,84 +306,8 @@ export function listActors() {
   const now = Date.now();
   return Array.from(actors.values()).map((a) => {
     integrateActorPose(a, now);
-    return { ...a, ttl: computeTtlSnapshot(a, now) };
+    return { ...a };
   });
-}
-
-export function customizeActor(patch = {}) {
-  const id = canonicalActorId(patch.id || patch.actor_id);
-  if (isHumanAddress(id)) return {ok:false,status:403,error:"managed_by_automagik_id"};
-  const existing = actors.get(id);
-  if (!existing) return { ok: false, status: 404, error: `Unknown actor: ${id}` };
-  const saved = persistActorCustomization({
-    beingsDir: BEINGS_DIR,
-    stateDir: STATE_DIR,
-    actor: existing,
-    patch,
-  });
-  const actor = upsertActor({ id, ...saved });
-  return { ok: true, actor };
-}
-
-function readTerminal(id) {
-  if (!/^t[a-z0-9]+$/.test(id || "")) return null;
-  try {
-    const r = spawnSync("hc", ["get", id, "--json"], {env:HC_ENV, encoding:"utf8", timeout:1800});
-    if (r.status === 0) return JSON.parse(r.stdout);
-  } catch {}
-  return null;
-}
-
-export function closeActorRuntime(rawActorId, payload = {}, terminalLookup = readTerminal) {
-  const id = canonicalActorId(rawActorId);
-  const existing = actors.get(id);
-  if (!existing) return { ok: false, status: 404, error: `Unknown actor: ${id}` };
-  const res = closeRuntimeWithReceipt({
-    beingsDir: BEINGS_DIR,
-    stateDir: STATE_DIR,
-    actor: existing,
-    payload,
-  });
-  if (!res.ok) {
-    if (res.blocked) {
-      const updated = upsertActor({
-        id,
-        receipt: "blocked",
-        blocked_reason: res.blocked_reason,
-        blocked_owner: res.blocked_owner,
-        pose: "failed",
-        status: `blocked · ${res.blocked_reason}`.slice(0, 80),
-      });
-      return { ...res, actor: updated };
-    }
-    return res;
-  }
-  // A receipt can retire the visual runtime without proving an on-time finish.
-  const celebration = !res.deduplicated && res.report.decision === "aceite" && existing.task_deadline_at
-    ? onTimeReceipt(existing, res.report, terminalLookup(existing.hc_id)) : null;
-  const updated = upsertActor({
-    id,
-    hc_id: null,
-    phase: "encerrar",
-    receipt: "closed",
-    blocked_reason: null,
-    blocked_owner: null,
-    pose: "idle",
-    status: `closed · ${res.report.decision} (${res.report.outcome_id})`,
-  });
-  if (celebration) broadcastMatrixEvent({type:"poof", ...celebration});
-  return { ...res, poof:Boolean(celebration), actor:updated };
-}
-
-// Avoid a stale progress ring when the existing task store changes.
-export function syncTaskProgress(tasks) {
-  for (const a of actors.values()) {
-    if (!a.task_id || a.receipt === "closed") continue;
-    const next = taskProgress(a, tasks);
-    if (JSON.stringify(a.task_progress) === JSON.stringify(next)) continue;
-    a.task_progress = next;
-    broadcastMatrixEvent({type:"actor", actor:a});
-  }
 }
 
 export function reloadBeingsFromDisk() {
@@ -414,10 +315,6 @@ export function reloadBeingsFromDisk() {
   const list = listActors();
   for (const a of list) broadcastMatrixEvent({ type: "actor", actor: a });
   return { ok: true, count: list.length, actors: list };
-}
-
-export function getDailyReports(dateBrt) {
-  return { ok: true, ...listDailyReports({ stateDir: STATE_DIR, dateBrt }) };
 }
 
 /* -------------------- Slack-Style Rooms & Proximity Threads -------------------- */
@@ -589,8 +486,7 @@ function buildHcReplyPrompt({ room, thread, msgId, fromName, clean, agentId }) {
   const safeAgent = sanitizePromptToken(agentId, "agent");
   const safeFrom = sanitizeSingleLine(fromName).replace(/[^\p{L}\p{N}._ -]/gu, "").slice(0, 48) || "Human";
   const safeText = sanitizeSingleLine(clean);
-  const orchestration = workHint(actors.get(agentId), room, thread);
-  return `[Void · room:${safeRoom} · thread:${safeThread} · id:${safeId} · from:${safeFrom}]: ${safeText} | ${orchestration}Reply ONCE to this thread with reply_to=${safeId} via MCP void_chat(action="send", room="${safeRoom}", thread="${safeThread}", reply_to="${safeId}", sender_id="${safeAgent}", text="...") or HTTP POST http://127.0.0.1:${MATRIX_PORT}/api/matrix/say with JSON keys {room, thread, sender_id, reply_to, text}.`;
+  return `[Void · room:${safeRoom} · thread:${safeThread} · id:${safeId} · from:${safeFrom}]: ${safeText} | Reply ONCE to this thread with reply_to=${safeId} via MCP void_chat(action="send", room="${safeRoom}", thread="${safeThread}", reply_to="${safeId}", sender_id="${safeAgent}", text="...") or HTTP POST http://127.0.0.1:${MATRIX_PORT}/api/matrix/say with JSON keys {room, thread, sender_id, reply_to, text}.`;
 }
 
 export function listRoomsSummary() {
@@ -906,7 +802,7 @@ export function postMatrixMessage({
 
         agent.pose = "working";
         agent.status = "thinking · alex-hands";
-        broadcastMatrixEvent({ type: "actor", actor: { ...agent, ttl: computeTtlSnapshot(agent) } });
+        broadcastMatrixEvent({ type: "actor", actor: { ...agent } });
 
         try {
           const child = spawn(
@@ -1358,7 +1254,7 @@ export function disconnectActorMcp(rawActorId, { removeEphemeral = true } = {}) 
   }
   existing.status = existing.hc_id ? `detached MCP · ${existing.hc_id}` : "disconnected · left Void";
   existing.pose = "idle";
-  const enriched = { ...existing, ttl: computeTtlSnapshot(existing) };
+  const enriched = { ...existing };
   broadcastMatrixEvent({ type: "actor", actor: enriched });
   return { ok: true, id, removed: false, actor: enriched };
 }

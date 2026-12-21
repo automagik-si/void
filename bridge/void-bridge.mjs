@@ -24,7 +24,6 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { readWorkFeed } from "./work-feed.mjs";
 import {
   OIDC_ISSUER,
   OIDC_CLIENT_ID,
@@ -52,7 +51,6 @@ import {
   browserAttribution,
   isHumanAddress,
   refreshHumanPresence,
-  syncTaskProgress,
   loadBeingsFromDisk,
   upsertActor,
   getActor,
@@ -71,10 +69,7 @@ import {
   ptyWebsocketHandlers,
   sampleMetalTelemetry,
   runThreeFutureFork,
-  customizeActor,
-  closeActorRuntime,
   reloadBeingsFromDisk,
-  getDailyReports,
   UI_OPS,
   dispatchUiCommand,
   ackUiCommand,
@@ -84,11 +79,6 @@ import {
 import { buildStationsSnapshot } from "./station-context.mjs";
 import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
-import {
-  PET_ENGINE_DIR,
-  getUnifiedPetCatalog,
-  resolvePetAssetFile,
-} from "./pets-sow.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -169,6 +159,16 @@ const scriptEngine = createScriptEngine({
   defineType: (spec) => kernelSyncPost("/ontology/define", spec),
   upsertObject: (spec) => kernelSyncPost("/objects", spec),
   getNodeInfo: () => kernelSyncGet("/node"),
+  setAppearance: (patch) => {
+    const out = kernelSyncPost("/node/appearance", patch);
+    if (out?.ok) broadcastMatrixEvent({ type: "appearance_update", appearance: out.appearance });
+    return out;
+  },
+  postNodeMessage: (spec) => {
+    const out = kernelSyncPost("/messages", spec);
+    if (out?.ok) broadcastMatrixEvent({ type: "node_message", message: out.message });
+    return out;
+  },
   proposeGovernance: (spec) => kernelSyncPost("/governance/propose", spec),
   voteGovernance: (spec) => kernelSyncPost("/governance/vote", spec),
   linkPeerNode: (spec) => kernelSyncPost("/peers/link", spec),
@@ -322,7 +322,7 @@ try {
 } catch {}
 
 function saveTasks() {
-  try { fs.writeFileSync(TASKS_FILE, JSON.stringify(chatTasks, null, 2)); syncTaskProgress(chatTasks); } catch {}
+  try { fs.writeFileSync(TASKS_FILE, JSON.stringify(chatTasks, null, 2)); } catch {}
 }
 
 function fmtHHMM() {
@@ -1795,22 +1795,6 @@ if (process.argv.includes("--stdio")) {
 
       // Matrix Real-Time API + <50ms HMR SSE + AVS-01 Screen Actions + Bare Metal + Live hc Terminals
       if (url.pathname === "/api/matrix/events") return createMatrixSseResponse(req, human);
-      if (url.pathname === "/api/matrix/work" && req.method === "GET") {
-        if (!human) return loginRequired();
-        const headers = {"Cache-Control":"private, no-store", Vary:"Cookie"};
-        const actorId = url.searchParams.get("actorId");
-        const room = url.searchParams.get("room");
-        const thread = url.searchParams.get("thread");
-        if (url.searchParams.size !== 3 || !actorId || !room || !thread) return new Response(null,{status:400,headers});
-        const {actors,messages} = readThreadMessages({room,thread});
-        const actor = actors.find(a => a.id === actorId);
-        try {
-          const snapshot = await readWorkFeed({actor,human,room,thread,messages});
-          return snapshot ? Response.json(snapshot,{headers}) : new Response(null,{status:204,headers});
-        } catch {
-          return new Response(null,{status:503,headers});
-        }
-      }
       if (url.pathname === "/api/matrix/ui/clients" && req.method === "GET") {
         return Response.json({ ok: true, kind: "api_read", clients: listConnectedUiClients() }, { headers: corsHeaders });
       }
@@ -1916,39 +1900,6 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/beings/reload" && req.method === "POST") {
         return Response.json(reloadBeingsFromDisk(), { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/pets/catalog") {
-        const catalog = await getUnifiedPetCatalog();
-        return Response.json({ ok: true, ...catalog }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/matrix/customize" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const out = customizeActor(body);
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/matrix/close-runtime" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const out = closeActorRuntime(body.actor_id || body.id, body);
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/daily-reports") {
-        return Response.json(getDailyReports(url.searchParams.get("date")), { headers: corsHeaders });
-      }
-      if (url.pathname.startsWith("/pet-engine/")) {
-        const fname = path.basename(url.pathname);
-        if (["characters.js", "inks.js", "pet-poses.js"].includes(fname)) {
-          const full = path.join(PET_ENGINE_DIR, fname);
-          if (fs.existsSync(full)) {
-            return new Response(Bun.file(full), {
-              headers: {
-                ...corsHeaders,
-                "Content-Type": "application/javascript; charset=utf-8",
-                "Cache-Control": "public, max-age=3600",
-              },
-            });
-          }
-        }
-        return new Response("Pet engine module not found", { status: 404, headers: corsHeaders });
       }
       if (url.pathname.startsWith("/api/kernel/")) {
         const sub = url.pathname.slice("/api/kernel".length);
@@ -2072,6 +2023,68 @@ if (process.argv.includes("--stdio")) {
         }
         return Response.json(crossRes.data, { status: crossRes.status, headers: corsHeaders });
       }
+      if (url.pathname === "/api/sdk/void.d.ts") {
+        const sdkFile = path.join(REPO_ROOT, "sdk", "void.d.ts");
+        if (fs.existsSync(sdkFile)) {
+          return new Response(Bun.file(sdkFile), {
+            headers: { ...corsHeaders, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+          });
+        }
+        return new Response("SDK not found", { status: 404, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/appearance" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
+        const res = await fetchJsonSafe(`${targetEp}/node/appearance`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actor_id: body.actor_id || human?.id || "owner",
+            lens: body.lens,
+            theme_name: body.theme_name,
+            tagline: body.tagline,
+            tokens: body.tokens,
+          }),
+        });
+        if (res.ok) broadcastMatrixEvent({ type: "appearance_update", node_endpoint: targetEp, appearance: res.data?.appearance });
+        return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/messages" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
+        const res = await fetchJsonSafe(`${targetEp}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channel: body.channel || "general",
+            author_id: body.author_id || human?.id || OWNER_ID,
+            author_name: body.author_name || human?.name || OWNER_NAME,
+            text: body.text || "",
+          }),
+        });
+        if (res.ok) broadcastMatrixEvent({ type: "node_message", node_endpoint: targetEp, message: res.data?.message });
+        return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/federation/objects" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
+        const res = await fetchJsonSafe(`${targetEp}/objects`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: body.id,
+            kind: body.kind || "space_object",
+            owner: body.owner || human?.id || "owner",
+            status: body.status || "active",
+            data: body.data || {},
+          }),
+        });
+        if (res.ok) broadcastMatrixEvent({ type: "federation_update", action: "object", object: res.data?.object });
+        return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
       if (url.pathname === "/api/federation/governance" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
@@ -2159,17 +2172,6 @@ if (process.argv.includes("--stdio")) {
       // Void 2.5D Spatial Metaverse & Meta Quest 2 WebXR Room
       if (url.pathname === "/xr" || url.pathname === "/xr/" || url.pathname === "/void") {
         return new Response(Bun.file(WEB_XR_HTML), { headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-      }
-
-      // Unified Pet Assets (assets/pets + ~/.automagik/bots/pets + ~/.codex/pets)
-      if (url.pathname.startsWith("/pets/")) {
-        const sub = url.pathname.slice("/pets/".length);
-        const full = resolvePetAssetFile(sub, PETS_DIR);
-        if (full) {
-          const ct = full.endsWith(".webp") ? "image/webp" : full.endsWith(".json") ? "application/json" : "image/png";
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": ct, "Cache-Control": "public, max-age=3600" } });
-        }
-        return new Response("Pet not found", { status: 404, headers: corsHeaders });
       }
 
       // Unified Live World State for ANY Renderer Engine (Bevy / WebGPU / WebXR / Quest 2)

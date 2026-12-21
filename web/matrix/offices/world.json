@@ -1,9 +1,0 @@
-{
-  "rooms": {
-    "commons": "garden",
-    "world-sim": "observatory",
-    "design-studio": "studio",
-    "ux-dogfood": "tower"
-  },
-  "buildings": []
-}

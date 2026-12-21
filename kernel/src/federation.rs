@@ -158,11 +158,56 @@ pub struct GovernanceProposal {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeAppearance {
+    pub lens: String,
+    pub theme_name: String,
+    pub tagline: String,
+    pub tokens: BTreeMap<String, String>,
+}
+
+impl Default for NodeAppearance {
+    fn default() -> Self {
+        Self {
+            lens: "sky".to_string(),
+            theme_name: "empty".to_string(),
+            tagline: String::new(),
+            tokens: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeingState {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub role: String,
+    pub x: f64,
+    pub y: f64,
+    pub pose: String,
+    pub status: String,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeMessage {
+    pub id: String,
+    pub channel: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub text: String,
+    pub ts_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FederationState {
     pub identity: NodeIdentity,
+    pub appearance: NodeAppearance,
     pub constitution: GovernanceConstitution,
     pub peers: BTreeMap<String, PeerLink>,
     pub visitors: BTreeMap<String, VisitorRecord>,
+    pub beings: BTreeMap<String, BeingState>,
+    pub messages: Vec<NodeMessage>,
     pub proposals: Vec<GovernanceProposal>,
 }
 
@@ -170,11 +215,88 @@ impl FederationState {
     pub fn new(identity: NodeIdentity, owner_steward: &str) -> Self {
         Self {
             identity,
+            appearance: NodeAppearance::default(),
             constitution: GovernanceConstitution::default_for(owner_steward),
             peers: BTreeMap::new(),
             visitors: BTreeMap::new(),
+            beings: BTreeMap::new(),
+            messages: Vec::new(),
             proposals: Vec::new(),
         }
+    }
+
+    pub fn update_appearance(
+        &mut self,
+        actor_id: &str,
+        lens: Option<String>,
+        theme_name: Option<String>,
+        tagline: Option<String>,
+        tokens: Option<BTreeMap<String, String>>,
+    ) -> Result<NodeAppearance, String> {
+        let visitor_treaty = self.visitors.get(actor_id).map(|v| v.treaty);
+        self.constitution.can_build(actor_id, visitor_treaty)?;
+        if let Some(l) = lens
+            && !l.trim().is_empty()
+        {
+            self.appearance.lens = l.trim().to_string();
+        }
+        if let Some(t) = theme_name
+            && !t.trim().is_empty()
+        {
+            self.appearance.theme_name = t.trim().to_string();
+        }
+        if let Some(tag) = tagline {
+            self.appearance.tagline = tag;
+        }
+        if let Some(toks) = tokens {
+            for (k, v) in toks {
+                if k.starts_with("--") && k.len() <= 48 && v.len() <= 160 {
+                    self.appearance.tokens.insert(k, v);
+                }
+            }
+        }
+        Ok(self.appearance.clone())
+    }
+
+    pub fn upsert_being(&mut self, being: BeingState) -> BeingState {
+        self.beings.insert(being.id.clone(), being.clone());
+        being
+    }
+
+    pub fn append_message(
+        &mut self,
+        channel: &str,
+        author_id: &str,
+        author_name: &str,
+        text: &str,
+        now_ms: u64,
+    ) -> Result<NodeMessage, String> {
+        let clean = text.trim();
+        if clean.is_empty() {
+            return Err("message_text_required".to_string());
+        }
+        let msg = NodeMessage {
+            id: format!("msg-{}", self.messages.len() + 1),
+            channel: if channel.trim().is_empty() {
+                "general".to_string()
+            } else {
+                channel.trim().to_string()
+            },
+            author_id: author_id.to_string(),
+            author_name: if author_name.trim().is_empty() {
+                author_id.to_string()
+            } else {
+                author_name.trim().to_string()
+            },
+            text: clean.to_string(),
+            ts_ms: now_ms,
+        };
+        self.messages.push(msg.clone());
+        if self.messages.len() > 200 {
+            let drain = self.messages.len() - 200;
+            self.messages.drain(0..drain);
+        }
+        Ok(msg)
     }
 
     /// Link a spatial neighbor (stitched contiguous border) or jump portal peer.
@@ -473,5 +595,30 @@ mod tests {
             .unwrap();
         assert_eq!(rec.treaty, TreatyLevel::Observer);
         assert!(node.constitution.can_build("traveler", Some(rec.treaty)).is_err());
+    }
+
+    #[test]
+    fn per_space_appearance_and_messages_enforce_governance() {
+        let mut node = sample_node("office");
+        let mut toks = BTreeMap::new();
+        toks.insert("--ground".to_string(), "#130a24".to_string());
+        toks.insert("invalid_key".to_string(), "ignored".to_string());
+        let app = node
+            .update_appearance(
+                "owner",
+                Some("workspace".into()),
+                Some("midnight-gospel".into()),
+                Some("Universe Simulator".into()),
+                Some(toks),
+            )
+            .unwrap();
+        assert_eq!(app.lens, "workspace");
+        assert_eq!(app.theme_name, "midnight-gospel");
+        assert_eq!(app.tokens.get("--ground").map(String::as_str), Some("#130a24"));
+        assert!(!app.tokens.contains_key("invalid_key"));
+
+        let msg = node.append_message("war-room", "owner", "Captain", "Launch RFC", 999).unwrap();
+        assert_eq!(msg.channel, "war-room");
+        assert_eq!(node.messages.len(), 1);
     }
 }
