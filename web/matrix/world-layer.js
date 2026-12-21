@@ -217,6 +217,11 @@
       });
     }
     items.push({
+      label: ">_ Rust MMO Engine Logs (void-engine-logs)",
+      tag: "rust:void-kernel :7788",
+      run: () => { if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel"); },
+    });
+    items.push({
       label: "⑂ World Fork Bench · Toggle",
       tag: "rust:void-kernel",
       run: () => document.getElementById("btn-fork")?.click(),

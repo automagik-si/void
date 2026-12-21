@@ -27,6 +27,8 @@ export function createScriptEngine({
   talk,
   dropArtifact,
   runFork,
+  defineType = () => ({ ok: false, error: "ontology_unavailable" }),
+  upsertObject = () => ({ ok: false, error: "kernel_unavailable" }),
 }) {
   const tracesFile = path.join(stateDir, "script_traces.jsonl");
   const activeScripts = new Map(); // script_id -> { id, author, intent, started_at, expires_at, ticks, timer, stop }
@@ -139,6 +141,14 @@ export function createScriptEngine({
       fork: (opts = {}) => {
         guardOp("fork", opts.decision || "interrupt_human");
         return runFork({ ...opts, actor_id: author });
+      },
+      defineType: (spec = {}) => {
+        guardOp("defineType", spec.kind || "");
+        return defineType({ ...spec, registered_by: author });
+      },
+      upsertObject: (spec = {}) => {
+        guardOp("upsertObject", spec.id || "");
+        return upsertObject({ ...spec, owner: spec.owner || author });
       },
       on: (eventName, fn, opts = {}) => {
         if (eventName !== "tick" || typeof fn !== "function") {

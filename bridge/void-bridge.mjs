@@ -118,6 +118,20 @@ const artifactStore = createArtifactStore({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 
+const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
+
+function kernelSyncPost(endpoint, payload) {
+  try {
+    const r = spawnSync(
+      "curl",
+      ["-fsS", "--max-time", "0.8", "-X", "POST", `${KERNEL_URL}${endpoint}`, "-H", "Content-Type: application/json", "-d", JSON.stringify(payload || {})],
+      { encoding: "utf8", timeout: 1200 },
+    );
+    if (r.status === 0 && r.stdout) return JSON.parse(r.stdout);
+  } catch {}
+  return { ok: false, error: "void_kernel_server_offline" };
+}
+
 const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
@@ -130,6 +144,8 @@ const scriptEngine = createScriptEngine({
     if (scope === "locks") return { locks: stations.map((s) => ({ station: s.id, ...s.collision_radar })) };
     return { me: actorId, actors, stations, artifacts, ...listRoomsSummary() };
   },
+  defineType: (spec) => kernelSyncPost("/ontology/define", spec),
+  upsertObject: (spec) => kernelSyncPost("/objects", spec),
   flyActor: (actorId, pos) => {
     if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
     return upsertActor({
@@ -1907,6 +1923,18 @@ if (process.argv.includes("--stdio")) {
           }
         }
         return new Response("Pet engine module not found", { status: 404, headers: corsHeaders });
+      }
+      if (url.pathname.startsWith("/api/kernel/")) {
+        const sub = url.pathname.slice("/api/kernel".length);
+        try {
+          const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };
+          if (req.method === "POST") opts.body = await req.text();
+          const kr = await fetch(`${KERNEL_URL}${sub}`, opts);
+          const text = await kr.text();
+          return new Response(text, { status: kr.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        } catch (err) {
+          return Response.json({ ok: false, error: "void_kernel_offline", detail: err?.message }, { status: 503, headers: corsHeaders });
+        }
       }
       if (url.pathname === "/api/world/stations") {
         return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });

@@ -40,6 +40,7 @@ const MATRIX_PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PO
 const DEFAULT_REPLY_TIMEOUT_MS = Number(process.env.VOID_REPLY_TIMEOUT_MS || process.env.ARCA_VOID_REPLY_TIMEOUT_MS || 45000);
 const THREADS_FILE = path.join(STATE_DIR, "matrix_threads.json");
 const MATRIX_DIR = path.resolve(import.meta.dir, "../web/matrix");
+const RUST_KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 const RUST_KERNEL_BIN = process.env.VOID_KERNEL_BIN
   || (fs.existsSync(path.resolve(import.meta.dir, "../kernel/target/release/void-kernel"))
       ? path.resolve(import.meta.dir, "../kernel/target/release/void-kernel")
@@ -1683,8 +1684,32 @@ export function runThreeFutureFork({
   const editorsN = Math.max(0, Math.trunc(Number(active_editors) || 0));
   const ciOk = ci_green !== false;
 
-  // Prefer the standalone Rust World Kernel (`void-kernel`) when built!
-  if (RUST_KERNEL_BIN && fs.existsSync(RUST_KERNEL_BIN)) {
+  // 1. Prefer the live persistent Rust MMO World Server (`void-kernel serve` on :7788) so every fork streams live in engine logs!
+  let rustOut = null;
+  if (RUST_KERNEL_URL && process.env.VOID_DISABLE_KERNEL_HTTP !== "1") {
+    try {
+      const payload = JSON.stringify({
+        seed: Math.abs(Math.trunc(s)),
+        decision: cleanDecision,
+        stale: Boolean(stale),
+        tight: Boolean(tight),
+        lookup_reliability: rel,
+        interrupt_permitted: Boolean(interrupt_permitted),
+        dirty_files: dirtyN,
+        active_editors: editorsN,
+        ci_green: ciOk,
+      });
+      const r = spawnSync(
+        "curl",
+        ["-fsS", "--max-time", "0.8", "-X", "POST", `${RUST_KERNEL_URL}/fork`, "-H", "Content-Type: application/json", "-d", payload],
+        { encoding: "utf8", timeout: 1200 },
+      );
+      if (r.status === 0 && r.stdout) rustOut = JSON.parse(r.stdout);
+    } catch {}
+  }
+
+  // 2. Fall back to standalone Rust `void-kernel` CLI binary when server isn't running
+  if (!rustOut && RUST_KERNEL_BIN && fs.existsSync(RUST_KERNEL_BIN)) {
     try {
       const res = spawnSync(
         RUST_KERNEL_BIN,
@@ -1702,44 +1727,45 @@ export function runThreeFutureFork({
         ],
         { encoding: "utf8", timeout: 2500 },
       );
-      if (res.status === 0 && res.stdout) {
-        const rustOut = JSON.parse(res.stdout);
-        return {
-          ok: true,
-          engine: "rust:void-kernel",
-          decision: cleanDecision,
-          station,
-          workspace_context: { dirty_files: dirtyN, active_editors: editorsN, ci_green: ciOk },
-          office: "More Green, Less Screen",
-          seed: rustOut.root_seed,
-          provenance: "isolated_sandbox_zero_real_effects",
-          order_invariant_check: Boolean(rustOut.order_invariant_verified),
-          observation: {
-            stale: Boolean(stale),
-            tight: Boolean(tight),
-            lookup_reliability: rel,
-          },
-          best_action: rustOut.recommended_action,
-          branches: (rustOut.branches || []).map((b, idx) => ({
-            format: b.schema,
-            root: `root-${rustOut.root_seed}`,
-            branch: b.branch_id || `alt-${idx}`,
-            action: b.action,
-            label: b.label,
-            blocked_actions: b.blocked_actions || {},
-            effect: { mode: "isolated", status: "simulated", live_effects_enabled: b.live_effects_enabled },
-            outcome: {
-              deadline_hit: b.outcome?.deadline_hit ? 1 : 0,
-              interruptions: b.outcome?.human_interrupted ? 1 : 0,
-              checks: b.outcome?.inspected ? 1 : 0,
-              human_minutes: b.outcome?.human_interrupted ? 4.5 : 0,
-              loss: Number((b.outcome?.loss ?? 0).toFixed(2)),
-              note: b.outcome?.summary || "",
-            },
-          })),
-        };
-      }
+      if (res.status === 0 && res.stdout) rustOut = JSON.parse(res.stdout);
     } catch {}
+  }
+
+  if (rustOut) {
+    return {
+      ok: true,
+      engine: "rust:void-kernel",
+      decision: cleanDecision,
+      station,
+      workspace_context: { dirty_files: dirtyN, active_editors: editorsN, ci_green: ciOk },
+      office: "More Green, Less Screen",
+      seed: rustOut.root_seed,
+      provenance: "isolated_sandbox_zero_real_effects",
+      order_invariant_check: Boolean(rustOut.order_invariant_verified),
+      observation: {
+        stale: Boolean(stale),
+        tight: Boolean(tight),
+        lookup_reliability: rel,
+      },
+      best_action: rustOut.recommended_action,
+      branches: (rustOut.branches || []).map((b, idx) => ({
+        format: b.schema,
+        root: `root-${rustOut.root_seed}`,
+        branch: b.branch_id || `alt-${idx}`,
+        action: b.action,
+        label: b.label,
+        blocked_actions: b.blocked_actions || {},
+        effect: { mode: "isolated", status: "simulated", live_effects_enabled: b.live_effects_enabled },
+        outcome: {
+          deadline_hit: b.outcome?.deadline_hit ? 1 : 0,
+          interruptions: b.outcome?.human_interrupted ? 1 : 0,
+          checks: b.outcome?.inspected ? 1 : 0,
+          human_minutes: b.outcome?.human_interrupted ? 4.5 : 0,
+          loss: Number((b.outcome?.loss ?? 0).toFixed(2)),
+          note: b.outcome?.summary || "",
+        },
+      })),
+    };
   }
 
   // Pure-JS deterministic fallback if Rust void-kernel hasn't been built yet

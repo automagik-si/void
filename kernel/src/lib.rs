@@ -11,6 +11,7 @@
 pub mod contract;
 pub mod fork;
 pub mod prng;
+pub mod server;
 
 use contract::{
     ActorProjection, CapabilityGrant, CapabilityKind, KernelError, VisibilityScope, WorldEvent,

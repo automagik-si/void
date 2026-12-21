@@ -17,6 +17,29 @@ fn main() {
         "--version" | "-V" => {
             println!("void-kernel {}", env!("CARGO_PKG_VERSION"));
         }
+        "serve" => {
+            let mut host = "127.0.0.1".to_string();
+            let mut port = "7788".to_string();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--host" if i + 1 < args.len() => {
+                        host = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--port" if i + 1 < args.len() => {
+                        port = args[i + 1].clone();
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let addr = format!("{host}:{port}");
+            if let Err(e) = void_kernel::server::run_server(&addr) {
+                eprintln!("void-kernel server failed on {addr}: {e}");
+                std::process::exit(1);
+            }
+        }
         "fork" => {
             let mut scenario = ForkScenario::default();
             let mut i = 2;
