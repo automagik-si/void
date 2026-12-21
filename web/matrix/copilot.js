@@ -159,6 +159,11 @@
     rafId = requestAnimationFrame(loop);
   }
 
+  function setHangarState(patch) {
+    window.__voidHangarWanted = { ...(window.__voidHangarWanted || {}), ...patch };
+    window.VoidFleet?.setHangar(patch);
+  }
+
   function renderSelect() {
     ensureMounts();
     disposeLoginTerm();
@@ -167,7 +172,7 @@
     preflightRes = null;
     document.body.classList.add("cruise-up");
     document.body.classList.remove("copilot-strip-active");
-    window.VoidFleet?.setHangar({ mode: "select", selected: null, hovered: null });
+    setHangarState({ mode: "select", selected: null, hovered: null });
 
     hitsEl.hidden = false;
     hitsEl.innerHTML = options.map((o) => `
@@ -201,7 +206,7 @@
     phase = "preflight";
     hitsEl.hidden = true;
     document.body.classList.add("cruise-up", "copilot-strip-active");
-    window.VoidFleet?.setHangar({ mode: "hero", selected: spec.id, hovered: null });
+    setHangarState({ mode: "hero", selected: spec.id, hovered: null });
 
     renderPreflightLoading(spec);
 
@@ -401,7 +406,7 @@
     hitsEl.hidden = true;
     stripEl.hidden = false;
     document.body.classList.add("cruise-up", "copilot-strip-active");
-    window.VoidFleet?.setHangar({ mode: "hero", selected: sess.id, hovered: null });
+    setHangarState({ mode: "hero", selected: sess.id, hovered: null });
 
     const msgs = Array.isArray(sess.messages) ? sess.messages : [];
     const connected = sess.status === "connected" || msgs.length > 0;

@@ -21,9 +21,9 @@ const HANGAR_LAYOUT = [
 
 // Shared state driven by copilot.js: { mode: "select" | "hero" | "off", hovered: id|null, selected: id|null }
 const hangar = {
-  mode: "select",
-  hovered: null,
-  selected: null,
+  mode: window.__voidHangarWanted?.mode || "select",
+  hovered: window.__voidHangarWanted?.hovered || null,
+  selected: window.__voidHangarWanted?.selected || null,
   anim: new Map(), // id -> { x, y, scale, bank, peel }
 };
 
