@@ -15,6 +15,8 @@
   let elapsedTimer = null;
   let activeSpace = null;
   let plugins = [];
+  let voiceConfig = { language: "pt", voice: "alex-ptbr", stream_tts: true };
+  let liveCall = null; // { client, levelTimer, brainActive, speaking, steps, startedAt, streamingText }
   let appliedTokens = [];
   let phase = "select";
   let preflightRes = null;
@@ -49,6 +51,25 @@
     } catch {}
   }
 
+  async function toggleVoiceLanguage() {
+    const nextLang = voiceConfig.language === "en" ? "pt" : "en";
+    try {
+      const r = await (await fetch("/api/voice/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: nextLang }),
+      })).json();
+      if (r.ok && r.config) {
+        voiceConfig = r.config;
+        renderProfilePlugins();
+        if (liveCall) {
+          stopLiveVoice();
+          showServerJoin({ name: `Voice switched to ${voiceConfig.language.toUpperCase()} — click wave to reconnect`, color: "#24D7B2", is_copilot: false });
+        }
+      }
+    } catch {}
+  }
+
   function renderProfilePlugins() {
     const box = document.getElementById("profile-plugins");
     if (!box) return;
@@ -67,14 +88,27 @@
             <button type="button" class="pp-toggle" data-pid="${esc(p.id)}" data-cap="${esc(ck)}" data-on="${val}">${val ? "ON" : "OFF"}</button>
           </div>
         `).join("") : ""}
+        ${p.id === "alexandria-voice" && p.enabled ? `
+          <div class="pp-row sub">
+            <span>Voice &amp; Language</span>
+            <button type="button" class="pp-toggle" id="pp-voice-lang" data-on="true">${voiceConfig.language === "en" ? "EN · alex-en" : "PT-BR · alex-ptbr"}</button>
+          </div>
+        ` : ""}
       `;
     }).join("");
-    box.querySelectorAll(".pp-toggle").forEach((btn) => {
+    box.querySelectorAll(".pp-toggle[data-pid]").forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
         togglePluginCap(btn.dataset.pid, btn.dataset.cap || null);
       };
     });
+    const langBtn = box.querySelector("#pp-voice-lang");
+    if (langBtn) {
+      langBtn.onclick = (e) => {
+        e.stopPropagation();
+        toggleVoiceLanguage();
+      };
+    }
   }
 
   function playVoiceClip(evt) {
@@ -159,6 +193,224 @@
     }
   }
 
+  function appendLocalSkyMessage(from, author, text) {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const msg = {
+      id: `lv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      from,
+      author,
+      text: clean,
+      ts: new Date().toISOString(),
+    };
+    if (session) {
+      session.messages = [...(session.messages || []), msg].slice(-60);
+    }
+    const sky = stripEl?.querySelector("#cs-sky-chat");
+    if (!sky) return;
+    sky.removeAttribute("data-empty");
+    const line = document.createElement("div");
+    line.className = `vsc-line ${from}`;
+    line.innerHTML = `
+      <span class="vsc-author">${esc(author)}</span>
+      <span class="vsc-text">${esc(clean)}</span>
+    `;
+    const streamEl = sky.querySelector("#vsc-streaming");
+    if (streamEl) sky.insertBefore(line, streamEl);
+    else sky.appendChild(line);
+    sky.scrollTop = sky.scrollHeight;
+  }
+
+  function syncLiveVoiceActivity(label, phaseName = "listening") {
+    if (!liveCall) return;
+    activity = {
+      copilot_id: "alex",
+      transport: "studio.voice.v2",
+      state: "working",
+      phase: phaseName,
+      label,
+      started_at: liveCall.startedAt || Date.now(),
+      streaming_text: liveCall.streamingText || "",
+      steps: liveCall.steps.slice(-24),
+      usage: null,
+    };
+    renderLiveActivity();
+  }
+
+  function stopLiveVoice() {
+    const lc = liveCall;
+    if (!lc) return;
+    liveCall = null;
+    clearInterval(lc.levelTimer);
+    try { lc.client.close(); } catch {}
+    const btn = stripEl?.querySelector("#cs-voice-btn");
+    if (btn) {
+      btn.classList.remove("voice-live");
+      btn.style.removeProperty("--mic-level");
+    }
+    activity = null;
+    traceOpen = false;
+    renderLiveActivity();
+  }
+
+  async function toggleLiveVoice() {
+    if (liveCall) {
+      stopLiveVoice();
+      return;
+    }
+    if (!pluginCap("alexandria-voice", "voice")) return;
+    if (voiceRec) await stopVoiceTyping(false);
+
+    const btn = stripEl?.querySelector("#cs-voice-btn");
+    const langTag = voiceConfig.language === "en" ? "EN" : "PT-BR";
+
+    try {
+      const { LiveVoice } = await import("/matrix/alex-live-voice.js");
+      const history = (session?.messages || []).slice(-12).map((m) => ({
+        role: m.from === "human" ? "user" : "assistant",
+        content: String(m.text || ""),
+      }));
+
+      const state = {
+        client: null,
+        levelTimer: null,
+        brainActive: false,
+        speaking: false,
+        startedAt: Date.now(),
+        streamingText: "",
+        steps: [],
+      };
+      liveCall = state;
+      btn?.classList.add("voice-live");
+      syncLiveVoiceActivity(`Connecting Alex Voice (${langTag})…`, "connecting");
+
+      const client = new LiveVoice(
+        {
+          ready() {
+            if (liveCall !== state) return;
+            client.start(true, false);
+          },
+          started() {
+            if (liveCall !== state) return;
+            state.startedAt = Date.now();
+            syncLiveVoiceActivity(`Alex listening · ${langTag}`, "listening");
+            state.levelTimer = setInterval(() => {
+              if (liveCall !== state) return;
+              const b = stripEl?.querySelector("#cs-voice-btn");
+              if (b) b.style.setProperty("--mic-level", Math.min(1, (client.level || 0) * 1.4).toFixed(2));
+            }, 45);
+          },
+          failure(message) {
+            if (liveCall !== state) return;
+            stopLiveVoice();
+            showServerJoin({ name: message || "Alex Voice disconnected", color: "#e1495c", is_copilot: false });
+          },
+          playback(text) {
+            if (liveCall !== state) return;
+            state.speaking = Boolean(text);
+            if (text) {
+              syncLiveVoiceActivity(`Alex speaking · interrupt anytime`, "responding");
+            } else if (!state.brainActive) {
+              syncLiveVoiceActivity(`Alex listening · ${langTag}`, "listening");
+            }
+          },
+          words(text) {
+            if (liveCall !== state) return;
+            appendLocalSkyMessage("human", session?.owner_name || "You", text);
+            state.startedAt = Date.now();
+            state.steps = [{
+              id: `lv_heard_${Date.now().toString(36)}`,
+              kind: "thinking",
+              name: "Heard speech",
+              detail: text.slice(0, 52),
+              state: "done",
+              started_at: Date.now(),
+              duration_ms: 0,
+            }];
+            syncLiveVoiceActivity("Alex thinking…", "thinking");
+          },
+          mouthReply(text, meta) {
+            if (liveCall !== state) return;
+            appendLocalSkyMessage("copilot", "Alex", text);
+            if (!meta?.ack && !state.brainActive) {
+              state.streamingText = "";
+            }
+          },
+          mouthSilence() {
+            if (liveCall !== state) return;
+            if (!state.brainActive && !state.speaking) {
+              syncLiveVoiceActivity(`Alex listening · ${langTag}`, "listening");
+            }
+          },
+          brainStarted(jobId, prompt) {
+            if (liveCall !== state) return;
+            state.brainActive = true;
+            state.startedAt = Date.now();
+            state.streamingText = "";
+            state.steps.push({
+              id: `br_${jobId}`,
+              kind: "thinking",
+              name: "Alex Hands working",
+              detail: String(prompt || "").slice(0, 60),
+              state: "active",
+              started_at: Date.now(),
+              duration_ms: null,
+            });
+            syncLiveVoiceActivity("Alex Hands working…", "tool");
+          },
+          brainTool(jobId, name, status) {
+            if (liveCall !== state) return;
+            const pretty = String(name || "tool").replaceAll("_", " ");
+            if (status === "running") {
+              state.steps.push({
+                id: `bt_${jobId}_${name}_${state.steps.length}`,
+                kind: "tool",
+                name: `Running ${pretty}`,
+                detail: "",
+                state: "active",
+                started_at: Date.now(),
+                duration_ms: null,
+              });
+              syncLiveVoiceActivity(`Running ${pretty}`, "tool");
+            } else {
+              const last = [...state.steps].reverse().find((s) => s.kind === "tool" && s.state === "active");
+              if (last) {
+                last.state = status === "error" ? "error" : "done";
+                last.duration_ms = Date.now() - last.started_at;
+              }
+              syncLiveVoiceActivity("Alex Hands working…", "thinking");
+            }
+          },
+          brainDelta(_jobId, delta) {
+            if (liveCall !== state || !delta) return;
+            state.streamingText += delta;
+            syncLiveVoiceActivity("Alex Hands finishing…", "responding");
+          },
+          brainDone(jobId, status) {
+            if (liveCall !== state) return;
+            state.brainActive = false;
+            state.streamingText = "";
+            const br = state.steps.find((s) => s.id === `br_${jobId}`);
+            if (br) {
+              br.state = status === "failed" ? "error" : "done";
+              br.duration_ms = Date.now() - br.started_at;
+            }
+            if (!state.speaking) {
+              syncLiveVoiceActivity(`Alex listening · ${langTag}`, "listening");
+            }
+          },
+          event() {},
+        },
+        false,
+        { mode: "studio.voice.v2", history },
+      );
+      state.client = client;
+    } catch (err) {
+      stopLiveVoice();
+      showServerJoin({ name: `Alex Voice failed (${err?.message || "error"})`, color: "#e1495c", is_copilot: false });
+    }
+  }
+
   async function stopVoiceTyping(flushFinal = true) {
     const rec = voiceRec;
     if (!rec) return;
@@ -168,52 +420,30 @@
     try { rec.src.disconnect(); } catch {}
     try { rec.stream.getTracks().forEach((t) => t.stop()); } catch {}
     try { rec.ctx.close(); } catch {}
-    for (const sel of ["#cs-mic-btn", "#cs-voice-btn"]) {
-      const b = stripEl?.querySelector(sel);
-      if (b) {
-        b.classList.remove("recording", "voice-live");
-        b.style.removeProperty("--mic-level");
-      }
+    const b = stripEl?.querySelector("#cs-mic-btn");
+    if (b) {
+      b.classList.remove("recording");
+      b.style.removeProperty("--mic-level");
     }
     if (flushFinal && rec.hasSpeech) {
       rec.inFlight = false;
-      if (rec.mode === "duplex") {
-        await flushAlexandriaDuplex(rec);
-      } else {
-        await flushAlexandriaTranscript(rec, true);
-      }
-    }
-  }
-
-  async function flushAlexandriaDuplex(rec) {
-    if (!rec || rec.inFlight || !rec.samples.length || !rec.hasSpeech) return;
-    rec.inFlight = true;
-    const snap = rec.samples.splice(0, rec.samples.length);
-    rec.hasSpeech = false;
-    try {
-      const wav = encodePcm16Wav(snap, rec.sampleRate, 16000);
-      if (!wav || wav.byteLength < 2400) return;
-      await fetch("/api/voice/converse", {
-        method: "POST",
-        headers: { "Content-Type": "audio/wav" },
-        body: wav,
-      });
-    } catch {} finally {
-      rec.inFlight = false;
+      await flushAlexandriaTranscript(rec, true);
     }
   }
 
   async function toggleVoiceTyping(mode = "stt") {
-    if (voiceRec) {
-      const sameMode = voiceRec.mode === mode;
-      await stopVoiceTyping(true);
-      if (sameMode) return;
+    if (mode === "duplex") {
+      await toggleLiveVoice();
+      return;
     }
-    if (mode === "stt" && !pluginCap("alexandria-voice", "stt")) return;
-    if (mode === "duplex" && !pluginCap("alexandria-voice", "voice")) return;
+    if (liveCall) stopLiveVoice();
+    if (voiceRec) {
+      await stopVoiceTyping(true);
+      return;
+    }
+    if (!pluginCap("alexandria-voice", "stt")) return;
     if (!navigator.mediaDevices?.getUserMedia) return;
-    const btnSel = mode === "duplex" ? "#cs-voice-btn" : "#cs-mic-btn";
-    const btn = stripEl?.querySelector(btnSel);
+    const btn = stripEl?.querySelector("#cs-mic-btn");
     const inp = stripEl?.querySelector("#cs-input");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -224,7 +454,7 @@
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const rec = {
-        mode,
+        mode: "stt",
         stream,
         ctx,
         src,
@@ -252,23 +482,13 @@
           rec.hasSpeech = true;
           rec.lastSpeechAt = Date.now();
         }
-        const b = stripEl?.querySelector(btnSel);
+        const b = stripEl?.querySelector("#cs-mic-btn");
         if (b) b.style.setProperty("--mic-level", Math.min(1, rms * 10).toFixed(2));
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      if (mode === "duplex") {
-        // Hands-free turn detection: 1.2s of silence after speech -> auto-send to alex-voice + speak reply!
-        rec.timer = setInterval(() => {
-          if (rec.hasSpeech && !rec.inFlight && Date.now() - rec.lastSpeechAt >= 1200) {
-            flushAlexandriaDuplex(rec);
-          }
-        }, 300);
-        btn?.classList.add("voice-live");
-      } else {
-        rec.timer = setInterval(() => flushAlexandriaTranscript(rec, false), 1050);
-        btn?.classList.add("recording");
-      }
+      rec.timer = setInterval(() => flushAlexandriaTranscript(rec, false), 1050);
+      btn?.classList.add("recording");
       voiceRec = rec;
     } catch (err) {
       showServerJoin({ name: `Mic unavailable (${err?.name || "denied"})`, color: "#e1495c", is_copilot: false });
@@ -662,6 +882,7 @@
     if (stopBtn) {
       stopBtn.onclick = (e) => {
         e.stopPropagation();
+        if (liveCall) { stopLiveVoice(); return; }
         fetch("/api/copilot/cancel", { method: "POST" }).catch(() => {});
       };
     }
@@ -728,7 +949,7 @@
           </button>
         ` : ""}
         ${voiceOn ? `
-          <button type="button" class="cs-mic-btn ${voiceRec?.mode === "duplex" ? "voice-live" : ""}" id="cs-voice-btn" title="Hands-free voice · alex-voice" aria-label="Hands-free voice">
+          <button type="button" class="cs-mic-btn ${liveCall ? "voice-live" : ""}" id="cs-voice-btn" title="Alex Live Voice · Hands + Mouth + Ears (studio.voice.v2)" aria-label="Alex Live Voice">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
           </button>
         ` : ""}
@@ -746,7 +967,7 @@
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
-    if (voiceBtn) voiceBtn.onclick = () => toggleVoiceTyping("duplex");
+    if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -754,6 +975,11 @@
       const text = inp.value.trim();
       if (!text) return;
       inp.value = "";
+      if (liveCall?.client) {
+        appendLocalSkyMessage("human", session?.owner_name || "You", text);
+        liveCall.client.sendUtterance(text);
+        return;
+      }
       await fetch("/api/copilot/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -768,11 +994,13 @@
   async function boot() {
     ensureMounts();
     try {
-      const [copRes, spRes, plRes] = await Promise.all([
+      const [copRes, spRes, plRes, vcRes] = await Promise.all([
         fetch("/api/copilot", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/spaces", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/plugins", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/voice/config", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
+      if (vcRes.ok && vcRes.config) voiceConfig = vcRes.config;
       if (plRes.ok && Array.isArray(plRes.plugins)) {
         plugins = plRes.plugins;
         renderProfilePlugins();
@@ -803,6 +1031,9 @@
       plugins = d.plugins;
       renderProfilePlugins();
       if (session) renderSession(session);
+    } else if (d.type === "voice_config_updated" && d.config) {
+      voiceConfig = d.config;
+      renderProfilePlugins();
     } else if (d.type === "voice_audio") {
       playVoiceClip(d);
     } else if (d.type === "space_created" || d.type === "space_active") {
@@ -826,6 +1057,9 @@
     if (e.altKey && e.key.toLowerCase() === "v" && phase === "connected") {
       e.preventDefault();
       toggleVoiceTyping();
+    } else if (e.key === "Escape" && liveCall) {
+      e.preventDefault();
+      stopLiveVoice();
     } else if (e.key === "Escape" && voiceRec) {
       e.preventDefault();
       stopVoiceTyping(true);

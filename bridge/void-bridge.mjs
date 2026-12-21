@@ -1804,6 +1804,24 @@ if (process.argv.includes("--stdio")) {
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
+      // Alex Studio Voice v2 (`/v1/live`) Full-Duplex Hands + Mouth + Ears WebSocket Proxy
+      if (url.pathname === "/v1/live") {
+        if (!pluginHost.isEnabled("alexandria-voice", "voice")) {
+          return Response.json({ ok: false, error: "plugin_disabled: alexandria-voice.voice" }, { status: 403, headers: corsHeaders });
+        }
+        const voicePlugin = pluginHost.get("alexandria-voice");
+        if (!voicePlugin?.ensureAlexServe) {
+          return Response.json({ ok: false, error: "alex_voice_plugin_unavailable" }, { status: 503, headers: corsHeaders });
+        }
+        const activeSpace = spaceManager.getActiveSpace();
+        const ready = await voicePlugin.ensureAlexServe({ cwd: activeSpace?.folder || REPO_ROOT });
+        if (!ready.ok) {
+          return Response.json(ready, { status: ready.status || 503, headers: corsHeaders });
+        }
+        if (srv.upgrade(req, { data: { kind: "live_voice", upstreamUrl: ready.wsUrl } })) return;
+        return new Response("WebSocket upgrade required", { status: 426 });
+      }
+
       // RFC 9728 OAuth Protected Resource Metadata -> Automagik ID (humans + agents)
       if (url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === "/.well-known/oauth-protected-resource/mcp") {
         return Response.json(getProtectedResourceMetadata(url.origin), { headers: corsHeaders });
@@ -1838,6 +1856,12 @@ if (process.argv.includes("--stdio")) {
         const idx = path.join(MATRIX_DIR, "index.html");
         if (fs.existsSync(idx)) {
           return new Response(Bun.file(idx), { headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+        }
+      }
+      if (url.pathname === "/voice-capture.js") {
+        const full = path.join(MATRIX_DIR, "voice-capture.js");
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } });
         }
       }
       if (url.pathname.startsWith("/matrix/")) {
@@ -2626,12 +2650,57 @@ if (process.argv.includes("--stdio")) {
       return new Response("Not Found", { status: 404, headers: corsHeaders });
   };
 
+  const unifiedWebsocketHandlers = {
+    open(ws) {
+      if (ws.data?.kind === "live_voice") {
+        const queue = [];
+        const upstream = new WebSocket(ws.data.upstreamUrl);
+        ws.data._upstream = upstream;
+        ws.data._queue = queue;
+        upstream.onopen = () => {
+          while (queue.length && upstream.readyState === WebSocket.OPEN) {
+            upstream.send(queue.shift());
+          }
+        };
+        upstream.onmessage = (ev) => {
+          try { ws.send(ev.data); } catch {}
+        };
+        upstream.onclose = () => {
+          try { ws.close(); } catch {}
+        };
+        upstream.onerror = () => {
+          try { ws.close(1011, "upstream_voice_error"); } catch {}
+        };
+        return;
+      }
+      return ptyWebsocketHandlers.open?.(ws);
+    },
+    message(ws, msg) {
+      if (ws.data?.kind === "live_voice") {
+        const upstream = ws.data._upstream;
+        if (!upstream) return;
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(msg);
+        else if (upstream.readyState === WebSocket.CONNECTING) ws.data._queue.push(msg);
+        return;
+      }
+      return ptyWebsocketHandlers.message?.(ws, msg);
+    },
+    close(ws, code, reason) {
+      if (ws.data?.kind === "live_voice") {
+        try { ws.data._upstream?.close(); } catch {}
+        ws.data._upstream = null;
+        return;
+      }
+      return ptyWebsocketHandlers.close?.(ws, code, reason);
+    },
+  };
+
   const server = Bun.serve({
     hostname: HOST,
     port: PORT,
     idleTimeout: 0,
     fetch: (req, srv) => handleHttpRequest(req, srv),
-    websocket: ptyWebsocketHandlers,
+    websocket: unifiedWebsocketHandlers,
   });
 
   if (fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY)) {
@@ -2644,7 +2713,7 @@ if (process.argv.includes("--stdio")) {
         key: Bun.file(TLS_KEY),
       },
       fetch: (req, srv) => handleHttpRequest(req, srv),
-      websocket: ptyWebsocketHandlers,
+      websocket: unifiedWebsocketHandlers,
     });
     console.error(`[void-bridge] HTTPS Matrix & Quest WebXR listening on https://${HOST}:${tlsServer.port}/matrix & /xr`);
   }
