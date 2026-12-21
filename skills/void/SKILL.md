@@ -20,7 +20,7 @@ When you are paired inside Void, you already have the **Void MCP server** connec
    - `void_pilot({ action: "fly_to", x: 120, y: -40 })` / `follow` / `where`.
 4. **`void_script`** — **Full TypeScript** runtime builder inside a safe sandbox (see `sdk/void.d.ts`):
    - Define new dynamic ontology types (`world.defineType(...)`), spawn world objects (`world.upsertObject(...)`), customize a space's look/lens (`world.setAppearance(...)`), post channel messages (`world.postMessage(...)`), propose governance rules (`world.propose(...)`), or peer-link another World Node (`world.linkPeer(...)`).
-5. **`void_admin`** — Invites, counterfactual Rust kernel forks, and spatial artifacts.
+5. **`void_admin`** — Create & list Spaces (`void_admin({ action: "create_space", name: "Studio", vibe: "midnight-gospel" })`, `vibe`: `"clean" | "midnight-gospel" | "obsidian" | "workspace"`), invites, counterfactual Rust kernel forks, and spatial artifacts.
 
 ## Copilot Principles
 

@@ -10,6 +10,12 @@
 (() => {
   let options = [];
   let session = null;     // live paired copilot session from /api/copilot
+  let spaces = [];
+  let activeSpace = null;
+  let vibes = [];
+  let spaceDrawerOpen = false;
+  let selectedVibe = "clean";
+  let appliedTokens = [];
   let phase = "select";   // "select" | "preflight" | "login" | "connecting" | "connected"
   let chosen = null;      // currently selected copilot option during preflight/login
   let preflightRes = null;
@@ -18,8 +24,37 @@
   let inlinePromptHcId = null;
   let hitsEl = null;
   let stripEl = null;
+  let skyChatEl = null;
+  let spacePillEl = null;
   let joinFeedEl = null;
   let rafId = 0;
+
+  function applySpaceTheme(space) {
+    const root = document.documentElement;
+    for (const k of appliedTokens) root.style.removeProperty(k);
+    appliedTokens = [];
+    const tokens = space?.tokens && typeof space.tokens === "object" ? space.tokens : {};
+    const keys = Object.keys(tokens).filter((k) => k.startsWith("--"));
+    for (const k of keys) {
+      root.style.setProperty(k, String(tokens[k]));
+      appliedTokens.push(k);
+    }
+    if (keys.length) {
+      root.setAttribute("data-space-styled", "1");
+      if (tokens["--space-mode"] === "dark") root.removeAttribute("data-theme");
+    } else {
+      root.removeAttribute("data-space-styled");
+    }
+    if (spacePillEl) {
+      if (space) {
+        spacePillEl.hidden = false;
+        spacePillEl.textContent = `✦ ${space.name}`;
+        spacePillEl.title = `${space.name} · ${space.folder}`;
+      } else {
+        spacePillEl.hidden = true;
+      }
+    }
+  }
 
   function showServerJoin(evt) {
     if (!joinFeedEl) {
@@ -55,6 +90,27 @@
       stripEl.id = "copilot-strip";
       stripEl.setAttribute("aria-label", "Ship Copilot");
       document.body.appendChild(stripEl);
+    }
+    if (!skyChatEl) {
+      skyChatEl = document.createElement("div");
+      skyChatEl.id = "void-sky-chat";
+      skyChatEl.setAttribute("aria-live", "polite");
+      skyChatEl.hidden = true;
+      document.body.appendChild(skyChatEl);
+    }
+    if (!spacePillEl) {
+      const brand = document.querySelector(".topbar .brand");
+      if (brand) {
+        spacePillEl = document.createElement("button");
+        spacePillEl.id = "void-space-pill";
+        spacePillEl.type = "button";
+        spacePillEl.hidden = true;
+        spacePillEl.onclick = () => {
+          spaceDrawerOpen = !spaceDrawerOpen;
+          if (session) renderStripSession(session);
+        };
+        brand.appendChild(spacePillEl);
+      }
     }
   }
 
@@ -170,6 +226,7 @@
     phase = "select";
     chosen = null;
     preflightRes = null;
+    if (skyChatEl) { skyChatEl.hidden = true; skyChatEl.innerHTML = ""; }
     document.body.classList.add("cruise-up");
     document.body.classList.remove("copilot-strip-active");
     setHangarState({ mode: "select", selected: null, hovered: null });
@@ -413,34 +470,64 @@
     phase = connected ? "connected" : "connecting";
     if (connected) disposeLoginTerm();
 
+    // Print the conversation transcript directly in the open Void sky (outside the chat bar!)
+    if (skyChatEl) {
+      if (msgs.length) {
+        skyChatEl.hidden = false;
+        skyChatEl.style.setProperty("--vsc-accent", sess.color || "#6ad2f8");
+        skyChatEl.innerHTML = msgs.slice(-8).map((m) => `
+          <div class="vsc-line ${esc(m.from)}">
+            <span class="vsc-author">${esc(m.author || (m.from === "copilot" ? sess.name : "You"))}</span>
+            <span class="vsc-text">${esc(m.text)}</span>
+          </div>
+        `).join("");
+        skyChatEl.scrollTop = skyChatEl.scrollHeight;
+      } else {
+        skyChatEl.hidden = true;
+        skyChatEl.innerHTML = "";
+      }
+    }
+
+    const needsFirstSpace = connected && !activeSpace;
+
     stripEl.innerHTML = `
       <div class="cs-shell ${connected ? "connected" : ""}" style="--cs-accent:${esc(sess.color || "#6ad2f8")}">
         <div class="cs-bar-head">
           <div class="cs-who">
             <span class="cs-pulse ${connected ? "" : "booting"}"></span>
             <span class="cs-name">${esc(sess.name)}</span>
-            <span class="cs-status">${connected ? "Connected · Void MCP paired" : "Pre-pairing Void MCP &amp; skills · waiting for first hello…"}</span>
+            <span class="cs-status">${connected ? (activeSpace ? `In ${esc(activeSpace.name)}` : "Connected · Void MCP paired") : "Pre-pairing Void MCP &amp; skills · waiting for first hello…"}</span>
           </div>
           <div class="cs-actions">
+            ${connected ? `<button type="button" class="cs-mini-btn ${needsFirstSpace ? "primary" : ""}" id="cs-create-space">${activeSpace ? "+ Space" : "✦ Create first space"}</button>` : ""}
             ${sess.hc_id ? `<button type="button" class="cs-mini-btn" id="cs-term" title="View live session">&gt;_</button>` : ""}
             <button type="button" class="cs-mini-btn" id="cs-switch">Switch</button>
           </div>
         </div>
         ${!connected ? `<div class="cs-login-box" id="cs-blocked-box" hidden></div>` : ""}
-        ${msgs.length ? `
-          <div class="cs-messages" id="cs-messages">
-            ${msgs.map((m) => `
-              <div class="cs-msg ${esc(m.from)}">
-                <div class="cs-msg-author">${esc(m.author || (m.from === "copilot" ? sess.name : "You"))}</div>
-                <div>${esc(m.text)}</div>
-              </div>
-            `).join("")}
-          </div>
+        ${spaceDrawerOpen ? `
+          <form class="cs-space-form" id="cs-space-form">
+            <div class="cs-space-row">
+              <input id="cs-space-name" placeholder="Name your space (e.g. Home, Studio, Midnight Gospel)…" required autocomplete="off" />
+              <input id="cs-space-folder" placeholder="Folder (optional · default ~/.void/spaces/<name>)" autocomplete="off" />
+            </div>
+            <div class="cs-space-row">
+              ${(vibes.length ? vibes : [
+                { id: "clean", label: "Clean Sky" },
+                { id: "midnight-gospel", label: "Midnight Gospel" },
+                { id: "obsidian", label: "Dark Studio" },
+                { id: "workspace", label: "Slack / Workspace" },
+              ]).map((v) => `
+                <button type="button" class="cs-vibe-pill ${selectedVibe === v.id ? "active" : ""}" data-vibe="${esc(v.id)}">${esc(v.label)}</button>
+              `).join("")}
+              <button type="submit" class="cs-mini-btn primary" style="margin-left:auto">Create &amp; Land →</button>
+            </div>
+          </form>
         ` : ""}
         ${connected ? `
           <form class="cs-input-row" id="cs-form">
             <span class="cs-glyph">&gt;</span>
-            <input id="cs-input" type="text" placeholder="Reply to ${esc(sess.name)}…" autocomplete="off" />
+            <input id="cs-input" type="text" placeholder="${activeSpace ? `Talk to ${esc(sess.name)} in ${esc(activeSpace.name)}…` : `Talk to ${esc(sess.name)} — or ask them to create your first space…`}" autocomplete="off" />
             <button type="submit" aria-label="Send">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
             </button>
@@ -449,8 +536,42 @@
       </div>
     `;
 
-    const msgBox = stripEl.querySelector("#cs-messages");
-    if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+    const createSpaceBtn = stripEl.querySelector("#cs-create-space");
+    if (createSpaceBtn) {
+      createSpaceBtn.onclick = () => {
+        spaceDrawerOpen = !spaceDrawerOpen;
+        renderStripSession(sess);
+        if (spaceDrawerOpen) setTimeout(() => stripEl.querySelector("#cs-space-name")?.focus(), 40);
+      };
+    }
+    stripEl.querySelectorAll("[data-vibe]").forEach((btn) => {
+      btn.onclick = () => {
+        selectedVibe = btn.dataset.vibe;
+        stripEl.querySelectorAll("[data-vibe]").forEach((b) => b.classList.toggle("active", b.dataset.vibe === selectedVibe));
+      };
+    });
+    const spaceForm = stripEl.querySelector("#cs-space-form");
+    if (spaceForm) {
+      spaceForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const name = stripEl.querySelector("#cs-space-name")?.value.trim();
+        const folder = stripEl.querySelector("#cs-space-folder")?.value.trim() || "";
+        if (!name) return;
+        const r = await (await fetch("/api/spaces", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, vibe: selectedVibe, folder }),
+        })).json();
+        if (r.ok && r.space) {
+          activeSpace = r.space;
+          spaces = r.spaces || spaces;
+          spaceDrawerOpen = false;
+          applySpaceTheme(activeSpace);
+          showServerJoin({ name: `Space "${activeSpace.name}"`, color: sess.color, is_copilot: false });
+          renderStripSession(sess);
+        }
+      };
+    }
 
     const termBtn = stripEl.querySelector("#cs-term");
     if (termBtn) {
@@ -485,10 +606,19 @@
   async function boot() {
     ensureMounts();
     try {
-      const d = await (await fetch("/api/copilot", { cache: "no-store" })).json();
-      if (d.ok) {
-        options = d.options || [];
-        session = d.paired || null;
+      const [copRes, spRes] = await Promise.all([
+        fetch("/api/copilot", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/spaces", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+      ]);
+      if (spRes.ok) {
+        spaces = spRes.spaces || [];
+        activeSpace = spRes.active || null;
+        vibes = spRes.vibes || [];
+        applySpaceTheme(activeSpace);
+      }
+      if (copRes.ok) {
+        options = copRes.options || [];
+        session = copRes.paired || null;
         if (session) renderStripSession(session);
         else renderSelect();
       }
@@ -500,6 +630,15 @@
     if (!d) return;
     if (d.type === "server_join") {
       showServerJoin(d);
+    } else if (d.type === "space_created" || d.type === "space_active") {
+      activeSpace = d.space || activeSpace;
+      spaces = d.spaces || spaces;
+      spaceDrawerOpen = false;
+      applySpaceTheme(activeSpace);
+      if (d.type === "space_created" && d.space) {
+        showServerJoin({ name: `Space "${d.space.name}"`, color: session?.color || "#6AD2F8", is_copilot: false });
+      }
+      if (session) renderStripSession(session);
     } else if (d.type === "copilot_state") {
       session = d.session || null;
       if (session) renderStripSession(session);

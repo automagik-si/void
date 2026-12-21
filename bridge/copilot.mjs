@@ -269,7 +269,7 @@ export function createCopilotManager({
     return { briefPath, mcpPath };
   }
 
-  async function launch(copilotId, { ownerId = "owner", ownerName = "Captain", mcpOrigin = "http://127.0.0.1:7777" } = {}) {
+  async function launch(copilotId, { ownerId = "owner", ownerName = "Captain", mcpOrigin = "http://127.0.0.1:7777", spaceSlug = "ship", spaceCwd = repoRoot } = {}) {
     const pf = await preflight(copilotId);
     if (!pf.ok) return pf;
     if (!pf.ready) {
@@ -307,13 +307,12 @@ export function createCopilotManager({
     } else if (spec.id === "antigravity") {
       argv = ["agy", "-i", kickoff];
     } else {
-      // Alex interactive TUI (kickoff delivered via hc send right after boot)
-      argv = ["alex", "--cwd", repoRoot];
+      argv = ["alex", "--cwd", spaceCwd];
     }
 
     const run = spawnSync(
       "hc",
-      ["run", "--bg", "--name", termName, "--cwd", repoRoot, "--", ...argv],
+      ["run", "--bg", "--name", termName, "--label", `void_space=${spaceSlug}`, "--cwd", spaceCwd, "--", ...argv],
       { env: HC_ENV, encoding: "utf8", timeout: 5000 },
     );
     if (run.status !== 0) {
@@ -338,6 +337,8 @@ export function createCopilotManager({
       owner_name: ownerName,
       hc_id: hcId,
       term_name: termName,
+      space_slug: spaceSlug,
+      space_cwd: spaceCwd,
       mcp_url: mcpUrl,
       brief_path: briefPath,
       status: "connecting", // transitions to "connected" on MCP connect or first hello

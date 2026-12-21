@@ -80,6 +80,7 @@ import { buildStationsSnapshot } from "./station-context.mjs";
 import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
+import { createSpaceManager } from "./spaces.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -93,6 +94,12 @@ const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 const copilotManager = createCopilotManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
+  kernelUrl: KERNEL_URL,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+});
+
+const spaceManager = createSpaceManager({
+  stateDir: STATE_DIR,
   kernelUrl: KERNEL_URL,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
@@ -950,11 +957,13 @@ const TOOLS = [
       properties: {
         action: {
           type: "string",
-          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done", "artifact_drop", "artifact_list", "artifact_resolve", "fork"],
+          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done", "artifact_drop", "artifact_list", "artifact_resolve", "fork", "create_space", "spaces"],
           description: "Admin / world-simulator operation to execute.",
         },
         role: { type: "string", enum: ["observer", "collaborator", "operator"] },
         label: { type: "string" },
+        vibe: { type: "string", enum: ["clean", "midnight-gospel", "obsidian", "workspace"] },
+        folder: { type: "string" },
         ttl_secs: { type: "integer" },
         single_use: { type: "boolean" },
         invite_id: { type: "string" },
@@ -1289,6 +1298,18 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       }
       if (action === "invite_revoke") {
         return revokeInvite(args.invite_id);
+      }
+      if (action === "spaces") {
+        return { ok: true, active: spaceManager.getActiveSpace(), spaces: spaceManager.listSpaces(), vibes: spaceManager.vibes };
+      }
+      if (action === "create_space") {
+        return await spaceManager.createSpace({
+          name: args.name || args.label || "Home",
+          vibe: args.vibe || "clean",
+          folder: args.folder || "",
+          tagline: args.task_title || "",
+          createdBy: OWNER_ID,
+        });
       }
       if (action === "people") {
         return { ok: true, oidc_issuer: OIDC_ISSUER, owner: getOwnerPublic(), people: buildPeopleList(), invites: listInvites() };
@@ -2114,6 +2135,32 @@ if (process.argv.includes("--stdio")) {
         if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
         return Response.json(res.data, { status: res.status, headers: corsHeaders });
       }
+      if (url.pathname === "/api/spaces" && req.method === "GET") {
+        return Response.json({
+          ok: true,
+          active: spaceManager.getActiveSpace(),
+          spaces: spaceManager.listSpaces(),
+          vibes: spaceManager.vibes,
+        }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/spaces" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const out = await spaceManager.createSpace({
+          name: body.name,
+          vibe: body.vibe || "clean",
+          folder: body.folder || "",
+          tagline: body.tagline || "",
+          createdBy: human?.id || OWNER_ID,
+        });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/spaces/select" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const human = getHumanByCookie(req.headers.get("cookie"));
+        const out = await spaceManager.selectSpace(body.slug, human?.id || OWNER_ID);
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+      }
       if (url.pathname === "/api/copilot" && req.method === "GET") {
         return Response.json({
           ok: true,
@@ -2137,10 +2184,13 @@ if (process.argv.includes("--stdio")) {
       if ((url.pathname === "/api/copilot/launch" || url.pathname === "/api/copilot") && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
+        const activeSpace = spaceManager.getActiveSpace();
         const out = await copilotManager.launch(body.id, {
           ownerId: human?.id || OWNER_ID,
           ownerName: human?.name || OWNER_NAME,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
+          spaceSlug: activeSpace?.slug || "ship",
+          spaceCwd: activeSpace?.folder || REPO_ROOT,
         });
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
