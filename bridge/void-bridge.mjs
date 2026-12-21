@@ -1538,6 +1538,7 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError: payload?.ok === false } };
     }
     if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: RESOURCES } };
+    if (method === "prompts/list") return { jsonrpc: "2.0", id, result: { prompts: [] } };
     if (method === "resources/read") {
       const text = await handleResourceRead(params?.uri);
       return { jsonrpc: "2.0", id, result: { contents: [{ uri: params?.uri, mimeType: "application/json", text }] } };
@@ -2424,18 +2425,34 @@ if (process.argv.includes("--stdio")) {
         if (req.method === "GET") {
           const encoder = new TextEncoder();
           let clientRef = null;
+          let hb = null;
           const stream = new ReadableStream({
-            async start(controller) {
+            start(controller) {
               clientRef = { controller, encoder };
               sseClients.add(clientRef);
-              try {
-                const r = await rpcVoid({ cmd: "state" }, 1000);
-                controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "void://state", spatial: r.spatial } })}\n\n`));
-              } catch {}
+              // Flush headers immediately so Go/Node/Python Streamable HTTP MCP clients never block on GET /mcp!
+              try { controller.enqueue(encoder.encode(": connected\n\n")); } catch {}
+              hb = setInterval(() => {
+                try { controller.enqueue(encoder.encode(": keepalive\n\n")); } catch {
+                  clearInterval(hb);
+                  if (clientRef) sseClients.delete(clientRef);
+                }
+              }, 20_000);
             },
-            cancel() { if (clientRef) sseClients.delete(clientRef); },
+            cancel() {
+              if (hb) clearInterval(hb);
+              if (clientRef) sseClients.delete(clientRef);
+            },
           });
-          return new Response(stream, { headers: { ...corsHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });
+          return new Response(stream, {
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+              "X-Accel-Buffering": "no",
+              Connection: "keep-alive",
+            },
+          });
         }
         if (req.method === "POST") {
           let body;
