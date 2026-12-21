@@ -8,6 +8,7 @@
   const ART_GLYPHS = { pr: "↗", verdict: "✓", screenshot: "✦", alert: "⚠", fork: "⑂", note: "✎" };
   let stations = [];
   let artifacts = [];
+  let ontologyTypes = [];
   let stationLayer = null;
   let artifactLayer = null;
   let inspector = null;
@@ -183,13 +184,73 @@
     };
   }
 
+  function fuzzyScore(haystack, query) {
+    if (!query) return 1;
+    const h = haystack.toLowerCase();
+    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    let score = 0;
+    for (const tok of tokens) {
+      const idx = h.indexOf(tok);
+      if (idx >= 0) {
+        score += idx === 0 ? 12 : 6;
+        continue;
+      }
+      // Subsequence fuzzy fallback (e.g. "englog" -> "engine logs")
+      let hi = 0, matched = 0;
+      for (const ch of tok) {
+        const f = h.indexOf(ch, hi);
+        if (f < 0) return -1;
+        hi = f + 1;
+        matched += 1;
+      }
+      score += matched;
+    }
+    return score;
+  }
+
   function buildPaletteItems(query) {
-    const q = String(query || "").trim().toLowerCase();
+    const q = String(query || "").trim();
     const items = [];
+    // Workbench quick-dock
+    items.push({
+      label: "▣ Open Dockable Split Workbench (Agent + Rust Engine Logs)",
+      tag: "Ctrl+Shift+B",
+      keywords: "workbench split terminal side pane rust engine logs",
+      run: () => window.VoidWorkbench?.toggleWorkbench(),
+    });
+    items.push({
+      label: ">_ Rust MMO Engine Logs (void-engine-logs)",
+      tag: "rust:void-kernel :7788",
+      keywords: "rust kernel mmo server engine logs console",
+      run: () => {
+        if (window.VoidWorkbench) window.VoidWorkbench.openTab("void-engine-logs", "Rust Engine · void-kernel", { role: "secondary" });
+        else if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel");
+      },
+    });
+    // Live Dynamic Ontology types from Rust void-kernel (:7788)
+    for (const ot of ontologyTypes) {
+      items.push({
+        label: `◈ Ontology · ${ot.label} (${ot.kind})`,
+        tag: `v${ot.version} · ${(ot.actions || []).join(", ") || "dynamic"}`,
+        keywords: `ontology type ${ot.kind} ${ot.label} ${(ot.actions || []).join(" ")}`,
+        run: () => {
+          ensureMounts();
+          inspector.innerHTML = `
+            <div class="wi-head"><div class="wi-title">◈ ${esc(ot.label)} (${esc(ot.kind)})</div><button class="wi-close" id="wi-close">×</button></div>
+            <div class="wi-meta">Dynamic Ontology v${ot.version} · registered by ${esc(ot.registered_by)}</div>
+            <div class="wi-list"><div class="wi-row">Actions: ${esc((ot.actions || []).join(", ") || "none")}</div></div>
+          `;
+          inspector.hidden = false;
+          inspector.querySelector("#wi-close").onclick = () => { inspector.hidden = true; };
+        },
+      });
+    }
     for (const st of stations) {
+      const dirtyStr = (st.git?.dirty_files || []).join(" ");
       items.push({
         label: `⬡ Station · ${st.title}`,
         tag: st.git ? `${st.git.branch} · ${st.git.dirty_count} dirty` : st.id,
+        keywords: `station ${st.id} ${st.title} ${st.git?.branch || ""} ${dirtyStr}`,
         run: () => { if (typeof frameOffice === "function") frameOffice(st.id); openStationInspector(st); },
       });
     }
@@ -198,13 +259,18 @@
       items.push({
         label: `✦ Ship · ${a.name || a.id}`,
         tag: a.hc_id ? `DM / ${a.hc_id}` : a.id,
+        keywords: `ship being actor ${a.id} ${a.name || ""} ${a.role || ""} ${a.purpose || ""}`,
         run: () => { if (typeof openRightSlider === "function" && a.kind !== "human") openRightSlider(a.id); },
       });
       if (a.hc_id && !String(a.hc_id).includes("/")) {
         items.push({
           label: `>_ Terminal · ${a.name || a.id} (${a.hc_id})`,
-          tag: "hc attach",
-          run: () => { if (typeof openHcTerminal === "function") openHcTerminal(a.hc_id, a.name || a.id); },
+          tag: "workbench tab",
+          keywords: `terminal shell attach ${a.hc_id} ${a.name || ""} ${a.id}`,
+          run: () => {
+            if (window.VoidWorkbench) window.VoidWorkbench.openTab(a.hc_id, a.name || a.id, { role: "primary" });
+            else if (typeof openHcTerminal === "function") openHcTerminal(a.hc_id, a.name || a.id);
+          },
         });
       }
     }
@@ -213,26 +279,29 @@
       items.push({
         label: `${ART_GLYPHS[art.kind] || "✎"} Artifact · ${art.title}`,
         tag: art.station,
+        keywords: `artifact beacon ${art.kind} ${art.title} ${art.summary || ""} ${art.station}`,
         run: () => openArtifactInspector(art),
       });
     }
     items.push({
-      label: ">_ Rust MMO Engine Logs (void-engine-logs)",
-      tag: "rust:void-kernel :7788",
-      run: () => { if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel"); },
-    });
-    items.push({
       label: "⑂ World Fork Bench · Toggle",
       tag: "rust:void-kernel",
+      keywords: "fork counterfactual simulation rust kernel",
       run: () => document.getElementById("btn-fork")?.click(),
     });
     items.push({
       label: "≈ Metal River · Toggle Telemetry",
       tag: "bare metal",
+      keywords: "metal cpu gpu ram telemetry",
       run: () => document.getElementById("btn-metal")?.click(),
     });
-    if (!q) return items.slice(0, 14);
-    return items.filter((it) => (it.label + " " + it.tag).toLowerCase().includes(q)).slice(0, 14);
+    if (!q) return items.slice(0, 16);
+    return items
+      .map((it) => ({ it, s: fuzzyScore(`${it.label} ${it.tag} ${it.keywords || ""}`, q) }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 16)
+      .map((x) => x.it);
   }
 
   function highlightPalette() {
@@ -284,10 +353,18 @@
     } catch {}
   }
 
+  async function refreshOntology() {
+    try {
+      const d = await (await fetch("/api/kernel/ontology", { cache: "no-store" })).json();
+      if (Array.isArray(d.types)) ontologyTypes = d.types;
+    } catch {}
+  }
+
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    // Ctrl+K / Cmd+K (desktop) AND Super+Space (bare-metal arca-os cage kiosk!)
+    if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.metaKey && e.code === "Space")) {
       e.preventDefault();
-      openPalette();
+      refreshOntology().finally(openPalette);
     } else if (e.key === "Escape" && inspector && !inspector.hidden) {
       inspector.hidden = true;
     }
@@ -322,8 +399,9 @@
     }
     refreshStations();
     refreshArtifacts();
-    setInterval(() => { if (!document.hidden) refreshStations(); }, 12000);
-    window.VoidWorldLayer = { openPalette, refreshStations, refreshArtifacts };
+    refreshOntology();
+    setInterval(() => { if (!document.hidden) { refreshStations(); refreshOntology(); } }, 12000);
+    window.VoidWorldLayer = { openPalette, refreshStations, refreshArtifacts, refreshOntology };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -1,0 +1,134 @@
+/* Void Dockable Multi-Tab Split Workbench — Develop Void from inside Void! */
+
+#void-workbench {
+  position: fixed;
+  top: 72px;
+  bottom: 16px;
+  left: 16px;
+  width: min(640px, 48vw);
+  z-index: 62;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #0d0f14;
+  color: #ebe6da;
+  border: 1px solid rgba(235, 230, 218, 0.16);
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.45);
+}
+#void-workbench[hidden] { display: none !important; }
+#void-workbench.dock-right { left: auto; right: 16px; }
+#void-workbench.dock-full { left: 16px; right: 16px; width: auto; top: 68px; bottom: 16px; }
+
+.wb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #141720;
+  border-bottom: 1px solid rgba(235, 230, 218, 0.12);
+  user-select: none;
+}
+.wb-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+.wb-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(235, 230, 218, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: #a9a296;
+  border-radius: 10px;
+  padding: 5px 10px;
+  font: 550 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-tab.active {
+  background: rgba(106, 210, 248, 0.14);
+  border-color: rgba(106, 210, 248, 0.48);
+  color: #f4f1ea;
+}
+.wb-tab .wb-x {
+  margin-left: 2px;
+  opacity: 0.6;
+  font-weight: 700;
+}
+.wb-tab .wb-x:hover { opacity: 1; color: #ff8754; }
+.wb-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.wb-btn {
+  border: 1px solid rgba(235, 230, 218, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d6d0c4;
+  border-radius: 9px;
+  padding: 5px 9px;
+  font: 600 11.5px/1.2 "DM Sans", sans-serif;
+  cursor: pointer;
+}
+.wb-btn:hover { border-color: #6ad2f8; color: #ffffff; }
+.wb-btn.on { background: rgba(51, 214, 168, 0.18); border-color: rgba(51, 214, 168, 0.5); color: #52e5b8; }
+
+.wb-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 1fr;
+  background: #0b0d12;
+}
+.wb-panes.split-2 {
+  grid-template-rows: 1fr 1fr;
+  gap: 1px;
+  background: rgba(235, 230, 218, 0.14);
+}
+.wb-pane {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0b0d12;
+}
+.wb-pane[hidden] { display: none !important; }
+.wb-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: #10131b;
+  border-bottom: 1px solid rgba(235, 230, 218, 0.08);
+  font: 500 11px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  color: #8f96a6;
+}
+.wb-term-mount {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-style: solid;
+  border-color: #0b0d12;
+  border-width: 6px 8px;
+  background: #0b0d12;
+  overflow: hidden;
+}
+.wb-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: ew-resize;
+  z-index: 4;
+}
+#void-workbench.dock-right .wb-resize-handle { right: auto; left: 0; }
+#void-workbench.dock-full .wb-resize-handle { display: none; }

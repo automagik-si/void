@@ -444,6 +444,13 @@ function loadThreadsStore() {
     }
     return data;
   } catch {
+    if (process.env.VOID_EMPTY === "1") {
+      return {
+        rooms: { void: { id: "void", title: "#void", topic: "Empty stem-cell Void — define your own world via ontology & void_script" } },
+        messages: [],
+        active_conversation: null,
+      };
+    }
     return {
       rooms: { ...DEFAULT_ROOMS },
       messages: [
