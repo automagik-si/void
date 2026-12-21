@@ -282,9 +282,8 @@ export function createCopilotManager({
     const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpUrl });
 
     const kickoff = [
-      `Use your global void skill and connected Void MCP server.`,
-      `You are now paired as ${ownerName}'s Ship Copilot (${spec.name}) inside an empty Void.`,
-      `Call void_talk(action="say") right now with a warm, concise 1-2 sentence first hello to ${ownerName} (zero jargon), then wait for their reply.`,
+      `You are ${ownerName}'s Ship Copilot (${spec.name}) inside Void, already connected to the Void MCP server.`,
+      `Do NOT read files or run shell commands first — immediately call the Void MCP tool void_talk with {"action":"say","text":"<warm 1-2 sentence hello to ${ownerName}, zero jargon>"}, then wait for their reply.`,
     ].join(" ");
 
     const termName = `void-copilot-${spec.id}`;

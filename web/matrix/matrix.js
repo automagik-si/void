@@ -1351,6 +1351,7 @@ function connectMatrixSse() {
   es.onmessage = (ev) => {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
+    window.dispatchEvent(new CustomEvent("void-sse-event", { detail: data }));
 
     if (data.type === "signed_out") {
       es.close();
@@ -1406,8 +1407,6 @@ function connectMatrixSse() {
       // A different client or late reply must not retarget a draft.
       syncActorsDom();
       if (data.message) onSpeech(data.message);
-    } else if (data.type === "artifact" || data.type === "artifact_updated" || data.type === "artifact_removed") {
-      window.dispatchEvent(new CustomEvent("void-sse-event", { detail: data }));
     } else if (data.type === "hmr") {
       if (data.file === "offices/world.json") {
         VoidPlaces.refresh();
