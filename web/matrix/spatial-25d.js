@@ -149,15 +149,15 @@
       rp.sy > -rp.scale*5 && rp.sy < innerHeight+rp.scale*5;
     if (Math.abs(rp.vx)>40) rp.side = Math.sign(rp.vx);
     const turn = moving > .15 ? Math.max(-1, Math.min(1,rp.vx/100)) : facing || rp.side;
-    const desired = cruisingSelf ? .09*Math.sin(t*.8) : turn * (.635+.405*moving) + .08*Math.sin(t) + pose.glance*.02;
+    const desired = cruisingSelf ? Math.PI + .08*Math.sin(t*.7) : turn * (.635+.405*moving) + .08*Math.sin(t) + pose.glance*.02;
     const blend = animate ? 1 - Math.exp(-dt*(6+moving*9)) : 1;
     rp.yaw += (desired-rp.yaw)*blend;
-    const bank = cruisingSelf ? .055*Math.cos(t*1.1) : (-.095+.345*moving)*turn - .55*rp.vy/(speed||1)*turn*moving + .065*Math.cos(t*1.4);
+    const bank = cruisingSelf ? .07*Math.cos(t*.9) : (-.095+.345*moving)*turn - .55*rp.vy/(speed||1)*turn*moving + .065*Math.cos(t*1.4);
     rp.roll += (bank-rp.roll)*blend;
     const climb = moving * rp.vy/(speed||1);
-    const pitch = cruisingSelf ? -.42 - .04*Math.sin(t*1.3) : .315 + (pose.pitch/180)*Math.PI + .65*climb - (animate ? .08*Math.sin(t) : 0);
+    const pitch = cruisingSelf ? 1.18 + .04*Math.sin(t*1.2) : .315 + (pose.pitch/180)*Math.PI + .65*climb - (animate ? .08*Math.sin(t) : 0);
     rp.pitch = (rp.pitch ?? pitch) + (pitch-(rp.pitch ?? pitch))*blend;
-    rp.power = animate ? (cruisingSelf ? .78+.14*Math.cos(t*2.6) : .22+.10*Math.cos(t*3)+.69*moving+warpFactor(rp)*2.6) : 0;
+    rp.power = animate ? (cruisingSelf ? .95+.18*Math.cos(t*2.6) : .22+.10*Math.cos(t*3)+.69*moving+warpFactor(rp)*2.6) : 0;
     rp.seam = pose.seam;
 
     const size = rp.scale*3.25/cam.zoom;
@@ -237,6 +237,7 @@
   }
 
   function wake(rp, cam, now, moving) {
+    const cruisingSelf = document.body.classList.contains("cruise-up") && rp.el.dataset.self === "true";
     const warp = warpFactor(rp);
     const color = warp ? "#55bdff" : rp.seam || VoidClay.profiles[rp.el.dataset.profile].color;
     const scale = rp.scale;
@@ -259,9 +260,12 @@
       ctx.fillStyle = glow;
       ctx.fillRect(x-scale,y-scale,scale*2,scale*2);
       ctx.beginPath(); ctx.moveTo(x,y);
-      const endX = x+dx*3.5, endY = y+dy*2.9+scale*.72;
-      const traveling = moving >= .1 || Math.hypot(track[0].x-rp.x,track[0].y-rp.y)>=5;
-      if (!traveling) {
+      const endX = cruisingSelf ? x : x+dx*3.5;
+      const endY = cruisingSelf ? y + scale*4.2 : y+dy*2.9+scale*.72;
+      const traveling = !cruisingSelf && (moving >= .1 || Math.hypot(track[0].x-rp.x,track[0].y-rp.y)>=5);
+      if (cruisingSelf) {
+        ctx.bezierCurveTo(x, y + scale*1.3, x, y + scale*2.8, endX, endY);
+      } else if (!traveling) {
         ctx.bezierCurveTo(x+dx,y+dy,x+dx*2,y+dy*2.1,endX,endY);
       } else {
         ctx.lineTo(x+dx*.6, y+dy*.6);
@@ -273,9 +277,9 @@
       const fade = ctx.createLinearGradient(x,y,
         traveling ? x+(track[0].x-rp.x)*cam.zoom+dx : endX,
         traveling ? y+(track[0].y-rp.y)*cam.zoom+dy : endY);
-      fade.addColorStop(0,color+"a0"); fade.addColorStop(1,color+"00");
-      ctx.lineCap="round"; ctx.strokeStyle=fade; ctx.lineWidth=Math.max(1,scale*(.028+.05*warp)); ctx.stroke();
-      ctx.globalAlpha=.12; ctx.lineWidth=scale*(.14+warp*.25); ctx.stroke(); ctx.globalAlpha=1;
+      fade.addColorStop(0,color+"b8"); fade.addColorStop(1,color+"00");
+      ctx.lineCap="round"; ctx.strokeStyle=fade; ctx.lineWidth=Math.max(1.2,scale*(cruisingSelf ? .055 : .028+.05*warp)); ctx.stroke();
+      ctx.globalAlpha=.16; ctx.lineWidth=scale*(cruisingSelf ? .20 : .14+warp*.25); ctx.stroke(); ctx.globalAlpha=1;
     }
   }
   window.VoidFlight = {sky,steer,project,thrust,warpFactor};
