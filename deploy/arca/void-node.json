@@ -1,0 +1,24 @@
+{
+  "name": "void-node",
+  "description": "Sovereign Void World Node (Rust void-kernel + spatial gateway) running inside an isolated Arca Firecracker microVM. World state persists on /void.",
+  "kind": "oci",
+  "runtime": "firecracker",
+  "firecracker": { "role": "app", "uid": 1000, "gid": 1000 },
+  "image": "ghcr.io/automagik-si/void",
+  "entrypoint": [
+    "/usr/local/bin/void-kernel",
+    "serve",
+    "--bind", "0.0.0.0:7788",
+    "--state-dir", "/void/state"
+  ],
+  "env": {
+    "VOID_EMPTY": "1",
+    "VOID_STATE_DIR": "/void/state"
+  },
+  "secrets": ["void_node_token"],
+  "optionalSecrets": ["void_node_token"],
+  "generate": { "void_node_token": "" },
+  "ports": [7788],
+  "health": { "port": 7788, "httpPath": "/health" },
+  "data": { "path": "/void", "uid": 1000, "gid": 1000, "size": "10GiB" }
+}

@@ -143,7 +143,7 @@ export async function ensureAlexServe({ cwd = process.cwd() } = {}) {
         ALEX_LIVE_TTS_PCM_RATE: "48000",
         ALEX_LIVE_LANGUAGE: cfg.language,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "ignore"],
     });
     alexServeProc = proc;
     alexServeSig = sig;
