@@ -1028,6 +1028,9 @@ function resolveDmThread(senderId, targetActor) {
 }
 
 async function handleToolCall(name, args = {}, sid = null, meta = null) {
+  if (name && name.startsWith("void_")) {
+    copilotManager.noteMcpTool(name, args);
+  }
   const actor = sessionActor(sid, meta);
   switch (name) {
     /* ---- v2 Zero-Shot Pilot Tools ---- */
@@ -1254,7 +1257,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         }
         const activeCopilot = copilotManager.getState();
         if (activeCopilot && copilotManager.matchesActor(activeCopilot, canonId)) {
-          copilotManager.recordCopilotSay(args.text || "", canonId);
+          copilotManager.recordCopilotSay(args.text || "", canonId, { fromMcp: true });
         }
         let voiceOut = null;
         if (action === "speak" || args.speak) {
@@ -2220,8 +2223,15 @@ if (process.argv.includes("--stdio")) {
         return Response.json({
           ok: true,
           paired: copilotManager.getState(),
+          activity: copilotManager.getActivity(),
           options: copilotManager.catalog,
         }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/activity" && req.method === "GET") {
+        return Response.json({ ok: true, activity: copilotManager.getActivity() }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/cancel" && req.method === "POST") {
+        return Response.json(copilotManager.cancelTurn(), { headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot/status" && req.method === "GET") {
         return Response.json(copilotManager.pollLiveStatus(), { headers: corsHeaders });

@@ -10,6 +10,9 @@
 (() => {
   let options = [];
   let session = null;
+  let activity = null;
+  let traceOpen = false;
+  let elapsedTimer = null;
   let activeSpace = null;
   let plugins = [];
   let appliedTokens = [];
@@ -545,6 +548,134 @@
     }, 1000);
   }
 
+  function fmtElapsed(ms) {
+    const s = Math.max(0, ms) / 1000;
+    return s < 10 ? `${s.toFixed(1)}s` : `${Math.round(s)}s`;
+  }
+
+  function stopElapsedTicker() {
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
+  }
+
+  function syncElapsedTicker() {
+    const working = activity?.state === "working" && Boolean(activity?.started_at);
+    if (!working) { stopElapsedTicker(); return; }
+    if (elapsedTimer) return;
+    elapsedTimer = setInterval(() => {
+      const el = stripEl?.querySelector("#cw-elapsed");
+      if (!el || activity?.state !== "working" || !activity?.started_at) {
+        stopElapsedTicker();
+        return;
+      }
+      el.textContent = fmtElapsed(Date.now() - activity.started_at);
+    }, 100);
+  }
+
+  function renderLiveActivity() {
+    const working = activity?.state === "working";
+    const errored = activity?.state === "error";
+    setHangarState({ working });
+    syncElapsedTicker();
+
+    if (!working && !errored) {
+      traceOpen = false;
+    }
+
+    // 1. Live streaming reply preview inside open sky (only while words are actively streaming)
+    const sky = stripEl?.querySelector("#cs-sky-chat");
+    if (sky) {
+      let streamLine = sky.querySelector("#vsc-streaming");
+      const preview = working ? String(activity?.streaming_text || "").trim() : "";
+      if (preview) {
+        if (!streamLine) {
+          streamLine = document.createElement("div");
+          streamLine.id = "vsc-streaming";
+          streamLine.className = "vsc-line copilot streaming";
+          sky.appendChild(streamLine);
+        }
+        streamLine.innerHTML = `
+          <span class="vsc-author">${esc(session?.name || "Copilot")}</span>
+          <span class="vsc-text">${esc(preview)}</span>
+        `;
+        sky.scrollTop = sky.scrollHeight;
+      } else if (streamLine) {
+        streamLine.remove();
+      }
+    }
+
+    // 2. Minimal 1-line live whisper + expandable trace drawer (vanishes completely when idle!)
+    const slot = stripEl?.querySelector("#cs-live-slot");
+    if (!slot) return;
+    if (!working && !errored) {
+      slot.hidden = true;
+      slot.innerHTML = "";
+      return;
+    }
+
+    const accent = session?.color || "#24D7B2";
+    const elapsed = activity?.started_at ? fmtElapsed(Date.now() - activity.started_at) : "0.0s";
+    const steps = Array.isArray(activity?.steps) ? activity.steps : [];
+    const label = activity?.label || (working ? "Thinking…" : "Turn failed");
+    const tokens = activity?.usage?.total_tokens || 0;
+
+    slot.hidden = false;
+    slot.innerHTML = `
+      ${traceOpen && steps.length ? `
+        <div class="cs-trace" id="cs-trace">
+          <div class="ct-steps">
+            ${steps.map((st) => `
+              <div class="ct-step" data-state="${esc(st.state)}">
+                <span class="ct-ico">${st.state === "active" ? "●" : st.state === "error" ? "×" : "✓"}</span>
+                <span class="ct-name">${esc(st.name)}</span>
+                ${st.detail ? `<span class="ct-detail">${esc(st.detail)}</span>` : ""}
+                <span class="ct-dur">${st.duration_ms != null ? fmtElapsed(st.duration_ms) : (st.state === "active" && st.started_at ? fmtElapsed(Date.now() - st.started_at) : "")}</span>
+              </div>
+            `).join("")}
+          </div>
+          <div class="ct-foot">
+            <span class="ct-meta">${steps.length} ${steps.length === 1 ? "step" : "steps"}${tokens ? ` · ${tokens.toLocaleString()} tok` : ""}</span>
+            ${working ? `<button type="button" class="ct-stop" id="ct-stop">Stop</button>` : `<button type="button" class="ct-stop" id="ct-dismiss">Dismiss</button>`}
+          </div>
+        </div>
+      ` : ""}
+      <button type="button" class="cs-whisper ${errored ? "error" : ""}" id="cs-whisper" style="--cw-dot:${esc(accent)}" aria-expanded="${traceOpen}">
+        <span class="cw-dot"></span>
+        <span class="cw-label">${esc(label)}</span>
+        ${working ? `<span class="cw-time" id="cw-elapsed">${elapsed}</span>` : ""}
+        ${steps.length ? `<span class="cw-chev">${traceOpen ? "▾" : "▸"}</span>` : ""}
+      </button>
+    `;
+
+    const whisperBtn = slot.querySelector("#cs-whisper");
+    if (whisperBtn) {
+      whisperBtn.onclick = () => {
+        if (errored && !steps.length) {
+          activity = null;
+          renderLiveActivity();
+          return;
+        }
+        traceOpen = !traceOpen;
+        renderLiveActivity();
+      };
+    }
+    const stopBtn = slot.querySelector("#ct-stop");
+    if (stopBtn) {
+      stopBtn.onclick = (e) => {
+        e.stopPropagation();
+        fetch("/api/copilot/cancel", { method: "POST" }).catch(() => {});
+      };
+    }
+    const dismissBtn = slot.querySelector("#ct-dismiss");
+    if (dismissBtn) {
+      dismissBtn.onclick = (e) => {
+        e.stopPropagation();
+        activity = null;
+        traceOpen = false;
+        renderLiveActivity();
+      };
+    }
+  }
+
   function focusChatBar() {
     const inp = stripEl?.querySelector("#cs-input");
     if (inp && document.activeElement !== inp) inp.focus();
@@ -580,16 +711,15 @@
     const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
 
     stripEl.innerHTML = `
-      ${msgs.length ? `
-        <div class="cs-sky-chat" id="cs-sky-chat">
-          ${msgs.slice(-8).map((m) => `
-            <div class="vsc-line ${esc(m.from)}">
-              <span class="vsc-author">${esc(m.author || (m.from === "copilot" ? sess.name : "You"))}</span>
-              <span class="vsc-text">${esc(m.text)}</span>
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
+      <div class="cs-sky-chat" id="cs-sky-chat" ${msgs.length ? "" : "data-empty=\"1\""}>
+        ${msgs.slice(-8).map((m) => `
+          <div class="vsc-line ${esc(m.from)}">
+            <span class="vsc-author">${esc(m.author || (m.from === "copilot" ? sess.name : "You"))}</span>
+            <span class="vsc-text">${esc(m.text)}</span>
+          </div>
+        `).join("")}
+      </div>
+      <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
         <input id="cs-input" type="text" autofocus placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
         ${sttOn ? `
@@ -632,6 +762,7 @@
     };
     requestAnimationFrame(focusChatBar);
     setTimeout(focusChatBar, 120);
+    renderLiveActivity();
   }
 
   async function boot() {
@@ -653,6 +784,7 @@
       if (copRes.ok) {
         options = copRes.options || [];
         session = copRes.paired || null;
+        activity = copRes.activity || null;
         if (session) renderSession(session);
         else renderSelect();
       }
@@ -664,6 +796,9 @@
     if (!d) return;
     if (d.type === "server_join") {
       showServerJoin(d);
+    } else if (d.type === "copilot_activity") {
+      activity = d.activity || null;
+      renderLiveActivity();
     } else if (d.type === "plugins_updated" && Array.isArray(d.plugins)) {
       plugins = d.plugins;
       renderProfilePlugins();
@@ -702,12 +837,16 @@
     boot();
     window.VoidCopilot = {
       get: () => session,
+      getActivity: () => activity,
       select: selectShip,
       getPlugins: () => plugins,
       togglePlugin: togglePluginCap,
       reset: async () => {
         await fetch("/api/copilot", { method: "DELETE" });
         session = null;
+        activity = null;
+        traceOpen = false;
+        setHangarState({ working: false });
         renderSelect();
       },
     };

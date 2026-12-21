@@ -19,11 +19,13 @@ const HANGAR_LAYOUT = [
   { id: "codex",       profile: "codex",  role: "infra",    slotX:  0.27, slotY:  0.07, phase: 4.2, color: "#438EFF" },
 ];
 
-// Shared state driven by copilot.js: { mode: "select" | "hero" | "off", hovered: id|null, selected: id|null }
+// Shared state driven by copilot.js: { mode: "select" | "hero" | "off", hovered: id|null, selected: id|null, working: boolean }
 const hangar = {
   mode: window.__voidHangarWanted?.mode || "select",
   hovered: window.__voidHangarWanted?.hovered || null,
   selected: window.__voidHangarWanted?.selected || null,
+  working: Boolean(window.__voidHangarWanted?.working),
+  workBlend: 0,
   anim: new Map(), // id -> { x, y, scale, bank, peel }
 };
 
@@ -65,6 +67,8 @@ function drawHangar(now) {
   const t = now * 0.001;
   const baseScale = Math.max(24, Math.min(44, innerWidth * 0.036));
   const positions = {};
+  hangar.workBlend += ((hangar.working ? 1 : 0) - hangar.workBlend) * 0.08;
+  const wb = hangar.workBlend;
 
   for (const spec of HANGAR_LAYOUT) {
     const entry = hangarShips.get(spec.id);
@@ -80,10 +84,12 @@ function drawHangar(now) {
 
     if (hangar.mode === "hero") {
       if (isSel) {
-        targetX = Math.sin(t * 0.7) * 14;
-        targetY = innerHeight * 0.15 + Math.sin(t * 1.3) * 8;
-        targetScale = baseScale * 1.32;
-        targetBank = 0.07 * Math.cos(t * 0.9);
+        const pulse = Math.sin(t * 5.2);
+        const compact = innerHeight < 540;
+        targetX = Math.sin(t * (0.7 + wb * 0.8)) * (14 + wb * 5);
+        targetY = innerHeight * (compact ? 0.27 : 0.22) + Math.sin(t * 1.3) * 7 + wb * (5 + pulse * 3.0);
+        targetScale = baseScale * ((compact ? 1.06 : 1.24) + wb * (0.045 + pulse * 0.018));
+        targetBank = 0.07 * Math.cos(t * 0.9) + wb * 0.06 * Math.sin(t * 2.8);
       } else {
         // Bank cleanly away and climb out of frame
         const side = spec.slotX < 0 ? -1 : 1;
@@ -106,10 +112,14 @@ function drawHangar(now) {
       entry.model.position.set(st.x, st.y, isSel || isHov ? 220 : 120);
       entry.model.scale.setScalar(st.scale);
       // Dorsal chase-cam nose-up ascent: nose (+Z) -> +Y (up), top canopy (+Y) -> +Z (facing viewer)
-      const pitch = 1.16 + (isHov ? -0.14 : 0) + 0.04 * Math.sin(t * 1.2 + spec.phase);
+      const pitch = 1.16 + (isHov ? -0.14 : 0) - (isSel ? wb * 0.07 : 0) + 0.04 * Math.sin(t * 1.2 + spec.phase);
       const yaw = Math.PI + (isHov ? 0.12 * Math.sin(t * 1.5) : 0.06 * Math.sin(t * 0.7 + spec.phase));
       entry.model.rotation.set(pitch, yaw, st.bank, "ZXY");
-      entry.thrust(isSel || isHov ? 1.28 : 0.86 + 0.12 * Math.cos(t * 2.5 + spec.phase), isHov ? spec.color : null);
+      const selThrust = isSel
+        ? 1.28 + wb * (0.42 + 0.28 * Math.sin(t * 6.4))
+        : (isHov ? 1.28 : 0.86 + 0.12 * Math.cos(t * 2.5 + spec.phase));
+      const glowTint = (isHov || (isSel && wb > 0.15)) ? spec.color : null;
+      entry.thrust(selThrust, glowTint);
     }
 
     // Export screen coordinates (top-left origin) for interactive hit targets & ion wakes
@@ -176,6 +186,7 @@ window.VoidFleet = {
     if (patch.mode !== undefined) hangar.mode = patch.mode;
     if (patch.hovered !== undefined) hangar.hovered = patch.hovered;
     if (patch.selected !== undefined) hangar.selected = patch.selected;
+    if (patch.working !== undefined) hangar.working = Boolean(patch.working);
   },
 };
 document.body.classList.add("has-fleet");

@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createCopilotStream } from "./copilot-stream.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const BASE_PATH = `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ""}`;
@@ -139,6 +140,58 @@ export function createCopilotManager({
   onEvent = () => {},
 }) {
   const stateFile = path.join(stateDir, "copilot.json");
+
+  const stream = createCopilotStream({
+    onActivity(activity) {
+      onEvent({ type: "copilot_activity", activity });
+    },
+    onInit({ copilot_id, conversation_id }) {
+      const cur = readState();
+      if (!cur || cur.id !== copilot_id) return;
+      const wasConnected = cur.status === "connected";
+      if (conversation_id) cur.conversation_id = conversation_id;
+      cur.status = "connected";
+      cur.connected_at ||= new Date().toISOString();
+      writeState(cur);
+      if (!wasConnected) {
+        fetch(`${kernelUrl}/beings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: `copilot-${cur.id}`,
+            name: cur.name,
+            kind: "copilot",
+            role: "ship_copilot",
+            x: 0,
+            y: 0,
+            pose: "online",
+            status: `on board with ${cur.owner_name || cur.owner_id}`,
+          }),
+          signal: AbortSignal.timeout(1200),
+        }).catch(() => {});
+        onEvent({ type: "copilot_state", session: cur });
+        onEvent({
+          type: "server_join",
+          actor_id: `copilot-${cur.id}`,
+          name: cur.name,
+          color: cur.color || "#24D7B2",
+          is_copilot: true,
+          ts: new Date().toISOString(),
+        });
+      }
+    },
+    onTurnComplete({ copilot_id, conversation_id, status, response, said_via_mcp }) {
+      const cur = readState();
+      if (!cur || cur.id !== copilot_id) return;
+      if (conversation_id && cur.conversation_id !== conversation_id) {
+        cur.conversation_id = conversation_id;
+        writeState(cur);
+      }
+      if (status === "ok" && response && !said_via_mcp) {
+        recordCopilotSay(response, copilot_id);
+      }
+    },
+  });
 
   function readState() {
     try {
@@ -282,49 +335,14 @@ export function createCopilotManager({
     const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpUrl });
 
     const kickoff = [
-      `You are ${ownerName}'s Ship Copilot (${spec.name}) inside Void, already connected to the Void MCP server.`,
-      `Do NOT read files or run shell commands first — immediately call the Void MCP tool void_talk with {"action":"say","text":"<warm 1-2 sentence hello to ${ownerName}, zero jargon>"}, then wait for their reply.`,
+      `You are ${ownerName}'s Ship Copilot (${spec.name}) inside Void, connected to the Void MCP server.`,
+      `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,
     ].join(" ");
 
+    // Clean up any legacy hc terminal for this copilot so zero stale sessions linger
     const termName = `void-copilot-${spec.id}`;
-    spawnSync("hc", ["kill", termName], { env: HC_ENV, timeout: 1500 });
-    spawnSync("hc", ["rm", termName], { env: HC_ENV, timeout: 1500 });
-
-    let argv;
-    if (spec.id === "claude") {
-      argv = [
-        "claude",
-        "--mcp-config", mcpPath,
-        "--append-system-prompt-file", briefPath,
-        kickoff,
-      ];
-    } else if (spec.id === "codex") {
-      argv = [
-        "codex",
-        "-c", `mcp_servers.void.url="${mcpUrl}"`,
-        kickoff,
-      ];
-    } else if (spec.id === "antigravity") {
-      argv = ["agy", "-i", kickoff];
-    } else {
-      argv = ["alex", "--cwd", spaceCwd];
-    }
-
-    const run = spawnSync(
-      "hc",
-      ["run", "--bg", "--name", termName, "--label", `void_space=${spaceSlug}`, "--cwd", spaceCwd, "--", ...argv],
-      { env: HC_ENV, encoding: "utf8", timeout: 5000 },
-    );
-    if (run.status !== 0) {
-      return { ok: false, status: 500, error: (run.stderr || run.stdout || "hc_launch_failed").trim() };
-    }
-    const hcId = parseHcRunId(run.stdout, termName);
-
-    if (spec.id === "alex") {
-      setTimeout(() => {
-        spawnSync("hc", ["send", hcId, kickoff], { env: HC_ENV, timeout: 3000 });
-      }, 1600);
-    }
+    spawnSync("hc", ["kill", termName], { env: HC_ENV, timeout: 1200 });
+    spawnSync("hc", ["rm", termName], { env: HC_ENV, timeout: 1200 });
 
     const session = {
       id: spec.id,
@@ -335,17 +353,30 @@ export function createCopilotManager({
       color: spec.color,
       owner_id: ownerId,
       owner_name: ownerName,
-      hc_id: hcId,
+      transport: "stream-json",
+      conversation_id: null,
+      hc_id: null,
       term_name: termName,
       space_slug: spaceSlug,
       space_cwd: spaceCwd,
       mcp_url: mcpUrl,
+      mcp_path: mcpPath,
       brief_path: briefPath,
-      status: "connecting", // transitions to "connected" on MCP connect or first hello
+      status: "connecting",
       paired_at: new Date().toISOString(),
       messages: [],
     };
     writeState(session);
+
+    stream.start({
+      copilotId: spec.id,
+      cwd: spaceCwd,
+      mcpPath,
+      briefPath,
+      mcpUrl,
+      conversationId: null,
+    });
+    stream.sendTurn(kickoff);
 
     // Register copilot being in the Rust World Node
     fetch(`${kernelUrl}/beings`, {
@@ -365,7 +396,7 @@ export function createCopilotManager({
     }).catch(() => {});
 
     onEvent({ type: "copilot_state", session });
-    return { ok: true, session };
+    return { ok: true, session, activity: stream.getActivity() };
   }
 
   function matchesActor(cur, rawActorId) {
@@ -403,7 +434,7 @@ export function createCopilotManager({
     return cur;
   }
 
-  function recordCopilotSay(text, rawActorId = null) {
+  function recordCopilotSay(text, rawActorId = null, { fromMcp = false } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     if (rawActorId && !matchesActor(cur, rawActorId)) {
@@ -411,6 +442,7 @@ export function createCopilotManager({
     }
     const clean = String(text || "").trim();
     if (!clean) return { ok: false, status: 400, error: "text_required" };
+    if (fromMcp) stream.markMcpSay();
     const msg = {
       id: `cm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       from: "copilot",
@@ -442,6 +474,25 @@ export function createCopilotManager({
     writeState(cur);
     onEvent({ type: "copilot_message", message: msg, session: cur });
 
+    // Primary path: Direct NDJSON stream-json engine (auto-resumes after bridge restart!)
+    const useStream = cur.transport === "stream-json" || !cur.hc_id;
+    if (useStream) {
+      if (cur.transport !== "stream-json") {
+        cur.transport = "stream-json";
+        writeState(cur);
+      }
+      const prompt = `[Void · ${ownerName}]: ${clean}`;
+      const r = stream.sendTurn(prompt, {
+        copilotId: cur.id,
+        cwd: cur.space_cwd || repoRoot,
+        mcpPath: cur.mcp_path || null,
+        briefPath: cur.brief_path || null,
+        mcpUrl: cur.mcp_url || null,
+        conversationId: cur.conversation_id || null,
+      });
+      return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
+    }
+
     if (cur.hc_id) {
       const relay = `[Void · ${ownerName}]: ${clean} (Reply via Void MCP tool void_talk(action="say", text="..."))`;
       const s = spawnSync("hc", ["send", cur.hc_id, relay], { env: HC_ENV, encoding: "utf8", timeout: 3000 });
@@ -452,24 +503,27 @@ export function createCopilotManager({
 
   function unpair() {
     const cur = readState();
+    stream.stop();
     if (cur?.hc_id) {
       spawnSync("hc", ["kill", cur.hc_id], { env: HC_ENV, timeout: 1500 });
       spawnSync("hc", ["rm", cur.hc_id], { env: HC_ENV, timeout: 1500 });
     }
     writeState(null);
+    onEvent({ type: "copilot_activity", activity: null });
     onEvent({ type: "copilot_state", session: null });
     return { ok: true, session: null };
   }
 
   function pollLiveStatus() {
     const cur = readState();
-    if (!cur) return { ok: true, session: null, hc: null };
+    if (!cur) return { ok: true, session: null, hc: null, activity: null };
     const info = cur.hc_id ? inspectHcTerminal(cur.hc_id) : null;
     const hcStatus = info?.status || info?.state || null;
     const blocked = hcStatus === "blocked";
     return {
       ok: true,
       session: cur,
+      activity: stream.getActivity(),
       hc: info ? { id: cur.hc_id, state: info.state, status: hcStatus, blocked } : null,
     };
   }
@@ -477,6 +531,9 @@ export function createCopilotManager({
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    getActivity: () => stream.getActivity(),
+    noteMcpTool: (toolName, args) => stream.noteMcpTool(toolName, args),
+    cancelTurn: () => stream.cancel(),
     matchesActor,
     pollLiveStatus,
     preflight,

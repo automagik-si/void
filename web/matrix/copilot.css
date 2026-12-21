@@ -100,17 +100,143 @@ body.copilot-strip-active #composer-dock {
 
 /* Open-Sky Transcript (frameless typography floating cleanly above the chatbar) */
 .cs-sky-chat {
-  max-height: min(30vh, 240px);
+  max-height: min(24vh, 176px);
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 4px 8px;
   scrollbar-width: none;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 100%);
 }
 .cs-sky-chat::-webkit-scrollbar { display: none; }
+.cs-sky-chat[data-empty="1"]:empty { display: none; }
+.vsc-line.streaming .vsc-text { opacity: 0.78; }
+
+/* Minimal 1-line Live Whisper + Click-to-Expand Trace Drawer (vanishes completely when idle) */
+.cs-live-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: -10px;
+  padding: 0 8px;
+  animation: vscFade 0.22s ease both;
+}
+.cs-live-slot[hidden] { display: none !important; }
+
+.cs-whisper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.10));
+  background: var(--glass, rgba(255, 255, 255, 0.62));
+  backdrop-filter: blur(14px);
+  color: var(--space-muted, #6f687a);
+  font: 500 12px/1.25 "IBM Plex Mono", ui-monospace, monospace;
+  cursor: pointer;
+  max-width: 100%;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.cs-whisper:hover {
+  color: var(--space-ink, #23202a);
+  border-color: color-mix(in srgb, var(--space-ink, #23202a) 22%, transparent);
+}
+.cs-whisper.error { color: #d64559; border-color: rgba(214, 69, 89, 0.28); }
+.cs-whisper .cw-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cw-dot, #24d7b2);
+  box-shadow: 0 0 8px var(--cw-dot, #24d7b2);
+  animation: csPulse 1.15s ease-in-out infinite;
+}
+.cs-whisper.error .cw-dot { background: #d64559; box-shadow: none; animation: none; }
+.cs-whisper .cw-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-whisper .cw-time {
+  opacity: 0.62;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.cs-whisper .cw-chev {
+  opacity: 0.55;
+  font-size: 11px;
+  flex: none;
+}
+
+.cs-trace {
+  width: 100%;
+  border-radius: 16px;
+  background: var(--glass, rgba(255, 255, 255, 0.80));
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  box-shadow: var(--lift, 0 12px 32px rgba(0, 0, 0, 0.09));
+  backdrop-filter: blur(20px);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  animation: vscFade 0.18s ease both;
+}
+.ct-steps {
+  display: grid;
+  gap: 5px;
+  max-height: 150px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.ct-steps::-webkit-scrollbar { display: none; }
+.ct-step {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font: 450 11.5px/1.35 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-muted, #6f687a);
+}
+.ct-step[data-state="active"] { color: var(--space-ink, #23202a); font-weight: 550; }
+.ct-step[data-state="error"]  { color: #d64559; }
+.ct-ico { width: 11px; flex: none; text-align: center; opacity: 0.8; }
+.ct-step[data-state="active"] .ct-ico { animation: csPulse 1.1s ease-in-out infinite; }
+.ct-name { flex: none; }
+.ct-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.65;
+  flex: 1;
+}
+.ct-dur {
+  margin-left: auto;
+  opacity: 0.58;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.ct-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid var(--hair, rgba(40, 35, 50, 0.09));
+  font: 500 10.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  color: var(--space-muted, #766e80);
+}
+.ct-stop {
+  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
+  background: transparent;
+  color: var(--space-ink, #23202a);
+  border-radius: 99px;
+  padding: 2px 9px;
+  font: 600 10.5px/1.2 "DM Sans", sans-serif;
+  cursor: pointer;
+}
+.ct-stop:hover { background: color-mix(in srgb, var(--space-ink, #23202a) 8%, transparent); }
 
 .vsc-line {
   display: flex;
