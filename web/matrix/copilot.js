@@ -22,6 +22,152 @@
   let joinFeedEl = null;
   let rafId = 0;
 
+  // Live Alexandria (`alex-stt`) streaming voice typing state
+  let voiceRec = null; // { stream, ctx, src, proc, samples: Float32Array[], sampleRate, prefix, timer, inFlight, rms, hasSpeech }
+
+  function encodePcm16Wav(chunks, srcRate, targetRate = 16000) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    if (!totalLen) return null;
+    const merged = new Float32Array(totalLen);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+
+    // Linear downsample to 16kHz mono for fast, crisp Alexandria `alex-stt`
+    const ratio = srcRate / targetRate;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(merged.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, merged[idx]));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+
+    const buf = new ArrayBuffer(44 + pcm.byteLength);
+    const v = new DataView(buf);
+    const writeStr = (pos, str) => { for (let i = 0; i < str.length; i++) v.setUint8(pos + i, str.charCodeAt(i)); };
+    writeStr(0, "RIFF");
+    v.setUint32(4, 36 + pcm.byteLength, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); // PCM
+    v.setUint16(22, 1, true); // mono
+    v.setUint32(24, targetRate, true);
+    v.setUint32(28, targetRate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    writeStr(36, "data");
+    v.setUint32(40, pcm.byteLength, true);
+    new Int16Array(buf, 44).set(pcm);
+    return new Uint8Array(buf);
+  }
+
+  async function flushAlexandriaTranscript(rec, isFinal = false) {
+    if (!rec || rec.inFlight || !rec.samples.length) return;
+    if (!isFinal && !rec.hasSpeech) return;
+    rec.inFlight = true;
+    const snap = rec.samples.slice();
+    try {
+      const wav = encodePcm16Wav(snap, rec.sampleRate, 16000);
+      if (!wav || wav.byteLength < 1600) return;
+      const r = await fetch("/api/voice/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.ok && typeof d.text === "string" && d.text.trim()) {
+        const inp = stripEl?.querySelector("#cs-input");
+        const form = stripEl?.querySelector("#cs-form");
+        if (inp) {
+          const joined = [rec.prefix, d.text.trim()].filter(Boolean).join(" ");
+          inp.value = joined;
+          form?.classList.toggle("has-text", Boolean(joined));
+          inp.focus();
+          inp.setSelectionRange(joined.length, joined.length);
+        }
+      }
+    } catch {} finally {
+      rec.inFlight = false;
+    }
+  }
+
+  async function stopVoiceTyping(flushFinal = true) {
+    const rec = voiceRec;
+    if (!rec) return;
+    voiceRec = null;
+    clearInterval(rec.timer);
+    try { rec.proc.disconnect(); } catch {}
+    try { rec.src.disconnect(); } catch {}
+    try { rec.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    try { rec.ctx.close(); } catch {}
+    const btn = stripEl?.querySelector("#cs-mic-btn");
+    if (btn) {
+      btn.classList.remove("recording");
+      btn.style.removeProperty("--mic-level");
+    }
+    if (flushFinal && rec.hasSpeech) {
+      rec.inFlight = false;
+      await flushAlexandriaTranscript(rec, true);
+    }
+  }
+
+  async function toggleVoiceTyping() {
+    if (voiceRec) {
+      await stopVoiceTyping(true);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    const btn = stripEl?.querySelector("#cs-mic-btn");
+    const inp = stripEl?.querySelector("#cs-input");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const rec = {
+        stream,
+        ctx,
+        src,
+        proc,
+        sampleRate: ctx.sampleRate || 48000,
+        samples: [],
+        prefix: (inp?.value || "").trim(),
+        inFlight: false,
+        hasSpeech: false,
+        timer: null,
+      };
+      proc.onaudioprocess = (ev) => {
+        if (voiceRec !== rec) return;
+        const ch = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(ch.length);
+        copy.set(ch);
+        rec.samples.push(copy);
+        // Cap rolling window to 30s to keep payload lean
+        const maxChunks = Math.ceil((rec.sampleRate * 30) / 4096);
+        if (rec.samples.length > maxChunks) rec.samples.shift();
+        let sum = 0;
+        for (let i = 0; i < ch.length; i += 8) sum += ch[i] * ch[i];
+        const rms = Math.sqrt(sum / (ch.length / 8));
+        if (rms > 0.012) rec.hasSpeech = true;
+        const b = stripEl?.querySelector("#cs-mic-btn");
+        if (b) b.style.setProperty("--mic-level", Math.min(1, rms * 10).toFixed(2));
+      };
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      rec.timer = setInterval(() => flushAlexandriaTranscript(rec, false), 1050);
+      voiceRec = rec;
+      btn?.classList.add("recording");
+    } catch (err) {
+      showServerJoin({ name: `Mic unavailable (${err?.name || "denied"})`, color: "#e1495c", is_copilot: false });
+    }
+  }
+
   function esc(s) {
     return String(s || "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   }
@@ -341,6 +487,9 @@
         <span class="cs-prompt-glyph">&gt;</span>
         <span class="cs-blink-caret">_</span>
         <input id="cs-input" type="text" placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
+        <button type="button" class="cs-mic-btn ${voiceRec ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · Alexandria (Alt+V)" aria-label="Voice typing">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        </button>
         <button type="submit" class="cs-send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
@@ -352,10 +501,13 @@
 
     const form = stripEl.querySelector("#cs-form");
     const inp = stripEl.querySelector("#cs-input");
+    const micBtn = stripEl.querySelector("#cs-mic-btn");
+    if (micBtn) micBtn.onclick = () => toggleVoiceTyping();
     if (draft) inp.value = draft;
     inp.addEventListener("input", () => form.classList.toggle("has-text", Boolean(inp.value)));
     form.onsubmit = async (e) => {
       e.preventDefault();
+      if (voiceRec) await stopVoiceTyping(false);
       const text = inp.value.trim();
       if (!text) return;
       inp.value = "";
@@ -408,6 +560,16 @@
     } else if (d.type === "copilot_message" && d.session) {
       session = d.session;
       renderSession(session);
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && e.key.toLowerCase() === "v" && phase === "connected") {
+      e.preventDefault();
+      toggleVoiceTyping();
+    } else if (e.key === "Escape" && voiceRec) {
+      e.preventDefault();
+      stopVoiceTyping(true);
     }
   });
 

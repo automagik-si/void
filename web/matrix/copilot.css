@@ -185,6 +185,33 @@ body.copilot-strip-active #composer-dock {
   color: var(--space-muted, #8a8294);
   opacity: 0.8;
 }
+.cs-mic-btn {
+  border: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--space-muted, #766e80);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, transform 0.15s ease;
+}
+.cs-mic-btn:hover {
+  color: var(--space-ink, #23202a);
+  background: color-mix(in srgb, var(--space-ink, #23202a) 7%, transparent);
+}
+.cs-mic-btn.recording {
+  color: #ffffff;
+  background: #e1495c;
+  box-shadow: 0 0 0 calc(3px + var(--mic-level, 0) * 9px) rgba(225, 73, 92, 0.24);
+  animation: micPulse 1.3s ease-in-out infinite;
+}
+@keyframes micPulse {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.06); }
+}
 .cs-send-btn {
   border: 0;
   width: 36px;

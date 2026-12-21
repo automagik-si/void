@@ -81,6 +81,7 @@ import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
+import { getVoiceStatus, transcribeAudioBuffer } from "./voice-stt.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -2134,6 +2135,17 @@ if (process.argv.includes("--stdio")) {
         });
         if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
         return Response.json(res.data, { status: res.status, headers: corsHeaders });
+      }
+      if (url.pathname === "/api/voice/status" && req.method === "GET") {
+        return Response.json(getVoiceStatus(), { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/voice/transcribe" && req.method === "POST") {
+        if (interactive && !human) return loginRequired();
+        const ct = req.headers.get("content-type") || "audio/wav";
+        const lang = url.searchParams.get("language") || null;
+        const buf = new Uint8Array(await req.arrayBuffer());
+        const out = await transcribeAudioBuffer(buf, { contentType: ct, language: lang });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 502), headers: corsHeaders });
       }
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({
