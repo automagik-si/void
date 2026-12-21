@@ -81,7 +81,7 @@ import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
-import { getVoiceStatus, transcribeAudioBuffer } from "./voice-stt.mjs";
+import { getVoiceStatus, transcribeAudioBuffer, synthesizeSpeech, getVoiceClip } from "./voice-stt.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
@@ -907,16 +907,18 @@ const TOOLS = [
   {
     name: "void_talk",
     description:
-      "Send or read Void Matrix messages and unsent drafts (pure communication — use void_pilot for flight). Provide `to` for a direct message (e.g. to='owner') or `room` for a channel (e.g. room='void'). Supports single-reply tracking via reply_to.",
+      "Send, speak aloud (via Alexandria alex-tts-voxcpm2), or read Void messages and unsent drafts. Use action='speak' (or speak=true) to synthesize voice aloud in Void.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["say", "read", "draft", "rooms"],
-          description: "Default: 'say' if text is provided, else 'read'.",
+          enum: ["say", "speak", "read", "draft", "rooms"],
+          description: "Default: 'say' if text is provided, else 'read'. Use 'speak' to speak aloud via Alexandria TTS.",
         },
-        text: { type: "string", description: "Message or draft text (supports @mentions)." },
+        text: { type: "string", description: "Message or spoken text (supports @mentions)." },
+        speak: { type: "boolean", description: "Also speak text aloud via Alexandria TTS when action='say'." },
+        voice: { type: "string", enum: ["alex-en", "alex-ptbr"], description: "Optional Alexandria TTS voice (auto-detected if omitted)." },
         to: { type: "string", description: "Recipient actor ID for a DM (e.g. 'owner', 'codex') — automatically resolves the DM thread." },
         room: { type: "string", description: "Room ID (default: 'void'; e.g. 'world-sim', 'arca-os', 'metal-river')." },
         thread: { type: "string", description: "Optional explicit thread ID (e.g. 'dm:alex:owner' or 'room:world-sim')." },
@@ -1238,7 +1240,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           timeout_ms: 4000,
         });
       }
-      if (action === "say") {
+      if (action === "say" || action === "speak") {
         if (isHumanAddress(canonId)) {
           return { ok: false, error: "human_address_reserved" };
         }
@@ -1246,8 +1248,23 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         if (activeCopilot && copilotManager.matchesActor(activeCopilot, canonId)) {
           copilotManager.recordCopilotSay(args.text || "", canonId);
         }
+        let voiceOut = null;
+        if (action === "speak" || args.speak) {
+          voiceOut = await synthesizeSpeech(args.text || "", { voice: args.voice || null });
+          if (voiceOut.ok) {
+            broadcastMatrixEvent({
+              type: "voice_audio",
+              clip_id: voiceOut.clip_id,
+              url: voiceOut.url,
+              actor: actor.name || canonId,
+              voice: voiceOut.voice,
+              text: String(args.text || "").trim(),
+              latency_ms: voiceOut.latency_ms,
+            });
+          }
+        }
         const hasExplicitSender = Boolean(args.sender_id);
-        return postMatrixMessage({
+        const msgOut = postMatrixMessage({
           room,
           thread,
           reply_to: args.reply_to || null,
@@ -1257,6 +1274,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           text: args.text || "",
           move_to: null,
         });
+        return voiceOut ? { ...msgOut, voice: voiceOut } : msgOut;
       }
       return { ok: true, ...readThreadMessages({ room, thread, limit: args.limit || 30 }) };
     }
@@ -2146,6 +2164,30 @@ if (process.argv.includes("--stdio")) {
         const buf = new Uint8Array(await req.arrayBuffer());
         const out = await transcribeAudioBuffer(buf, { contentType: ct, language: lang });
         return Response.json(out, { status: out.ok ? 200 : (out.status || 502), headers: corsHeaders });
+      }
+      if (url.pathname === "/api/voice/speak" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = await synthesizeSpeech(body.text || "", { voice: body.voice || null });
+        if (out.ok && body.broadcast !== false) {
+          broadcastMatrixEvent({
+            type: "voice_audio",
+            clip_id: out.clip_id,
+            url: out.url,
+            actor: body.actor || "Copilot",
+            voice: out.voice,
+            text: String(body.text || "").trim(),
+            latency_ms: out.latency_ms,
+          });
+        }
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 502), headers: corsHeaders });
+      }
+      if (url.pathname.startsWith("/api/voice/audio/") && req.method === "GET") {
+        const clipId = url.pathname.slice("/api/voice/audio/".length);
+        const clip = getVoiceClip(clipId);
+        if (!clip) return new Response("Not Found", { status: 404, headers: corsHeaders });
+        return new Response(clip.bytes, {
+          headers: { ...corsHeaders, "Content-Type": clip.contentType, "Cache-Control": "private, max-age=300" },
+        });
       }
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({

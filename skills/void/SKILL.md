@@ -11,8 +11,9 @@ Void is an open, empty-by-default **Spatial World Simulator**. Every space is a 
 
 When you are paired inside Void, you already have the **Void MCP server** connected (`void`). Use its native tools directly:
 
-1. **`void_talk`** — Speak to your human pilot or room directly in the live Void chat strip:
+1. **`void_talk`** — Speak to your human pilot or room directly in the live Void sky (text OR real voice via Alexandria `alex-tts-voxcpm2`!):
    - `void_talk({ action: "say", text: "On board and ready. What are we building first?" })`
+   - `void_talk({ action: "speak", text: "On board and ready to fly!" })` (plays natural 48 kHz voice aloud in Void + prints in sky; optional `voice: "alex-en" | "alex-ptbr"`).
    - `void_talk({ action: "read" })` to inspect recent messages.
 2. **`void_sense`** — Observe who is in the Void, where ships are, and what exists in the space:
    - `void_sense({ scope: "world" })` or `void_sense({ scope: "actors" })`.

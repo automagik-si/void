@@ -21,6 +21,17 @@
   let spacePillEl = null;
   let joinFeedEl = null;
   let rafId = 0;
+  let currentAudio = null;
+
+  function playVoiceClip(evt) {
+    if (!evt?.url) return;
+    try {
+      if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+      const audio = new Audio(evt.url);
+      currentAudio = audio;
+      audio.play().catch(() => {});
+    } catch {}
+  }
 
   // Live Alexandria (`alex-stt`) streaming voice typing state
   let voiceRec = null; // { stream, ctx, src, proc, samples: Float32Array[], sampleRate, prefix, timer, inFlight, rms, hasSpeech }
@@ -483,10 +494,8 @@
           `).join("")}
         </div>
       ` : ""}
-      <form class="cs-unfold-bar ${draft ? "has-text" : ""}" id="cs-form">
-        <span class="cs-prompt-glyph">&gt;</span>
-        <span class="cs-blink-caret">_</span>
-        <input id="cs-input" type="text" placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
+      <form class="cs-unfold-bar" id="cs-form">
+        <input id="cs-input" type="text" autofocus placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
         <button type="button" class="cs-mic-btn ${voiceRec ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · Alexandria (Alt+V)" aria-label="Voice typing">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
         </button>
@@ -504,21 +513,20 @@
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping();
     if (draft) inp.value = draft;
-    inp.addEventListener("input", () => form.classList.toggle("has-text", Boolean(inp.value)));
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (voiceRec) await stopVoiceTyping(false);
       const text = inp.value.trim();
       if (!text) return;
       inp.value = "";
-      form.classList.remove("has-text");
       await fetch("/api/copilot/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       });
     };
-    setTimeout(focusChatBar, 30);
+    requestAnimationFrame(focusChatBar);
+    setTimeout(focusChatBar, 120);
   }
 
   async function boot() {
@@ -546,6 +554,8 @@
     if (!d) return;
     if (d.type === "server_join") {
       showServerJoin(d);
+    } else if (d.type === "voice_audio") {
+      playVoiceClip(d);
     } else if (d.type === "space_created" || d.type === "space_active") {
       activeSpace = d.space || activeSpace;
       applySpaceTheme(activeSpace);
