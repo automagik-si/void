@@ -3,75 +3,48 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Void · Spatial World Simulator</title>
+  <title>Void</title>
   <link rel="stylesheet" href="/ds/fonts.css" />
   <link rel="stylesheet" href="/ds/tokens.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="/matrix/matrix.css" id="matrix-css" />
   <link rel="stylesheet" href="/matrix/flight.css" />
   <link rel="stylesheet" href="/matrix/world-layer.css" />
-  <link rel="stylesheet" href="/matrix/federation-layer.css" />
   <link rel="stylesheet" href="/matrix/workbench.css" />
 </head>
 <body>
-  <!-- Living ambient sky & 3D ceramic fleet -->
   <canvas id="dust" aria-hidden="true"></canvas>
   <canvas id="fleet" aria-hidden="true"></canvas>
 
-  <!-- Minimal partial-disclosure top bar -->
   <header class="topbar">
     <div class="brand">
       <button class="wordmark" id="btn-home-sky" title="Center on your ship">Void</button>
     </div>
 
     <div class="top-actions">
-      <div class="lens-switch" id="lens-switch" role="group" aria-label="Space Lens">
-        <button type="button" class="lens-btn active" data-lens="sky">Sky</button>
-        <button type="button" class="lens-btn" data-lens="workspace">Workspace</button>
-        <button type="button" class="lens-btn" data-lens="mission_control">Mission</button>
-      </div>
-      <div class="squad-wrap">
-        <button class="quiet-pill" id="btn-squad" title="Spawn or attach live terminal">+ Squad</button>
-        <div class="dropdown" id="squad-menu" hidden>
-          <div class="dd-eyebrow"><span id="squad-destination">Spawn agent or terminal</span></div>
-          <button data-spawn="claude">+ Claude Code <span class="mono-dim">hc run</span></button>
-          <button data-spawn="agy">+ Antigravity <span class="mono-dim">hc run</span></button>
-          <button data-spawn="codex">+ Codex <span class="mono-dim">hc run</span></button>
-          <button data-spawn="terminal">+ Terminal <span class="mono-dim">bash</span></button>
-          <div class="dd-div"></div>
-          <div class="dd-eyebrow">Live local sessions · hc</div>
-          <input type="search" id="hc-filter" placeholder="Filter by name or ID" aria-label="Filter terminal" />
-          <div id="hc-live-list"></div>
-        </div>
-      </div>
       <button class="quiet-pill" id="btn-theme" title="Toggle light / dark">Noite</button>
-      <span class="hmr-badge" id="hmr-badge" title="Live SSE Hot-Reload">LIVE</span>
+      <span class="hmr-badge" id="hmr-badge" title="Live reload" hidden>LIVE</span>
     </div>
   </header>
 
   <div id="room-attention" role="status"></div>
   <div id="room-stream" aria-live="polite"></div>
 
-  <!-- Pure Empty Sky Spatial Viewport (Left-click drag pan · Wheel zoom · WASD fly) -->
   <main class="viewport" id="viewport">
     <div class="stage" id="stage">
       <div class="actors-layer" id="actors-layer"></div>
     </div>
   </main>
 
-  <!-- Pluggable Non-Game Lens Mount (Workspace / Slack & Mission Control over the exact same Rust World Node) -->
-  <section id="lens-view" hidden aria-label="Space Lens View"></section>
-
-  <!-- Focused Conversation / Copilot Drawer -->
   <aside class="conv-popover" id="conv-popover" hidden>
     <div class="conv-head">
       <div class="conv-who">
         <span class="conv-dot" id="conv-dot"></span>
-        <span class="conv-title" id="conv-title">Alex · Ship Copilot</span>
+        <span class="conv-title" id="conv-title">Alex</span>
         <span class="conv-id" id="conv-id"></span>
       </div>
       <div class="conv-actions">
-        <button class="icon-btn" id="btn-expand-term" title="Open live terminal in Workbench" aria-label="Open terminal">
+        <button class="icon-btn" id="btn-expand-term" title="Open terminal" aria-label="Open terminal">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </button>
         <button class="icon-btn" id="btn-close-conv" title="Close (Esc)" aria-label="Close">×</button>
@@ -80,7 +53,6 @@
     <div class="conv-feed" id="conv-feed"></div>
   </aside>
 
-  <!-- Legacy fallback single terminal drawer (superseded by Dockable Split Workbench) -->
   <aside class="term-sheet" id="term-sheet" hidden>
     <div class="term-head">
       <div class="term-who">
@@ -96,7 +68,6 @@
     <div class="term-chat" id="term-chat"></div>
   </aside>
 
-  <!-- Quiet Bottom-Left Automagik ID Profile -->
   <aside id="authorship" aria-label="Profile">
     <button id="inspect-author" popovertarget="profile-panel" aria-label="Automagik ID Profile">
       <span id="author-pet" aria-hidden="true"></span>
@@ -109,53 +80,51 @@
       </header>
       <p id="profile-source"></p>
       <dl id="profile-details" hidden></dl>
-      <button type="button" class="quiet-pill" id="btn-pair" style="margin-top:8px;width:100%">Automagik ID · Pair &amp; Invite</button>
+      <button type="button" class="quiet-pill" id="btn-pair" style="margin-top:8px;width:100%">Invite / Pair</button>
       <form method="post" action="/auth/logout" id="logout" hidden>
         <button type="submit">Sign out</button>
       </form>
     </section>
   </aside>
 
-  <!-- Bottom-Center Ship Copilot / Space Composer -->
   <section class="say" id="composer-dock" data-composer data-empty>
     <div class="mention-popup" id="mention-popup" hidden></div>
     <div class="chatbar" id="chatbar">
-      <button class="target-chip" id="target-chip" title="Alex · Ship Copilot">Alex</button>
+      <button class="target-chip" id="target-chip" title="Alex · Copilot">Alex</button>
       <span class="prompt">&gt;</span>
       <span class="caret">_</span>
       <span class="rec-meter" id="rec-meter" hidden></span>
       <textarea
         id="composer-input"
         rows="1"
-        placeholder="Ask Alex (your ship copilot) to spawn a team, create a war room, or shape this space…"
+        placeholder="Say anything…"
         spellcheck="false"
       ></textarea>
       <span class="rec" id="rec-pill" hidden>
         <button class="rec-stop" id="btn-rec-stop" title="Stop dictation">■</button>
         <span class="rec-time" id="rec-time">0:00</span>
       </span>
-      <button class="mic" id="btn-mic" title="Voice dictation">
+      <button class="mic" id="btn-mic" title="Voice">
         <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
       </button>
-      <button class="voice" id="btn-voice" title="Voice talk mode">
+      <button class="voice" id="btn-voice" title="Talk">
         <svg viewBox="0 0 24 24"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
       </button>
-      <button class="send" id="btn-send" title="Send (Enter)">
+      <button class="send" id="btn-send" title="Send">
         <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
       </button>
     </div>
     <div class="composer-hint" id="composer-hint">
-      <span><kbd>/</kbd> Talk to Alex</span>
-      <span><kbd>Ctrl+Shift+B</kbd> Workbench</span>
-      <span class="walk-hint"><kbd>WASD</kbd> Fly · <kbd>Shift</kbd> Warp</span>
+      <span class="walk-hint"><kbd>WASD</kbd> Fly</span>
+      <span><kbd>/</kbd> Type</span>
+      <span><kbd>Ctrl+K</kbd> Search</span>
     </div>
   </section>
 
-  <!-- Automagik ID Pairing & Invites Modal -->
   <div class="modal-backdrop" id="pair-modal" hidden>
     <div class="modal-card">
       <div class="card-head">
-        <div class="card-title">Automagik ID · People &amp; Agent Pairing</div>
+        <div class="card-title">Automagik ID · Invite &amp; Pair</div>
         <button class="pill-mini" id="btn-pair-close">×</button>
       </div>
       <div class="modal-body" id="pair-body">
@@ -181,7 +150,6 @@
   <script type="module" async src="/matrix/fleet.js"></script>
   <script src="/matrix/matrix.js"></script>
   <script src="/matrix/workbench.js"></script>
-  <script src="/matrix/federation-layer.js"></script>
   <script src="/matrix/world-layer.js"></script>
 </body>
 </html>

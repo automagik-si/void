@@ -406,16 +406,6 @@
 
   function init() {
     if (!ensureMounts()) return;
-    const hint = document.getElementById("composer-hint");
-    if (hint && !document.getElementById("palette-launch")) {
-      const btn = document.createElement("button");
-      btn.id = "palette-launch";
-      btn.type = "button";
-      btn.className = "quiet-pill";
-      btn.innerHTML = "Ir <kbd>Ctrl+K</kbd>";
-      btn.onclick = openPalette;
-      hint.prepend(btn);
-    }
     refreshStations();
     refreshArtifacts();
     refreshOntology();

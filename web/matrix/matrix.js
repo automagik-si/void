@@ -1530,6 +1530,7 @@ function initControls() {
   const squadMenu = $("squad-menu");
   const filter = $("hc-filter");
   const list = $("hc-live-list");
+  if (squadMenu && filter && list && $("btn-squad")) {
   let localTerms = [];
   function showTerms() {
     const q = filter.value.trim().toLowerCase();
@@ -1585,6 +1586,7 @@ function initControls() {
       })).json();
       if (res.ok && res.hc_id) openHcTerminal(res.hc_id, res.label);
     });
+  }
   }
 
   // Clickable deferred HMR pill
