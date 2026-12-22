@@ -1758,6 +1758,16 @@ if (process.argv.includes("--stdio")) {
     return "application/octet-stream";
   };
 
+  // Everything needs a login except these.
+  const OPEN_ROUTES = new Set([
+    "/health", "/signin", "/favicon.ico", "/api/sdk/void.d.ts",
+    // These check who is asking themselves:
+    "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim",
+    "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say",
+  ]);
+  // The files of the sign-in page and the app, and the ways to sign in.
+  const OPEN_PREFIXES = ["/matrix/", "/ds/", "/vendor/", "/auth/", "/join/", "/.well-known/"];
+
   // A web page open in this computer's browser can send requests to Void too. Browsers name the page in
   // Origin. A page can also point its own domain at 127.0.0.1, so without a login the host must be ours.
   const isForeignPage = (origin, url, human) => {
@@ -1801,10 +1811,7 @@ if (process.argv.includes("--stdio")) {
           headers: { Location: `/auth/oidc/start?${login}`, "Cache-Control": "no-store" },
         });
       }
-      if (!human && (url.pathname.startsWith("/ws/hc/") ||
-          ["/api/matrix/events", "/xr/pose", "/chat", "/api/matrix/customize", "/api/matrix/close-runtime",
-            "/api/matrix/squad", "/api/matrix/leave", "/api/matrix/unfocus",
-            "/api/world/scripts", "/api/world/scripts/stop"].includes(url.pathname))) return loginRequired();
+      if (!human && !OPEN_ROUTES.has(url.pathname) && !OPEN_PREFIXES.some((p) => url.pathname.startsWith(p))) return loginRequired();
       const cookieFlags = "Path=/; HttpOnly; SameSite=Lax" + (PUBLIC_ORIGIN.startsWith("https:") ? "; Secure" : "");
       if (url.pathname === "/auth/logout" && req.method === "POST") {
         if (endHumanSession(cookie)) {

@@ -1,5 +1,5 @@
 /**
- * Who may ask Void to do something: other websites may not, and running a script needs a login.
+ * Who may ask Void to do something: other websites may not, and everything needs a login unless listed here.
  */
 
 import assert from "node:assert/strict";
@@ -35,17 +35,44 @@ try {
     await Bun.sleep(50);
   }
 
-  // 1. Scripts need a login, and run as the person who signed in
+  // 1. Every route in the bridge needs a login, except these
+  const open = [
+    "/health", "/signin", "/api/sdk/void.d.ts", "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim",
+    "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say", "/", "/matrix", "/xr", "/void", // pages go to the sign-in
+  ];
+  const openUnder = ["/matrix/", "/ds/", "/vendor/", "/auth/", "/join/", "/.well-known/", "/xr/"];
+  const source = fs.readFileSync(path.join(import.meta.dirname, "void-bridge.mjs"), "utf8");
+  const routes = [...new Set([...source.matchAll(/url\.pathname(?:\.startsWith\(| === )"([^"]+)"/g)].map((m) => m[1]))]
+    .concat("/api/voice/config", "/api/voice/transcribe", "/no-such-route")
+    .filter((r) => !open.includes(r) && !openUnder.some((p) => r.startsWith(p)));
+  assert.ok(routes.length > 40 && routes.includes("/api/copilot/message") && routes.includes("/squad/spawn"), `found ${routes.length}`);
+  for (const route of routes) {
+    for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, {}, {}, method)).status, 401, `${method} ${route}`);
+  }
+  for (const [route, status] of [["/health", 200], ["/signin", 200], ["/ds/fonts.css", 200], ["/matrix/ships/human.png", 200]]) {
+    assert.equal((await send(route, {}, {}, "GET")).status, status, route);
+  }
+  for (const route of ["/matrix", "/messenger", "/xr"]) {
+    assert.equal((await fetch(here + route, { redirect: "manual" })).status, 302, `${route} goes to the sign-in`);
+  }
+  // Without a login: no messages, no walking as a person, no speaking as a person
+  const world = await (await send("/api/matrix/world", {}, {}, "GET")).json();
+  assert.deepEqual([world.messages, world.rooms, world.threads], [[], [], []]);
+  assert.equal((await send("/api/matrix/walk", {}, { id: "owner", x: 1, y: 1 })).status, 401);
+  assert.equal((await send("/api/matrix/say", {}, { sender_id: "owner", text: "hi" })).status, 401);
+  assert.equal((await send("/api/copilot", signedIn, {}, "GET")).status, 200);
+
+  // 2. Scripts need a login, and run as the person who signed in
   const code = { code: "return world.me", author: "someone-else" };
   assert.equal((await send("/api/world/scripts", {}, code)).status, 401);
   assert.equal((await send("/api/world/scripts/stop", {}, { script_id: "x" })).status, 401);
   assert.equal((await (await send("/api/world/scripts", signedIn, code)).json()).result, "owner");
   assert.equal((await (await send("/api/world/scripts", { ...signedIn, origin: here }, code)).json()).result, "owner");
 
-  // 2. The old runner, which had no sandbox at all, is gone
+  // 3. The old runner, which had no sandbox at all, is gone
   assert.equal((await send("/run", signedIn, { code: "return 1" })).status, 404);
 
-  // 3. Another website is refused whatever it asks for, signed in or not
+  // 4. Another website is refused whatever it asks for, signed in or not
   const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "void_script", arguments: { code: "return 1" } } };
   for (const headers of [evil, { ...evil, ...signedIn }, { origin: "null" }, { origin: "http://127.0.0.1:1" }]) {
     for (const route of ["/mcp", "/api/world/scripts", "/api/copilot/message", "/api/copilot/launch", "/api/matrix/say", "/chat"]) {
@@ -56,17 +83,17 @@ try {
     assert.equal((await send("/ws/hc/x", headers, {}, "GET")).status, 403);
   }
 
-  // 4. ...also when it points its own domain at this computer
+  // 5. ...also when it points its own domain at this computer
   assert.equal((await send("/mcp", { host: `evil.example:${port}`, origin: `http://evil.example:${port}` }, call)).status, 403);
 
-  // 5. ...and it may not read the answers it can still ask for
-  assert.equal((await send("/people", evil, {}, "GET")).headers.get("access-control-allow-origin"), here);
+  // 6. ...and it may not read the answers it can still ask for
+  assert.equal((await send("/people", { ...evil, ...signedIn }, {}, "GET")).headers.get("access-control-allow-origin"), here);
 
-  // 6. Agents on this computer keep working: they send no Origin
+  // 7. Agents on this computer keep working: they send no Origin
   const run = await (await send("/mcp", { accept: "application/json" }, call)).json();
   assert.match(JSON.stringify(run), /script_id/);
 
-  console.log("access.test.mjs: all 6 suites passed");
+  console.log("access.test.mjs: all 7 suites passed");
 } finally {
   proc.kill();
   await proc.exited;
