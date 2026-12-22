@@ -785,17 +785,16 @@ async function authenticateMcpRequest(req, srv) {
 }
 
 function sessionActor(sid, meta = null) {
+  const auth = meta?.auth?.verified ? meta.auth : null;
+  const authActorId = auth?.agent_id ? canonicalActorId(auth.agent_id) : null;
   const s = sid ? sessions.get(sid) : null;
-  if (s) {
-    if (meta?.auth?.verified && !s.authenticated) {
+  if (s && (!authActorId || s.agentId === authActorId)) {
+    if (auth && !s.authenticated) {
       return { ...s, authenticated: true, paired: true };
     }
     return s;
   }
-  const auth = meta?.auth?.verified ? meta.auth : null;
-  const metaActor = auth?.agent_id
-    ? canonicalActorId(auth.agent_id)
-    : (meta?.actor ? canonicalActorId(meta.actor) : null);
+  const metaActor = authActorId || (meta?.actor ? canonicalActorId(meta.actor) : null);
   if (metaActor) {
     const existing = getActor(metaActor);
     if (existing) {
@@ -1553,7 +1552,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "walk") {
         const moved = upsertActor({
           id: canonId,
-          name: args.sender_id ? undefined : actor.name,
+          name: (!actor.authenticated && args.sender_id) ? undefined : actor.name,
           x: args.x,
           y: args.y,
           teleport: Boolean(args.teleport),
@@ -1565,7 +1564,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         return { ok: true, actor: moved };
       }
       if (action === "send") {
-        const hasExplicitSender = Boolean(args.sender_id);
+        const hasExplicitSender = !actor.authenticated && Boolean(args.sender_id);
         return postMatrixMessage({
           room,
           thread,
@@ -2590,6 +2589,14 @@ if (process.argv.includes("--stdio")) {
         if (!isLoopbackIp(remoteIp)) {
           return Response.json({ ok: false, error: "loopback_only" }, { status: 403, headers: corsHeaders });
         }
+        const origin = req.headers.get("origin");
+        const secFetchSite = req.headers.get("sec-fetch-site");
+        if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+          return Response.json({ ok: false, error: "untrusted_origin" }, { status: 403, headers: corsHeaders });
+        }
+        if (secFetchSite && secFetchSite !== "none" && secFetchSite !== "same-origin") {
+          return Response.json({ ok: false, error: "cross_site_forbidden" }, { status: 403, headers: corsHeaders });
+        }
         sweepExpiredClaims();
         const body = await req.json().catch(() => ({}));
         const agentId = canonicalActorId(body.agent_id || "");
@@ -2749,10 +2756,14 @@ if (process.argv.includes("--stdio")) {
           );
         }
         const authIdentity = mcpAuth.auth || null;
+        const authActorId = authIdentity?.agent_id ? canonicalActorId(authIdentity.agent_id) : null;
         if (req.method === "DELETE") {
           const sid = req.headers.get("mcp-session-id");
           if (sid && sessions.has(sid)) {
             const s = sessions.get(sid);
+            if (authActorId && s.agentId !== authActorId) {
+              return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "session_actor_mismatch" } }, { status: 403, headers: corsHeaders });
+            }
             sessions.delete(sid);
             disconnectActorMcp(s.agentId);
             if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
@@ -2798,6 +2809,12 @@ if (process.argv.includes("--stdio")) {
           try { body = await req.json(); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400, headers: corsHeaders }); }
           let sid = req.headers.get("mcp-session-id");
           const isInit = !Array.isArray(body) && body?.method === "initialize";
+          if (!isInit && sid && sessions.has(sid) && authActorId && sessions.get(sid).agentId !== authActorId) {
+            return Response.json(
+              { jsonrpc: "2.0", id: body?.id ?? null, error: { code: -32001, message: "session_actor_mismatch" } },
+              { status: 403, headers: corsHeaders }
+            );
+          }
           if (isInit) sid = crypto.randomUUID();
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;

@@ -216,7 +216,32 @@ try {
   });
   assert.equal(rClaimedMcp.status, 200);
 
-  console.log("ALL VOID MCP AUTH & BEING HYDRATION TESTS PASSED (7/7)");
+  // 8. Cross-agent session hijacking must return 403 (Mcp-Session-Id bound to verified token)
+  const other = auth.mintAgentBearerToken({ agent_id: "mentor-owl", name: "Old Owl" });
+  const rInitAlex = await mcpPost("", { Authorization: `Bearer ${claimed.token}` }, {
+    jsonrpc: "2.0",
+    id: 8,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "alex", version: "1" } },
+  });
+  const alexSid = rInitAlex.headers.get("mcp-session-id");
+  const rHijack = await mcpPost("", { Authorization: `Bearer ${other.token}`, "Mcp-Session-Id": alexSid }, {
+    jsonrpc: "2.0",
+    id: 9,
+    method: "tools/call",
+    params: { name: "void_pilot", arguments: { action: "where" } },
+  });
+  assert.equal(rHijack.status, 403, `cross-agent session reuse must return 403, got ${rHijack.status}`);
+
+  // 9. Foreign browser Origin on /api/agent/mint-claim must return 403 (CSRF guard)
+  const rCsrf = await fetch(`${baseUrl}/api/agent/mint-claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+    body: JSON.stringify({ agent_id: "alex" }),
+  });
+  assert.equal(rCsrf.status, 403, `foreign origin mint-claim must return 403, got ${rCsrf.status}`);
+
+  console.log("ALL VOID MCP AUTH & BEING HYDRATION TESTS PASSED (9/9)");
 } finally {
   try { proc.kill(); } catch {}
   await proc.exited.catch(() => {});
