@@ -1382,6 +1382,7 @@ function reloadPage() {
 }
 
 let loadedAs = null;
+let servedBy = Number(document.documentElement.dataset.started) || null; // which start of the server gave this page
 // Shows the version. When a change landed since this page was loaded, loads the new page as soon as nobody is writing.
 async function showVersion() {
   try {
@@ -1392,7 +1393,9 @@ async function showVersion() {
     label.title = now.change ? `${now.change}\n${new Date(now.landed_at).toLocaleString()} · ${now.commit}` : "";
     label.hidden = false;
     loadedAs ??= now.commit;
-    if (now.commit !== loadedAs) state.pendingHmrReload = true;
+    // A page that was opened just before a restart may hold files from before and after it.
+    servedBy ??= now.started_at;
+    if (now.commit !== loadedAs || now.started_at !== servedBy) state.pendingHmrReload = true;
     if (state.pendingHmrReload && !writing()) reloadPage();
   } catch {} // The next look comes in a minute.
 }

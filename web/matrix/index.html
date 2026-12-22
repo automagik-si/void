@@ -17,6 +17,18 @@
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
 </head>
 <body>
+  <script>
+    // A page opened while Void restarts can miss a script, and then looks fine but is not. It loads itself again.
+    addEventListener("error", (e) => {
+      if (e.target?.tagName !== "SCRIPT" || !e.target.src.startsWith(location.origin)) return;
+      const tries = Number(sessionStorage.getItem("void_script_tries")) || 0;
+      if (tries >= 5 || window.__voidMissing) return;
+      window.__voidMissing = true;
+      sessionStorage.setItem("void_script_tries", tries + 1);
+      setTimeout(() => location.reload(), 1500 * (tries + 1));
+    }, true);
+    addEventListener("load", () => { if (!window.__voidMissing) sessionStorage.removeItem("void_script_tries"); });
+  </script>
   <canvas id="dust" aria-hidden="true"></canvas>
   <canvas id="fleet" aria-hidden="true"></canvas>
 

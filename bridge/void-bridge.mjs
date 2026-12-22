@@ -91,6 +91,7 @@ import { createPractice } from "./practice.mjs";
 import { currentVersion } from "./version.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const STARTED_AT = Date.now();
 const STARTED_AS = (await currentVersion(REPO_ROOT)).version;
 const HOME = process.env.HOME || "/tmp";
 const SOCK_PATH = process.env.VOID_SOCK || process.env.ARCA_VOID_SOCK || "/tmp/void.sock";
@@ -1908,7 +1909,8 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/" || url.pathname === "/matrix" || url.pathname === "/matrix/") {
         const idx = path.join(MATRIX_DIR, "index.html");
         if (fs.existsSync(idx)) {
-          return new Response(Bun.file(idx), { headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+          const page = fs.readFileSync(idx, "utf8").replace("<html ", `<html data-started="${STARTED_AT}" `);
+          return new Response(page, { headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
         }
       }
       if (url.pathname === "/voice-capture.js") {
@@ -2514,7 +2516,7 @@ if (process.argv.includes("--stdio")) {
       }
 
       if (url.pathname === "/api/version") {
-        return Response.json(await currentVersion(REPO_ROOT), { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+        return Response.json({ ...await currentVersion(REPO_ROOT), started_at: STARTED_AT }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/health") {
         return Response.json({ ok: true, service: "void-bridge", version: STARTED_AS, protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, sock: SOCK_PATH, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
