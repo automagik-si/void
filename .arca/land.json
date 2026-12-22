@@ -1,0 +1,18 @@
+{
+  "toolchain": "rustc --version && bun --version && node --version && git --version",
+  "prepare": [
+    { "name": "fetch crates", "run": "cargo fetch --locked --manifest-path kernel/Cargo.toml" },
+    { "name": "install bridge", "run": "cd bridge && bun install --frozen-lockfile --ignore-scripts" },
+    { "name": "install web", "run": "cd web/app && bun install --frozen-lockfile --ignore-scripts" }
+  ],
+  "checks": [
+    { "name": "kernel", "run": "cargo test --locked --manifest-path kernel/Cargo.toml && cargo build --locked --release --manifest-path kernel/Cargo.toml" },
+    { "name": "web app", "run": "cd web/app && bun test && bunx tsc -p . && bun run build" },
+    { "name": "bridge", "run": "npm run test:bridge" },
+    { "name": "web page", "run": "bun test web/matrix/tests" },
+    { "name": "world model", "run": "bun world-model/predictor.test.mjs" },
+    { "name": "no private data", "run": "bash scripts/pii-check.sh" }
+  ],
+  "keep": ["kernel/target", "bridge/node_modules", "web/app/node_modules"],
+  "protected": ["package.json", "scripts/pii-check.sh"]
+}

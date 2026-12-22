@@ -20,4 +20,3 @@ agent_identities.json
 Thumbs.db
 *.swp
 .codex/
-bridge/bun.lock

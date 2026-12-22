@@ -92,10 +92,18 @@ bun scripts/practice-space.mjs --dir /path/to/space --actor ada
 
 It prints one JSON line when ready. `mcp-ada.json` in that folder is an MCP client config holding Ada's login. Stop it with SIGTERM; start it again with the same folder to continue the same world, or delete the folder. Add `--kernel-url` and `--kernel-token-file` to use a kernel that runs inside an Arca microVM ([`deploy/arca/void-node.json`](./deploy/arca/void-node.json)).
 
+## Landing a Change
+
+`dev` moves on your own machine, not on a hosting site. [`scripts/land.sh`](./scripts/land.sh) sends the commits of `HEAD` to
+your Lander (`arca-git`, part of [Arca](https://github.com/automagik-si/arca)). The Lander merges them with `dev`, runs every
+check in [`.arca/land.json`](./.arca/land.json) on the merged result in a sealed box, and only then moves `dev`, with a signed
+receipt. A change to `.arca/`, `package.json` or `scripts/pii-check.sh` waits until a person approves it, because those files
+decide what is checked. The script's first lines list its settings. A hosting site is only a copy.
+
 ## Verification & Hygiene
 
 ```bash
-npm test            # Rust kernel invariants + Bridge (24 tests) + World Model ablations
+npm test            # Kernel, every bridge suite, the web app and page, the world model
 npm run pii:check   # Verify zero personal identifiers, private IPs, or secrets in tracked files
 ```
 

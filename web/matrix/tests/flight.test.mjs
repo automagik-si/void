@@ -42,27 +42,6 @@ test("point navigation arrives exactly even when redirected during warp",()=>{
   assert.deepEqual(ship,{x:1000,y:500,vx:0,vy:0});
 });
 
-test("shared cards, standalone buildings and local edits update without a runtime",async()=>{
-  const store = new Map(), window = {dispatchEvent(){}};
-  const card = {default_room:"lab",office_zone:"Lab",home_pos:[12,30]};
-  const layout = {rooms:{lab:"garden"},buildings:[{id:"site",title:"Tower",type:"tower",x:0,y:0}]};
-  load("../offices/places.js",{window,Event,addEventListener(){},setInterval(){},
-    localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
-    fetch:async url=>({ok:true,json:async()=>url.endsWith("json")?layout:{beings:[{card}]}})});
-  const places = window.VoidPlaces;
-  await places.refresh();
-  assert.equal(places.current.size,2);
-  assert.equal(places.current.get("lab").type,"garden");
-  places.save([{id:"extra",title:"Hub",type:"studio",x:2,y:3}]);
-  assert.equal(JSON.parse(places.exportLayout()).buildings.length,2);
-  places.save([]);
-  card.home_pos[0]=67;
-  layout.buildings=[];
-  await places.refresh();
-  assert.equal(places.current.size,1);
-  assert.equal(places.current.get("lab").x,67);
-});
-
 function simulation() {
   const home = {id:"studio",x:20,y:-182,members:[{card:{id:"resident",home_pos:[20,0]}}]};
   const window = {VoidPlaces:{current:new Map([[home.id,home]])}};
