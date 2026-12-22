@@ -36,3 +36,10 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 2. Run `scripts/land.sh`. It merges, tests everything and moves `dev`, then updates the live copy.
 3. It answers with the reason when it does not land. On a conflict, merge `arca/dev` and run it again. On a failed check, fix it.
    When it waits for approval, give your human the command it needs: approving is theirs, never yours.
+
+## When the Original Void Has an Update
+
+A copy of Void can follow the one it was made from. `arca-git waiting void` lists updates that are merged and tested, and wait for
+your human. Tell them in plain words what each one brings, and ask. On yes, give them `arca-git approve void <id>` to run in a
+terminal, then run `scripts/land.sh`. On no, run `arca-git refuse void <id>`. When an update conflicts with their own changes, merge
+`refs/base/branch` from the `arca` remote, keep what they made, and land it: that also waits for their yes.

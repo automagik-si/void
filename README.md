@@ -103,6 +103,23 @@ decide what is checked. The script's first lines list its settings.
 After each landing the Lander sends `dev` and the receipts to the copies you named, for example on another machine of yours. A
 hosting site is only one more copy. `arca-git verify void` checks every receipt and says when a copy is behind.
 
+## Make It Yours
+
+Void is a base to copy. Your copy is your own: change anything. When the original improves, your Lander merges the update with
+your version, runs your tests on it, and waits. You take it or leave it.
+
+```bash
+# You need arca-git and alex-serve: see docs/GIT.md in the Arca repository
+arca-git init void --from https://github.com/automagik-si/void.git --follow
+arca-git token void --out ~/.local/state/arca-git/void.token
+arca-git serve                                     # keep it running, for example as a user service
+git clone -o arca ~/.local/state/arca-git/repos/void.git void
+cd void && git config arca.token ~/.local/state/arca-git/void.token
+```
+
+The Lander looks for updates once a day. Ask sooner with `arca-git update void`. `arca-git waiting void` lists what waits for you.
+After `arca-git approve void <id>`, run `scripts/land.sh` to update your live copy.
+
 ## Verification & Hygiene
 
 ```bash

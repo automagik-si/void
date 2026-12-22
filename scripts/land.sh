@@ -2,9 +2,12 @@
 # Lands the commits of HEAD through this machine's Lander (arca-git), then brings the live checkout to
 # what landed. The gate is .arca/land.json. Nobody pushes to `dev`: the Lander moves it.
 #
+# With nothing to land it only updates the live checkout: run it after you took an update from the base.
+#
 # Settings, once per clone:
 #   git remote add arca <the Lander's repository>
 #   git config arca.token <token file>       the token that `arca-git token` wrote
+#   git config arca.repo <name>              the repository's name there; default: void
 #   git config arca.client <alex-serve>      default: alex-serve from PATH
 #   git config void.service <user service>   restarted when bridge/ changed; default: none
 set -euo pipefail
@@ -18,11 +21,14 @@ service=$(git config void.service || true)
 git fetch -q arca
 head=$(git rev-parse HEAD)
 before=$(git rev-parse arca/dev)
-if git diff --quiet arca/dev HEAD; then
+if git merge-base --is-ancestor HEAD arca/dev; then
+  echo "nothing to land"
+  before=$head
+elif git diff --quiet arca/dev HEAD; then
   echo "dev already has this"
 else
   # The same commit on the same dev is the same request, so a retry gets the first answer.
-  "$client" land --repo void --base arca/dev --endpoint "$endpoint" --token-file "$token" \
+  "$client" land --repo "$(git config arca.repo || echo void)" --base arca/dev --endpoint "$endpoint" --token-file "$token" \
     --change-id "${LAND_ID:-${head:0:20}-${before:0:20}}" "$@" "$head"
   git fetch -q arca
 fi
