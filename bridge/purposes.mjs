@@ -118,12 +118,12 @@ export function createPurposeManager({
   function flush() {
     clearTimeout(eventTimer);
     eventTimer = null;
-    lastEvent = Date.now();
     for (const p of records) {
       const t = entries.get(p.id)?.terminal;
       if (t) p.own.offset = t.position().offset;
     }
     save();
+    lastEvent = Date.now(); // after the save: a slow disk must not bring the next event closer
     onEvent({ type: "purposes", purposes: list(), max });
   }
 

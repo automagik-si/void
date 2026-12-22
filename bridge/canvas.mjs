@@ -76,26 +76,28 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     const moved = state.current !== next.current;
     state = { cards, current: next.current };
     if (changed.length || removed.length || moved) save();
+    const towed = changed.filter((c) => { const old = before.get(c.id); return old && (old.x !== c.x || old.y !== c.y); }).map((c) => c.id);
     const look = next.look && (!next.look.card || find(next.look.card)) ? next.look : null;
     if (changed.length || removed.length || look) {
-      onEvent({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look });
+      onEvent({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look, towed });
     }
     return { changed: changed.map((c) => c.id), removed: removed.map((c) => c.id) };
   }
 
-  function change(id, patch) {
+  /** `towed`: a copilot did it, so its ship is seen carrying the card. */
+  function change(id, patch, towed = false) {
     const card = find(id);
     if (!card) return fail(404, "not_found", "There is no such card on the canvas.");
     Object.assign(card, patch);
     save();
-    onEvent({ type: "canvas", changed: [titled(card)], removed: [], look: null });
+    onEvent({ type: "canvas", changed: [titled(card)], removed: [], look: null, towed: towed ? [id] : [] });
     return { ok: true, card: titled(card) };
   }
 
-  function move({ id, x, y, w } = {}) {
+  function move({ id, x, y, w } = {}, towed = false) {
     if (![x, y].every(isPlace)) return fail(400, "bad_position", "That is not a place on the canvas.");
     const width = Number.isFinite(w) ? { w: Math.round(Math.min(CARD_WIDTH.max, Math.max(CARD_WIDTH.min, w))) } : {};
-    return change(id, { x: Math.round(x), y: Math.round(y), ...width });
+    return change(id, { x: Math.round(x), y: Math.round(y), ...width }, towed);
   }
 
   /** A page tells how tall a card came out, so that the next one is not put on top of it. */
@@ -132,7 +134,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       return card ? { ok: true, card: titled(card) } : fail(404, "not_found", "There is no such card on the canvas.");
     },
     canvas_show: show,
-    canvas_move: move,
+    canvas_move: (p) => move(p, true),
     canvas_remove: remove,
   };
 

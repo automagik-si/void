@@ -64,13 +64,6 @@ body.chat-open.chat-terminal #copilot-strip { height: 72vh; width: min(1000px, 1
 }
 .far .va-body { pointer-events: none; }
 
-/* The copilot's arrow is its ship: larger than the others, in its colour, with the mascot's eyes. */
-.pf-arrow.ship svg { width: 25px; height: 31px; filter: drop-shadow(0 4px 9px color-mix(in srgb, var(--agent) 60%, transparent)); }
-.pf-arrow .pf-eyes { stroke: #241a1c; stroke-width: 1.5; stroke-linecap: round; filter: none; }
-.pf-arrow.ship span { left: 24px; top: 6px; color: #fff; background: color-mix(in srgb, var(--agent) 82%, #3a1408); }
-.pf-arrow.ship.flip span { left: auto; right: 8px; top: 30px; }
-.far .pf-arrow.ship span { display: flex; }
-
 /* ---- The docked ship ---- */
 #ship-dock { position: fixed; z-index: 63; left: 0; bottom: 0; width: 170px; height: 212px; pointer-events: none; }
 #ship-dock[hidden] { display: none; }
@@ -138,9 +131,13 @@ body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat;
 #ship-lifeline { position: fixed; z-index: 60; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .35s ease; }
 #ship-lifeline.on { opacity: 1; }
 #ship-lifeline path { fill: none; stroke: var(--ship); stroke-linecap: round; }
-#ship-lifeline path:first-child { stroke-width: 5; opacity: .1; }
-#ship-lifeline path:last-child { stroke-width: 1.6; opacity: .55; stroke-dasharray: 2 9; animation: dkLine 1s linear infinite; }
-@keyframes dkLine { to { stroke-dashoffset: -22; } }
+#ship-lifeline .sl-line { stroke-width: 1.3; opacity: .3; }
+#ship-lifeline .sl-cable { stroke-width: 2; stroke: color-mix(in srgb, var(--ship) 72%, var(--space-ink)); }
+#ship-lifeline .sl-finger { stroke-width: 3.6; stroke: color-mix(in srgb, var(--ship) 86%, #3a1408); }
+#ship-lifeline .sl-tip { stroke-width: 3.6; stroke: #fff3e6; }
+.sl-palm { fill: color-mix(in srgb, var(--ship) 86%, #3a1408); }
+.sl-hand { filter: drop-shadow(0 1px 2px #0004); }
+.sl-ring { fill: none; stroke: var(--ship); stroke-width: 2; }
 
 /* A small screen has no room beside the words: the ship stands on top of them. */
 @media (max-width: 780px) {
@@ -152,6 +149,6 @@ body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat;
   #void-field .pf-fit { right: 92px; bottom: calc(var(--chat-covers, 90px) + 50px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dk-tube, #ship-lifeline path, .va.lit, .pu.lit, #ship-stats { animation: none !important; }
+  .dk-tube, .va.lit, .pu.lit, #ship-stats { animation: none !important; }
   .dk-claw, .dk-fill, .dk-sat { transition: none; }
 }

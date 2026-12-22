@@ -71,6 +71,13 @@ try {
   assert.equal((await (await http("GET", "/api/canvas")).json()).cards.length, 1);
   assert.equal((await (await http("POST", "/api/canvas/measure", { id: "web", h: 640 })).json()).card.h, 640);
   assert.equal((await http("POST", "/api/canvas/move", { id: "web", x: "0", y: 0 })).status, 400);
+  // Only what a copilot moves is carried by its ship; what the person drags is already where they put it.
+  await http("POST", "/api/canvas/move", { id: "web", x: 40, y: 50 });
+  assert.deepEqual(events.at(-1).towed, []);
+  canvas.tool("canvas_move", { id: "web", x: 700, y: 50 });
+  assert.deepEqual(events.at(-1).towed, ["web"]);
+  canvas.apply('{"op":"add","path":"/card","value":"web"}\n{"op":"add","path":"/place","value":{"x":-900,"y":50}}');
+  assert.deepEqual(events.at(-1).towed, ["web"]);
   assert.equal(await http("GET", "/api/canvas/move"), null);
   assert.equal(await http("GET", "/api/canvases"), null);
   console.log("canvas tests passed");

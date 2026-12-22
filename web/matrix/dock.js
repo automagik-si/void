@@ -1,7 +1,8 @@
 /**
  * The copilot's ship, docked on the person's portrait at the bottom left. Around it are the numbers of the session.
- * Asked something, it opens its clamps, flies through the window and becomes the arrow on the canvas; a lifeline
- * keeps the two tied. When the work ends the arrow comes home and is a ship again.
+ * It stays docked while the copilot thinks or works elsewhere. Only when there is something to do on the canvas does
+ * it open its clamps and fly out, smaller, with a magnetic hand on a cable: the hand takes corners, carries cards and
+ * taps what is being talked about. purposes.js says where it goes; this file flies it and draws it.
  */
 (() => {
   // ---- Pure: words for numbers. ----
@@ -27,6 +28,7 @@
   const C = { x: 80, y: 80 }; // the middle of the rings, inside the dock
   const SCALE = 21; // px of one unit of the ship when docked
   const VIEW = 190; // px of the ship's own drawing
+  const SMALL = 0.62; // its size on the canvas
   const RINGS = [["week", 63], ["hours", 56], ["context", 49]];
   const ICONS = {
     account: '<circle cx="12" cy="9" r="3.4"/><path d="M5.5 19a6.6 6.6 0 0 1 13 0"/>',
@@ -68,7 +70,8 @@
   const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   line.id = "ship-lifeline";
   line.setAttribute("aria-hidden", "true");
-  line.innerHTML = "<path/><path/>";
+  line.innerHTML = `<path class="sl-line"/><circle class="sl-ring" r="0"/><path class="sl-cable"/>
+    <g class="sl-hand"><path class="sl-finger" d="M-1-13C-9-13-10-4-3.4-1.6"/><path class="sl-finger" d="M1-13C9-13 10-4 3.4-1.6"/><path class="sl-tip" d="M-5.6-3.4-3.2-1.5"/><path class="sl-tip" d="M5.6-3.4 3.2-1.5"/><circle class="sl-palm" cy="-13" r="3.1"/></g>`;
   document.body.append(line, dock, flyer, pop);
   const shipButton = dock.querySelector(".dk-ship");
   const session = () => window.VoidCopilot?.get?.() || null;
@@ -216,6 +219,7 @@
   }
 
   const place = () => { const d = dock.getBoundingClientRect(), k = d.width / 170 || 1; return { x: d.left + C.x * k, y: d.top + (C.y - 2) * k, k }; };
+  let tracked = 0; // when purposes.js last drove a frame
   let frame = 0, last = 0, blink = 3, lids = 1, star = 0, eager = 0;
   const flights = new Set();
   function draw(now) {
@@ -226,6 +230,7 @@
     const home = place();
     const t = now / 1000, busy = working();
     const live = still.matches ? 0 : 1;
+    if (state === "out") follow(home, dt);
     eager += ((busy ? 1 : 0) - eager) * Math.min(1, dt * 4);
     flyer.style.opacity = pose.show;
     if (art?.ship && pose.show > 0) {
@@ -234,34 +239,86 @@
       flyer.style.transform = `translate(${(home.x + pose.x - VIEW / 2).toFixed(1)}px, ${(home.y + pose.y + bob - VIEW / 2).toFixed(1)}px) scale(${(pose.scale * home.k).toFixed(3)})`;
       const dx = Math.max(-1, Math.min(1, (mouse.x - home.x - pose.x) / 420)), dy = Math.max(-1, Math.min(1, (home.y + pose.y - mouse.y) / 320));
       const watch = state === "docked" ? live : 0; // it looks at you, and at what you point at
+      const down = state === "out" ? F.hand().side : null; // out there it looks at its hand
       model.rotation.set(1.3 + dy * 0.16 * watch, Math.PI + dx * 0.42 * watch + pose.turn, pose.roll + Math.sin(t * 0.9) * 0.02 * live, "ZXY");
       blink -= dt;
       if (blink < 0) blink = 2.4 + Math.random() * 4.5;
       lids += ((blink < 0.12 ? 0 : 1) - lids) * Math.min(1, dt * 34);
-      look(live ? lids : 1, dx * watch, dy * watch);
+      look(live ? lids : 1, down ? -down.x / 45 : dx * watch, down ? down.y / 60 : dy * watch);
       star += dt * (0.35 + eager * 4) * live;
       turnStar(star);
       thrust(pose.thrust * (0.85 + 0.15 * Math.sin(t * 41)), null);
       art.renderer.render(art.scene, art.camera);
     }
-    drawLine(home);
+    drawHand(home, dt);
+    if (state === "out" && now - tracked < 300) return; // the canvas draws the next one
     if (!dock.hidden && !document.hidden && (live || flights.size)) frame = requestAnimationFrame(draw);
   }
+  function track(now) { tracked = now; cancelAnimationFrame(frame); draw(now); }
   const wake = () => { if (!frame && !dock.hidden) { last = 0; frame = requestAnimationFrame(draw); } };
 
-  /** From the portrait up the side of the window to wherever the arrow is. */
-  function drawLine(home) {
-    const [soft, bright] = line.children;
-    const arrow = state === "out" ? F.arrows().find((a) => a.ship) : null;
+  // ---- Out on the canvas: the ship floats beside its hand, and the hand is where purposes.js says ----
+  const body = { x: 0, y: 0, vx: 0, reach: 0, grip: 0, ring: 1, at: { x: 0, y: 0 } };
+  const anchor = () => {
+    const a = F.arrows().find((o) => o.ship);
+    if (!a) return null;
     const v = F.viewport.getBoundingClientRect();
-    const tip = arrow ? { x: arrow.sx + v.left + 3, y: arrow.sy + v.top + 9 } : state === "docked" || !pose.show ? null : { x: home.x + pose.x, y: home.y + pose.y + 16 * pose.scale };
-    line.classList.toggle("on", Boolean(tip));
-    if (!tip) return;
+    return { x: a.sx + v.left, y: a.sy + v.top, moving: a.moving };
+  };
+  function follow(home, dt) {
+    const at = anchor();
+    if (!at) return;
+    const { side } = F.hand(), k = still.matches ? 1 : Math.min(1, dt * 11), was = body.x;
+    body.x += (at.x + side.x - body.x) * k;
+    body.y += (at.y + side.y - body.y) * k;
+    body.vx += ((dt ? (body.x - was) / dt : 0) - body.vx) * Math.min(1, dt * 8);
+    pose.x = body.x - home.x;
+    pose.y = body.y - home.y;
+    pose.scale = SMALL / home.k;
+    pose.roll = Math.max(-0.45, Math.min(0.45, -body.vx / 1100)); // it banks into the way it goes
+    pose.thrust = 0.35 + Math.min(0.9, Math.abs(body.vx) / 500);
+  }
+
+  /** The lifeline to the portrait, the cable, and the hand at its end. */
+  function drawHand(home, dt) {
+    const [tie, ring, cable, hand] = line.children;
+    const away = state !== "docked" && pose.show > 0;
+    line.classList.toggle("on", away);
+    if (!away) { body.reach = 0; return; }
+    const ship = { x: home.x + pose.x, y: home.y + pose.y };
     const from = { x: home.x, y: home.y + 34 * home.k };
-    const reach = Math.max(40, Math.abs(tip.y - from.y) * 0.55);
-    const d = `M${from.x.toFixed(1)} ${from.y.toFixed(1)}C${from.x.toFixed(1)} ${(from.y - reach).toFixed(1)} ${(from.x + (tip.x - from.x) * 0.3).toFixed(1)} ${(tip.y + 30).toFixed(1)} ${tip.x.toFixed(1)} ${tip.y.toFixed(1)}`;
-    soft.setAttribute("d", d);
-    bright.setAttribute("d", d);
+    const up = Math.max(30, Math.abs(ship.y - from.y) * 0.55), n = (v) => v.toFixed(1);
+    tie.setAttribute("d", `M${n(from.x)} ${n(from.y)}C${n(from.x)} ${n(from.y - up)} ${n(from.x + (ship.x - from.x) * 0.3)} ${n(ship.y + 40)} ${n(ship.x)} ${n(ship.y)}`);
+
+    const at = state === "out" ? anchor() : null, want = F.hand();
+    const swift = still.matches ? 1 : Math.min(1, dt * 16);
+    body.reach += ((at && want.reach ? 1 : 0) - body.reach) * swift;
+    body.grip += ((want.grip ? 1 : 0) - body.grip) * Math.min(1, swift * 1.8);
+    const to = at || { x: ship.x, y: ship.y + 40 };
+    const far = Math.hypot(to.x - ship.x, to.y - ship.y) || 1, ux = (to.x - ship.x) / far, uy = (to.y - ship.y) / far;
+    const size = pose.scale * home.k / SMALL;
+    const belly = { x: ship.x + ux * 13 * size, y: ship.y + uy * 13 * size };
+    const tucked = 31 * size, end = tucked + (Math.max(tucked, far) - tucked) * body.reach; // tucked under the ship, or down
+    const tip = { x: ship.x + ux * end, y: ship.y + uy * end };
+    const palm = { x: tip.x - ux * 13, y: tip.y - uy * 13 };
+    const sag = 5 * (1 - body.grip) * body.reach; // taut when it holds
+    cable.setAttribute("d", `M${n(belly.x)} ${n(belly.y)}Q${n((belly.x + palm.x) / 2 - uy * sag)} ${n((belly.y + palm.y) / 2 + ux * sag)} ${n(palm.x)} ${n(palm.y)}`);
+    hand.setAttribute("transform", `translate(${n(tip.x)} ${n(tip.y)}) rotate(${n((Math.atan2(uy, ux) * 180) / Math.PI - 90)}) scale(${Math.min(1, size).toFixed(2)})`);
+    const open = (1 - body.grip) * (10 + 20 * body.reach);
+    [[0, 1], [1, -1], [2, 1], [3, -1]].forEach(([i, way]) => hand.children[i].setAttribute("transform", `rotate(${n(open * way)} 0 -13)`));
+    if (body.ring < 1) {
+      body.ring = Math.min(1, body.ring + dt / 0.42);
+      ring.setAttribute("cx", n(body.at.x));
+      ring.setAttribute("cy", n(body.at.y));
+      ring.setAttribute("r", n(4 + 20 * (1 - (1 - body.ring) ** 3)));
+    }
+    ring.style.opacity = body.ring < 1 ? 0.75 * (1 - body.ring) : 0;
+  }
+  /** The magnet snaps: on or off, it shows. */
+  function click() {
+    const at = anchor();
+    if (at) Object.assign(body, { ring: 0, at });
+    wake();
   }
 
   const smooth = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
@@ -275,10 +332,10 @@
     flights.add(step);
     wake();
   });
-  /** Where the ship goes through the glass and becomes an arrow. */
+  /** Where the flight out becomes a flight on the canvas: just above the dock. */
   function gate() {
-    const v = F.viewport.getBoundingClientRect(), home = place();
-    return { x: Math.max(v.left + 60, home.x), y: Math.max(v.top + 60, Math.min(v.bottom - 70, home.y - 110)) };
+    const home = place();
+    return { x: home.x + 46, y: home.y - 150 * home.k };
   }
   const travel = (from, to) => (t) => {
     const e = smooth(t), bend = Math.sin(t * Math.PI);
@@ -298,10 +355,10 @@
         document.body.classList.add("ship-away");
         await over(0.32, (t) => { pose.thrust = t * 1.1; pose.x = Math.sin(t * 60) * 1.1 * (1 - t); pose.y = -t * 5; });
         const g = gate(), home = place();
-        const path = travel({ x: 0, y: -5, scale: 1 }, { x: g.x - home.x, y: g.y - home.y, scale: 0.3 });
-        await over(0.62, (t) => { path(t); pose.thrust = 1.3; pose.show = t > 0.86 ? (1 - t) / 0.14 : 1; });
-        pose.show = 0;
-        F.out(g);
+        const path = travel({ x: 0, y: -5, scale: 1 }, { x: g.x - home.x, y: g.y - home.y, scale: SMALL / home.k });
+        await over(0.6, (t) => { path(t); pose.thrust = 1.3; });
+        Object.assign(body, { x: g.x, y: g.y, vx: 0, reach: 0, grip: 0, ring: 1 });
+        F.out({ x: g.x, y: g.y + 54 }); // the hand hangs under it
         state = "out";
         wake();
       }
@@ -314,11 +371,11 @@
     returning = true;
     try {
       const g = gate();
-      if (!(await F.home(g))) return;
+      if (!(await F.home({ x: g.x, y: g.y + 54 }))) return;
       state = "landing";
       const home = place();
-      await land({ x: g.x - home.x, y: g.y - home.y, scale: 0.3 }, 0.8);
-    } finally { returning = false; steer(); }
+      await land({ x: pose.x, y: pose.y, scale: SMALL / home.k }, 0.75);
+    } finally { returning = false; rest(); }
   }
   async function land(from, seconds) {
     const path = travel(from, { x: 0, y: -6, scale: 1 });
@@ -332,18 +389,17 @@
     wake();
   }
 
-  /** Out while there is work, home a moment after it ends. */
+  /** Home a moment after the last thing it did on the canvas. */
   let resting = null;
-  function steer() {
-    if (dock.hidden) return;
+  function rest() {
     clearTimeout(resting);
-    if (working()) { if (state === "docked") launch(); return; }
-    resting = setTimeout(() => { if (working()) return; if (F.busy()) steer(); else comeHome(); }, 1100);
+    if (dock.hidden || state !== "out") return;
+    resting = setTimeout(() => { if (!F.busy()) comeHome(); }, 700);
   }
 
   function sync() {
     const chatting = Boolean(window.VoidChatState && session());
-    if (chatting === !dock.hidden) { if (chatting) { dress(); steer(); } return; }
+    if (chatting === !dock.hidden) { if (chatting) dress(); return; }
     dock.hidden = !chatting;
     document.body.classList.toggle("ship-docked", chatting);
     if (!chatting) {
@@ -357,7 +413,7 @@
       document.body.classList.remove("ship-away");
       return;
     }
-    F.useDock({ launch });
+    F.useDock({ launch, click, rest, track });
     dress();
     refresh(true);
     // Just picked: it flies from where it was hanging to its place beside you.
@@ -366,17 +422,17 @@
     if (chosen?.visible) {
       state = "landing";
       const home = place();
-      task = task.then(() => loading).then(() => land({ x: chosen.sx - home.x, y: chosen.sy - home.y, scale: chosen.scale / SCALE }, 1.35)).then(steer);
-    } else steer();
+      task = task.then(() => loading).then(() => land({ x: chosen.sx - home.x, y: chosen.sy - home.y, scale: chosen.scale / SCALE }, 1.35)).then(rest);
+    }
     wake();
   }
 
   addEventListener("void-chat", sync);
   addEventListener("void-sse-event", (e) => {
     const type = e.detail?.type;
-    if (type === "copilot_activity") { steer(); refresh(); } else if (type === "init") refresh(true);
+    if (type === "copilot_activity") refresh(); else if (type === "init") refresh(true);
   });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { wake(); refresh(true); steer(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { wake(); refresh(true); rest(); } });
   still.addEventListener("change", wake);
   addEventListener("resize", () => { wake(); if (open) tell(open); });
   setInterval(() => refresh(), 30_000);

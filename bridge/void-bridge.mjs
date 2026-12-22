@@ -914,7 +914,7 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words (params.id gives one whole card), 'canvas_show' flies the human to a card or to x,y, 'canvas_move' moves one, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words (params.id gives one whole card), 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a new place, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {

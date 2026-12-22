@@ -76,8 +76,6 @@
 .far .pu-status { font-size: .85em; gap: .35em; }
 .far .pu-status i { width: .55em; height: .55em; }
 .far .pu-goal { -webkit-line-clamp: 3; font-size: 1em; }
-.far .pf-arrow span { display: none; }
-.far .pf-arrow.near span { display: flex; }
 
 .pf-panel {
   position: absolute; z-index: 5; left: 50%; top: 50%; translate: -50% -50%;
@@ -105,26 +103,14 @@
 .pf-reader .vc { font-size: 15px; line-height: 1.55; white-space: normal; }
 .pf-reader > .pf-close { position: sticky; top: 0; float: right; width: 32px; padding: 0; font-size: 20px; border-radius: 50%; background: var(--vc-panel); }
 
-/* Arrows: screen-sized whatever the zoom, moved by transform only. */
+/* Ships of agents: screen-sized whatever the zoom, parked on their card. The copilot's own is drawn by dock.js. */
 .pf-arrows { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .pf-arrow { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity .6s ease; }
 .pf-arrow.in { animation: pfIn .5s ease both; }
 .pf-arrow.out { opacity: 0; transition-duration: 1s; }
-.pf-arrow svg { display: block; width: 16px; height: 20px; overflow: visible; }
-.pf-arrow path { fill: var(--agent); stroke: var(--vc-panel); stroke-width: 1.6; stroke-linejoin: round; filter: drop-shadow(0 1px 2px #0005); }
-.pf-arrow span {
-  position: absolute; left: 16px; top: 0; display: flex; gap: 5px; max-width: 240px; padding: 2px 8px;
-  border-radius: 4px 10px 10px 10px; background: var(--agent); color: #14121f; font-size: 12px; line-height: 1.45; white-space: nowrap;
-}
-.pf-arrow.flip span { left: auto; right: 16px; }
-.pf-arrow b { font-weight: 700; }
-.pf-arrow em { font-style: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pf-arrow em:empty { display: none; }
-.pf-arrow[data-mode="drift"] { opacity: .8; }
-.pf-arrow[data-mode="drift"] span { opacity: 0; transition: opacity .2s; }
-.pf-arrow[data-mode="drift"].near { opacity: 1; }
-.pf-arrow[data-mode="drift"].near span { opacity: 1; }
-.pf-arrow.out[data-mode] { opacity: 0; }
+.pf-arrow img { display: block; width: 40px; height: 40px; translate: -6px -14px; filter: drop-shadow(0 3px 5px #0003); }
+.pf-arrow::before { content: ""; position: absolute; left: 4px; top: 21px; width: 20px; height: 5px; border-radius: 50%; background: var(--agent); filter: blur(3px); }
+.pf-arrow.ship { display: none; } body.ship-flat .pf-arrow.ship { display: block; }
 @keyframes pfIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   body.field-moving #void-field, body.field-moving #copilot-strip, .pf-arrow { transition: none !important; animation: none; }

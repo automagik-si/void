@@ -127,7 +127,6 @@
   let size = { w: 0, h: 0 };
   let formOpen = false;
   let readingId = null;
-  let activity = null;
   let frame = 0, last = 0, clock = null, moving = null;
 
   const el = (tag, cls, text) => {
@@ -584,7 +583,7 @@
   });
   viewport.addEventListener("pointermove", (e) => {
     const old = fingers.get(e.pointerId);
-    if (!old) return hover(local(e));
+    if (!old) return;
     const now = local(e);
     const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
     fingers.set(e.pointerId, now);
@@ -709,63 +708,32 @@
     for (const it of items.values()) {
       const { p } = it;
       if (!LIVE.has(p.status)) continue;
-      const mode = p.status === "waiting" ? "rest" : p.doing ? "work" : "drift";
-      out.set(p.id, { mode, it, name: p.agent?.name || "Agent", color: color(p.agent?.color), doing: mode === "work" ? p.doing : "" });
+      out.set(p.id, { mode: p.status === "waiting" ? "rest" : "work", it, name: p.agent?.name || "Agent", color: color(p.agent?.color), kind: p.agent?.kind });
     }
+    // The copilot's ship is here only while it does something here; otherwise it is docked (dock.js).
     const s = copilot();
-    const working = activity?.state === "working";
-    // Between two questions the copilot's ship is docked beside the person (dock.js).
-    if (s && (dock ? ship.out : working)) {
-      out.set(COPILOT, { mode: ship.job ? "job" : ship.homing ? "homing" : "busy", name: s.name || "Copilot", color: color(s.id === "claude" ? "#D97757" : s.color), doing: ship.job?.label || "", kind: s.id });
-    }
+    if (s && ship.out) out.set(COPILOT, { mode: "ship", name: s.name || "Copilot", color: color(s.id === "claude" ? "#D97757" : s.color), kind: s.id });
     return out;
   }
 
-  /** A spot in sight, away from the cards when there is one. */
-  function roam() {
-    let spot;
-    for (let i = 0; i < 6; i++) {
-      spot = { x: (20 + Math.random() * Math.max(1, size.w - 90) - cam.x) / cam.z, y: (TOP + 10 + Math.random() * Math.max(1, size.h - TOP - lower() - 50) - cam.y) / cam.z };
-      if (!cards().some((c) => Math.abs(spot.x - c.x) < c.w / 2 + 20 && Math.abs(spot.y - c.y) < c.h / 2 + 20)) break;
-    }
-    return spot;
-  }
   const baseOf = (a) => {
-    if (!a.it || (a.mode !== "work" && a.mode !== "rest")) return { x: 0, y: 0 };
+    if (!a.it) return { x: 0, y: 0 };
     const at = a.it.moved || a.it.p;
     return { x: num(at.x) + num(a.it.lane?.x), y: num(at.y) + num(a.it.lane?.y) };
   };
-  function nextSpot(a) {
-    if (a.mode === "work") return { x: Math.random() * 44, y: (Math.random() - 0.5) * 6, wait: 0.4 + Math.random() * 2.2 };
-    if (a.mode === "rest") return { x: 0, y: 0, wait: 60 };
-    if (a.mode === "job" || a.mode === "homing") return { x: a.x, y: a.y, wait: 60 }; // `ship` moves it
-    if (a.mode === "busy") return { ...roam(), wait: 2.5 + Math.random() * 4 };
-    return { ...roam(), wait: 0.8 + Math.random() * 3.5 };
-  }
+  // Nothing wanders. An agent's ship is parked on its card; the copilot's goes where a job sends it, and waits there.
+  const nextSpot = (a) => ({ ...(a.it ? { x: 0, y: 0 } : { x: a.x, y: a.y }), wait: 60 });
 
   function makeArrow(id, w) {
     const node = el("div", "pf-arrow in");
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 16 20");
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", "M1.5 1.5v15l4-3.6 2.7 5.8 3-1.4-2.7-5.6h5.6z");
-    svg.append(path);
-    if (w.kind === "claude") { // the mascot is still in there
-      const eyes = document.createElementNS(svg.namespaceURI, "path");
-      eyes.setAttribute("class", "pf-eyes");
-      eyes.setAttribute("d", "M4.2 7.6v2.6M7.6 8.6v2.4");
-      svg.append(eyes);
-    }
-    node.classList.toggle("ship", id === COPILOT);
-    const label = el("span");
-    const name = el("b"), doing = el("em");
-    label.append(name, doing);
-    node.append(svg, label);
+    const pic = el("img");
+    pic.src = `/matrix/ships/${{ codex: "codex", antigravity: "violet", alex: "human" }[w.kind] || "claude"}.png`;
+    pic.alt = "";
+    node.classList.toggle("ship", id === COPILOT); // drawn by dock.js, unless the page has no 3D
+    node.append(pic);
     layer.append(node);
-    const spot = w.it ? { x: 0, y: 0 } : (id === COPILOT && ship.from) || roam();
-    const a = { id, node, name, doing, mode: w.mode, it: w.it, x: spot.x, y: spot.y, hop: null, wait: 0, home: spot };
-    // A new agent comes into sight beside its own card.
-    if (a.mode === "drift" && a.it) Object.assign(a, { x: num(w.it.p.x) - CARD.w / 2 - 34, y: num(w.it.p.y) + 20 });
+    const spot = (id === COPILOT && ship.from) || { x: 0, y: 0 };
+    const a = { id, node, mode: w.mode, it: w.it, x: spot.x, y: spot.y, hop: null, wait: 60, home: spot };
     return a;
   }
 
@@ -787,13 +755,11 @@
         clearTimeout(a.gone);
         a.gone = null;
         a.node.classList.remove("out");
-        if (still.matches && (a.mode === "work" || a.mode === "rest")) a.x = a.y = 0;
+        if (a.it) a.x = a.y = 0;
       }
       a.it = w.it;
       a.node.style.setProperty("--agent", w.color);
       a.node.dataset.mode = a.mode;
-      setText(a.name, w.name);
-      setText(a.doing, clip(w.doing, 60));
     }
     for (const [id, a] of arrows) {
       if (want.has(id) || a.gone) continue;
@@ -817,20 +783,15 @@
     a.sx = (base.x + a.x) * cam.z + cam.x;
     a.sy = (base.y + a.y) * cam.z + cam.y;
     a.node.style.transform = `translate3d(${a.sx.toFixed(1)}px, ${a.sy.toFixed(1)}px, 0)`;
-    // Near the right edge the name goes to the arrow's left, so it is not cut off.
-    const flip = a.sx > size.w - 170;
-    if (flip !== a.flip) a.node.classList.toggle("flip", (a.flip = flip));
   }
   function paint() { for (const a of arrows.values()) place(a); }
-  function hover(at) {
-    for (const a of arrows.values()) a.node.classList.toggle("near", Math.hypot(at.x - a.sx - 8, at.y - a.sy - 10) < 18);
-  }
-
   function animate(now) {
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
-    for (const a of arrows.values()) { step(a, dt, nextSpot); place(a); }
+    for (const a of arrows.values()) step(a, dt, nextSpot);
     for (const tell of ship.frames) tell(Math.min(dt, 0.1));
+    paint();
+    if (ship.out) dock?.track?.(now); // in the same frame, so the hand is exactly on what it holds
     frame = requestAnimationFrame(animate);
   }
   const sheet = document.getElementById("term-sheet");
@@ -889,7 +850,6 @@
     const d = e.detail;
     if (d?.type === "purposes") receive(d.purposes);
     else if (d?.type === "init") load();
-    else if (d?.type === "copilot_activity") { activity = d.activity || null; syncArrows(); run(); }
     else if (d?.type === "copilot_state") { syncArrows(); run(); }
   });
 
@@ -899,13 +859,13 @@
 
   function init() {
     document.querySelector(".top-actions")?.prepend(newButton);
-    activity = window.VoidCopilot?.getActivity?.() || null;
     load();
     sync();
   }
-  // ---- The copilot's arrow: where it flies, what it draws ----
+  // ---- The copilot's ship on the canvas: where it flies, what its magnetic hand does ----
   let dock = null;
-  const ship = { out: false, homing: null, from: null, job: null, frames: new Set() };
+  // `side` is where the ship floats, seen from its hand, in px of the screen. `reach`: the hand is down. `grip`: it holds.
+  const ship = { out: false, homing: null, from: null, job: null, frames: new Set(), side: { x: 0, y: -54 }, reach: false, grip: false };
   const queue = [];
   const mine = () => arrows.get(COPILOT);
   const frames = (each) => new Promise((resolve) => { // each(dt) returns true when it is finished
@@ -922,9 +882,15 @@
     a.hop.dur = seconds ?? clamp(0.25 + Math.hypot(to.x - a.x, to.y - a.y) * cam.z / 900, 0.3, 1.1);
     return frames(() => !a.hop);
   }
+  /** Waits until the window has arrived and hangs level: a leaning card is not where it seems. */
+  function steady() { let left = 3; return frames((dt) => !engine || (left -= dt) <= 0); }
+  /** The hand goes down and snaps shut on what is under it, or only taps it. */
+  async function grab() { await steady(); ship.reach = true; await pause(0.2); ship.grip = true; dock?.click?.(); await pause(0.14); }
+  async function letGo() { ship.grip = false; dock?.click?.(); await pause(0.16); ship.reach = false; }
+  const side = (x, y) => { ship.side = { x, y }; };
   const mayFly = () => performance.now() - handsOn > 4000;
 
-  /** One job of the arrow at a time, in order. While it has jobs it does not wander. */
+  /** One job at a time, in order. The first one calls the ship out; after the last one it goes home. */
   async function work() {
     if (ship.job) return;
     for (let job; (job = queue.shift()); ) {
@@ -934,11 +900,12 @@
         syncArrows();
         run();
         await job.go();
-      } catch (err) { console.error(err); } finally { job.end?.(); ship.job = null; }
+      } catch (err) { console.error(err); } finally { job.end?.(); ship.job = null; ship.reach = ship.grip = false; }
     }
     syncArrows();
+    dock?.rest?.();
   }
-  const order = (label, go, end) => { queue.push({ label, go, end }); work(); };
+  const order = (go, end) => { queue.push({ go, end }); work(); };
 
   /** Brings a card into the window, with what was drawn just before it when both fit and stay readable. */
   let before = null; // { boxes, at }
@@ -950,47 +917,48 @@
     fly(both && both.z >= 0.6 ? both : framing([box]));
   }
 
-  /** A new card: the arrow pulls it open from corner to corner, then stays with what is being written in it. */
+  /** A new card: the hand takes its corner, pulls it open, and holds on for as long as it is being written. */
   function deploy(id, writing) {
     let c = cardsDrawn.get(id);
     if (!c) return;
     const show = () => { c.el.classList.remove("coming", "opening"); c.el.style.clipPath = ""; };
     if (still.matches || document.hidden || !field.classList.contains("open")) return show();
     c.el.classList.add("coming");
-    let newest = null;
-    const eyes = new MutationObserver((list) => {
-      for (const m of list) for (const n of m.addedNodes) newest = n.nodeType === 1 ? n : n.parentElement || newest;
-    });
-    eyes.observe(c.el, { childList: true, subtree: true, characterData: true });
-    order(`Drawing ${c.title || ""}`.trim(), async () => {
+    order(async () => {
       if (mayFly()) follow(c);
-      await glide({ x: c.x - 4, y: c.y - 4 });
+      side(-34, -44);
+      await glide({ x: c.x + 5, y: c.y + 5 });
+      await grab();
       c.el.classList.replace("coming", "opening");
+      side(48, -30);
       const a = mine();
       let t = 0;
       await frames((dt) => {
         c = cardsDrawn.get(id) || c; // it grows while it is written
-        t = Math.min(1, t + dt / 0.75);
-        const e = ease(t);
-        c.el.style.clipPath = `inset(-2px calc(100% - ${(c.w * e).toFixed(1)}px) calc(100% - ${(c.h * e).toFixed(1)}px) -2px round 20px)`;
-        if (a) { a.hop = null; a.x = c.x + c.w * e; a.y = c.y + c.h * e; }
+        t = Math.min(1, t + dt / 0.85);
+        const e = ease(t), w = Math.max(10, c.w * e), h = Math.max(10, c.h * e);
+        c.el.style.clipPath = `inset(-2px calc(100% - ${w.toFixed(1)}px) calc(100% - ${h.toFixed(1)}px) -2px round 20px)`;
+        if (a) { a.hop = null; a.x = c.x + w - 5; a.y = c.y + h - 5; }
         return t >= 1;
       });
       show();
-      // Follow the pen for as long as the reply is being written.
-      for (let i = 0; i < 400 && writing() && mine(); i++) {
-        const r = newest?.isConnected ? newest.getBoundingClientRect() : null;
-        newest = null;
-        if (!r?.width) { await pause(0.25); continue; }
-        const v = viewport.getBoundingClientRect();
-        await glide({ x: (Math.min(r.right, r.left + 340) - v.left - cam.x) / cam.z, y: (r.bottom - v.top - cam.y) / cam.z - 6 }, 0.35);
+      while (writing() && mine()) {
+        const until = performance.now() + 6000;
+        await frames((dt) => {
+          c = cardsDrawn.get(id) || c;
+          const k = Math.min(1, dt * 9);
+          a.x += (c.x + c.w - 5 - a.x) * k;
+          a.y += (c.y + c.h - 5 - a.y) * k;
+          return !writing() || performance.now() > until;
+        });
+        if (!frame) break;
       }
       c = cardsDrawn.get(id) || c;
       if (mayFly() && (c.y + c.h) * cam.z + cam.y > size.h - lower()) fly(framing([{ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h }]));
-      await glide({ x: c.x + c.w + 14, y: c.y + c.h - 10 }, 0.45);
+      await glide({ x: c.x + c.w - 5, y: c.y + c.h - 5 }, 0.25);
       glow(c.el);
-      await pause(0.5);
-    }, () => { eyes.disconnect(); show(); });
+      await letGo();
+    }, show);
   }
   function glow(node) {
     node.classList.remove("lit");
@@ -999,22 +967,67 @@
     setTimeout(() => node.classList.remove("lit"), 2600);
   }
 
-  /** Takes the person to a card, or to a place: the arrow goes ahead and the window follows. */
+  /** Takes the person to a card, or to a place: the ship goes there, the window follows, and the hand taps it. */
   function show({ card, x, y }) {
     const c = card && cardsDrawn.get(card);
     const it = card && items.get(card);
     if (card && !c && !it) return false;
     const at = it ? it.moved || it.p : null;
-    const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: CARD.w, h: CARD.h } : { x, y, w: 500, h: 320 };
+    const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: CARD.w, h: it.card.offsetHeight || CARD.h } : { x, y, w: 500, h: 320 };
     touched = true;
-    order(c?.title ? `Going to ${c.title}` : `Going to ${Math.round(box.x)}, ${Math.round(box.y)}`, async () => {
+    order(async () => {
       fly(framing([box]));
-      await glide({ x: box.x - box.w / 2 + 6, y: box.y - box.h / 2 - 26 / cam.z }, 1.1); // above it, so its name covers nothing
+      side(0, -54);
+      await glide(card ? { x: box.x + box.w * 0.3, y: box.y - box.h / 2 + 4 } : { x, y }, 1);
       const node = c?.el || it?.card;
+      await grab();
       if (node) glow(node);
-      await pause(1.2);
+      await letGo();
+      await pause(0.9);
     });
     return true;
+  }
+
+  /**
+   * The copilot moves a card: its ship takes it by the top edge and carries it over. Moved again before it is there, it
+   * is carried on from where it is. Returns where to draw the card until `done()`, or null when nobody would see it.
+   */
+  const tows = new Map(); // id -> { at, to, done }
+  function tow(id, from, to, done) {
+    const under = tows.get(id);
+    if (under) { Object.assign(under, { to, done }); return under.at; }
+    const c = cardsDrawn.get(id);
+    if (!c || still.matches || document.hidden || !field.classList.contains("open")) return null;
+    const trip = { at: from, to, done };
+    tows.set(id, trip);
+    order(async () => {
+      const box = (p) => ({ x: p.x + c.w / 2, y: p.y + c.h / 2, w: c.w, h: c.h });
+      const held = (p) => ({ x: p.x + c.w / 2, y: p.y + 4 });
+      if (mayFly()) fly(framing([box(trip.at), box(trip.to)]));
+      side(0, -54);
+      await glide(held(trip.at));
+      await grab();
+      c.el.classList.add("dragging");
+      const a = mine();
+      for (let to = null; to !== trip.to && a && frame; ) {
+        to = trip.to;
+        const from = trip.at, seconds = clamp(Math.hypot(to.x - from.x, to.y - from.y) * cam.z / 420, 0.6, 1.8);
+        let t = 0;
+        await frames((dt) => {
+          t = Math.min(1, t + dt / seconds);
+          const e = ease(t);
+          trip.at = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+          c.el.style.transform = `translate(${trip.at.x}px, ${trip.at.y}px)`;
+          Object.assign(a, held(trip.at), { hop: null });
+          return t >= 1 || trip.to !== to;
+        });
+      }
+      tows.delete(id);
+      trip.done();
+      glow(c.el);
+      await letGo();
+    }, () => { c.el.classList.remove("dragging"); if (tows.delete(id)) trip.done(); });
+    return trip.at;
   }
 
   const inWorld = (p) => { const v = viewport.getBoundingClientRect(); return { x: (p.x - v.left - cam.x) / cam.z, y: (p.y - v.top - cam.y) / cam.z }; };
@@ -1022,9 +1035,11 @@
   window.VoidField = {
     field, world, viewport, deck,
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
-    middle, cards, fly, show, deploy, showAll,
+    middle, cards, fly, show, deploy, tow, showAll,
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
-    arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT })),
+    arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
+    /** How the ship floats over its hand, for dock.js. */
+    hand: () => ({ side: ship.side, reach: ship.reach, grip: ship.grip }),
     onChange(tell) { watchers.add(tell); return () => watchers.delete(tell); },
     /** web/app says what it drew. `h` is measured by it. */
     setCard(id, card) {
@@ -1032,15 +1047,16 @@
       sync();
     },
     drag: dragBy,
-    /** dock.js: `launch()` flies the ship out and then calls `out(point)`. */
+    /** dock.js: `launch()` flies the ship out and then calls `out(point)`; `click()` is the hand; `rest()`: no more jobs. */
     useDock(d) { dock = d; syncArrows(); },
     out(point) { ship.out = true; ship.homing = null; ship.from = point ? inWorld(point) : null; syncArrows(); run(); },
     busy: () => Boolean(ship.job || queue.length),
-    /** Brings the arrow to this point of the screen, and takes it off the canvas. */
+    /** Brings the ship to this point of the screen, and hands it back to the dock. */
     async home(point) {
       if (ship.job || !ship.out) return false;
       const token = (ship.homing = {});
       syncArrows();
+      side(0, -54);
       await glide(inWorld(point), 0.7);
       if (ship.homing !== token) return false; // called out again on the way
       const a = mine();

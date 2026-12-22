@@ -22,6 +22,7 @@ type Field = {
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
   show(look: Look): boolean;
+  tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
 declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[] }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void } }
 
@@ -59,12 +60,15 @@ addEventListener("void-sse-event", (e) => {
   const cards = kept.cards.filter((c) => !d.removed.includes(c.id));
   for (const c of d.changed as Stored[]) {
     const i = cards.findIndex((o) => o.id === c.id);
+    if (i >= 0 && d.towed?.includes(c.id)) towing.set(c.id, { x: cards[i].x, y: cards[i].y });
     if (i < 0) cards.push(c); else cards[i] = c;
   }
   if (d.changed.length || d.removed.length) setKept({ cards });
   if (d.look) looks.forEach((f) => f(d.look));
 });
 void load();
+/** Cards a copilot moved, with the place its ship still has to fetch them from. */
+const towing = new Map<string, { x: number; y: number }>();
 const useKept = () => useSyncExternalStore((f) => { keptChanged.add(f); return () => keptChanged.delete(f); }, () => kept);
 
 /** The canvas with the reply being written on it. The reply stays drawn until Void has kept it. */
@@ -110,7 +114,11 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
     });
   }, [card.id]);
   // Void's word is final: once it has the new place, or another one, this stops insisting on its own.
-  useEffect(() => setMoved(null), [card.x, card.y]);
+  useLayoutEffect(() => {
+    const from = towing.get(card.id);
+    towing.delete(card.id);
+    setMoved(from ? field.tow(card.id, from, { x: card.x, y: card.y }, () => setMoved(null)) : null);
+  }, [card.x, card.y]);
   useLayoutEffect(() => { if (fresh) field.deploy(card.id, () => pen.current); }, [card.id, card.version]);
   useEffect(() => {
     if (writing) return;
