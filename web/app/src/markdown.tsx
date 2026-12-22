@@ -19,6 +19,7 @@ export const Markdown = memo(function Markdown({ text, streaming = false }: { te
       className="vc-prose"
       plugins={plugins}
       controls={controls}
+      linkSafety={{ enabled: false }}
       mode={streaming ? "streaming" : "static"}
       isAnimating={streaming}
       caret={streaming ? "block" : undefined}

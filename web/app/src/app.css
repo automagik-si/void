@@ -127,3 +127,24 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .md-bars b { font-weight: 550; } .md-bars span { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--space-muted); } .md-bars em { margin-left: auto; font-style: normal; }
 .md-programs { position: relative; } .md-by { position: absolute; right: 0; display: flex; gap: 12px; font-size: 13px; } .md .md-by button { padding: 0; color: var(--space-muted); cursor: pointer; } .md .md-by button[aria-pressed="true"] { color: var(--space-ink); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { :is(.fl-arc, .fl-box, .fl-box circle, .md-bars i) { transition: none; } }
+
+/* Arca's question: above the line you type in, so nothing on the canvas can cover it. */
+.va-ask-arca { flex: none; margin: 6px 12px 4px; padding: 13px 15px; border: 1px solid var(--vc-line); border-radius: 14px; background: var(--vc-soft); font-size: 14px; line-height: 1.45; }
+.va-ask-arca.danger { border-color: color-mix(in srgb, #d64559 55%, var(--vc-line)); }
+.va-ask-arca header { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--space-muted); }
+.va-ask-arca h3 { margin: 3px 0 2px; font-size: 16px; overflow-wrap: anywhere; }
+.va-ask-arca p { margin: 2px 0; }
+.va-ask-arca p.bad { color: #c23a4d; }
+:root:not([data-theme="day"]) .va-ask-arca p.bad { color: #ff9aa8; }
+.va-ask-arca dl { margin: 6px 0; display: grid; gap: 2px; }
+.va-ask-arca dl > div { display: flex; gap: 10px; }
+.va-ask-arca dt { flex: 0 0 116px; color: var(--space-muted); }
+.va-ask-arca dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.va-ask-arca summary { cursor: pointer; color: var(--space-muted); font-size: 13px; }
+.va-ask-arca details[open] { max-height: 180px; overflow-y: auto; }
+.va-ask-arca footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--space-muted); }
+.va-ask-arca footer :is(button, a) { min-height: 38px; padding: 0 16px; display: inline-flex; align-items: center; border: 1px solid var(--vc-line); border-radius: 10px; font-size: 14px; color: var(--space-ink); cursor: pointer; text-decoration: none; }
+.va-ask-arca footer .yes { background: var(--space-ink); border-color: var(--space-ink); color: var(--vc-page); font-weight: 600; }
+.va-ask-arca footer :is(button, a):focus-visible { outline: 2px solid var(--space-accent, #5aa8ff); outline-offset: 2px; }
+.va-ask-arca footer button:disabled { opacity: .6; cursor: default; }
+.va-ask-arca.done { color: var(--space-ink); }

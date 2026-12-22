@@ -8,6 +8,7 @@ import { JSONUIProvider, Renderer } from "@json-render/react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { Approvals } from "./approvals";
 import { Markdown } from "./markdown";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look } from "./protocol";
 import { registry, reply } from "./registry";
@@ -138,13 +139,18 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
     const added = [...parts()].filter((n) => !had.has(n) && had.has(n.parentElement!)) as HTMLElement[];
     if (added.length) field.build(card.id, added);
   }, [card.spec]);
+  // Void keeps how tall it came out, so that nothing is put on top of it. Live numbers can make it grow long after it was drawn.
   useEffect(() => {
-    if (writing) return;
-    const later = setTimeout(() => {
-      const h = el.current?.offsetHeight ?? 0;
-      if (h && Math.abs(h - card.h) >= 8) void send("measure", { id: card.id, h });
-    }, 1500);
-    return () => clearTimeout(later);
+    const node = el.current;
+    if (writing || !node) return;
+    let later = 0;
+    const tell = () => {
+      clearTimeout(later);
+      later = window.setTimeout(() => { if (Math.abs(node.offsetHeight - card.h) >= 8) void send("measure", { id: card.id, h: node.offsetHeight }); }, 1500);
+    };
+    const grown = new ResizeObserver(tell);
+    grown.observe(node);
+    return () => { clearTimeout(later); grown.disconnect(); };
   }, [writing, card.id, card.version, card.h]);
 
   return (
@@ -282,6 +288,7 @@ function App() {
         </div>,
         chat.host,
       )}
+      <Approvals host={chat.host} />
     </>
   );
 }

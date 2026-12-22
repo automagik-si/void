@@ -86,6 +86,7 @@ import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createServerWatch } from "./server-watch.mjs";
+import { createApprovals } from "./approvals.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
@@ -126,6 +127,16 @@ const copilotManager = createCopilotManager({
 
 const serverWatch = createServerWatch();
 const fleetWatch = createFleetWatch();
+// Arca's cards, answered in Void's own window. That window has its own https address, because a passkey needs one.
+const approvals = createApprovals({
+  stateDir: STATE_DIR,
+  auto: !PRACTICE,
+  onEvent: (evt) => {
+    broadcastMatrixEvent(evt);
+    if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). Go on with what waited for it.`);
+  },
+});
+const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
@@ -272,6 +283,7 @@ const scriptEngine = createScriptEngine({
 });
 const TLS_CERT = path.join(STATE_DIR, "tls/cert.pem");
 const TLS_KEY = path.join(STATE_DIR, "tls/key.pem");
+const WINDOW_CERT = path.join(STATE_DIR, "tls/window-cert.pem"); // void.localhost, made by scripts/arca-approvals.sh
 const WEB_XR_HTML = path.join(REPO_ROOT, "web/xr/index.html");
 const PETS_DIR = process.env.VOID_PETS_DIR || path.join(REPO_ROOT, "assets/pets");
 const DOCTOR_HC_TARGET = process.env.VOID_DOCTOR_HC || process.env.ARCA_VOID_DOCTOR_HC || "";
@@ -1831,6 +1843,10 @@ if (process.argv.includes("--stdio")) {
         });
       }
       const page = ["/", "/matrix", "/matrix/", "/matrix/index.html", "/xr", "/xr/", "/void"].includes(url.pathname);
+      const own = approvals.origin();
+      if (!human && page && own === url.origin) {
+        return new Response(null, { status: 302, headers: { Location: `${PUBLIC_ORIGIN}/auth/window`, "Cache-Control": "no-store" } });
+      }
       if (!human && page) {
         const ret = ["/xr", "/xr/", "/void"].includes(url.pathname) ? "xr" : "matrix";
         const login = new URLSearchParams({return_to:ret});
@@ -2281,6 +2297,8 @@ if (process.argv.includes("--stdio")) {
       if (purposeResp) return purposeResp;
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });
       if (canvasResp) return canvasResp;
+      const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });
+      if (approvalResp) return approvalResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));
       if (serverResp) return serverResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
@@ -2626,11 +2644,30 @@ if (process.argv.includes("--stdio")) {
         });
       }
 
+      // The sign-in ends at PUBLIC_ORIGIN. Void's own window has another address: a code that works once brings it there.
+      if (url.pathname === "/auth/window") {
+        const own = approvals.origin();
+        const go = (Location, more = {}) => new Response(null, { status: 302, headers: { Location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", ...more } });
+        for (const [key, c] of windowCodes) if (Date.now() - c.at > 30_000) windowCodes.delete(key);
+        if (!own) return go("/matrix");
+        if (url.origin === own) {
+          const code = windowCodes.get(url.searchParams.get("code") || "");
+          windowCodes.delete(url.searchParams.get("code") || "");
+          return code ? go("/matrix", { "Set-Cookie": `void_session=${code.sid}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax; Secure` }) : go(human ? "/matrix" : `${PUBLIC_ORIGIN}/auth/window`);
+        }
+        if (!human) return go("/auth/oidc/start?return_to=window");
+        const key = crypto.randomUUID();
+        windowCodes.set(key, { sid: /(?:^|;\s*)void_session=([^;]+)/.exec(cookie)[1], at: Date.now() });
+        return go(`${own}/auth/window?code=${key}`);
+      }
+
       // Automagik ID OIDC PKCE Flow
       if (url.pathname === "/auth/oidc/start") {
         try {
           if (url.hostname !== new URL(PUBLIC_ORIGIN).hostname) {
-            return Response.redirect(new URL(url.pathname+url.search, PUBLIC_ORIGIN),302);
+            const there = new URL(url.pathname+url.search, PUBLIC_ORIGIN);
+            if (url.origin === approvals.origin()) there.searchParams.set("return_to", "window"); // and back here
+            return Response.redirect(there,302);
           }
           const inviteToken = url.searchParams.get("invite") || null;
           const pet = url.searchParams.get("pet") || "human";
@@ -2878,15 +2915,14 @@ if (process.argv.includes("--stdio")) {
     websocket: unifiedWebsocketHandlers,
   });
 
-  if (fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY)) {
+  if ((fs.existsSync(TLS_CERT) && fs.existsSync(TLS_KEY)) || fs.existsSync(WINDOW_CERT)) {
     const tlsServer = Bun.serve({
       hostname: HOST,
       port: HTTPS_PORT,
       idleTimeout: 0,
-      tls: {
-        cert: Bun.file(TLS_CERT),
-        key: Bun.file(TLS_KEY),
-      },
+      tls: [TLS_CERT, WINDOW_CERT].filter((f) => fs.existsSync(f)).map((f) => ({
+        cert: Bun.file(f), key: Bun.file(f.replace(/cert\.pem$/, "key.pem")), ...(f === WINDOW_CERT ? { serverName: "void.localhost" } : {}),
+      })),
       fetch: (req, srv) => handleHttpRequest(req, srv),
       websocket: unifiedWebsocketHandlers,
     });

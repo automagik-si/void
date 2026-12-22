@@ -77,6 +77,16 @@ Ask your copilot for mission control. Every machine of your Arca stands on the c
 
 The numbers come from each machine's own Arca, read with its viewer token: `GET /api/fleet` (`bridge/fleet-watch.mjs`). Programs come from `GET /api/server` (`bridge/server-watch.mjs`). Both are kept in memory only.
 
+### Approvals: Arca asks, you answer here
+
+When something in your [Arca](https://github.com/automagik-si/arca) waits for your yes, its card appears above the line you type in: what it does, what it uses, how to undo it. Approve with your passkey or decline, without leaving Void. Your copilot is told, and goes on.
+
+```bash
+scripts/arca-approvals.sh      # once, on the computer Arca and Void run on; read its first lines for what it changes
+```
+
+A passkey needs an https address, so Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The passkey signs the exact card you saw and Arca checks it; Void only carries the answer, so no agent in it can approve for you.
+
 ### Purposes: agents on the canvas
 
 **New purpose** in the top bar gives one agent a goal and a time limit. Neither can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.

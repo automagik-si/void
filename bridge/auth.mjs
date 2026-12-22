@@ -288,7 +288,7 @@ export async function startOidcLogin({ inviteToken = null, pet = "human", return
   for (const [key, flow] of pendingOidcFlows) {
     if (Date.now() - flow.createdAt > 300_000) pendingOidcFlows.delete(key);
   }
-  const destination = ["/xr", "/messenger"].includes(returnTo) ? returnTo : "/matrix";
+  const destination = returnTo === "/window" ? "/auth/window" : ["/xr", "/messenger"].includes(returnTo) ? returnTo : "/matrix";
   // Keep the conversation local to this one login. Neither state nor the
   // registered callback URL sent to the identity provider carries the actor.
   const actorId = returnTo === "/matrix" ? matrixDmId(dm) : null;
