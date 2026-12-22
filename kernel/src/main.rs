@@ -11,6 +11,74 @@ fn parse_bool(val: &str, default: bool) -> bool {
     }
 }
 
+/// Read the `serve` options. Anything unknown or malformed is an error: a mistyped `--practice` or
+/// `--state-dir` must not quietly start a live or unsaved world.
+fn parse_serve(args: &[String]) -> Result<(String, NodeConfig), String> {
+    fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
+        value.parse().map_err(|_| format!("{flag} cannot be {value:?}"))
+    }
+    let mut host = "127.0.0.1".to_string();
+    let mut port = "7788".to_string();
+    let mut bind = None;
+    let mut cfg = NodeConfig::default();
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        if flag == "--practice" {
+            cfg.practice = true;
+            continue;
+        }
+        let known = [
+            "--bind", "--host", "--port", "--state-dir", "--token-file", "--node-id", "--name", "--origin-x", "--origin-y", "--radius",
+            "--steward", "--governance", "--quorum", "--entry-policy",
+        ];
+        if !known.contains(&flag.as_str()) {
+            return Err(format!("unknown option {flag}"));
+        }
+        let value = rest
+            .next()
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
+            .ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--bind" => bind = Some(value.clone()),
+            "--host" => host = value.clone(),
+            "--port" => port = value.clone(),
+            "--state-dir" => cfg.state_dir = Some(value.into()),
+            "--token-file" => {
+                let token = std::fs::read_to_string(value).map_err(|e| format!("{flag} {value}: {e}"))?.trim().to_string();
+                if token.is_empty() {
+                    return Err(format!("{flag} {value} is empty"));
+                }
+                cfg.token = Some(token);
+            }
+            "--node-id" => cfg.node_id = value.clone(),
+            "--name" => cfg.name = value.clone(),
+            "--origin-x" => cfg.origin[0] = number(flag, value)?,
+            "--origin-y" => cfg.origin[1] = number(flag, value)?,
+            "--radius" => cfg.radius = number(flag, value)?,
+            "--steward" => cfg.steward = value.clone(),
+            "--governance" => {
+                cfg.governance_model = match value.to_ascii_lowercase().as_str() {
+                    "solo" => GovernanceModel::Solo,
+                    "council" => GovernanceModel::Council,
+                    "quorum" => GovernanceModel::Quorum,
+                    _ => return Err(format!("{flag} cannot be {value:?}")),
+                }
+            }
+            "--quorum" => cfg.quorum_votes = number::<usize>(flag, value)?.max(1),
+            "--entry-policy" => {
+                cfg.entry_policy = match value.to_ascii_lowercase().as_str() {
+                    "open" => EntryPolicy::Open,
+                    "invited" => EntryPolicy::Invited,
+                    "trusted_peers_only" => EntryPolicy::TrustedPeersOnly,
+                    _ => return Err(format!("{flag} cannot be {value:?}")),
+                }
+            }
+            _ => unreachable!("listed above"),
+        }
+    }
+    Ok((bind.unwrap_or(format!("{host}:{port}")), cfg))
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("verify");
@@ -20,68 +88,13 @@ fn main() {
             println!("void-kernel {}", env!("CARGO_PKG_VERSION"));
         }
         "serve" => {
-            let mut host = "127.0.0.1".to_string();
-            let mut port = "7788".to_string();
-            let mut cfg = NodeConfig::default();
-            let mut i = 2;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--host" if i + 1 < args.len() => {
-                        host = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--port" if i + 1 < args.len() => {
-                        port = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--node-id" if i + 1 < args.len() => {
-                        cfg.node_id = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--name" if i + 1 < args.len() => {
-                        cfg.name = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--origin-x" if i + 1 < args.len() => {
-                        cfg.origin[0] = args[i + 1].parse().unwrap_or(cfg.origin[0]);
-                        i += 2;
-                    }
-                    "--origin-y" if i + 1 < args.len() => {
-                        cfg.origin[1] = args[i + 1].parse().unwrap_or(cfg.origin[1]);
-                        i += 2;
-                    }
-                    "--radius" if i + 1 < args.len() => {
-                        cfg.radius = args[i + 1].parse().unwrap_or(cfg.radius);
-                        i += 2;
-                    }
-                    "--steward" if i + 1 < args.len() => {
-                        cfg.steward = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--governance" if i + 1 < args.len() => {
-                        cfg.governance_model = match args[i + 1].to_ascii_lowercase().as_str() {
-                            "council" => GovernanceModel::Council,
-                            "quorum" => GovernanceModel::Quorum,
-                            _ => GovernanceModel::Solo,
-                        };
-                        i += 2;
-                    }
-                    "--quorum" if i + 1 < args.len() => {
-                        cfg.quorum_votes = args[i + 1].parse().unwrap_or(1).max(1);
-                        i += 2;
-                    }
-                    "--entry-policy" if i + 1 < args.len() => {
-                        cfg.entry_policy = match args[i + 1].to_ascii_lowercase().as_str() {
-                            "invited" => EntryPolicy::Invited,
-                            "trusted_peers_only" => EntryPolicy::TrustedPeersOnly,
-                            _ => EntryPolicy::Open,
-                        };
-                        i += 2;
-                    }
-                    _ => i += 1,
+            let (addr, mut cfg) = match parse_serve(&args[2..]) {
+                Ok(parsed) => parsed,
+                Err(why) => {
+                    eprintln!("void-kernel serve: {why}");
+                    std::process::exit(2);
                 }
-            }
-            let addr = format!("{host}:{port}");
+            };
             cfg.endpoint = format!("http://{addr}");
             if let Err(e) = void_kernel::server::run_server(&addr, cfg) {
                 eprintln!("void-kernel server failed on {addr}: {e}");
@@ -158,9 +171,34 @@ fn main() {
             );
         }
         other => {
-            eprintln!("Usage: void-kernel [serve --node-id ID --port N | verify | fork | --version]");
+            eprintln!("Usage: void-kernel [serve [--practice] [--bind HOST:PORT] [--state-dir DIR] [--token-file FILE] [--node-id ID] | verify | fork | --version]");
             eprintln!("Unknown command: {other}");
             std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_serve;
+
+    fn parse(line: &str) -> Result<(String, super::NodeConfig), String> {
+        parse_serve(&line.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn serve_reads_the_space_options() {
+        let (addr, cfg) = parse("--practice --bind 0.0.0.0:7788 --state-dir /void/state").unwrap();
+        assert_eq!(addr, "0.0.0.0:7788");
+        assert!(cfg.practice);
+        assert_eq!(cfg.state_dir.unwrap().to_str(), Some("/void/state"));
+        assert_eq!(parse("--host 127.0.0.1 --port 7888").unwrap().0, "127.0.0.1:7888");
+    }
+
+    #[test]
+    fn serve_refuses_what_it_does_not_understand() {
+        for line in ["--practise", "--state-dir", "--state-dir --practice", "extra", "--token-file /nonexistent/token", "--quorum many", "--governance king"] {
+            assert!(parse(line).is_err(), "{line}");
         }
     }
 }
