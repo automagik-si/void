@@ -84,6 +84,7 @@ import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
+import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createPractice } from "./practice.mjs";
 import { currentVersion } from "./version.mjs";
@@ -121,6 +122,12 @@ const copilotManager = createCopilotManager({
 const spaceManager = createSpaceManager({
   stateDir: STATE_DIR,
   kernelUrl: KERNEL_URL,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+});
+
+const purposeManager = createPurposeManager({
+  stateDir: STATE_DIR,
+  repoRoot: REPO_ROOT,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 
@@ -968,6 +975,7 @@ const TOOLS = [
       },
     },
   },
+  PURPOSE_TOOL,
 ];
 
 const RESOURCES = [
@@ -990,6 +998,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
   }
   const actor = sessionActor(sid, meta);
   switch (name) {
+    case "void_purpose":
+      return purposeManager.tool(args);
     /* ---- v2 Zero-Shot Pilot Tools ---- */
     case "void_sense": {
       const scope = args.scope || "world";
@@ -2248,6 +2258,8 @@ if (process.argv.includes("--stdio")) {
         ownerName: OWNER_NAME,
       });
       if (pluginResp) return pluginResp;
+      const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders });
+      if (purposeResp) return purposeResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({
           ok: true,
@@ -2857,6 +2869,7 @@ if (process.argv.includes("--stdio")) {
 
   // The copilot kept running while the bridge was away. It needs /mcp, so this comes last.
   if (!PRACTICE) copilotManager.resume();
+  if (!PRACTICE) purposeManager.resume();
 
   console.error(`[void-bridge] v${STARTED_AS} Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix, /xr & /mcp`);
 }

@@ -49,11 +49,14 @@ function hc(args, { env, timeout = 5000 } = {}) {
 
 /**
  * cfg: { copilotId, termName, cwd, spaceSlug, mcpPath, mcpUrl, briefPath, settingsPath, logPath, logOffset, env }
+ * A caller that runs something else passes its own `program` (same shape as COPILOT_PROGRAMS), `purpose` label
+ * and extra `settings`; with `single`, a program that is gone is never started again.
  * Callbacks: onRecord(record), onSession(id), onStatus(state, { snapshot }), onOpen({ hc_id }), onGone().
  */
 export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOpen, onGone }) {
   const { termName: name, settingsPath, env = process.env } = cfg;
-  const program = COPILOT_PROGRAMS[cfg.copilotId];
+  const program = cfg.program || COPILOT_PROGRAMS[cfg.copilotId];
+  const purpose = cfg.purpose || "existo para ser o copiloto do Void, acabo quando ele for ejetado";
   let logPath = cfg.logPath || null;
   let offset = cfg.logOffset || 0;
   let partial = Buffer.alloc(0);
@@ -70,7 +73,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   if (program.hooks) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.closeSync(fs.openSync(logPath, "a", 0o600));
-    fs.writeFileSync(settingsPath, JSON.stringify(hookSettings(logPath), null, 2), { mode: 0o600 });
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath) }, null, 2), { mode: 0o600 });
   }
 
   function readLog() {
@@ -194,7 +197,8 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
         if (closed || events !== proc) return;
         const info = await inspect();
         if (closed || events !== proc) return;
-        if (info?.state === "live") watchStatus(info.address);
+        // hc can bring a terminal back without what Void started it with: that is not the program.
+        if (info?.state === "live" && (!cfg.single || isOurs(info))) watchStatus(info.address);
         else ended();
       }, 2000).unref?.();
     });
@@ -249,7 +253,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
       "run", "--bg", "--json", "--keep", "--rm", "--no-parent", "--outlive-parent", "--no-notify",
       "--name", name, "--cwd", cfg.cwd,
       "--label", `void_space=${cfg.spaceSlug || "ship"}`,
-      "--label", "purpose=existo para ser o copiloto do Void, acabo quando ele for ejetado",
+      "--label", `purpose=${purpose}`,
       "--", ...program.argv(cfg, { sessionId, prompt: first }),
     ], { env, timeout: 15_000 });
     if (!run.ok) return { ok: false, error: run.error };
@@ -288,7 +292,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
     open: (opts) => enqueue(() => open(opts)),
     send: (text, sessionId, fresh = false) => enqueue(async () => {
       const earlier = logPath;
-      const r = await open({ sessionId, prompt: text, fresh });
+      const r = await open({ sessionId, prompt: text, fresh, attachOnly: cfg.single });
       if (!r.ok || r.delivered) return r;
       // Closed by a person, and unable to resume: tell the new one where the conversation is.
       const lost = r.started && !program.resumes && earlier && !fresh;
@@ -310,7 +314,8 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
       events?.kill();
       clearInterval(finder);
       ready(false);
-      if (kill) return enqueue(() => remove(address));
+      // A single program owns its name, so it can be removed even after Void lost its address.
+      if (kill) return enqueue(() => remove(address || (cfg.single ? name : null)));
     },
   };
 }

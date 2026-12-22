@@ -71,6 +71,17 @@ hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; 
 
 Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
+### Purposes: agents on the canvas
+
+**New purpose** in the top bar gives one agent a goal and a time limit. Neither can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
+
+- The agent runs in a sealed box (bubblewrap): it writes only in its copy, does not see your home folder, and reaches only its model. It cannot browse the web or download anything.
+- It signs in with a copy of your Claude Code sign-in that cannot be renewed. A long purpose needs another Claude Code session on the computer, such as your copilot, to keep that fresh.
+- Its commits stay in its copy until somebody lands them. The card says so, and asks before it throws them away.
+- `VOID_PURPOSE_MAX` is how many may run at once (default 1). `VOID_PURPOSE_DIR` is where the copies go.
+
+It needs `hc`, `bwrap` and Claude Code on Linux.
+
 ## Configuration (Environment Variables)
 
 | Variable | Default | Purpose |

@@ -1,0 +1,476 @@
+/**
+ * Purposes: a goal and a time limit, worked on by one agent in its own copy of the code.
+ *
+ * The goal and the time limit are written once, at the start. No route or tool changes them.
+ * Where the agent runs is purpose-terminal.mjs's business; this file follows what it does,
+ * keeps the record on disk, and cleans up when it ends.
+ */
+
+import { execFile } from "node:child_process";
+import { randomInt } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
+import { formatToolLabel } from "./copilot-stream.mjs";
+import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
+
+const AGENT = { id: "claude", name: "Claude", color: "#FF8754" };
+const LIVE = new Set(["starting", "working", "waiting"]);
+const ID = /^p[a-z0-9]{6}$/;
+const CELL = { w: 420, h: 320, columns: 4 };
+const EVENT_MS = 250;
+const SIGN_IN_MS = 60_000;
+const SIGNED_OUT = "Its Claude sign-in ended. Use Claude Code once on this computer, then start it again.";
+const QUESTION = /^[^\w\n]{0,6}QUESTION:[*_]*[ \t]*/im; // on any line, with or without markdown marks
+const IN_TERMINAL = "It is waiting in its terminal.";
+
+export const PURPOSE_TOOL = {
+  name: "void_purpose",
+  description:
+    "Purposes: give a goal and a time limit to one separate agent that works in its own copy of the code and shows as a card. The goal and the time limit cannot change after the start. Use action='start', 'list', 'stop', 'answer' (when it is waiting on a question) or 'dismiss' (remove an ended card).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["start", "list", "stop", "answer", "dismiss"] },
+      goal: { type: "string", description: "What the agent must achieve, 1-500 characters (action='start')." },
+      ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60 (action='start')." },
+      id: { type: "string", description: "Purpose id (stop, answer, dismiss)." },
+      text: { type: "string", description: "The answer to its question (action='answer')." },
+      force: { type: "boolean", description: "Dismiss even though its work was never brought into Void. Only after the person said it can be thrown away." },
+    },
+    required: ["action"],
+  },
+};
+
+const fail = (status, error, message) => ({ ok: false, status, error, message });
+const oneLine = (s, max) => {
+  const clean = String(s).replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+
+const git = (cwd, args) => new Promise((resolve, reject) => {
+  execFile("git", args, { cwd, encoding: "utf8", timeout: 300_000 },
+    (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout.trim())));
+});
+
+function brief(p) {
+  const modules = p.modules.length ? `\n- The packages in ${p.modules.join(" and ")} are there, read-only, so tests can run. Nothing can be installed.` : "";
+  return `You are working on one purpose in Void, on your own.
+
+Goal: ${p.goal}
+
+Your time ends at ${new Date(p.ends_at).toString()}. Neither the goal nor that time can change.
+
+- You work in your own copy of the code, at ${p.copy}. You can write only there and in /tmp.
+- There is no internet and no access to this computer's services. Nothing can be downloaded.${modules}
+- Commit your work there with clear messages. Never push.
+- Your final message is what the person reads. Keep it short, in plain words, with the result first.
+- If you cannot go on without the person, end your turn with a message that starts with "QUESTION:".
+`;
+}
+
+export function createPurposeManager({
+  stateDir,
+  repoRoot,
+  workDir = process.env.VOID_PURPOSE_DIR || path.join(stateDir, "purposes"),
+  max = Number(process.env.VOID_PURPOSE_MAX) || 1,
+  onEvent = () => {},
+  host = createPurposeHost(),
+  now = Date.now,
+}) {
+  const file = path.join(stateDir, "purposes.json");
+  const live = (p) => LIVE.has(p.status);
+  const entries = new Map(); // id -> what only this process holds: { terminal, reader, block, setup, sweep, booting }
+  let records = [];
+  let running = false;
+  let ticker = null;
+  let eventTimer = null;
+  let lastEvent = 0;
+  let signedAt = -Infinity;
+
+  try { records = JSON.parse(fs.readFileSync(file, "utf8")).filter((p) => ID.test(p.id)); } catch (err) {
+    // A damaged file must not stop the server. It is set aside, not overwritten.
+    if (err.code !== "ENOENT") {
+      console.error(`[purposes] cannot read ${file}: ${err.message}`);
+      try { fs.renameSync(file, `${file}.damaged`); } catch {}
+    }
+  }
+
+  const view = ({ own, ...p }) => ({ ...p });
+  const list = () => records.map(view);
+  const find = (id) => (typeof id === "string" && ID.test(id) ? records.find((p) => p.id === id) : null);
+  const entry = (p) => {
+    if (!entries.has(p.id)) entries.set(p.id, { reader: COPILOT_PROGRAMS.claude.createReader(), block: "" });
+    return entries.get(p.id);
+  };
+
+  function save() {
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(records, null, 2), { mode: 0o600 });
+    fs.renameSync(`${file}.tmp`, file);
+  }
+
+  function flush() {
+    clearTimeout(eventTimer);
+    eventTimer = null;
+    lastEvent = Date.now();
+    for (const p of records) {
+      const t = entries.get(p.id)?.terminal;
+      if (t) p.own.offset = t.position().offset;
+    }
+    save();
+    onEvent({ type: "purposes", purposes: list(), max });
+  }
+
+  // At most one event per EVENT_MS, and always one after the last change.
+  function changed() {
+    if (eventTimer) return;
+    const wait = lastEvent + EVENT_MS - Date.now();
+    if (wait <= 0) flush();
+    else eventTimer = setTimeout(flush, wait);
+  }
+
+  const spec = (p) => ({
+    id: p.id,
+    repoRoot,
+    copy: path.join(workDir, p.id),
+    runDir: path.join(workDir, `${p.id}.run`),
+    logPath: path.join(workDir, `${p.id}.run`, "hooks.jsonl"),
+    briefPath: path.join(workDir, `${p.id}.run`, "brief.md"),
+    logOffset: p.own.offset || 0,
+    termName: `void-purpose-${p.id}`,
+    label: `existo para ${oneLine(p.goal, 80)}, acabo quando entregar ou às ${new Date(p.ends_at).toTimeString().slice(0, 5)}`,
+  });
+
+  const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+
+  function set(p, fields) {
+    if (Object.entries(fields).every(([k, v]) => p[k] === v)) return;
+    Object.assign(p, fields);
+    changed();
+  }
+
+  function end(p, status, result) {
+    if (!live(p)) return;
+    Object.assign(p, { status, result, doing: "", question: null, ended_at: new Date(now()).toISOString() });
+    p.own.swept = false;
+    save();
+    entry(p).sweep = sweep(p);
+    changed();
+  }
+
+  // After the end: stop the program, count what it left, and drop the copy if it left nothing.
+  async function sweep(p) {
+    const e = entry(p);
+    const s = spec(p);
+    try {
+      await (e.terminal ? e.terminal.close({ kill: true }) : host.kill(s));
+      await e.setup; // closing the terminal ends a start that was still waiting on it
+      e.terminal = null;
+      p.hc_id = null;
+      if (fs.existsSync(s.copy)) {
+        if (p.own.base) {
+          try {
+            p.commits = Number(await host.git(s, ["rev-list", "--count", "--all", "HEAD", "--not", p.own.base]));
+            p.unsaved = Boolean((await host.git(s, ["status", "--porcelain"])).trim());
+          } catch {
+            p.unsaved = true; // unreadable: keep it for a person to look at
+          }
+        }
+        if (!p.commits && !p.unsaved) remove(s.copy);
+      }
+      remove(s.runDir);
+      p.own.swept = true;
+    } catch (err) {
+      console.error(`[purposes] cleaning up ${p.id}: ${err.message}`);
+    }
+    if (records.includes(p)) changed();
+  }
+
+  function turnEnded(p, action) {
+    const e = entry(p);
+    if (action.status === "error") {
+      const signedOut = /authentication_failed|\b401\b|\/login/i.test(action.error);
+      return end(p, "failed", signedOut ? SIGNED_OUT : `The agent stopped with an error: ${action.error}`);
+    }
+    const said = (action.response || p.own.said || "").trim();
+    e.blocked = false;
+    // The whole message is kept: what comes before the question can matter to answer it.
+    if (QUESTION.test(said)) return set(p, { status: "waiting", question: said.replace(QUESTION, "").trim() || said, doing: "" });
+    end(p, "done", said || "The agent finished without writing a result.");
+  }
+
+  function onRecord(p, rec) {
+    const e = entry(p);
+    for (const a of e.reader.read(rec)) {
+      if (!live(p)) return;
+      // A turn goes on only with a prompt or a new tool: other lines can be logged after it ended.
+      if (a.kind === "prompt" || a.kind === "tool_start") {
+        const doing = a.kind === "prompt" ? "Thinking" : formatToolLabel(a.name, a.params).label;
+        if (a.kind === "prompt") { e.block = ""; p.own.said = ""; }
+        e.blocked = false;
+        set(p, { status: "working", question: null, doing });
+      } else if (a.kind === "init") {
+        if (p.status === "starting") set(p, { status: "working" });
+      } else if (a.kind === "tool_done") {
+        if (p.status === "working") set(p, { doing: "Thinking" });
+      } else if (a.kind === "text_break") {
+        e.block = "";
+      } else if (a.kind === "text_delta") {
+        e.block += a.text;
+        p.own.said = e.block;
+        changed();
+      } else if (a.kind === "result") {
+        turnEnded(p, a);
+      }
+    }
+  }
+
+  function follow(p) {
+    const e = entry(p);
+    const mine = () => live(p) && entries.get(p.id) === e;
+    e.terminal = host.terminal(spec(p), {
+      onRecord: (rec) => mine() && onRecord(p, rec),
+      onSession: () => {},
+      onOpen: ({ hc_id }) => mine() && set(p, { hc_id, ...(p.status === "starting" ? { status: "working" } : {}) }),
+      onStatus: (state) => {
+        if (!mine()) return;
+        if (state === "blocked" && !(p.status === "waiting" && !e.blocked)) {
+          e.blocked = true;
+          set(p, { status: "waiting", question: IN_TERMINAL, doing: "" });
+        } else if (state === "working" && e.blocked) {
+          e.blocked = false;
+          set(p, { status: "working", question: null });
+        }
+      },
+      onGone: () => mine() && gone(p),
+    });
+    return e.terminal;
+  }
+
+  function gone(p) {
+    const asked = p.status === "waiting" && p.question !== IN_TERMINAL ? `\n\nIt had asked: ${p.question}` : "";
+    end(p, "failed", `Its terminal was closed before it finished.${asked}`);
+  }
+
+  async function begin(p) {
+    const s = spec(p);
+    const e = entry(p);
+    try {
+      fs.mkdirSync(s.runDir, { recursive: true, mode: 0o700 });
+      // --no-hardlinks: the agent must not share a file with the real repository.
+      await git(workDir, ["clone", "--quiet", "--no-hardlinks", "--single-branch", "--branch", "dev", "--", repoRoot, s.copy]);
+      await git(s.copy, ["remote", "set-url", "--push", "origin", "no-push://void-purpose"]);
+      for (const [key, fallback] of [["user.name", "Void agent"], ["user.email", "agent@void.invalid"]]) {
+        await git(s.copy, ["config", key, await git(repoRoot, ["config", key]).catch(() => fallback)]);
+      }
+      p.own.base = await git(s.copy, ["rev-parse", "HEAD"]);
+      if (!live(p)) return;
+      const modules = MODULES.filter((m) => fs.existsSync(path.join(repoRoot, m)));
+      fs.writeFileSync(s.briefPath, brief({ ...p, copy: s.copy, modules }), { mode: 0o600 });
+      host.prepare(s);
+      const terminal = follow(p);
+      p.own.started = true;
+      save();
+      e.booting = true;
+      const opened = await terminal.open({ prompt: `Your goal: ${p.goal}`, fresh: true });
+      e.booting = false;
+      if (!opened.ok) end(p, "failed", `Its terminal did not start: ${opened.error}`);
+    } catch (err) {
+      e.booting = false;
+      // The reason can name folders of this computer; it is shown to the person who owns it.
+      end(p, "failed", `It could not start: ${oneLine(err.message, 300)}`);
+    }
+  }
+
+  function freeSpot() {
+    for (let i = 0; ; i++) {
+      const x = (i % CELL.columns) * CELL.w;
+      const y = Math.floor(i / CELL.columns) * CELL.h;
+      if (!records.some((p) => Math.abs(p.x - x) < CELL.w && Math.abs(p.y - y) < CELL.h)) return { x, y };
+    }
+  }
+
+  function start({ goal, ttl_min = 60 } = {}, createdBy = "human") {
+    const text = typeof goal === "string" ? goal.trim() : "";
+    if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
+    if (!Number.isInteger(ttl_min) || ttl_min < 5 || ttl_min > 1440) return fail(400, "bad_ttl", "Give a time limit of 5 to 1440 minutes.");
+    if (records.filter(live).length >= max) {
+      return fail(409, "too_many", max === 1 ? "One purpose is already running. Stop it or wait for it to end." : `${max} purposes are already running. Stop one or wait for one to end.`);
+    }
+    let id;
+    do id = `p${Array.from({ length: 6 }, () => randomInt(36).toString(36)).join("")}`;
+    while (find(id));
+    const at = now();
+    const p = {
+      id, goal: text, ttl_min,
+      created_at: new Date(at).toISOString(),
+      ends_at: new Date(at + ttl_min * 60_000).toISOString(),
+      ended_at: null,
+      agent: { ...AGENT },
+      created_by: createdBy,
+      status: "starting",
+      doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
+      ...freeSpot(),
+      own: { offset: 0, said: "" },
+    };
+    records.push(p);
+    save();
+    entry(p).setup = begin(p);
+    changed();
+    return { ok: true, purpose: view(p) };
+  }
+
+  const unknown = () => fail(404, "not_found", "There is no such purpose.");
+
+  async function answer({ id, text } = {}) {
+    const p = find(id);
+    if (!p) return unknown();
+    const reply = typeof text === "string" ? text.trim() : "";
+    if (!reply || reply.length > 4000 || reply.includes("\0")) return fail(400, "bad_text", "Write an answer of 1 to 4000 characters.");
+    if (p.status !== "waiting") return fail(409, "not_waiting", "It is not waiting for an answer.");
+    const e = entry(p);
+    const elsewhere = fail(409, "answer_in_terminal", "It is asking something only its terminal can take. Answer it there.");
+    if (!e.terminal || e.booting) return elsewhere;
+    const sent = await e.terminal.send(reply, null);
+    if (!sent.ok) return /dialog/.test(sent.error || "") ? elsewhere : fail(409, "not_delivered", `The answer did not arrive: ${sent.error}`);
+    if (p.status === "waiting") set(p, { status: "working", question: null, doing: "Thinking" });
+    return { ok: true, purpose: view(p) };
+  }
+
+  function stop({ id } = {}) {
+    const p = find(id);
+    if (!p) return unknown();
+    if (!live(p)) return fail(409, "not_live", "It has already ended.");
+    end(p, "stopped", p.own.said || null);
+    return { ok: true, purpose: view(p) };
+  }
+
+  function move({ id, x, y } = {}) {
+    const p = find(id);
+    if (!p) return unknown();
+    if (![x, y].every((n) => Number.isFinite(n) && Math.abs(n) <= 1e6)) return fail(400, "bad_position", "That is not a place on the canvas.");
+    set(p, { x, y });
+    return { ok: true, purpose: view(p) };
+  }
+
+  async function dismiss({ id, force = false } = {}) {
+    const p = find(id);
+    if (!p) return unknown();
+    if (live(p)) return fail(409, "not_ended", "Stop it first.");
+    await entry(p).sweep; // the count of its work must be final
+    if ((p.commits || p.unsaved) && force !== true) {
+      return fail(409, "has_unlanded_work", "Its copy holds work that is not in Void. Dismiss anyway to throw it away.");
+    }
+    if (!records.includes(p)) return unknown();
+    const s = spec(p);
+    remove(s.copy);
+    remove(s.runDir);
+    records = records.filter((r) => r !== p);
+    entries.delete(p.id);
+    save();
+    changed();
+    return { ok: true };
+  }
+
+  // What the hook log holds past the saved position: it may have ended its turn while Void was away.
+  function replay(p) {
+    const s = spec(p);
+    let log;
+    try { log = fs.readFileSync(s.logPath); } catch { return; }
+    let at = s.logOffset > log.length ? 0 : s.logOffset;
+    for (let nl; live(p) && (nl = log.indexOf(10, at)) !== -1; at = nl + 1) {
+      p.own.offset = nl + 1;
+      let rec = null;
+      try { rec = JSON.parse(log.toString("utf8", at, nl)); } catch {}
+      if (rec) onRecord(p, rec);
+    }
+  }
+
+  function tick() {
+    for (const p of records) if (live(p) && now() >= Date.parse(p.ends_at)) end(p, "expired", p.own.said || null);
+    if (now() - signedAt < SIGN_IN_MS) return;
+    signedAt = now();
+    for (const p of records.filter((r) => live(r) && r.own.started)) {
+      try { host.signIn(spec(p)); } catch (err) { console.error(`[purposes] sign-in for ${p.id}: ${err.message}`); }
+    }
+  }
+
+  /** Picks up what was running before a restart. It attaches; it never starts a second agent. */
+  function resume() {
+    if (running) return;
+    running = true;
+    fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+    workDir = fs.realpathSync(workDir); // inside the jail only real paths exist
+    for (const p of records) {
+      if (!live(p)) {
+        if (p.own.swept === false) entry(p).sweep = sweep(p);
+        continue;
+      }
+      if (!p.own.started) {
+        p.own.base = null; // half a copy holds nothing of the agent's
+        end(p, "failed", "Void restarted while it was being set up.");
+        continue;
+      }
+      const e = entry(p);
+      // The place in the log is saved with what was read up to it.
+      replay(p);
+      if (live(p) && p.status === "waiting") e.blocked = p.question === IN_TERMINAL;
+      if (live(p) && now() < Date.parse(p.ends_at)) {
+        try {
+          e.setup = follow(p).open({ attachOnly: true }).then((r) => { if (!r.ok && live(p)) gone(p); });
+        } catch (err) {
+          end(p, "failed", `Void could not pick it up again: ${oneLine(err.message, 300)}`);
+        }
+      }
+    }
+    tick();
+    ticker = setInterval(tick, 1000);
+    ticker.unref?.();
+  }
+
+  // Every way in. Only the server that follows the terminals may change anything.
+  async function act(action, body, createdBy) {
+    if (!running) return fail(503, "not_here", "Purposes run only in the Void server.");
+    if (action === "list") return { ok: true, purposes: list(), max };
+    if (action === "start") return start(body, createdBy);
+    if (action === "answer") return answer(body);
+    if (action === "stop") return stop(body);
+    if (action === "move") return move(body);
+    if (action === "dismiss") return dismiss(body);
+    return fail(404, "unknown_action", "Void does not know that action.");
+  }
+
+  return {
+    resume,
+    tick,
+    list,
+    /** The void_purpose tool. */
+    tool({ action, ...args } = {}) {
+      if (action === "move") return fail(400, "unknown_action", "Void does not know that action.");
+      return act(action, args, "copilot");
+    },
+    /** The /api/purposes routes. The caller has already checked the login. */
+    async handleHttp(req, url, { corsHeaders = {} } = {}) {
+      const route = /^\/api\/purposes(?:\/(answer|stop|move|dismiss))?$/.exec(url.pathname);
+      if (!route) return null;
+      let action = route[1];
+      if (!action) action = req.method === "GET" ? "list" : req.method === "POST" ? "start" : null;
+      else if (req.method !== "POST") action = null;
+      if (!action) return null;
+      const body = action === "list" ? {} : await req.json().catch(() => null);
+      const { status = 200, ...out } = await act(action, body || {}, "human");
+      return Response.json(out, { status, headers: corsHeaders });
+    },
+    /** Resolves once every start and cleanup under way has finished. */
+    settled: () => Promise.all([...entries.values()].flatMap((e) => [e.setup, e.sweep])),
+    /** Stops following. The agents keep running. */
+    close() {
+      clearInterval(ticker);
+      if (eventTimer) flush();
+      for (const e of entries.values()) e.terminal?.close();
+      entries.clear();
+      running = false;
+    },
+  };
+}

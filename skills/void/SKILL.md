@@ -23,6 +23,9 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 4. **`void_script`** — **Full TypeScript** runtime builder inside a safe sandbox (see `sdk/void.d.ts`):
    - Define new dynamic ontology types (`world.defineType(...)`), spawn world objects (`world.upsertObject(...)`), customize a space's look/lens (`world.setAppearance(...)`), post channel messages (`world.postMessage(...)`), propose governance rules (`world.propose(...)`), or peer-link another World Node (`world.linkPeer(...)`).
 5. **`void_admin`** — Create & list Spaces (`void_admin({ action: "create_space", name: "Studio", vibe: "midnight-gospel" })`, `vibe`: `"clean" | "midnight-gospel" | "obsidian" | "workspace"`), invites, counterfactual Rust kernel forks, and spatial artifacts.
+6. **`void_purpose`** — Give one separate agent a goal and a time limit; it works in its own copy of the code and shows as a card on the canvas:
+   - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked.
+   - It has no web and no Void tools. Its commits stay in its copy until you land them. Never dismiss work with `force` unless your human said it can be thrown away.
 
 ## Copilot Principles
 

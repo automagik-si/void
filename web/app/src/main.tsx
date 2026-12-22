@@ -5,14 +5,14 @@
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { Markdown } from "./markdown";
 import { applyPatches, readReply, START, type Layout } from "./protocol";
 import { registry, reply } from "./registry";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string };
 type ChatState = { host: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
-declare global { interface Window { VoidChatState?: ChatState } }
+declare global { interface Window { VoidChatState?: ChatState; VoidMarkdown?: (el: HTMLElement, text: string | null) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -121,3 +121,13 @@ function App() {
 const mount = document.createElement("div");
 document.body.append(mount);
 createRoot(mount).render(<App />);
+
+// The plain scripts beside this one draw agents' markdown with the chat's own renderer.
+const drawn = new WeakMap<HTMLElement, Root>();
+window.VoidMarkdown = (el, text) => {
+  if (text === null) return drawn.get(el)?.unmount(); // The element is going away.
+  const root = drawn.get(el) ?? createRoot(el);
+  drawn.set(el, root);
+  root.render(<Markdown text={text} />);
+};
+dispatchEvent(new Event("void-markdown"));

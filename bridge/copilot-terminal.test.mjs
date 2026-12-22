@@ -285,7 +285,44 @@ esac
     execFileSync("sh", ["-c", broken], { input: "{}", stdio: ["pipe", "ignore", "ignore"] }); // throws unless exit 0
   }
 
-  console.log("copilot-terminal.test.mjs: all 16 suites passed");
+  // 17. A caller's own program: its label and settings, and a single one is never started twice
+  {
+    const bin = path.join(dir, "bin17");
+    const calls = path.join(dir, "calls17");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh
+printf '%s ' "$@" >> "${calls}"; echo >> "${calls}"
+case $1 in
+  get) exit 1 ;;
+  run) echo '{"address":"t3"}' ;;
+esac
+`, { mode: 0o755 });
+    const none = () => {};
+    const settingsPath = path.join(dir, "own-settings.json");
+    const cfg = {
+      program: { ...COPILOT_PROGRAMS.claude, argv: () => ["mine", "--flag"] },
+      single: true, purpose: "existo para x", settings: { autoMemoryEnabled: false },
+      termName: "own", cwd: dir, settingsPath, logPath: path.join(dir, "own.jsonl"),
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    };
+    const on = { onRecord: none, onSession: none, onStatus: none, onOpen: none, onGone: none };
+    const terminal = createCopilotTerminal(cfg, on);
+    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    assert.equal(settings.autoMemoryEnabled, false);
+    assert.ok(settings.hooks.Stop);
+    assert.equal((await terminal.send("hi", null)).ok, false);
+    assert.doesNotMatch(fs.readFileSync(calls, "utf8"), /^run /m, "a program that is gone stays gone");
+    const opening = terminal.open({ fresh: true });
+    await wait(150);
+    terminal.close();
+    await opening;
+    const run = fs.readFileSync(calls, "utf8").split("\n").find((l) => l.startsWith("run "));
+    assert.match(run, /--label purpose=existo para x -- mine --flag/);
+    await createCopilotTerminal(cfg, on).close({ kill: true });
+    assert.match(fs.readFileSync(calls, "utf8"), /kill own --json/, "removed by name when Void has no address");
+  }
+
+  console.log("copilot-terminal.test.mjs: all 17 suites passed");
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

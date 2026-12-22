@@ -1372,7 +1372,7 @@ function handleUiCommand(cmd) {
 }
 
 // A reload would take away what somebody is writing, here or to the copilot.
-const writing = () => ["composer-input", "cs-input"].some(id => $(id)?.value.trim());
+const writing = () => ["composer-input", "cs-input"].some(id => $(id)?.value.trim()) || Boolean(window.VoidPurposes?.writing());
 
 function reloadPage() {
   saveSafeBuffer();
