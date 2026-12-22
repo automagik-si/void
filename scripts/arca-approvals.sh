@@ -8,6 +8,7 @@
 #   - A passkey needs an https address, so Void's window gets one that exists only on this computer. Its certificate is for
 #     that one name, cannot sign others, and is trusted for your own user only.
 #   - Void gets a token that can list cards, carry an answer and decline. It cannot approve: that takes your passkey.
+#     To take it back: arca token revoke void-approvals.
 #   - Arca is told to trust the passkey of that address, for approvals only.
 set -euo pipefail
 config=$(realpath "${1:-$HOME/.config/arca/node.json}")
@@ -36,8 +37,17 @@ for db in "${dbs[@]}"; do
 done
 
 token=$dir/void-approvals.secret keys=$dir/void-owner-passkeys
-[ -f "$token" ] || "$arca" token mint --scope doctor --id void-approvals \
-  --tools plan_list,action_approve,plan_decline,approval_submit --out "$token" --config "$config" >/dev/null
+if [ ! -f "$token" ]; then
+  # Arca's token folder is kept closed (0500). Its documented way to add a token: open it, mint, close it again.
+  hashes=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tokens"]["hashDir"])' "$config")
+  mode=$(stat -c %a "$hashes")
+  trap 'chmod "$mode" "$hashes"' EXIT
+  chmod 700 "$hashes"
+  "$arca" token mint --scope doctor --id void-approvals \
+    --tools plan_list,action_approve,plan_decline,approval_submit --out "$token" --config "$config" >/dev/null
+  chmod "$mode" "$hashes"
+  trap - EXIT
+fi
 touch "$keys" && chmod 600 "$keys"
 
 python3 - "$config" "$state/approvals.json" "$origin" "$keys" "$token" "$name" <<'P'
