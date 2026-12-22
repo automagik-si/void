@@ -16,6 +16,7 @@ const SECRET_FILE = path.join(STATE_DIR, "void-secret.key");
 const OWNER_FILE = path.join(STATE_DIR, "oidc_owner.json");
 const INVITES_FILE = path.join(STATE_DIR, "invites.json");
 const AGENT_IDENTITIES_FILE = path.join(STATE_DIR, "agent_identities.json");
+const AGENT_TOKENS_FILE = path.join(STATE_DIR, "agent_tokens.json");
 const HUMAN_SESSIONS_FILE = path.join(STATE_DIR, "human_sessions.json");
 const HUMAN_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -574,17 +575,148 @@ export async function pollAgentDevicePairing(pairing_id) {
   return { ok: true, paired: true, identity: record };
 }
 
+function loadAgentTokens() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AGENT_TOKENS_FILE, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAgentTokens(list) {
+  fs.writeFileSync(AGENT_TOKENS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+}
+
+function hashAgentToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
+}
+
+/**
+ * Mint a revocable local Bearer token (`void_ag_<hex>`) for a paired agent.
+ * Only the SHA-256 hash is persisted in `agent_tokens.json` (0600); the raw token is returned once.
+ */
+export function mintAgentBearerToken({
+  agent_id,
+  name = null,
+  pet = null,
+  color = null,
+  hc_id = null,
+  scope = "void:mcp",
+} = {}) {
+  const cleanId = String(agent_id || "").trim().toLowerCase();
+  if (!cleanId) throw new Error("agent_id is required");
+  const token = `void_ag_${crypto.randomBytes(24).toString("hex")}`;
+  const token_id = `agtok_${crypto.randomBytes(8).toString("hex")}`;
+  const now = new Date().toISOString();
+  const entry = {
+    token_id,
+    agent_id: cleanId,
+    name: name || cleanId,
+    pet: pet || cleanId,
+    color: color || null,
+    hc_id: hc_id || null,
+    scope,
+    token_sha256: hashAgentToken(token),
+    created_at: now,
+    revoked_at: null,
+  };
+  const tokens = loadAgentTokens();
+  tokens.push(entry);
+  saveAgentTokens(tokens);
+
+  const all = loadAgentIdentities();
+  all[cleanId] = {
+    ...(all[cleanId] || {}),
+    agent_id: cleanId,
+    name: entry.name,
+    pet: entry.pet,
+    color: entry.color || all[cleanId]?.color || null,
+    hc_id: entry.hc_id || all[cleanId]?.hc_id || null,
+    scope,
+    paired_via: "bearer_token",
+    paired_at: now,
+  };
+  saveAgentIdentities(all);
+
+  const { token_sha256: _hidden, ...publicRecord } = entry;
+  return { ok: true, token, record: publicRecord };
+}
+
+export function revokeAgentBearerToken(tokenIdOrAgentId) {
+  const target = String(tokenIdOrAgentId || "").trim();
+  if (!target) return { ok: false, error: "missing_target" };
+  const tokens = loadAgentTokens();
+  let revoked = 0;
+  const now = new Date().toISOString();
+  for (const t of tokens) {
+    if (!t.revoked_at && (t.token_id === target || t.agent_id === target.toLowerCase())) {
+      t.revoked_at = now;
+      revoked += 1;
+    }
+  }
+  saveAgentTokens(tokens);
+  return { ok: revoked > 0, revoked };
+}
+
+export function listAgentTokens() {
+  return loadAgentTokens().map(({ token_sha256: _hidden, ...pub }) => pub);
+}
+
 export async function verifyAgentBearerToken(authHeader) {
   if (!authHeader || !authHeader.toLowerCase().startsWith("bearer ")) return null;
   const token = authHeader.slice(7).trim();
   if (!token) return null;
+
+  // 1. Local paired agent bearer tokens (SHA-256 constant-time match, zero network round-trip)
+  const candidateBuf = Buffer.from(hashAgentToken(token), "hex");
+  for (const entry of loadAgentTokens()) {
+    if (entry.revoked_at || !entry.token_sha256) continue;
+    try {
+      const storedBuf = Buffer.from(entry.token_sha256, "hex");
+      if (storedBuf.length === candidateBuf.length && crypto.timingSafeEqual(storedBuf, candidateBuf)) {
+        return {
+          verified: true,
+          auth_type: "bearer_token",
+          token_id: entry.token_id,
+          agent_id: entry.agent_id,
+          name: entry.name || entry.agent_id,
+          pet: entry.pet || entry.agent_id,
+          color: entry.color || null,
+          hc_id: entry.hc_id || null,
+          scope: entry.scope || "void:mcp",
+        };
+      }
+    } catch {}
+  }
+
+  // 2. Automagik ID OIDC EdDSA JWT / userinfo verification
   try {
     const doc = await discoverOidc();
+    const resolvePairedAgent = (sub) => {
+      if (!sub) return null;
+      for (const rec of Object.values(loadAgentIdentities())) {
+        if (rec?.automagik_sub && rec.automagik_sub === sub) return rec;
+      }
+      return null;
+    };
     // Try direct EdDSA JWT verification first (fast, zero network round-trip once JWKS cached)
     if (token.split(".").length === 3) {
       try {
         const claims = await verifyEdDsaJwt(token, doc.jwks_uri, null);
-        return { verified: true, sub: claims.sub, name: claims.name || claims.preferred_username, scope: claims.scope || "", issuer: OIDC_ISSUER };
+        const paired = resolvePairedAgent(claims.sub);
+        return {
+          verified: true,
+          auth_type: "oidc_jwt",
+          agent_id: paired?.agent_id || claims.preferred_username || claims.sub,
+          sub: claims.sub,
+          name: paired?.name || claims.name || claims.preferred_username,
+          pet: paired?.pet || null,
+          color: paired?.color || null,
+          hc_id: paired?.hc_id || null,
+          scope: claims.scope || "",
+          issuer: OIDC_ISSUER,
+        };
       } catch {}
     }
     // Fallback to Automagik ID introspection / userinfo for opaque tokens
@@ -592,7 +724,19 @@ export async function verifyAgentBearerToken(authHeader) {
       const res = await fetch(doc.userinfo_endpoint, { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) {
         const u = await res.json();
-        return { verified: true, sub: u.sub, name: u.name || u.preferred_username, scope: u.scope || "", issuer: OIDC_ISSUER };
+        const paired = resolvePairedAgent(u.sub);
+        return {
+          verified: true,
+          auth_type: "oidc_userinfo",
+          agent_id: paired?.agent_id || u.preferred_username || u.sub,
+          sub: u.sub,
+          name: paired?.name || u.name || u.preferred_username,
+          pet: paired?.pet || null,
+          color: paired?.color || null,
+          hc_id: paired?.hc_id || null,
+          scope: u.scope || "",
+          issuer: OIDC_ISSUER,
+        };
       }
     }
   } catch {}

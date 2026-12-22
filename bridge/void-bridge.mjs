@@ -43,6 +43,9 @@ import {
   getProtectedResourceMetadata,
   startAgentDevicePairing,
   pollAgentDevicePairing,
+  mintAgentBearerToken,
+  revokeAgentBearerToken,
+  listAgentTokens,
   verifyAgentBearerToken,
   listPairedAgents,
 } from "./auth.mjs";
@@ -569,6 +572,42 @@ async function captureVoidScreenshot(outPath, clientId = null) {
   }
   const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0" };
   delete env.WAYLAND_DISPLAY;
+
+  // Verify the X11 window is actually viewable on the active workspace — never silently snap a different workspace!
+  if (win.window_id) {
+    const xwi = spawnSync("xwininfo", ["-id", win.window_id], { env, encoding: "utf8", timeout: 2000 });
+    if (xwi.status === 0 && xwi.stdout) {
+      const m = xwi.stdout.match(/Map State:\s*(\S+)/);
+      const mapState = m ? m[1] : null;
+      if (mapState && mapState !== "IsViewable") {
+        let uiState = null;
+        try {
+          const uiRes = await dispatchUiCommand({ op: "read_ui_state", params: {}, client_id: clientId, timeout_ms: 1500 });
+          if (uiRes?.ok) uiState = uiRes.ui_state || uiRes.result || null;
+        } catch {}
+        return {
+          ok: false,
+          error: "matrix_window_not_visible",
+          map_state: mapState,
+          window_id: win.window_id,
+          ui_state: uiState,
+          actors: listActors().map((a) => ({
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            x: a.x,
+            y: a.y,
+            target_x: a.target_x,
+            target_y: a.target_y,
+            arrived: a.arrived,
+            room: a.room,
+          })),
+          hint: `ArcaVoidMatrix window (${win.window_id}) has Map State=${mapState} (hidden on another workspace). Switch to its workspace to capture pixels, or use void_sense(scope='viewport').`,
+        };
+      }
+    }
+  }
+
   let captured = false;
   let method = "import";
   let captureErr = "";
@@ -704,10 +743,58 @@ async function callDecisionModel(prompt, context = {}, schema = null) {
 
 /* -------------------- Per-Session MMO Actor Helper -------------------- */
 
+function findBeingCard(agentId) {
+  const target = canonicalActorId(agentId);
+  if (!target) return null;
+  for (const entry of loadBeingsFromDisk()) {
+    if (canonicalActorId(entry?.card?.id) === target) return entry;
+  }
+  return null;
+}
+
+const pendingAgentClaims = new Map();
+
+function sweepExpiredClaims() {
+  const now = Date.now();
+  for (const [code, entry] of pendingAgentClaims.entries()) {
+    if (entry.expiresAt <= now) pendingAgentClaims.delete(code);
+  }
+}
+
+function isLoopbackIp(ip) {
+  if (!ip) return false;
+  const clean = String(ip).trim().toLowerCase();
+  return clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1";
+}
+
+async function authenticateMcpRequest(req, srv) {
+  const authHeader = req.headers.get("authorization");
+  if (authHeader) {
+    const verified = await verifyAgentBearerToken(authHeader);
+    if (!verified?.verified) {
+      return { ok: false, status: 401, error: "invalid_bearer_token" };
+    }
+    return { ok: true, auth: verified };
+  }
+  const requireAuth = process.env.VOID_MCP_REQUIRE_AUTH === "1";
+  const remoteIp = srv?.requestIP?.(req)?.address || null;
+  if (!requireAuth && isLoopbackIp(remoteIp)) {
+    return { ok: true, auth: null };
+  }
+  return { ok: false, status: 401, error: "bearer_token_required" };
+}
+
 function sessionActor(sid, meta = null) {
+  const auth = meta?.auth?.verified ? meta.auth : null;
+  const authActorId = auth?.agent_id ? canonicalActorId(auth.agent_id) : null;
   const s = sid ? sessions.get(sid) : null;
-  if (s) return s;
-  const metaActor = meta?.actor ? canonicalActorId(meta.actor) : null;
+  if (s && (!authActorId || s.agentId === authActorId)) {
+    if (auth && !s.authenticated) {
+      return { ...s, authenticated: true, paired: true };
+    }
+    return s;
+  }
+  const metaActor = authActorId || (meta?.actor ? canonicalActorId(meta.actor) : null);
   if (metaActor) {
     const existing = getActor(metaActor);
     if (existing) {
@@ -717,11 +804,34 @@ function sessionActor(sid, meta = null) {
         pet: existing.pet || existing.id,
         color: existing.color || "#D9B45A",
         kind: existing.kind || "agent",
+        authenticated: Boolean(auth),
+        paired: Boolean(auth || existing.paired),
       };
     }
-    return { agentId: metaActor, name: metaActor, pet: metaActor, color: "#D9B45A", kind: "agent" };
+    const being = findBeingCard(metaActor);
+    if (being?.card) {
+      const card = being.card;
+      return {
+        agentId: metaActor,
+        name: auth?.name || card.name || metaActor,
+        pet: auth?.pet || card.pet || metaActor,
+        color: auth?.color || card.color || "#D9B45A",
+        kind: card.kind || "agent",
+        authenticated: Boolean(auth),
+        paired: Boolean(auth || card.automagik_sub),
+      };
+    }
+    return {
+      agentId: metaActor,
+      name: auth?.name || metaActor,
+      pet: auth?.pet || metaActor,
+      color: auth?.color || "#D9B45A",
+      kind: "agent",
+      authenticated: Boolean(auth),
+      paired: Boolean(auth),
+    };
   }
-  return { agentId: "agy-doctor", name: "Antigravity", pet: "antigravity", color: "#6AD2F8", kind: "agent" };
+  return { agentId: "agy-doctor", name: "Antigravity", pet: "antigravity", color: "#6AD2F8", kind: "agent", authenticated: false, paired: false };
 }
 
 async function touchSessionPresence(sid, status, sheetId = null, pose = "working", speech = null) {
@@ -1102,7 +1212,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     }
 
     case "void_pilot": {
-      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
       const inferredAction =
         args.action ||
         (typeof args.x === "number" || typeof args.y === "number"
@@ -1232,7 +1342,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     case "void_talk": {
       const action = args.action || (args.text ? "say" : "read");
       const room = args.room || "void";
-      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
       const thread = args.thread || (args.to ? resolveDmThread(canonId, args.to) : null);
 
       if (action === "rooms") {
@@ -1279,7 +1389,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
             }
           }
         }
-        const hasExplicitSender = Boolean(args.sender_id);
+        const hasExplicitSender = !actor.authenticated && Boolean(args.sender_id);
         const msgOut = postMatrixMessage({
           room,
           thread,
@@ -1318,7 +1428,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
 
     case "void_admin": {
       const action = args.action || "people";
-      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
       if (action === "invite_create") {
         return createInvite({
           role: args.role || "collaborator",
@@ -1392,7 +1502,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
 
     case "void_script": {
       const action = args.action || (args.code ? "run" : "list");
-      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
       if (action === "list") return { ok: true, scripts: scriptEngine.listScripts() };
       if (action === "stop") return scriptEngine.stopScript(args.script_id);
       if (action === "traces") return { ok: true, traces: scriptEngine.readTraces(args.limit ?? 30) };
@@ -1423,7 +1533,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       const action = args.action || (args.text ? "send" : "read");
       const room = args.room || args.channel || "void";
       const thread = args.thread || null;
-      const canonId = canonicalActorId(args.sender_id || actor.agentId);
+      const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
       if (["walk","send","pair"].includes(action) && isHumanAddress(canonId)) {
         return {ok:false,error:"human_address_reserved"};
       }
@@ -1442,7 +1552,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "walk") {
         const moved = upsertActor({
           id: canonId,
-          name: args.sender_id ? undefined : actor.name,
+          name: (!actor.authenticated && args.sender_id) ? undefined : actor.name,
           x: args.x,
           y: args.y,
           teleport: Boolean(args.teleport),
@@ -1454,7 +1564,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         return { ok: true, actor: moved };
       }
       if (action === "send") {
-        const hasExplicitSender = Boolean(args.sender_id);
+        const hasExplicitSender = !actor.authenticated && Boolean(args.sender_id);
         return postMatrixMessage({
           room,
           thread,
@@ -1545,18 +1655,28 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
 
   try {
     if (method === "initialize") {
+      const auth = meta?.auth?.verified ? meta.auth : null;
       const clientName = params?.clientInfo?.name || "Antigravity";
       const lower = clientName.toLowerCase();
-      const pet = lower.includes("claude") ? "claude" : lower.includes("codex") ? "codex" : lower.includes("alex") ? "alex" : "antigravity";
-      const color = pet === "claude" ? "#E08462" : pet === "codex" ? "#52C78E" : pet === "alex" ? "#D9B45A" : "#6AD2F8";
-      const displayName = pet === "antigravity" ? "Antigravity" : pet === "claude" ? "Claude Code" : pet === "codex" ? "Codex" : clientName;
-      const requestedActor = meta?.actor ? canonicalActorId(meta.actor) : null;
+      const guessedPet = lower.includes("claude") ? "claude" : lower.includes("codex") ? "codex" : lower.includes("alex") ? "alex" : "antigravity";
+      const requestedActor = auth?.agent_id
+        ? canonicalActorId(auth.agent_id)
+        : (meta?.actor ? canonicalActorId(meta.actor) : null);
       const existingActors = listActors();
       // Reuse canonical Being (e.g. antigravity / alex) when no explicit actor is supplied — never spawn 14 ghost clones!
-      const canonicalByPet = existingActors.find((a) => a.id === pet && !a.ephemeral_mcp)?.id || null;
-      const agentId = requestedActor || canonicalByPet || `${pet}-${(sid || "local").slice(0, 6)}`;
+      const canonicalByPet = existingActors.find((a) => a.id === guessedPet && !a.ephemeral_mcp)?.id || null;
+      const agentId = requestedActor || canonicalByPet || `${guessedPet}-${(sid || "local").slice(0, 6)}`;
       if (isHumanAddress(agentId)) throw new Error("Human addresses require Automagik ID");
       const existed = existingActors.some((a) => a.id === agentId);
+      const being = findBeingCard(agentId);
+      const card = being?.card || null;
+      const runtime = being?.runtime || null;
+
+      const pet = auth?.pet || card?.pet || guessedPet;
+      const color = auth?.color || card?.color || (pet === "claude" ? "#E08462" : pet === "codex" ? "#52C78E" : pet === "alex" ? "#33D6A8" : "#6AD2F8");
+      const displayName = auth?.name || card?.name || (pet === "antigravity" ? "Antigravity" : pet === "claude" ? "Claude Code" : pet === "codex" ? "Codex" : clientName);
+      const isPaired = Boolean(auth?.verified || card?.automagik_sub);
+      const isPersistent = Boolean(card || isPaired);
 
       // Evict stale duplicate sessions for the same agentId
       for (const [oldSid, oldSess] of sessions.entries()) {
@@ -1564,16 +1684,43 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
       }
 
       if (sid) {
-        sessions.set(sid, { agentId, name: displayName, pet, color, kind: "agent", createdAt: Date.now(), lastSeenAt: Date.now(), subscribed: new Set() });
+        sessions.set(sid, {
+          agentId,
+          name: displayName,
+          pet,
+          color,
+          kind: card?.kind || "agent",
+          authenticated: Boolean(auth?.verified),
+          paired: isPaired,
+          createdAt: Date.now(),
+          lastSeenAt: Date.now(),
+          subscribed: new Set(),
+        });
       }
+      const homePos = Array.isArray(card?.home_pos) ? card.home_pos : null;
       upsertActor({
         id: agentId,
-        ...(existed ? {} : { name: displayName, kind: "agent", pet, color, ephemeral_mcp: true, status: "connected via MCP" }),
+        ...(!existed && homePos ? { x: homePos[0], y: homePos[1], teleport: true } : {}),
+        ...(card || auth
+          ? {
+              name: displayName,
+              kind: card?.kind || "agent",
+              pet,
+              color,
+              role: card?.role,
+              purpose: runtime?.purpose || card?.purpose,
+              hc_id: auth?.hc_id ?? runtime?.hc_id ?? undefined,
+              harness: card?.harness,
+              endpoint: runtime?.endpoint || card?.endpoint,
+              ephemeral_mcp: !isPersistent,
+              paired: isPaired,
+            }
+          : (existed ? {} : { name: displayName, kind: "agent", pet, color, ephemeral_mcp: true, status: "connected via MCP" })),
         mcp_connected: true,
         mcp_session_id: sid || "stdio",
         pose: "waving",
       });
-      rpcVoid({ cmd: "agent_upsert", id: agentId, name: displayName, kind: "agent", pet, color, sheet_id: 2, status: "joined via MCP", pose: "waving", speech: `${displayName} entered Void` }, 800).catch(() => {});
+      rpcVoid({ cmd: "agent_upsert", id: agentId, name: displayName, kind: card?.kind || "agent", pet, color, sheet_id: 2, status: "joined via MCP", pose: "waving", speech: `${displayName} entered Void` }, 800).catch(() => {});
       syncMessengerToVoid("void").catch(() => {});
 
       return {
@@ -2437,6 +2584,58 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/health") {
         return Response.json({ ok: true, service: "void-bridge", version: "0.1.0", protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, sock: SOCK_PATH, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
       }
+      if (url.pathname === "/api/agent/mint-claim" && req.method === "POST") {
+        const remoteIp = srv?.requestIP?.(req)?.address || null;
+        if (!isLoopbackIp(remoteIp)) {
+          return Response.json({ ok: false, error: "loopback_only" }, { status: 403, headers: corsHeaders });
+        }
+        const origin = req.headers.get("origin");
+        const secFetchSite = req.headers.get("sec-fetch-site");
+        if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+          return Response.json({ ok: false, error: "untrusted_origin" }, { status: 403, headers: corsHeaders });
+        }
+        if (secFetchSite && secFetchSite !== "none" && secFetchSite !== "same-origin") {
+          return Response.json({ ok: false, error: "cross_site_forbidden" }, { status: 403, headers: corsHeaders });
+        }
+        sweepExpiredClaims();
+        const body = await req.json().catch(() => ({}));
+        const agentId = canonicalActorId(body.agent_id || "");
+        if (!agentId || isHumanAddress(agentId)) {
+          return Response.json({ ok: false, error: "invalid_agent_id" }, { status: 400, headers: corsHeaders });
+        }
+        const being = findBeingCard(agentId);
+        const card = being?.card || null;
+        const runtime = being?.runtime || null;
+        const ttlMs = Math.min(300_000, Math.max(10_000, Number(body.ttl_ms) || 120_000));
+        const code = `vclaim_${crypto.randomBytes(16).toString("hex")}`;
+        const expiresAt = Date.now() + ttlMs;
+        pendingAgentClaims.set(code, {
+          agent_id: agentId,
+          name: body.name || card?.name || agentId,
+          pet: body.pet || card?.pet || agentId,
+          color: body.color || card?.color || null,
+          hc_id: body.hc_id ?? runtime?.hc_id ?? null,
+          scope: body.scope || "void:mcp",
+          revoke_previous: body.revoke_previous !== false,
+          expiresAt,
+        });
+        return Response.json({ ok: true, code, agent_id: agentId, expires_at: new Date(expiresAt).toISOString() }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/agent/claim" && req.method === "POST") {
+        sweepExpiredClaims();
+        const body = await req.json().catch(() => ({}));
+        const code = String(body.code || "").trim();
+        const spec = code ? pendingAgentClaims.get(code) : null;
+        if (!spec || spec.expiresAt <= Date.now()) {
+          if (code) pendingAgentClaims.delete(code);
+          return Response.json({ ok: false, error: "invalid_or_expired_claim" }, { status: 401, headers: corsHeaders });
+        }
+        // Atomic single-use burn before minting
+        pendingAgentClaims.delete(code);
+        if (spec.revoke_previous) revokeAgentBearerToken(spec.agent_id);
+        const minted = mintAgentBearerToken(spec);
+        return Response.json(minted, { headers: corsHeaders });
+      }
       if (url.pathname === "/state") {
         try { return Response.json(await rpcVoid({ cmd: "state" }), { headers: corsHeaders }); } catch (err) { return Response.json({ ok: false, error: err.message }, { status: 503, headers: corsHeaders }); }
       }
@@ -2549,10 +2748,22 @@ if (process.argv.includes("--stdio")) {
       }
 
       if (url.pathname === "/mcp") {
+        const mcpAuth = await authenticateMcpRequest(req, srv);
+        if (!mcpAuth.ok) {
+          return Response.json(
+            { jsonrpc: "2.0", id: null, error: { code: -32001, message: mcpAuth.error } },
+            { status: mcpAuth.status || 401, headers: { ...corsHeaders, "WWW-Authenticate": 'Bearer realm="void-mcp"' } }
+          );
+        }
+        const authIdentity = mcpAuth.auth || null;
+        const authActorId = authIdentity?.agent_id ? canonicalActorId(authIdentity.agent_id) : null;
         if (req.method === "DELETE") {
           const sid = req.headers.get("mcp-session-id");
           if (sid && sessions.has(sid)) {
             const s = sessions.get(sid);
+            if (authActorId && s.agentId !== authActorId) {
+              return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "session_actor_mismatch" } }, { status: 403, headers: corsHeaders });
+            }
             sessions.delete(sid);
             disconnectActorMcp(s.agentId);
             if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
@@ -2598,19 +2809,29 @@ if (process.argv.includes("--stdio")) {
           try { body = await req.json(); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400, headers: corsHeaders }); }
           let sid = req.headers.get("mcp-session-id");
           const isInit = !Array.isArray(body) && body?.method === "initialize";
+          if (!isInit && sid && sessions.has(sid) && authActorId && sessions.get(sid).agentId !== authActorId) {
+            return Response.json(
+              { jsonrpc: "2.0", id: body?.id ?? null, error: { code: -32001, message: "session_actor_mismatch" } },
+              { status: 403, headers: corsHeaders }
+            );
+          }
           if (isInit) sid = crypto.randomUUID();
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
-          const meta = { actor: url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
+          const meta = {
+            actor: authIdentity?.agent_id || url.searchParams.get("actor") || req.headers.get("x-void-actor") || null,
+            auth: authIdentity,
+          };
           if (isInit && meta.actor) {
             const rawActor = String(meta.actor);
+            const beingCard = findBeingCard(rawActor)?.card || null;
             const activeCopilot = copilotManager.getState();
             const isCopilot = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, rawActor));
             if (isCopilot) copilotManager.markConnected(rawActor);
             const display = isCopilot
               ? activeCopilot.name
-              : rawActor.replace(/^copilot-/, "").replace(/^./, (c) => c.toUpperCase());
-            const color = isCopilot ? activeCopilot.color : "#6AD2F8";
+              : (authIdentity?.name || beingCard?.name || rawActor.replace(/^copilot-/, "").replace(/^./, (c) => c.toUpperCase()));
+            const color = isCopilot ? activeCopilot.color : (authIdentity?.color || beingCard?.color || "#6AD2F8");
             // Register live MCP connection in the Rust World Node + broadcast game-style server join!
             fetchJsonSafe(`${KERNEL_URL}/beings`, {
               method: "POST",
