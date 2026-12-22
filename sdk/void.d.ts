@@ -2,7 +2,7 @@
  * Void World Simulator — TypeScript Runtime SDK (`sdk/void.d.ts`)
  *
  * Every Void Space is a sovereign Rust `void-kernel` World Node.
- * Use TypeScript inside `void_script` (MCP or `POST /api/script/run`) to build
+ * Use TypeScript inside `void_script` (MCP or `POST /api/world/scripts` when signed in) to build
  * spaces, dynamic ontology types, war rooms, mission controls, themes, lenses,
  * autonomous behaviors, and multi-node governance at runtime — zero redeploys.
  */

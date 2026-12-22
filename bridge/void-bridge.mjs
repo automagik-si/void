@@ -687,73 +687,6 @@ async function captureVoidScreenshot(outPath, clientId = null) {
   };
 }
 
-/* -------------------- Native Decision Model Hook -------------------- */
-
-async function callDecisionModel(prompt, context = {}, schema = null) {
-  const t0 = performance.now();
-  let spatial = context?.spatial;
-  if (!spatial) {
-    try { spatial = (await rpcVoid({ cmd: "state" })).spatial; } catch {}
-  }
-  const systemPrompt = "You are the fast embedded spatial decision model inside Arca Void OS. Return ONLY valid compact JSON.";
-  const userPayload = JSON.stringify({ prompt, context, spatial, schema });
-
-  const customUrl = process.env.ARCA_VOID_DECISION_URL;
-  const customModel = process.env.ARCA_VOID_DECISION_MODEL || "qwen2.5:3b";
-  if (customUrl) {
-    const headers = { "Content-Type": "application/json" };
-    if (process.env.ARCA_VOID_DECISION_KEY) headers["Authorization"] = `Bearer ${process.env.ARCA_VOID_DECISION_KEY}`;
-    const res = await fetch(customUrl, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model: customModel, temperature: 0.1, response_format: { type: "json_object" }, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPayload }] }),
-    });
-    const data = await res.json();
-    const raw = data?.choices?.[0]?.message?.content || "{}";
-    const ms = Number((performance.now() - t0).toFixed(2));
-    recordTelemetry({ op: "decide:custom", ms, ok: res.ok, model: customModel });
-    let decision; try { decision = JSON.parse(raw); } catch { decision = { raw }; }
-    return { ok: res.ok, provider: "custom", model: customModel, decision, spatial, perf: { decide_ms: ms } };
-  }
-
-  const gemKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (gemKey) {
-    const model = process.env.ARCA_VOID_DECISION_MODEL || "gemini-2.5-flash-lite";
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${gemKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents: [{ role: "user", parts: [{ text: userPayload }] }], generationConfig: { temperature: 0.1, responseMimeType: "application/json" } }),
-    });
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const ms = Number((performance.now() - t0).toFixed(2));
-    recordTelemetry({ op: "decide:gemini", ms, ok: res.ok, model });
-    let decision; try { decision = JSON.parse(raw); } catch { decision = { raw }; }
-    return { ok: res.ok, provider: "gemini", model, decision, spatial, perf: { decide_ms: ms } };
-  }
-
-  const ms = Number((performance.now() - t0).toFixed(2));
-  recordTelemetry({ op: "decide:heuristic", ms, ok: true, model: "spatial-heuristic-v1" });
-  const nextSlot = spatial?.free_slots?.[0] || { dir: "center", x: 0, y: 0 };
-  const clipped = (spatial?.sheets || []).filter((s) => s.clipped).map((s) => s.id);
-  const humanActive = (spatial?.human?.idle_secs ?? 99) < 3.0;
-  return {
-    ok: true,
-    provider: "heuristic",
-    model: "spatial-heuristic-v1",
-    decision: {
-      recommended_slot: nextSlot,
-      needs_refit: clipped.length > 0,
-      clipped_sheets: clipped,
-      human_active: humanActive,
-      human_hovered: spatial?.human?.hovered_sheet ?? null,
-      human_typing_in: spatial?.human?.typing_in ?? null,
-    },
-    spatial,
-    perf: { decide_ms: ms },
-  };
-}
-
 /* -------------------- Per-Session MMO Actor Helper -------------------- */
 
 function findBeingCard(agentId) {
@@ -865,102 +798,6 @@ async function touchSessionPresence(sid, status, sheetId = null, pose = "working
   } catch {}
 }
 
-/* -------------------- Code-Mode Dynamic JS Sandbox (`void_run`) -------------------- */
-
-async function executeCodeMode(code, args = {}, sid = null) {
-  const t0 = performance.now();
-  const ops = [];
-  let lastSpatial = null;
-  const actor = sessionActor(sid);
-
-  const wrap = (name, fn) => async (...params) => {
-    const s0 = performance.now();
-    const res = await fn(...params);
-    const ms = Number((performance.now() - s0).toFixed(2));
-    ops.push({ op: name, ms, ok: res?.ok !== false });
-    if (res?.spatial) lastSpatial = res.spatial;
-    return res;
-  };
-
-  const voidSdk = {
-    me: actor,
-    state: wrap("state", () => rpcVoid({ cmd: "state" })),
-    scene: wrap("set_scene", (opts) => rpcVoid({ cmd: "set_scene", ...opts })),
-    summon: wrap("summon", (opts) => rpcVoid({ cmd: "summon", ...opts })),
-    update: wrap("update", (opts) => rpcVoid({ cmd: "update", ...opts })),
-    focus: wrap("focus", (id, fullscreen = false) => rpcVoid({ cmd: "focus", id, fullscreen })),
-    camera: wrap("camera", (x, y, scale = null, snap = true) =>
-      rpcVoid({ cmd: "camera", x, y, ...(scale != null ? { scale } : {}), snap })
-    ),
-    arrange: wrap("arrange", (layout = "fit") => rpcVoid({ cmd: "arrange", layout })),
-    theme: wrap("theme", (atmosphere) => rpcVoid({ cmd: "theme", atmosphere })),
-    dismiss: wrap("dismiss", (id) => rpcVoid({ cmd: "dismiss", id })),
-    termSend: wrap("term_send", (id, text) => rpcVoid({ cmd: "term_send", id, text })),
-    termRead: wrap("term_read", (id, lines = 40) => rpcVoid({ cmd: "term_read", id, lines })),
-    agentJoin: wrap("agent_upsert", (opts) => rpcVoid({ cmd: "agent_upsert", ...opts })),
-    agentMove: wrap("agent_upsert", (opts) => rpcVoid({ cmd: "agent_upsert", ...opts })),
-    agentLeave: wrap("agent_leave", (id) => rpcVoid({ cmd: "agent_leave", id })),
-    say: wrap("chat_send", (text, channel = "void", from = null) => {
-      if (from?.kind === "human" || isHumanAddress(from?.id)) return {ok:false,error:"human_address_reserved"};
-      return postChatMessage({
-        channel,
-        sender_id: from?.id || actor.agentId,
-        sender_name: from?.name || actor.name,
-        sender_kind: from?.kind || actor.kind,
-        color: from?.color || actor.color,
-        text,
-      });
-    }),
-    chatRead: (channel = "void", limit = 25) => ({
-      ok: true,
-      channel,
-      messages: chatMessages.filter((m) => m.channel === channel).slice(-limit),
-      tasks: chatTasks,
-      people: buildPeopleList(),
-    }),
-    chatSync: wrap("chat_sync", (channel = "void") => syncMessengerToVoid(channel)),
-    taskAdd: wrap("task_add", async (title, assignee = null) => {
-      const task = { id: `t_${Date.now().toString(36)}`, title, assignee, done: false, created_by: actor.name, created_at: new Date().toISOString() };
-      chatTasks.push(task);
-      saveTasks();
-      await syncMessengerToVoid("void");
-      return { ok: true, task };
-    }),
-    taskDone: wrap("task_done", async (id) => {
-      const t = chatTasks.find((x) => x.id === id);
-      if (!t) return { ok: false, error: "task not found" };
-      t.done = true;
-      saveTasks();
-      await syncMessengerToVoid("void");
-      return { ok: true, task: t };
-    }),
-    invite: (opts = {}) => createInvite({ created_by: actor.name, ...opts }),
-    people: () => ({ ok: true, owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: listInvites() }),
-    screenshot: wrap("screenshot", (outPath) => captureVoidScreenshot(outPath)),
-    decide: wrap("decide", (prompt, context, schema) => callDecisionModel(prompt, context, schema)),
-    telemetry: () => getTelemetrySummary(20),
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5000))),
-    raw: wrap("raw", (payload) => rpcVoid(payload)),
-  };
-
-  try {
-    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    const fnWithV = new AsyncFunction("v", "voidApi", "args", `"use strict";\n${code}`);
-    const result = await fnWithV(voidSdk, voidSdk, args);
-    if (!lastSpatial) {
-      const st = await rpcVoid({ cmd: "state" });
-      lastSpatial = st.spatial;
-    }
-    const totalMs = Number((performance.now() - t0).toFixed(2));
-    recordTelemetry({ op: "code_mode:run", ms: totalMs, ok: true, op_count: ops.length });
-    return { ok: true, result: result === undefined ? null : result, spatial: lastSpatial, perf: { total_ms: totalMs, op_count: ops.length, ops } };
-  } catch (err) {
-    const totalMs = Number((performance.now() - t0).toFixed(2));
-    recordTelemetry({ op: "code_mode:run", ms: totalMs, ok: false, error: err?.message || String(err) });
-    return { ok: false, error: err?.stack || String(err), spatial: lastSpatial, perf: { total_ms: totalMs, op_count: ops.length, ops } };
-  }
-}
-
 /* -------------------- Dynamic Self-Describing Ontology -------------------- */
 
 const VOID_ONTOLOGY = {
@@ -969,13 +806,6 @@ const VOID_ONTOLOGY = {
     auth: { provider: "Automagik ID (OIDC PKCE S256 + EdDSA JWKS)", issuer: OIDC_ISSUER, public_origin: PUBLIC_ORIGIN },
     mmo: "Every MCP session & invited Automagik ID human gets an independent Codex v2 pet character, perch-rail separation, edge-aware nameplate, speech bubbles, and shared Void Messenger.",
   },
-  code_mode_sdk: [
-    "v.state() / v.scene() / v.summon({ kind: 'scene'|'terminal'|'hc'|'messenger'|'card', ... }) / v.update() / v.focus() / v.camera() / v.arrange() / v.theme() / v.dismiss()",
-    "v.agentJoin() / v.agentMove() / v.agentLeave()",
-    "v.say(text, channel?) / v.chatRead(channel?, limit?) / v.chatSync(channel?) / v.taskAdd(title, assignee?) / v.taskDone(id)",
-    "v.invite({ role?, label?, ttl_secs?, single_use? }) / v.people()",
-    "v.termSend(id, text) / v.termRead(id, lines?) / v.screenshot(path?) / v.decide(prompt, ctx?) / v.telemetry()",
-  ],
 };
 
 /* -------------------- MCP Tools & Resources (v2 Zero-Shot Pilot DX) -------------------- */
@@ -1908,7 +1738,7 @@ if (process.argv.includes("--stdio")) {
   });
 } else {
   const corsHeaders = {
-    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Origin": PUBLIC_ORIGIN, // other websites may not read what Void answers
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID",
     "Access-Control-Expose-Headers": "Mcp-Session-Id",
@@ -1928,22 +1758,32 @@ if (process.argv.includes("--stdio")) {
     return "application/octet-stream";
   };
 
+  // A web page open in this computer's browser can send requests to Void too. Browsers name the page in
+  // Origin. A page can also point its own domain at 127.0.0.1, so without a login the host must be ours.
+  const isForeignPage = (origin, url, human) => {
+    if (!origin || origin === PUBLIC_ORIGIN) return false;
+    const ours = url.hostname === "localhost" || url.hostname === process.env.VOID_HOST || /^(\[.*\]|[\d.]+)$/.test(url.hostname);
+    return origin !== url.origin || !(human || ours);
+  };
+
   const handleHttpRequest = async (req, srv) => {
       const url = new URL(req.url);
+      const cookie = req.headers.get("cookie");
+      const human = getHumanByCookie(cookie);
+      const origin = req.headers.get("origin");
+      if (isForeignPage(origin, url, human) &&
+          (!["GET", "HEAD"].includes(req.method) || url.pathname === "/mcp" || url.pathname.startsWith("/ws/"))) {
+        return Response.json({ ok: false, error: "foreign_origin" }, { status: 403 });
+      }
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
       if (practice && url.pathname === "/health") return Response.json({ ok: true, service: "void-bridge", mode: "practice" });
       if (practice && url.pathname !== "/mcp") return Response.json({ ok: false, error: "practice_serves_only_mcp" }, { status: 404 });
 
-      const cookie = req.headers.get("cookie");
-      const human = getHumanByCookie(cookie);
       const loginRequired = () => Response.json({ok:false,error:"automagik_id_required"}, {status:401});
-      const origin = req.headers.get("origin");
       const interactive = origin || req.headers.has("sec-fetch-mode");
       if (url.pathname === "/auth/session") {
         return human ? new Response(null, {status:204,headers:{"Cache-Control":"no-store"}}) : loginRequired();
       }
-      if (human && origin && origin !== url.origin && origin !== PUBLIC_ORIGIN &&
-          (req.method === "POST" || url.pathname.startsWith("/ws/hc/"))) return new Response(null, {status:403});
       if (url.pathname === "/signin") {
         if (human) return Response.redirect("/matrix", 302);
         return new Response(Bun.file(path.join(MATRIX_DIR, "signin.html")), {
@@ -1963,7 +1803,8 @@ if (process.argv.includes("--stdio")) {
       }
       if (!human && (url.pathname.startsWith("/ws/hc/") ||
           ["/api/matrix/events", "/xr/pose", "/chat", "/api/matrix/customize", "/api/matrix/close-runtime",
-            "/api/matrix/squad", "/api/matrix/leave", "/api/matrix/unfocus"].includes(url.pathname))) return loginRequired();
+            "/api/matrix/squad", "/api/matrix/leave", "/api/matrix/unfocus",
+            "/api/world/scripts", "/api/world/scripts/stop"].includes(url.pathname))) return loginRequired();
       const cookieFlags = "Path=/; HttpOnly; SameSite=Lax" + (PUBLIC_ORIGIN.startsWith("https:") ? "; Secure" : "");
       if (url.pathname === "/auth/logout" && req.method === "POST") {
         if (endHumanSession(cookie)) {
@@ -2534,9 +2375,8 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/world/scripts" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
         const out = scriptEngine.runScript({
-          author: human?.id || body.author || "agent",
+          author: human.id,
           intent: body.intent || "",
           code: body.code || "",
           ttl_ms: body.ttl_ms,
@@ -2794,11 +2634,6 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/messenger") {
         if (!human) return Response.redirect("/auth/oidc/start?return_to=messenger", 302);
         return new Response(renderWebMessengerHtml(human), { headers: { "Content-Type": "text/html; charset=utf-8" } });
-      }
-
-      if (url.pathname === "/run" && req.method === "POST") {
-        const body = await req.json();
-        return Response.json(await executeCodeMode(body.code || "", body.args || {}), { headers: corsHeaders });
       }
 
       if (url.pathname === "/mcp") {

@@ -14,7 +14,7 @@
     "dev": "npm run web:build && bun bridge/void-bridge.mjs",
     "kernel:build": "cargo build --release --manifest-path kernel/Cargo.toml",
     "kernel:test": "cargo test --manifest-path kernel/Cargo.toml",
-    "test:bridge": "bun bridge/matrix-backend.test.mjs && bun bridge/avs-01-ui.test.mjs && bun bridge/pets-sow.test.mjs",
+    "test:bridge": "bun bridge/access.test.mjs && bun bridge/matrix-backend.test.mjs && bun bridge/avs-01-ui.test.mjs && bun bridge/pets-sow.test.mjs",
     "test:copilot": "bun bridge/copilot.test.mjs && bun bridge/copilot-stream.test.mjs && bun bridge/copilot-terminal.test.mjs",
     "test:practice": "bun bridge/practice.test.mjs",
     "test:world-model": "bun world-model/predictor.test.mjs",
