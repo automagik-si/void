@@ -47,8 +47,8 @@ Void replaces scattered chat tabs, hidden terminals, and static windows with one
 npm run kernel:build
 npm run kernel:test
 
-# 2. Install bridge terminal UI deps & run all tests (Rust + Bridge + World Model)
-(cd bridge && bun install)
+# 2. Install the bridge and web app dependencies, then run every test
+(cd bridge && bun install) && (cd web/app && bun install)
 npm test
 
 # 3. Start Void locally (Matrix at /matrix, Quest 2 WebXR at /xr, MCP at /mcp)
