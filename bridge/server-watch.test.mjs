@@ -55,7 +55,7 @@ try {
     asked.push([cmd, ...args].join(" "));
     if (cmd === "systemctl") return args.includes("--user") ? "" : "● backup.service loaded failed failed Nightly backup\n";
     if (cmd === "hc") return JSON.stringify({ terminals: [{ agent: "claude-code", status: "working" }, { agent: "codex", status: "done" }, { agent: "bash" }] });
-    return "not json"; // no virtual machines on this one
+    throw new Error(`nothing else is asked: ${cmd}`);
   };
   const statfs = async () => ({ bsize: GB, blocks: 100, bfree: 10, bavail: 5 });
   at({ busy: 0, idle: 0, chrome: 0, sectors: 0, ms: 0, rx: 0 });
@@ -83,7 +83,6 @@ try {
   assert.equal(s.drives[0].name, "Kingston");
   assert.deepEqual(s.drives[0].filesystems.map((f) => [f.path, f.percent]), [["/srv/data", 95]], "each disk once, without the boot one");
   assert.deepEqual(s.agents, { working: 1, blocked: 0, waiting: 1 });
-  assert.deepEqual(s.boxes, []);
   assert.deepEqual(s.problems.map((p) => p.title), ["data: 95% full", "backup stopped with an error"]);
 
   const before = asked.length;

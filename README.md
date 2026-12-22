@@ -71,9 +71,11 @@ hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; 
 
 Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
-### Mission control: this server, live
+### Mission control: your machines, live
 
-Ask your copilot for mission control and it puts a card on the canvas with what this server is doing: what needs attention first, then processor, memory, graphics, network, programs and drives. It refreshes every 3 seconds while it is in sight and keeps the last half hour in memory. The same numbers are at `GET /api/server` (`bridge/server-watch.mjs`).
+Ask your copilot for mission control. Every machine of your Arca stands on the canvas as a planet: as big as its memory, with rings for processor and memory, its virtual machines inside, and what needs attention under its name. Pick one to see its last half hour, its busiest virtual machines and its storage; for the computer Void runs on, also its programs.
+
+The numbers come from each machine's own Arca, read with its viewer token: `GET /api/fleet` (`bridge/fleet-watch.mjs`). Programs come from `GET /api/server` (`bridge/server-watch.mjs`). Both are kept in memory only.
 
 ### Purposes: agents on the canvas
 

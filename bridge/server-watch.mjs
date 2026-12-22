@@ -214,15 +214,14 @@ export function createServerWatch({ proc = "/proc", sys = "/sys", run = command,
   async function readSlow() {
     const failedOf = (out) => out.split("\n").map((l) => l.replace(/^[●*\s]+/, "").trim().split(/\s+/)).filter((f) => /\.\w+$/.test(f[0] || "")).map((f) => ({ name: f[0].replace(/\.service$/, ""), about: f.slice(4).join(" ") === f[0] ? "" : f.slice(4).join(" ") }));
     const units = ["list-units", "--failed", "--plain", "--no-legend", "--no-pager", "--full"];
-    const [disks, system, user, terminals, boxes] = await Promise.all([
-      filesystems(), run("systemctl", units), run("systemctl", ["--user", ...units]), run("hc", ["ls", "--json"]), run("incus", ["list", "-f", "json"]),
+    const [disks, system, user, terminals] = await Promise.all([
+      filesystems(), run("systemctl", units), run("systemctl", ["--user", ...units]), run("hc", ["ls", "--json"]),
     ]);
     const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
     const agents = json(terminals)?.terminals?.filter((t) => t.status && t.agent && t.agent !== "bash") || [];
     slow = {
       disks, failed: [...failedOf(system), ...failedOf(user)],
       agents: { working: agents.filter((t) => t.status === "working").length, blocked: agents.filter((t) => ["blocked", "error"].includes(t.status)).length, waiting: agents.filter((t) => ["done", "idle"].includes(t.status)).length },
-      boxes: (json(boxes) || []).map((b) => ({ name: b.name, running: b.status === "Running", memory: b.state?.memory?.usage || 0 })),
     };
     slowAt = now();
   }
@@ -234,11 +233,11 @@ export function createServerWatch({ proc = "/proc", sys = "/sys", run = command,
       reading ||= readSlow().catch((err) => console.error(`[server-watch] ${err.message}`)).finally(() => { reading = null; });
       if (!slow) await reading;
     }
-    const { disks = [], failed = [], agents = null, boxes = [] } = slow || {};
+    const { disks = [], failed = [], agents = null } = slow || {};
     const { io, ...rest } = latest;
     const shown = drives.map((d) => ({ ...d, ...io[d.id], filesystems: disks.filter((f) => f.drive === d.id) }));
     return {
-      ok: true, host: os.hostname(), every: EVERY_MS, ...rest, drives: shown, agents, boxes, programs,
+      ok: true, host: os.hostname(), every: EVERY_MS, ...rest, drives: shown, agents, programs,
       problems: problemsOf({ cpu: latest.cpu, memory: latest.memory, drives: shown, failed, recent: history }),
       history: history.filter((h) => h.t > since).map(({ t, cpu, memory, gpu: g, down, up }) => ({ t, cpu, memory, gpu: g, down, up })),
     };

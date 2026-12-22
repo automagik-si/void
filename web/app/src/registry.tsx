@@ -2,7 +2,7 @@ import { defineRegistry } from "@json-render/react";
 import { shadcnComponents as ui } from "@json-render/shadcn";
 import { catalog } from "./catalog";
 import { Markdown } from "./markdown";
-import { ServerMonitor } from "./server";
+import { FleetMap, MachineDetail } from "./fleet";
 
 const MARK = { done: "✓", active: "●", todo: "○", blocked: "!" } as const;
 const SAY = { done: "Done", active: "In progress", todo: "To do", blocked: "Blocked" } as const;
@@ -32,7 +32,8 @@ export const { registry, handlers } = defineRegistry(catalog, {
         ))}
       </ol>
     ),
-    ServerMonitor: () => <ServerMonitor ask={reply} />,
+    FleetMap: ({ children }) => <FleetMap>{children}</FleetMap>,
+    MachineDetail: () => <MachineDetail ask={reply} />,
   },
   actions: {
     reply: async (params) => { if (params?.text) await reply(params.text); },

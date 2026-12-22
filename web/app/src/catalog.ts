@@ -23,9 +23,15 @@ export const catalog = defineCatalog(schema, {
       description: "A plan or the progress of work, one row per step.",
       example: { items: [{ title: "Read the code", detail: null, state: "done" }] },
     },
-    ServerMonitor: {
+    FleetMap: {
       props: z.object({}),
-      description: "This server, live: what is wrong first, then processor, memory, graphics, network, programs, drives and agents. It reads and refreshes itself, so give it no numbers. Use it as the root of its own card, with a /place of w 1080.",
+      slots: ["default"],
+      description: "Mission control: every machine of the human's Arca, live. Each is a planet with its virtual machines inside, rings for processor and memory, and what needs attention under its name. It reads and refreshes itself, so give it no numbers. Use it as the root of its own card, with a /place of w 1200 and a MachineDetail as its child.",
+      example: {},
+    },
+    MachineDetail: {
+      props: z.object({}),
+      description: "The machine picked on the FleetMap, live: the last half hour, its busiest virtual machines, its storage and, for the one Void runs on, its programs. Use it as the child of a FleetMap.",
       example: {},
     },
   },
