@@ -513,7 +513,7 @@
     window.VoidFleet?.setHangar(patch);
   }
 
-  function applySpaceTheme(space) {
+  function applySpaceTheme(space, spaces = []) {
     const root = document.documentElement;
     for (const k of appliedTokens) root.style.removeProperty(k);
     appliedTokens = [];
@@ -530,7 +530,7 @@
       root.removeAttribute("data-space-styled");
     }
     if (spacePillEl) {
-      spacePillEl.hidden = !space;
+      spacePillEl.hidden = !space || spaces.length < 2; // One space needs no name to tell it apart.
       if (space) spacePillEl.textContent = space.name;
     }
   }
@@ -1044,7 +1044,7 @@
       }
       if (spRes.ok) {
         activeSpace = spRes.active || null;
-        applySpaceTheme(activeSpace);
+        applySpaceTheme(activeSpace, spRes.spaces);
       }
       if (copRes.ok) {
         options = copRes.options || [];
@@ -1087,7 +1087,7 @@
       playVoiceClip(d);
     } else if (d.type === "space_created" || d.type === "space_active") {
       activeSpace = d.space || activeSpace;
-      applySpaceTheme(activeSpace);
+      applySpaceTheme(activeSpace, d.spaces);
       if (d.type === "space_created" && d.space) {
         showServerJoin({ name: `Space "${d.space.name}"`, color: "#24D7B2", is_copilot: false });
       }
