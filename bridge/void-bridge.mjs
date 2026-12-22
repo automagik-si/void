@@ -915,7 +915,7 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words (params.id gives one whole card), 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a new place, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {
@@ -926,7 +926,7 @@ const TOOLS = [
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_show({id} or {x,y}), canvas_move({id,x,y,w?}), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },

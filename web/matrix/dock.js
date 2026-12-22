@@ -268,7 +268,7 @@
   function follow(home, dt) {
     const at = anchor();
     if (!at) return;
-    const { side } = F.hand(), k = still.matches ? 1 : Math.min(1, dt * 11), was = body.x;
+    const { side } = F.hand(), k = still.matches ? 1 : Math.min(1, dt * 18), was = body.x;
     body.x += (at.x + side.x - body.x) * k;
     body.y += (at.y + side.y - body.y) * k;
     body.vx += ((dt ? (body.x - was) / dt : 0) - body.vx) * Math.min(1, dt * 8);
@@ -323,11 +323,12 @@
 
   const smooth = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
   /** Calls each(0..1) every frame for so many seconds. A page nobody looks at arrives at once. */
+  let hurry = false; // called out while it lands: the landing is cut short
   const over = (seconds, each) => new Promise((resolve) => {
     if (still.matches || document.hidden || !art?.ship) { each(1); return resolve(); }
     let t = 0;
     const end = () => { flights.delete(step); clearTimeout(guard); each(1); resolve(); };
-    const step = (dt) => { t += dt / seconds; if (t >= 1) end(); else each(t); };
+    const step = (dt) => { t += (dt * (hurry ? 4 : 1)) / seconds; if (t >= 1) end(); else each(t); };
     const guard = setTimeout(end, seconds * 1000 + 1500);
     flights.add(step);
     wake();
@@ -349,14 +350,16 @@
   let leaving = null;
   function launch() {
     if (state === "out") return Promise.resolve();
+    hurry = state === "landing";
     leaving ||= (task = task.then(async () => {
+      hurry = false;
       if (state === "docked") {
         state = "leaving";
         document.body.classList.add("ship-away");
-        await over(0.32, (t) => { pose.thrust = t * 1.1; pose.x = Math.sin(t * 60) * 1.1 * (1 - t); pose.y = -t * 5; });
+        await over(0.1, (t) => { pose.thrust = t * 1.1; pose.x = Math.sin(t * 60) * 1.1 * (1 - t); pose.y = -t * 5; });
         const g = gate(), home = place();
         const path = travel({ x: 0, y: -5, scale: 1 }, { x: g.x - home.x, y: g.y - home.y, scale: SMALL / home.k });
-        await over(0.6, (t) => { path(t); pose.thrust = 1.3; });
+        await over(0.26, (t) => { path(t); pose.thrust = 1.3; });
         Object.assign(body, { x: g.x, y: g.y, vx: 0, reach: 0, grip: 0, ring: 1 });
         F.out({ x: g.x, y: g.y + 54 }); // the hand hangs under it
         state = "out";
@@ -374,7 +377,7 @@
       if (!(await F.home({ x: g.x, y: g.y + 54 }))) return;
       state = "landing";
       const home = place();
-      await land({ x: pose.x, y: pose.y, scale: SMALL / home.k }, 0.75);
+      await (task = task.then(() => land({ x: pose.x, y: pose.y, scale: SMALL / home.k }, 0.5)));
     } finally { returning = false; rest(); }
   }
   async function land(from, seconds) {
@@ -394,7 +397,7 @@
   function rest() {
     clearTimeout(resting);
     if (dock.hidden || state !== "out") return;
-    resting = setTimeout(() => { if (!F.busy()) comeHome(); }, 700);
+    resting = setTimeout(() => { if (!F.busy()) comeHome(); }, 400);
   }
 
   function sync() {

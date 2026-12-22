@@ -18,7 +18,7 @@ test("a flight starts where you are and ends exactly where it was going", () => 
     assert.deepEqual({...path.at(1)}, to);
     const nearly = looking(path.at(0.9999)), end = looking(to);
     assert.ok(Math.hypot(nearly.x - end.x, nearly.y - end.y) < 2 && Math.abs(nearly.z - end.z) < 0.01, "no jump at the end");
-    assert.ok(path.seconds >= 0.45 && path.seconds <= 3.2);
+    assert.ok(path.seconds >= 0.3 && path.seconds <= 1.1);
     for (let t = 0; t <= 1; t += 0.05) assert.ok(Object.values(path.at(t)).every(Number.isFinite));
   }
 });

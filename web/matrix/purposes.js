@@ -96,7 +96,7 @@
       });
     }
     return {
-      seconds: clamp(0.35 + S * 0.62, 0.45, 3.2),
+      seconds: clamp(0.2 + S * 0.26, 0.3, 1.1), // a way to get to work, not a ride
       at(t) {
         if (t >= 1) return { ...to };
         const { k, w } = where(ease(clamp(t, 0, 1)) * S);
@@ -464,12 +464,21 @@
   function applyCamera() {
     world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
     clearTimeout(keep); // The next visit starts where this one ended.
-    keep = setTimeout(() => { try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} }, 400);
+    keep = setTimeout(() => { try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
     const far = cam.z < FAR;
     if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(); }
     if (far) world.style.setProperty("--far-text", `${Math.min(46, 11.5 / cam.z)}px`);
     paint();
     changed();
+  }
+  /** Void knows what the person sees, so that a copilot can say "to the right" instead of working out numbers. */
+  let told = "";
+  function tellView() {
+    if (!size.w || !size.h || document.hidden || !field.classList.contains("open")) return;
+    const view = JSON.stringify({ x: Math.round(-cam.x / cam.z), y: Math.round((TOP - cam.y) / cam.z), w: Math.round(size.w / cam.z), h: Math.round(Math.max(160, size.h - TOP - lower()) / cam.z) });
+    if (view === told) return;
+    told = view;
+    fetch("/api/canvas/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: view }).catch(() => { told = ""; });
   }
   const middle = () => ({ x: Math.round((size.w / 2 - cam.x) / cam.z), y: Math.round((size.h / 2 - cam.y) / cam.z), z: cam.z });
   const centred = (x, y, z) => ({ z, x: size.w / 2 - x * z, y: size.h / 2 - y * z });
@@ -506,11 +515,12 @@
     }
     if (speed.x || speed.y) cam = { z: cam.z, x: cam.x - speed.x * dt, y: cam.y - speed.y * dt };
     applyCamera();
-    // The window leans into the movement, and is level again on arrival: what stands still is read flat.
+    // Flown by hand, the window leans into the movement, and is level again on arrival.
     const at = middle();
     const vx = ((at.x - was.x) * cam.z) / dt, vy = ((at.y - was.y) * cam.z) / dt;
     const ease2 = Math.min(1, dt * 6);
-    lean = { x: lean.x + (clamp(vy / 260, -7, 7) - lean.x) * ease2, y: lean.y + (clamp(vx / 260, -7, 7) - lean.y) * ease2 };
+    const byHand = speed.x || speed.y ? 1 : 0;
+    lean = { x: lean.x + (clamp(vy / 260, -7, 7) * byHand - lean.x) * ease2, y: lean.y + (clamp(vx / 260, -7, 7) * byHand - lean.y) * ease2 };
     velocity = { x: vx, y: vy };
     const level = Math.abs(lean.x) < 0.03 && Math.abs(lean.y) < 0.03;
     deck.style.transform = level || still.matches ? "" : `rotateX(${(-lean.x).toFixed(2)}deg) rotateY(${lean.y.toFixed(2)}deg)`;
@@ -542,6 +552,12 @@
       if (!touched && !trip) fitOnce();
     }).observe(strip);
   }
+  /** The view goes to a box only when it is not already in sight and readable: a view that stays is one less to find again. */
+  function inSight(b) {
+    const left = (b.x - b.w / 2) * cam.z + cam.x, top = (b.y - b.h / 2) * cam.z + cam.y;
+    return cam.z >= 0.6 && left >= 0 && top >= TOP - 8 && left + b.w * cam.z <= size.w && top + b.h * cam.z <= size.h - lower() + 8;
+  }
+  const bring = (box) => { if (!inSight(box)) fly(framing([box])); };
   const showAll = () => fly(framing(cards()));
   function fitOnce() {
     if (touched || !size.w || !size.h) return;
@@ -849,7 +865,7 @@
   addEventListener("void-sse-event", (e) => {
     const d = e.detail;
     if (d?.type === "purposes") receive(d.purposes);
-    else if (d?.type === "init") load();
+    else if (d?.type === "init") { load(); told = ""; setTimeout(tellView, 600); }
     else if (d?.type === "copilot_state") { syncArrows(); run(); }
   });
 
@@ -879,14 +895,12 @@
     const a = mine();
     if (!a) return Promise.resolve();
     a.hop = hop(a, to, () => 0.62);
-    a.hop.dur = seconds ?? clamp(0.25 + Math.hypot(to.x - a.x, to.y - a.y) * cam.z / 900, 0.3, 1.1);
+    a.hop.dur = seconds ?? clamp(0.12 + Math.hypot(to.x - a.x, to.y - a.y) * cam.z / 2000, 0.18, 0.5);
     return frames(() => !a.hop);
   }
-  /** Waits until the window has arrived and hangs level: a leaning card is not where it seems. */
-  function steady() { let left = 3; return frames((dt) => !engine || (left -= dt) <= 0); }
   /** The hand goes down and snaps shut on what is under it, or only taps it. */
-  async function grab() { await steady(); ship.reach = true; await pause(0.2); ship.grip = true; dock?.click?.(); await pause(0.14); }
-  async function letGo() { ship.grip = false; dock?.click?.(); await pause(0.16); ship.reach = false; }
+  async function grab() { ship.reach = true; await pause(0.1); ship.grip = true; dock?.click?.(); await pause(0.05); }
+  async function letGo() { ship.grip = false; dock?.click?.(); await pause(0.08); ship.reach = false; }
   const side = (x, y) => { ship.side = { x, y }; };
   const mayFly = () => performance.now() - handsOn > 4000;
 
@@ -907,14 +921,10 @@
   }
   const order = (go, end) => { queue.push({ go, end }); work(); };
 
-  /** Brings a card into the window, with what was drawn just before it when both fit and stay readable. */
-  let before = null; // { boxes, at }
+  /** Brings a card that is being drawn into the window. */
   function follow(c) {
     const h = clamp(c.h, 320, 900); // it has hardly any height yet
-    const box = { x: c.x + c.w / 2, y: c.y + h / 2, w: c.w, h };
-    const both = before && performance.now() - before.at < 30_000 ? framing([...before.boxes, box]) : null;
-    before = { boxes: both && both.z >= 0.6 ? [...before.boxes, box] : [box], at: performance.now() };
-    fly(both && both.z >= 0.6 ? both : framing([box]));
+    bring({ x: c.x + c.w / 2, y: c.y + h / 2, w: c.w, h });
   }
 
   /** A new card: the hand takes its corner, pulls it open, and holds on for as long as it is being written. */
@@ -935,7 +945,7 @@
       let t = 0;
       await frames((dt) => {
         c = cardsDrawn.get(id) || c; // it grows while it is written
-        t = Math.min(1, t + dt / 0.85);
+        t = Math.min(1, t + dt / 0.4);
         const e = ease(t), w = Math.max(10, c.w * e), h = Math.max(10, c.h * e);
         c.el.style.clipPath = `inset(-2px calc(100% - ${w.toFixed(1)}px) calc(100% - ${h.toFixed(1)}px) -2px round 20px)`;
         if (a) { a.hop = null; a.x = c.x + w - 5; a.y = c.y + h - 5; }
@@ -955,7 +965,7 @@
       }
       c = cardsDrawn.get(id) || c;
       if (mayFly() && (c.y + c.h) * cam.z + cam.y > size.h - lower()) fly(framing([{ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h }]));
-      await glide({ x: c.x + c.w - 5, y: c.y + c.h - 5 }, 0.25);
+      await glide({ x: c.x + c.w - 5, y: c.y + c.h - 5 }, 0.15);
       glow(c.el);
       await letGo();
     }, show);
@@ -976,14 +986,14 @@
     const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: CARD.w, h: it.card.offsetHeight || CARD.h } : { x, y, w: 500, h: 320 };
     touched = true;
     order(async () => {
-      fly(framing([box]));
+      bring(box);
       side(0, -54);
-      await glide(card ? { x: box.x + box.w * 0.3, y: box.y - box.h / 2 + 4 } : { x, y }, 1);
+      await glide(card ? { x: box.x + box.w * 0.3, y: box.y - box.h / 2 + 4 } : { x, y });
       const node = c?.el || it?.card;
       await grab();
       if (node) glow(node);
       await letGo();
-      await pause(0.9);
+      await pause(0.35);
     });
     return true;
   }
@@ -1003,7 +1013,6 @@
     order(async () => {
       const box = (p) => ({ x: p.x + c.w / 2, y: p.y + c.h / 2, w: c.w, h: c.h });
       const held = (p) => ({ x: p.x + c.w / 2, y: p.y + 4 });
-      if (mayFly()) fly(framing([box(trip.at), box(trip.to)]));
       side(0, -54);
       await glide(held(trip.at));
       await grab();
@@ -1011,7 +1020,8 @@
       const a = mine();
       for (let to = null; to !== trip.to && a && frame; ) {
         to = trip.to;
-        const from = trip.at, seconds = clamp(Math.hypot(to.x - from.x, to.y - from.y) * cam.z / 420, 0.6, 1.8);
+        if (mayFly()) bring(box(to)); // the view goes where the card will be, not to where it was
+        const from = trip.at, seconds = clamp(Math.hypot(to.x - from.x, to.y - from.y) * cam.z / 1400, 0.3, 0.7);
         let t = 0;
         await frames((dt) => {
           t = Math.min(1, t + dt / seconds);
@@ -1057,7 +1067,7 @@
       const token = (ship.homing = {});
       syncArrows();
       side(0, -54);
-      await glide(inWorld(point), 0.7);
+      await glide(inWorld(point), 0.4);
       if (ship.homing !== token) return false; // called out again on the way
       const a = mine();
       if (a) { a.node.remove(); arrows.delete(COPILOT); }

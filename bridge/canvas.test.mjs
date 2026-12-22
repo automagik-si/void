@@ -71,6 +71,28 @@ try {
   assert.equal((await (await http("GET", "/api/canvas")).json()).cards.length, 1);
   assert.equal((await (await http("POST", "/api/canvas/measure", { id: "web", h: 640 })).json()).card.h, 640);
   assert.equal((await http("POST", "/api/canvas/move", { id: "web", x: "0", y: 0 })).status, 400);
+  // A copilot says which side, not which numbers. Without a page it counts from the middle of the canvas.
+  assert.equal(canvas.tool("canvas").view, null);
+  assert.equal((await http("POST", "/api/canvas/view", { x: 0, y: 0, w: 0, h: 900 })).status, 400);
+  assert.equal((await http("POST", "/api/canvas/view", { x: 1000, y: 1000, w: 1600, h: 900 })).status, 200);
+  assert.equal(canvas.tool("canvas").cards.find((c) => c.id === "web").in_view, false);
+  const web = canvas.list().find((c) => c.id === "web");
+  const right = canvas.tool("canvas_move", { id: "web", side: "right" });
+  assert.deepEqual(right.to, { x: 2600 - web.w - 28, y: 1000 + (900 - web.h) / 2 });
+  assert.equal(right.card, undefined); // the answer is short
+  assert.equal(canvas.tool("canvas").cards.find((c) => c.id === "web").in_view, true);
+  assert.deepEqual(canvas.tool("canvas_move", { id: "web", side: "left" }).to, { x: 1028, y: right.to.y });
+  avoid = [{ x: 2000, y: 1000, w: 600, h: 900 }];
+  const free = canvas.tool("canvas_move", { id: "web", side: "right" }).to;
+  assert.ok(free.x + web.w <= 2000 || free.x >= 2600 || free.y + web.h <= 1000 || free.y >= 1900, JSON.stringify(free));
+  avoid = [];
+  canvas.apply(draw("other", "Second"));
+  canvas.tool("canvas_move", { id: "other", x: 0, y: 5000 });
+  const other = canvas.list().find((c) => c.id === "other");
+  assert.deepEqual(canvas.tool("canvas_move", { id: "web", beside: "other" }).to, { x: other.x + other.w + 40, y: 5000 });
+  assert.deepEqual(canvas.tool("canvas_move", { id: "web", beside: "other", side: "top" }).to, { x: 0, y: 5000 - web.h - 40 });
+  for (const bad of [{ side: "up" }, { beside: "web" }, { beside: "nope" }]) assert.equal(canvas.tool("canvas_move", { id: "web", ...bad }).ok, false);
+
   // Only what a copilot moves is carried by its ship; what the person drags is already where they put it.
   await http("POST", "/api/canvas/move", { id: "web", x: 40, y: 50 });
   assert.deepEqual(events.at(-1).towed, []);

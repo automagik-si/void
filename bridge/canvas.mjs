@@ -41,6 +41,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     if (err.code !== "ENOENT") try { fs.renameSync(file, `${file}.unreadable-${Date.now()}`); } catch {}
   }
 
+  let view = null; // what a person sees of the canvas now: {x, y, w, h}. The page that moved last says it.
   const find = (id) => state.cards.find((c) => c.id === id);
   const titled = (c) => ({ ...c, title: c.title || titleOf(c.id, c.spec) });
 
@@ -94,6 +95,53 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     return { ok: true, card: titled(card) };
   }
 
+  const PAD = 28, NEXT = 40;
+  const SIDES = ["left", "right", "top", "bottom"];
+  const covers = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  /** Where "on the right", or "right of that card", is. Never on top of something else. */
+  function sidePlace(card, side, beside) {
+    const { w, h } = card;
+    const v = view || { x: -640, y: -450, w: 1280, h: 900 };
+    const mid = (from, size, own) => from + (size - own) / 2;
+    const within = (n, from, size, own) => (n >= from && n + own <= from + size ? n : mid(from, size, own));
+    const at = beside
+      ? { left: { x: beside.x - w - NEXT, y: beside.y }, right: { x: beside.x + beside.w + NEXT, y: beside.y }, top: { x: beside.x, y: beside.y - h - NEXT }, bottom: { x: beside.x, y: beside.y + beside.h + NEXT } }[side]
+      : {
+        left: { x: v.x + PAD, y: within(card.y, v.y, v.h, h) }, right: { x: v.x + v.w - w - PAD, y: within(card.y, v.y, v.h, h) },
+        top: { x: within(card.x, v.x, v.w, w), y: v.y + PAD }, bottom: { x: within(card.x, v.x, v.w, w), y: v.y + v.h - h - PAD },
+      }[side];
+    const place = { x: Math.round(at.x), y: Math.round(at.y) };
+    const others = [...avoid(), ...state.cards.filter((c) => c !== card)];
+    return others.some((b) => covers({ ...place, w, h }, b)) ? spotAround(others, w, h, place.x + w / 2, place.y + h / 2) : place;
+  }
+  function spotAround(taken, w, h, x, y) {
+    const cx = Math.round(x / 40) * 40, cy = Math.round(y / 40) * 40;
+    const at = freeSpot(taken.map((b) => ({ ...b, x: b.x - cx, y: b.y - cy })), w, h);
+    return { x: at.x + cx, y: at.y + cy };
+  }
+
+  /** The copilot's move: to x, y, to a side of what the person sees, or beside another card. A short answer. */
+  function carry({ id, x, y, w, side, beside } = {}) {
+    const card = find(id), next = beside === undefined ? null : find(beside);
+    if (!card || next === undefined) return fail(404, "not_found", "There is no such card on the canvas.");
+    if (side !== undefined || next) {
+      side ??= "right";
+      if (!SIDES.includes(side) || next === card) return fail(400, "bad_side", "side is left, right, top or bottom, and beside is another card.");
+      ({ x, y } = sidePlace(card, side, next));
+    }
+    const from = { x: card.x, y: card.y };
+    const out = move({ id, x, y, w }, true);
+    return out.ok ? { ok: true, id, from, to: { x: card.x, y: card.y }, w: card.w, h: card.h } : out;
+  }
+
+  /** A page says which part of the canvas the person sees. It is not kept on disk. */
+  function look({ x, y, w, h } = {}) {
+    if (![x, y].every(isPlace) || ![w, h].every((n) => Number.isFinite(n) && n > 0 && n < 1e6)) return fail(400, "bad_view", "That is not a view of the canvas.");
+    view = { x, y, w, h };
+    return { ok: true };
+  }
+
   function move({ id, x, y, w } = {}, towed = false) {
     if (![x, y].every(isPlace)) return fail(400, "bad_position", "That is not a place on the canvas.");
     const width = Number.isFinite(w) ? { w: Math.round(Math.min(CARD_WIDTH.max, Math.max(CARD_WIDTH.min, w))) } : {};
@@ -126,15 +174,15 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     return { ok: true, look };
   }
 
-  const summary = (c) => ({ id: c.id, title: titled(c).title, x: c.x, y: c.y, w: c.w, h: c.h, by: c.by, updated_at: c.updated_at, words: wordsOf(c.spec) });
+  const summary = (c) => ({ id: c.id, title: titled(c).title, x: c.x, y: c.y, w: c.w, h: c.h, by: c.by, updated_at: c.updated_at, words: wordsOf(c.spec), ...(view ? { in_view: covers(c, view) } : {}) });
   const OPS = {
     canvas: (p) => {
-      if (!p.id) return { ok: true, cards: state.cards.map(summary) };
+      if (!p.id) return { ok: true, view, cards: state.cards.map(summary) };
       const card = find(p.id);
       return card ? { ok: true, card: titled(card) } : fail(404, "not_found", "There is no such card on the canvas.");
     },
     canvas_show: show,
-    canvas_move: (p) => move(p, true),
+    canvas_move: carry,
     canvas_remove: remove,
   };
 
@@ -146,15 +194,13 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       const taken = [...avoid(), ...state.cards];
       const by = near && find(near);
       if (!by) return freeSpot(taken, w, h);
-      const cx = Math.round((by.x + by.w / 2) / 40) * 40, cy = Math.round((by.y + by.h / 2) / 40) * 40;
-      const at = freeSpot(taken.map((b) => ({ ...b, x: b.x - cx, y: b.y - cy })), w, h);
-      return { x: at.x + cx, y: at.y + cy };
+      return spotAround(taken, w, h, by.x + by.w / 2, by.y + by.h / 2);
     },
     /** The canvas_* operations of void_view. Null when it is not one of them. */
     tool: (op, params) => (Object.hasOwn(OPS, op) ? OPS[op](params || {}) : null),
     /** The /api/canvas routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {} } = {}) {
-      const action = /^\/api\/canvas(?:\/(move|measure|remove))?$/.exec(url.pathname);
+      const action = /^\/api\/canvas(?:\/(move|measure|remove|view))?$/.exec(url.pathname);
       if (!action) return null;
       let out;
       if (!action[1]) {
@@ -163,7 +209,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = { move, measure, remove }[action[1]](body);
+        out = { move: (b) => move(b), measure, remove, view: look }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });
