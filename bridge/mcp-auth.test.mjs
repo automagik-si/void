@@ -1,0 +1,224 @@
+/**
+ * Void MCP Bearer Auth & Persistent Being Card Hydration Test Suite
+ * Verifies:
+ *  - mintAgentBearerToken persists only SHA-256 hashes (never raw token on disk)
+ *  - Invalid Bearer token returns HTTP 401 (fail closed even on loopback)
+ *  - Missing Bearer token returns HTTP 401 when VOID_MCP_REQUIRE_AUTH=1
+ *  - Valid Bearer token binds authoritative actor identity (ignoring ?actor= and sender_id spoofing)
+ *  - Hydrates persistent Being card from VOID_BEINGS_DIR even when VOID_EMPTY=1
+ *  - Revoked token is immediately rejected with HTTP 401
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "void-mcp-auth-"));
+const stateDir = path.join(tmpRoot, "state");
+const beingsDir = path.join(tmpRoot, "beings");
+const alexDir = path.join(beingsDir, "alex");
+fs.mkdirSync(stateDir, { recursive: true });
+fs.mkdirSync(alexDir, { recursive: true });
+
+fs.writeFileSync(
+  path.join(alexDir, "card.json"),
+  JSON.stringify({
+    schema: "arca.being.card.v1",
+    id: "alex",
+    name: "Alex",
+    role: "Autonomous Agent · Escape Velocity",
+    purpose: "Learning to walk, observe & act inside my own Void",
+    kind: "agent",
+    pet: "alex",
+    color: "#33D6A8",
+    harness: "alex-escape-velocity",
+    default_room: "commons",
+    home_pos: [-295, -15],
+  }, null, 2)
+);
+
+const testPort = 27000 + Math.floor(Math.random() * 10000);
+const childEnv = {
+  ...process.env,
+  VOID_STATE_DIR: stateDir,
+  VOID_BEINGS_DIR: beingsDir,
+  VOID_PORT: String(testPort),
+  VOID_HTTPS_PORT: "0",
+  VOID_HOST: "127.0.0.1",
+  VOID_EMPTY: "1",
+  VOID_MCP_REQUIRE_AUTH: "1",
+  ARCA_VOID_DISABLE_WATCH: "1",
+};
+
+// Mint token using auth.mjs in isolated temp state dir
+process.env.VOID_STATE_DIR = stateDir;
+process.env.VOID_BEINGS_DIR = beingsDir;
+const auth = await import("./auth.mjs");
+
+const minted = auth.mintAgentBearerToken({
+  agent_id: "alex",
+  name: "Alex",
+  pet: "alex",
+  color: "#33D6A8",
+  hc_id: "t001",
+});
+assert.equal(minted.ok, true);
+assert.ok(minted.token.startsWith("void_ag_"));
+
+// Raw token must NEVER appear on disk
+const tokensDisk = fs.readFileSync(path.join(stateDir, "agent_tokens.json"), "utf8");
+assert.equal(tokensDisk.includes(minted.token), false, "raw token leaked to disk!");
+assert.ok(tokensDisk.includes("token_sha256"));
+
+const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "void-bridge.mjs")], {
+  env: childEnv,
+  stdout: "pipe",
+  stderr: "pipe",
+});
+
+const baseUrl = `http://127.0.0.1:${testPort}`;
+
+async function waitReady() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`${baseUrl}/health`);
+      if (r.ok) return;
+    } catch {}
+    await Bun.sleep(100);
+  }
+  throw new Error("void-bridge failed to start in time");
+}
+
+async function mcpPost(qs, headers, body) {
+  return fetch(`${baseUrl}/mcp${qs}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+try {
+  await waitReady();
+
+  // 1. Missing bearer token -> 401
+  const rNoAuth = await mcpPost("?actor=alex", {}, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "probe", version: "1" } },
+  });
+  assert.equal(rNoAuth.status, 401, `expected 401 without token, got ${rNoAuth.status}`);
+
+  // 2. Invalid bearer token -> 401
+  const rBadAuth = await mcpPost("?actor=alex", { Authorization: "Bearer void_ag_wrong" }, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "probe", version: "1" } },
+  });
+  assert.equal(rBadAuth.status, 401, `expected 401 with bad token, got ${rBadAuth.status}`);
+
+  // 3. Valid bearer token -> 200, ignores ?actor=evil, hydrates from alex/card.json
+  const rInit = await mcpPost("?actor=evil", { Authorization: `Bearer ${minted.token}` }, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "unknown-client", version: "1" } },
+  });
+  assert.equal(rInit.status, 200);
+  const sid = rInit.headers.get("mcp-session-id");
+  assert.ok(sid);
+
+  // 4. Call void_sense -> alex must be persistent, paired, named "Alex", pet "alex", color "#33D6A8"
+  const rSense = await mcpPost("", {
+    Authorization: `Bearer ${minted.token}`,
+    "Mcp-Session-Id": sid,
+  }, {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "void_sense", arguments: { scope: "world" } },
+  });
+  assert.equal(rSense.status, 200);
+  const senseJson = await rSense.json();
+  const actors = senseJson.result.structuredContent.actors;
+  const alex = actors.find((a) => a.id === "alex");
+  assert.ok(alex, "expected actor 'alex' from token identity");
+  assert.equal(actors.find((a) => a.id === "evil"), undefined, "?actor=evil must be ignored");
+  assert.equal(alex.name, "Alex");
+  assert.equal(alex.pet, "alex");
+  assert.equal(alex.color, "#33D6A8");
+  assert.equal(alex.paired, true);
+  assert.equal(alex.ephemeral_mcp, false);
+
+  // 5. Attempting sender_id spoofing in void_pilot must remain locked to 'alex'
+  const rPilot = await mcpPost("", {
+    Authorization: `Bearer ${minted.token}`,
+    "Mcp-Session-Id": sid,
+  }, {
+    jsonrpc: "2.0",
+    id: 5,
+    method: "tools/call",
+    params: { name: "void_pilot", arguments: { action: "fly_to", x: 10, y: 20, teleport: true, sender_id: "mentor-owl" } },
+  });
+  assert.equal(rPilot.status, 200);
+  const pilotJson = await rPilot.json();
+  assert.equal(pilotJson.result.structuredContent.actor.id, "alex", "sender_id spoof must be ignored");
+  assert.equal(pilotJson.result.structuredContent.actor.name, "Alex");
+
+  // 6. Revoke token -> immediate 401
+  const rev = auth.revokeAgentBearerToken(minted.record.token_id);
+  assert.equal(rev.ok, true);
+  const rRevoked = await mcpPost("", {
+    Authorization: `Bearer ${minted.token}`,
+    "Mcp-Session-Id": sid,
+  }, {
+    jsonrpc: "2.0",
+    id: 6,
+    method: "tools/list",
+    params: {},
+  });
+  assert.equal(rRevoked.status, 401, `expected 401 after revoke, got ${rRevoked.status}`);
+
+  // 7. Single-use claim flow: mint-claim on loopback -> claim once -> second claim 401 -> token works
+  const rMintClaim = await fetch(`${baseUrl}/api/agent/mint-claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agent_id: "alex" }),
+  });
+  assert.equal(rMintClaim.status, 200);
+  const claimInfo = await rMintClaim.json();
+  assert.ok(claimInfo.code.startsWith("vclaim_"));
+
+  const rClaim1 = await fetch(`${baseUrl}/api/agent/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: claimInfo.code }),
+  });
+  assert.equal(rClaim1.status, 200);
+  const claimed = await rClaim1.json();
+  assert.ok(claimed.token.startsWith("void_ag_"));
+  assert.equal(claimed.record.name, "Alex");
+
+  const rClaim2 = await fetch(`${baseUrl}/api/agent/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: claimInfo.code }),
+  });
+  assert.equal(rClaim2.status, 401, "reused claim code must return 401");
+
+  const rClaimedMcp = await mcpPost("", { Authorization: `Bearer ${claimed.token}` }, {
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/list",
+    params: {},
+  });
+  assert.equal(rClaimedMcp.status, 200);
+
+  console.log("ALL VOID MCP AUTH & BEING HYDRATION TESTS PASSED (7/7)");
+} finally {
+  try { proc.kill(); } catch {}
+  await proc.exited.catch(() => {});
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}

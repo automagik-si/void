@@ -104,7 +104,7 @@ function seedDefaultActors() {
       task_id: runtime.task_id || null,
       owner: runtime.owner || DEFAULT_OWNER_ID,
       automagik_sub: paired[id]?.automagik_sub || card.automagik_sub || null,
-      paired: Boolean(paired[id]?.automagik_sub || card.automagik_sub),
+      paired: Boolean(paired[id]?.automagik_sub || paired[id]?.paired_via || card.automagik_sub),
       x: pos[0],
       y: pos[1],
       target_x: pos[0],
@@ -128,7 +128,7 @@ export function syncPairedIdentitiesIntoActors() {
     const cur = actors.get(id);
     if (cur) {
       cur.automagik_sub = rec.automagik_sub || cur.automagik_sub;
-      cur.paired = Boolean(rec.automagik_sub);
+      cur.paired = Boolean(cur.paired || cur.automagik_sub || rec.automagik_sub || rec.paired_via);
       if (rec.hc_id) cur.hc_id = rec.hc_id;
     } else if (process.env.VOID_EMPTY !== "1") {
       actors.set(id, {
@@ -136,11 +136,11 @@ export function syncPairedIdentitiesIntoActors() {
         name: rec.name || id,
         kind: "agent",
         pet: rec.pet || "codex",
-        color: "#9CC5A1",
+        color: rec.color || "#9CC5A1",
         hc_id: rec.hc_id || null,
         harness: "paired-agent",
         automagik_sub: rec.automagik_sub || null,
-        paired: Boolean(rec.automagik_sub),
+        paired: Boolean(rec.automagik_sub || rec.paired_via),
         x: 240,
         y: 90,
         target_x: 240,
@@ -270,6 +270,9 @@ export function upsertActor(patch = {}) {
   if (patch.kind) existing.kind = patch.kind;
   if (patch.pet) existing.pet = patch.pet;
   if (patch.color) existing.color = patch.color;
+  if (patch.role !== undefined) existing.role = patch.role;
+  if (patch.harness !== undefined) existing.harness = patch.harness;
+  if (patch.endpoint !== undefined) existing.endpoint = patch.endpoint;
   if (typeof patch.purpose === "string") existing.purpose = patch.purpose;
   if (patch.started_at !== undefined) existing.started_at = patch.started_at;
   if (patch.ttl_hours !== undefined) existing.ttl_hours = Number(patch.ttl_hours) || 24;
@@ -288,6 +291,7 @@ export function upsertActor(patch = {}) {
   if (patch.mcp_connected !== undefined) existing.mcp_connected = Boolean(patch.mcp_connected);
   if (patch.mcp_session_id !== undefined) existing.mcp_session_id = patch.mcp_session_id;
   if (patch.ephemeral_mcp !== undefined) existing.ephemeral_mcp = Boolean(patch.ephemeral_mcp);
+  if (patch.paired !== undefined) existing.paired = Boolean(patch.paired);
   if (patch.automagik_sub) { existing.automagik_sub = patch.automagik_sub; existing.paired = true; }
   if (typeof patch.x === "number") { existing.target_x = patch.x; if (patch.teleport) existing.x = patch.x; }
   if (typeof patch.y === "number") { existing.target_y = patch.y; if (patch.teleport) existing.y = patch.y; }
