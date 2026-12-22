@@ -1,6 +1,6 @@
 /** The words and bytes of an approval, apart from the page. */
 export type Detail = { label: string; value: string };
-export type Waiting = { id: string; node: string; kind: "action" | "delete"; host: string; action: string; summary: string; details: Detail[]; uses: string; undo: string; expires: number; statement: string; running: boolean };
+export type Waiting = { id: string; node: string; kind: "action" | "delete"; host: string; action: string; summary: string; details: Detail[]; uses: string; undo: string; expires: number; statement: string; page: string | null; running: boolean };
 
 const PREFIX = "arca-kernel-approval/v1\narca-kernel-approve\n";
 export const challengeOf = (statement: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(PREFIX + statement));

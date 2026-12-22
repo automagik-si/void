@@ -79,13 +79,13 @@ The numbers come from each machine's own Arca, read with its viewer token: `GET 
 
 ### Approvals: Arca asks, you answer here
 
-When something in your [Arca](https://github.com/automagik-si/arca) waits for your yes, its card appears above the line you type in: what it does, what it uses, how to undo it. Approve with your passkey or decline, without leaving Void. Your copilot is told, and goes on.
+When something in your [Arca](https://github.com/automagik-si/arca) waits for your yes, its card appears above the line you type in: what it does, what it uses, how to undo it. Approve with your fingerprint or decline, without leaving Void. Your copilot is told, and goes on.
 
 ```bash
 scripts/arca-approvals.sh      # once, on the computer Arca and Void run on; read its first lines for what it changes
 ```
 
-A passkey needs an https address, so Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The passkey signs the exact card you saw and Arca checks it; Void only carries the answer, so no agent in it can approve for you.
+Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The passkey you already use with Arca belongs to Arca's page, so the fingerprint button opens that page in a small window over Void. Arca checks every answer, so no agent in Void can approve for you.
 
 ### Purposes: agents on the canvas
 

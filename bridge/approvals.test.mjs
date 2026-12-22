@@ -6,7 +6,7 @@ import path from "node:path";
 import { cardOf, createApprovals, statementOf } from "./approvals.mjs";
 
 const HEX = "ab".repeat(32);
-const row = { kind: "action", id: "act-0123456789ab", action: "service_create", summary: "Create web", details: [{ label: "Name", value: "web" }], args: { name: "web" }, argsDigest: HEX, host: "node-a", expiresAt: Date.now() + 600_000, undo: "Remove it" };
+const row = { kind: "action", id: "act-0123456789ab", action: "service_create", summary: "Create web", details: [{ label: "Name", value: "web" }], args: { name: "web" }, argsDigest: HEX, host: "node-a", createdAt: 7, expiresAt: Date.now() + 600_000, undo: "Remove it" };
 const at = Date.parse("2026-01-02T03:04:05.678Z");
 
 // The statement is byte for byte what Arca's verifier reads.
@@ -37,7 +37,7 @@ try {
   assert.deepEqual(await ask(bare), { ok: true, ready: false, cards: [] }, "not set up: nothing is shown");
   assert.equal(bare.origin(), null);
 
-  fs.writeFileSync(path.join(dir, "approvals.json"), JSON.stringify({ origin, passkeys: keys, nodes: [{ name: "local", socket: "/s", tokenFile: "/t" }] }));
+  fs.writeFileSync(path.join(dir, "approvals.json"), JSON.stringify({ origin, passkeys: keys, page: "https://arca.example.com", nodes: [{ name: "local", socket: "/s", tokenFile: "/t" }] }));
   const a = make();
   for (const human of [null, { role: "collaborator" }]) assert.equal((await ask(a, "", null, { human })).error, "owner_only");
   for (const from of [null, "http://127.0.0.1:7777"]) assert.equal((await ask(a, "decline", { id: row.id }, { from })).error, "other_window");
@@ -48,18 +48,12 @@ try {
   assert.deepEqual(l.passkeys, []);
   assert.equal((await ask(a)).cards[0].statement, l.cards[0].statement, "what is being signed does not change under the person");
 
-  // The first passkey is added; a second one, or a key Arca cannot use, is not.
-  const pair = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const spki = (k) => k.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  assert.equal(l.cards[0].page, `https://arca.example.com/ap/${row.id}?createdAt=7`, "without a passkey here, Arca's own page answers this very card");
+  assert.equal((await ask(a, "decline", { id: "act-none" })).error, "gone");
   const id = crypto.randomBytes(16).toString("base64url");
-  assert.equal((await ask(a, "passkey", { id, key: spki(crypto.generateKeyPairSync("ec", { namedCurve: "P-384" })) })).error, "bad_passkey");
-  assert.equal((await ask(a, "passkey", { id: 'x" y="', key: spki(pair) })).error, "bad_passkey");
-  assert.equal((await ask(a, "passkey", { id, key: spki(pair) })).ok, true);
-  assert.equal(fs.readFileSync(keys, "utf8"), `owner namespaces="arca-kernel-approve" rp="void.localhost" origin="${origin}" alg="ES256" cred="${id}" key="${spki(pair)}" void\n`);
-  assert.equal(fs.statSync(keys).mode & 0o777, 0o600);
-  assert.equal((await ask(a, "passkey", { id, key: spki(pair) })).error, "has_passkey");
+  fs.writeFileSync(keys, ["https://arca.example.com", origin].map((o, i) => `owner namespaces="arca-kernel-approve" rp="${new URL(o).hostname}" origin="${o}" alg="ES256" cred="${i ? id : "other"}" key="k"\n`).join(""), { mode: 0o600 });
   l = await ask(a);
-  assert.deepEqual(l.passkeys, [id]);
+  assert.deepEqual(l.passkeys, [id], "only the passkeys of this address");
 
   // An approval carries the statement that was shown and the passkey's answer, in the order Arca wants, and nothing else.
   assert.equal((await ask(a, "approve", { id: row.id })).error, "bad_proof");

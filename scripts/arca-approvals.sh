@@ -3,7 +3,7 @@
 #
 #   scripts/arca-approvals.sh [ARCA_CONFIG]      default: ~/.config/arca/node.json
 #
-# Then restart Arca and Void, and open Void at https://void.localhost:7743. The first card asks you to add a passkey.
+# Then restart Arca and Void, and open Void at https://void.localhost:7743.
 #
 #   - A passkey needs an https address, so Void's window gets one that exists only on this computer. Its certificate is for
 #     that one name, cannot sign others, and is trusted for your own user only.
@@ -65,6 +65,6 @@ for key, value in (("trustOwnerKeysFrom", keys), ("origins", origin)):
 if json.dumps(node) != before:
     shutil.copy2(config, config + ".before-void")
     write(config, node, os.stat(config).st_mode & 0o777)
-write(ours, {"origin": origin, "passkeys": keys, "nodes": [{"name": name, "socket": node["listen"]["unix"], "tokenFile": token}]}, 0o600)
+write(ours, {"origin": origin, "passkeys": keys, "page": node.get("approvalOrigin"), "nodes": [{"name": name, "socket": node["listen"]["unix"], "tokenFile": token}]}, 0o600)
 P
 echo "Ready. Restart Arca and Void, then open $origin/matrix"

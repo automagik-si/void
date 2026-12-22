@@ -7,7 +7,8 @@
  *
  * `scripts/arca-approvals.sh` sets it up and writes approvals.json in the state folder:
  *   { "origin": "https://void.localhost:7743",           the address the passkey belongs to
- *     "passkeys": "/…/void-owner-passkeys",              what Arca trusts; Void adds the first one, never another
+ *     "passkeys": "/…/void-owner-passkeys",              the owner's passkeys Arca accepts from that address; none yet: Arca's own page
+ *     "page": "https://…",                               Arca's own approval page, for when Void's address has no passkey
  *     "nodes": [{ "name", "socket", "tokenFile" }] }     the token may list, relay and decline, and nothing else
  */
 import crypto from "node:crypto";
@@ -35,7 +36,7 @@ export function cardOf(node, row) {
     return {
       id: row.id, node, kind: "action", host: row.host, action: row.action, summary: String(row.summary || row.action),
       details: (row.details || []).map((d) => ({ label: words(d.label), value: words(d.value) })),
-      uses: row.uses || "", undo: row.undo || "", expires: row.expiresAt, bind: { host: row.host, action: row.action, target: row.id, digest: row.argsDigest },
+      uses: row.uses || "", undo: row.undo || "", expires: row.expiresAt, created: row.createdAt, bind: { host: row.host, action: row.action, target: row.id, digest: row.argsDigest },
     };
   }
   if (HEX64.test(row.plan || "") && row.statement) {
@@ -43,7 +44,7 @@ export function cardOf(node, row) {
     return {
       id: row.plan, node, kind: "delete", host: s.host, action: "delete", summary: `Delete ${row.entry}`,
       details: (row.objects || []).map((o) => ({ label: words(o.kind), value: [o.project, o.name].filter(Boolean).join(" / ") })),
-      uses: "", undo: "This cannot be undone.", expires: row.expiresAt, bind: { host: s.host, action: "delete", target: `plan-${row.plan}`, digest: row.paramsDigest },
+      uses: "", undo: "This cannot be undone.", expires: row.expiresAt, created: row.createdAt, bind: { host: s.host, action: "delete", target: `plan-${row.plan}`, digest: row.paramsDigest },
     };
   }
   return null;
@@ -103,21 +104,8 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
     if (now() - readAt > EVERY_MS * 2) await refresh();
     return {
       ok: true, ready: true, origin: config.origin, passkeys: passkeys(config), machines: reach,
-      cards: cards.map(({ bind, ...c }) => ({ ...c, statement: statementFor({ ...c, bind }), running: running.has(c.id) })),
+      cards: cards.map(({ bind, created, ...c }) => ({ ...c, page: config.page && c.kind === "action" ? `${config.page}/ap/${c.id}?createdAt=${created}` : config.page ? `${config.page}/ap` : null, statement: statementFor({ ...c, bind }), running: running.has(c.id) })),
     };
-  }
-
-  /** The first passkey of this page. A second one would be somebody else's way in, so that is done by hand. */
-  function enroll({ id, key } = {}) {
-    const config = readConfig();
-    if (!config) return fail(409, "not_set_up", "Approvals are not set up in this Void.");
-    if (passkeys(config).length) return fail(409, "has_passkey", "This Void already has a passkey.");
-    let spki; try { spki = Buffer.from(String(key || ""), "base64"); const k = crypto.createPublicKey({ key: spki, format: "der", type: "spki" }); if (k.asymmetricKeyDetails?.namedCurve !== "prime256v1" || spki.length !== 91) spki = null; } catch { spki = null; }
-    if (!spki || !B64URL.test(id || "") || id.length < 22 || id.length > 1364) return fail(400, "bad_passkey", "This kind of passkey does not work with Arca. Use another one.");
-    const line = `owner namespaces="arca-kernel-approve" rp="${new URL(config.origin).hostname}" origin="${config.origin}" alg="ES256" cred="${id}" key="${spki.toString("base64")}" void\n`;
-    fs.writeFileSync(config.passkeys, line, { mode: 0o600, flag: "a" });
-    onEvent({ type: "approvals", waiting: cards.length });
-    return { ok: true, fingerprint: crypto.createHash("sha256").update(spki).digest("hex").slice(0, 12) };
   }
 
   async function answer(kind, { id, proof } = {}) {
@@ -149,11 +137,11 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
   let timer = null;
   if (auto && process.env.ARCA_VOID_DISABLE_WATCH !== "1") { timer = setInterval(() => void refresh(), EVERY_MS); timer.unref?.(); }
   return {
-    list, enroll, answer, refresh, close: () => clearInterval(timer),
+    list, answer, refresh, close: () => clearInterval(timer),
     origin: () => readConfig()?.origin || null,
     /** /api/approvals. Only the owner of this Void, only from its own window. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
-      const action = /^\/api\/approvals(?:\/(approve|decline|passkey))?$/.exec(url.pathname);
+      const action = /^\/api\/approvals(?:\/(approve|decline))?$/.exec(url.pathname);
       if (!action) return null;
       const reply = (out) => Response.json(out, { status: out.status || 200, headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       if (human?.role !== "owner") return reply(fail(403, "owner_only", "Only the owner of this Void sees its approvals."));
@@ -161,7 +149,7 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return reply(fail(405, "method", "POST JSON only."));
       if (req.headers.get("origin") !== readConfig()?.origin) return reply(fail(403, "other_window", "Open Void at its own address to approve."));
       const body = await req.json().catch(() => ({}));
-      return reply(action[1] === "passkey" ? enroll(body) : await answer(action[1], body));
+      return reply(await answer(action[1], body));
     },
   };
 }

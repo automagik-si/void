@@ -133,7 +133,7 @@ const approvals = createApprovals({
   auto: !PRACTICE,
   onEvent: (evt) => {
     broadcastMatrixEvent(evt);
-    if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). Go on with what waited for it.`);
+    if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). ${evt.outcome === "approved" ? "If you asked for it, go on with what waited for it." : "If you asked for it, do not ask again unless they want it."}`);
   },
 });
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address

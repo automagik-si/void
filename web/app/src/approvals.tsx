@@ -7,10 +7,16 @@ import { createPortal } from "react-dom";
 import { fromB64url, proofOf, challengeOf, split, type Waiting } from "./approval";
 
 type List = { ready: boolean; origin?: string; passkeys?: string[]; cards: Waiting[] };
-type Busy = "" | "passkey" | "adding" | "applying" | "declining";
+type Busy = "" | "passkey" | "applying" | "declining";
 const EMPTY: List = { ready: false, cards: [] };
 const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const NO_KEY = "No passkey was used. If you closed the window, try again.";
+
+const Fingerprint = () => (
+  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+    <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4M14 13.12c0 2.38 0 6.38-1 8.88M17.29 21.02c.12-.6.43-2.3.5-3.02M2 12a10 10 0 0 1 18-6M2 16h.01M21.8 16c.2-2 .131-5.354 0-6M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2M8.65 22c.21-.66.45-1.32.57-2M9 6.8a6 6 0 0 1 9 5.2v2" />
+  </svg>
+);
 
 async function post(action: string, body: object) {
   const r = await fetch(`/api/approvals/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -61,20 +67,12 @@ export function Approvals({ place }: { place: HTMLElement }) {
       setSaid({ text: err.name === "NotAllowedError" ? NO_KEY : err.message, bad: true });
     } finally { setBusy(""); void load(); }
   };
-  const add = () => run(async () => {
-    setBusy("adding");
-    const made = (await navigator.credentials.create({
-      publicKey: {
-        challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { id: location.hostname, name: "Void" },
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "Void approvals", displayName: "Void approvals" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { userVerification: "required", residentKey: "preferred" }, timeout: 180_000,
-      },
-    })) as PublicKeyCredential | null;
-    const key = (made?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey();
-    if (!made || !key) throw new Error(NO_KEY);
-    await post("passkey", { id: made.id, key: btoa(String.fromCharCode(...new Uint8Array(key))) });
-    setSaid({ text: "Your passkey is saved. Now you can approve." });
-  });
+  /** Arca's own page, in a small window over this one: the passkey the owner has belongs to it. The card here follows by itself. */
+  const onArca = () => {
+    const w = 480, h = 760;
+    const at = `popup,width=${w},height=${h},left=${Math.round(screenX + (outerWidth - w) / 2)},top=${Math.round(screenY + (outerHeight - h) / 2)}`;
+    if (!open(card!.page!, "void-arca", at)) setSaid({ text: "Your browser did not open Arca's window. Allow it and press again.", bad: true });
+  };
   const approve = () => run(async () => {
     const ready = challenge.current?.id === card!.id ? challenge.current.bytes : await challengeOf(card!.statement);
     setBusy("passkey");
@@ -109,11 +107,8 @@ export function Approvals({ place }: { place: HTMLElement }) {
       <footer>
         {!here
           ? <a className="yes" href={`${list.origin}/matrix`}>Open Void's own window to approve</a>
-          : !hasKey
-            ? <button type="button" className="yes" disabled={busy !== ""} onClick={() => void add()}>{busy === "adding" ? "Waiting for your passkey…" : "Add your passkey"}</button>
-            : <button type="button" className="yes" disabled={busy !== "" || card.running} onClick={() => void approve()}>{busy === "passkey" ? "Waiting for your passkey…" : busy === "applying" || card.running ? "Arca is doing it…" : "Approve"}</button>}
+          : <button type="button" className="yes" disabled={busy !== "" || card.running || (!hasKey && !card.page)} onClick={() => (hasKey ? void approve() : onArca())}><Fingerprint />{busy === "passkey" ? "Waiting for your fingerprint…" : busy === "applying" || card.running ? "Arca is doing it…" : "Approve"}</button>}
         {here && <button type="button" disabled={busy !== "" || card.running} onClick={() => void decline()}>Decline</button>}
-        {here && !hasKey && <span>Once. Arca trusts only this one for Void.</span>}
       </footer>
     </section>, place);
 }
