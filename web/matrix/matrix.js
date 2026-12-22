@@ -729,7 +729,7 @@ async function checkConversation() {
 }
 
 // Catch up after sleep or a missed delivery event. Reads only, never resends.
-addEventListener("visibilitychange",()=>{if (!document.hidden) checkConversation();});
+addEventListener("visibilitychange",()=>{if (!document.hidden) { checkConversation(); showVersion(); }});
 setInterval(()=>{
   if (document.hidden || !state.convSlider || !state.activeConv) return;
   if (state.messages.some(m=>m.room===state.room && m.thread===state.activeConv.thread &&
@@ -1373,10 +1373,23 @@ function handleUiCommand(cmd) {
   }
 }
 
+async function showVersion() {
+  try {
+    const now = await (await fetch("/api/version")).json();
+    if (!now.version) return;
+    const label = $("void-version");
+    label.textContent = `v${now.version}`;
+    label.title = now.change ? `${now.change}\n${new Date(now.landed_at).toLocaleString()} · ${now.commit}` : "";
+    label.hidden = false;
+  } catch {} // The next look comes in a minute.
+}
+setInterval(() => { if (!document.hidden) showVersion(); }, 60_000);
+
 function connectMatrixSse() {
   const cid = getUiClientId();
   const es = new EventSource(`/api/matrix/events?client_id=${encodeURIComponent(cid)}`);
   const celebrated = new Set();
+  es.onopen = showVersion; // Also after a landing restarted the server.
   es.onerror = () => {
     state.connection = "offline";
     applyActivity([]);

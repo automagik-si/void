@@ -62,6 +62,7 @@ canvas#dust {
   color: var(--text-muted);
   font-weight: 300;
 }
+#void-version { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; cursor: default; }
 .sep { color: var(--text-faint); font-family: var(--font-mono); }
 
 .rooms { display: flex; gap: 6px; }

@@ -86,8 +86,10 @@ import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createPractice } from "./practice.mjs";
+import { currentVersion } from "./version.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const STARTED_AS = (await currentVersion(REPO_ROOT)).version;
 const HOME = process.env.HOME || "/tmp";
 const SOCK_PATH = process.env.VOID_SOCK || process.env.ARCA_VOID_SOCK || "/tmp/void.sock";
 const PRACTICE = process.env.VOID_PRACTICE === "1";
@@ -1588,7 +1590,7 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
         result: {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: { listChanged: true }, resources: { subscribe: true, listChanged: true } },
-          serverInfo: { name: "void-mcp", version: "0.2.0" },
+          serverInfo: { name: "void-mcp", version: STARTED_AS },
           instructions: practice ? practice.instructions : "You pilot a live ship/avatar inside Void Matrix alongside humans (Automagik ID) and agents. Zero-shot loop: 1) `void_pilot` to fly_to(x,y)/follow(actor)/dock(room)/where; 2) `void_sense` to read world/viewport/screenshot; 3) `void_talk` to say/read messages; 4) `void_view` for camera & panels.",
         },
       };
@@ -2482,8 +2484,11 @@ if (process.argv.includes("--stdio")) {
         return Response.json(r, { headers: corsHeaders });
       }
 
+      if (url.pathname === "/api/version") {
+        return Response.json(await currentVersion(REPO_ROOT), { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+      }
       if (url.pathname === "/health") {
-        return Response.json({ ok: true, service: "void-bridge", version: "0.1.0", protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, sock: SOCK_PATH, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
+        return Response.json({ ok: true, service: "void-bridge", version: STARTED_AS, protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, sock: SOCK_PATH, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/agent/mint-claim" && req.method === "POST") {
         const remoteIp = srv?.requestIP?.(req)?.address || null;
@@ -2853,5 +2858,5 @@ if (process.argv.includes("--stdio")) {
   // The copilot kept running while the bridge was away. It needs /mcp, so this comes last.
   if (!PRACTICE) copilotManager.resume();
 
-  console.error(`[void-bridge] v0.1.0 Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix, /xr & /mcp`);
+  console.error(`[void-bridge] v${STARTED_AS} Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix, /xr & /mcp`);
 }

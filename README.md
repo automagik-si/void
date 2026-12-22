@@ -103,6 +103,9 @@ decide what is checked. The script's first lines list its settings.
 After each landing the Lander sends `dev` and the receipts to the copies you named, for example on another machine of yours. A
 hosting site is only one more copy. `arca-git verify void` checks every receipt and says when a copy is behind.
 
+The version beside the name counts landings: `0.1.46` is the 46th change on `dev`. It goes up by itself. The first two numbers
+come from `package.json`; change them when you want to mark something bigger.
+
 ## Make It Yours
 
 Void is a base to copy. Your copy is your own: change anything. When the original improves, your Lander merges the update with
