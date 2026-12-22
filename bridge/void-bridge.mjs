@@ -1365,7 +1365,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "list") return { ok: true, scripts: scriptEngine.listScripts() };
       if (action === "stop") return scriptEngine.stopScript(args.script_id);
       if (action === "traces") return { ok: true, traces: scriptEngine.readTraces(args.limit ?? 30) };
-      return scriptEngine.runScript({
+      return await scriptEngine.runScript({
         author: canonId,
         intent: args.intent || "",
         code: args.code || "",
@@ -2375,7 +2375,7 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/world/scripts" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const out = scriptEngine.runScript({
+        const out = await scriptEngine.runScript({
           author: human.id,
           intent: body.intent || "",
           code: body.code || "",

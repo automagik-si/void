@@ -86,7 +86,7 @@ try {
   });
 
   // 3a. Sandbox MUST block Node/Bun escape attempts (process, require, fetch, Function constructor)
-  const escape1 = engine.runScript({ author: "builder-1", intent: "escape test", code: "return typeof process !== 'undefined' ? process.exit(1) : 'blocked';" });
+  const escape1 = await engine.runScript({ author: "builder-1", intent: "escape test", code: "return typeof process !== 'undefined' ? process.exit(1) : 'blocked';" });
   assert.equal(escape1.ok, true);
   assert.equal(escape1.result, "blocked");
 
@@ -98,7 +98,7 @@ try {
     "(() => { try { world.on('nope'); } catch (e) { return e.constructor; } })()",
     "(() => { try { for (;;) world.sense(); } catch (e) { return e.constructor; } })()",
   ]) {
-    assert.equal(attack(`return (${holder}).constructor(${JSON.stringify(probe)})()`).result, "undefined".repeat(5), holder);
+    assert.equal((await attack(`return (${holder}).constructor(${JSON.stringify(probe)})()`)).result, "undefined".repeat(5), holder);
   }
 
   // The TypeScript step runs before the sandbox: a macro import there would run a file from disk
@@ -106,27 +106,40 @@ try {
   const macroProof = path.join(tmpDir, "macro-ran");
   fs.writeFileSync(macroFile, `import fs from "node:fs";\nexport function hit() { fs.writeFileSync(${JSON.stringify(macroProof)}, "x"); return 1; }\n`);
   for (const from of [macroFile, path.relative(process.cwd(), macroFile), path.relative(import.meta.dirname, macroFile)]) {
-    const r = attack(`import { hit } from ${JSON.stringify(from)} with { type: "macro" };\nreturn hit();`);
+    const r = await attack(`import { hit } from ${JSON.stringify(from)} with { type: "macro" };\nreturn hit();`);
     assert.equal(r.ok, false);
     assert.match(r.error, /disabled/);
   }
   assert.equal(fs.existsSync(macroProof), false);
 
   // Endless loops, endless memory, endless recursion and huge messages end the script, not the bridge
-  const t0 = Date.now();
-  assert.match(attack("for (;;) {}").error, /timed out/);
-  attack("return (async () => { await 0; for (;;) {} })()"); // stopped, though its promise swallows the error
-  assert.equal(attack("const a = []; for (;;) a.push(new Array(1e5).fill(7));").ok, false);
-  assert.equal(attack("const f = () => f(); f();").ok, false);
-  assert.equal(attack("const a = {}; a.a = a; return a;").ok, false);
-  assert.match(attack("world.talk('x'.repeat(100000))").error, /too large/);
-  assert.ok(Date.now() - t0 < 2000);
-  assert.equal(attack("return 2 + 2").result, 4, "the engine still works afterwards");
-  for (let i = 0; i < 300; i++) attack(i % 3 ? "return world.sense()" : "world.on('tick', () => {}); throw new Error('x')");
+  assert.match((await attack("for (;;) {}")).error, /timed out/);
+  await attack("return (async () => { await 0; for (;;) {} })()"); // stopped, though its promise swallows the error
+  assert.equal((await attack("const a = []; for (;;) a.push(new Array(1e5).fill(7));")).ok, false);
+  assert.equal((await attack("const f = () => f(); f();")).ok, false);
+  assert.equal((await attack("const a = {}; a.a = a; return a;")).ok, false);
+  assert.match((await attack("world.talk('x'.repeat(100000))")).error, /too large/);
+  // One long operation, which the engine cannot interrupt: the process is killed, and the bridge never waits
+  let longestGap = 0;
+  let last = performance.now();
+  const beat = setInterval(() => { longestGap = Math.max(longestGap, performance.now() - last); last = performance.now(); }, 20);
+  const stuck = await Promise.all([
+    "return [].indexOf.call({ length: 2 ** 40 }, 1)", "return new Array(4e9).join('').length", "[].reverse.call({ length: 2 ** 40 })",
+  ].map(attack));
+  clearInterval(beat);
+  for (const r of stuck) assert.match(r.error, /timed out/);
+  assert.ok(longestGap < 1000, `the bridge stood still for ${longestGap} ms`);
+  assert.equal((await attack("return 2 + 2")).result, 4, "the engine still works afterwards");
+  // At most 16 at once, and each one that ends makes room again
+  for (let round = 0; round < 2; round++) {
+    await new Promise((r) => setTimeout(r, 500)); // the last ones are gone
+    const many = await Promise.all(Array.from({ length: 20 }, (_, i) => attack(i % 3 ? "return world.sense()" : "world.on('tick', () => {}); throw new Error('x')")));
+    assert.equal(many.filter((r) => r.status === 429).length, 4);
+  }
   assert.equal(engine.listScripts().length, 0);
 
   // 3b. Creative one-shot script: sense station, fork decision, fly & drop artifact
-  const creative = engine.runScript({
+  const creative = await engine.runScript({
     author: "builder-1",
     intent: "inspect design studio and leave a verdict pin",
     code: `
@@ -142,7 +155,7 @@ try {
   assert.equal(flights.length, 1);
 
   // 3c. Reactive wingman script runs ticks and stops cleanly
-  const reactive = engine.runScript({
+  const reactive = await engine.runScript({
     author: "builder-1",
     intent: "wingman follow owner",
     ttl_ms: 5000,
@@ -159,7 +172,7 @@ try {
   await new Promise((r) => setTimeout(r, 450));
   assert.ok(flights.length >= 2, "reactive tick must have executed world.follow()");
   assert.equal(flights.at(-1).status, "wingman tick 1");
-  engine.runScript({ author: "builder-1", code: "world.on('tick', () => { for (;;) {} }, { interval_ms: 350 })" });
+  await engine.runScript({ author: "builder-1", code: "world.on('tick', () => { for (;;) {} }, { interval_ms: 350 })" });
   assert.equal(engine.listScripts().length, 2);
   await new Promise((r) => setTimeout(r, 550));
   assert.equal(engine.listScripts().length, 1, "a tick that never ends stops its own script only");
@@ -168,7 +181,7 @@ try {
   assert.equal(engine.listScripts().length, 0);
 
   // 3d. Full TypeScript transpilation inside sandboxed void_script
-  const tsRun = engine.runScript({
+  const tsRun = await engine.runScript({
     author: "captain",
     intent: "typescript interface test",
     code: `

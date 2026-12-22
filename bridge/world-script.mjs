@@ -6,103 +6,90 @@
  * while logging every script execution + world delta as a structured JSONL trace
  * for World Simulator & JEPA analysis.
  *
- * Scripts run in QuickJS, a separate JavaScript engine compiled to WebAssembly. No object of
- * this process ever enters it: the one bridge is `__call(op, json)`, which carries text both ways.
- * (`node:vm` shares objects with the host, so one `x.constructor(...)` reaches the whole machine.)
+ * Each script runs in its own process (script-sandbox.mjs), in an engine that knows nothing of the
+ * machine. It can only ask for the operations in `world` below, and is killed if it does not answer.
  */
 
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import quickjs from "@jitl/quickjs-wasmfile-release-sync";
-import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
 const MAX_ACTIVE_SCRIPTS = 8;
 const MAX_TTL_MS = 120_000;
 const MIN_TICK_MS = 350;
-const EXEC_TIMEOUT_MS = 80;
 const MAX_OPS_PER_TICK = 24;
-const MAX_MEMORY_BYTES = 16 * 1024 * 1024;
-const MAX_STACK_BYTES = 256 * 1024;
-const MAX_ARGS_CHARS = 64_000;
+const MAX_PROCESSES = 16;
+const BOOT_MS = 8000;
+const KILL_AFTER_MS = 1500; // the script stops itself after 80 ms, unless it is stuck inside one long operation
 
-const QuickJS = await newQuickJSWASMModuleFromVariant(quickjs);
-
-// Runs inside the sandbox before the script: builds `world` on top of `__call`.
-const PRELUDE = `(() => {
-  const call = __call, { parse, stringify } = JSON;
-  delete globalThis.__call;
-  const op = (name) => (...args) => {
-    const out = call(name, stringify(args));
-    return out === undefined ? undefined : parse(out);
-  };
-  let tick = null;
-  const world = { me: op("me")() };
-  for (const name of ["sense", "fly", "follow", "dock", "talk", "dropArtifact", "fork", "defineType", "upsertObject",
-    "node", "setAppearance", "postMessage", "propose", "vote", "linkPeer"]) world[name] = op(name);
-  world.on = (event, fn, opts) => {
-    if (event !== "tick" || typeof fn !== "function") throw new Error("world.on supports ('tick', fn, { interval_ms })");
-    op("on")(opts);
-    tick = fn;
-  };
-  world.log = (...args) => { op("log")(args.map((a) => (typeof a === "string" ? a : String(stringify(a)))).join(" ")); };
-  const fixed = (name, value) => Object.defineProperty(globalThis, name, { value });
-  fixed("world", Object.freeze(world));
-  fixed("__tick", (n) => { tick(n); });
-  fixed("__json", (value) => stringify(value));
-})()`;
-
-// `macro: false` matters: a macro import would run a file from disk here, outside the sandbox.
-function transpileTypeScript(src) {
-  if (typeof globalThis.Bun !== "undefined" && typeof globalThis.Bun.Transpiler === "function") {
-    const transpiler = new globalThis.Bun.Transpiler({ loader: "ts", macro: false });
-    return transpiler.transformSync(src);
-  }
-  return src;
-}
-
-/** One script's own engine. `call(op, args)` answers its requests; what it returns must be plain data. */
-function createSandbox(call) {
-  const runtime = QuickJS.newRuntime();
-  runtime.setMemoryLimit(MAX_MEMORY_BYTES);
-  runtime.setMaxStackSize(MAX_STACK_BYTES);
-  let deadline = 0;
-  runtime.setInterruptHandler(() => Date.now() > deadline);
-  const ctx = runtime.newContext();
-
-  function unwrap(result) {
-    if (!result.error) return result.value;
-    const err = result.error.consume((h) => ctx.dump(h));
-    const message = String(err?.message ?? err);
-    throw new Error(message === "interrupted" ? `Script execution timed out after ${EXEC_TIMEOUT_MS}ms` : message);
-  }
-
-  function evaluate(code, filename) {
-    deadline = Date.now() + EXEC_TIMEOUT_MS;
-    const text = unwrap(ctx.evalCode(code, filename)).consume((h) => (ctx.typeof(h) === "string" ? ctx.getString(h) : undefined));
-    const jobs = runtime.executePendingJobs(200); // what comes after an `await`
-    if (jobs.error) unwrap(jobs);
-    jobs.dispose?.();
-    return text;
-  }
-
-  const host = ctx.newFunction("__call", (opHandle, argsHandle) => {
-    const json = ctx.getString(argsHandle);
-    if (json.length > MAX_ARGS_CHARS) throw new Error("arguments too large");
-    // JSON has no undefined: a skipped argument arrives as null.
-    const args = JSON.parse(json).map((a) => (a === null ? undefined : a));
-    const out = JSON.stringify(call(ctx.getString(opHandle), args));
-    return out === undefined ? ctx.undefined : ctx.newString(out);
+/** One script's process. `call(op, args)` answers its requests; what it returns must be plain data. */
+function startSandbox(call, onExit) {
+  // An empty environment: no keys or tokens to find in there.
+  const proc = spawn(process.execPath, [path.join(import.meta.dirname, "script-sandbox.mjs")], {
+    cwd: import.meta.dirname, env: {}, stdio: ["pipe", "pipe", "ignore"],
   });
-  ctx.setProp(ctx.global, "__call", host);
-  host.dispose();
-  evaluate(PRELUDE, "prelude.js");
+  let pending = null; // the turn being waited for
+  let ended = null; // why it is over
+  let buf = "";
 
+  function end(reason) {
+    ended ??= reason;
+    proc.kill("SIGKILL");
+    settle({ ok: false, error: ended });
+  }
+  function settle(outcome) {
+    const turn = pending;
+    pending = null;
+    if (!turn) return;
+    clearTimeout(turn.timer);
+    turn.resolve(outcome);
+  }
+  const tell = (msg) => { if (!ended) proc.stdin.write(JSON.stringify(msg) + "\n"); };
+
+  function onLine(line) {
+    const msg = JSON.parse(line);
+    if (msg.done) return settle(msg.done);
+    try {
+      tell({ value: call(msg.op, msg.args) });
+    } catch (err) {
+      tell({ error: String(err?.message || err) });
+    }
+  }
+
+  proc.stdin.on("error", () => {});
+  let gone = false; // a process that never started may report only an error
+  const over = (reason) => {
+    end(reason);
+    if (!gone) onExit();
+    gone = true;
+  };
+  proc.on("error", (err) => over(`sandbox did not start: ${err.message}`));
+  proc.on("exit", () => over("sandbox ended"));
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (chunk) => {
+    buf += chunk;
+    let nl;
+    while (!ended && (nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      try { onLine(line); } catch { end("sandbox sent something unreadable"); }
+    }
+  });
+
+  const wait = (ms, reason) => new Promise((resolve) => {
+    if (ended) { resolve({ ok: false, error: ended }); return; }
+    pending = { resolve, timer: setTimeout(() => end(reason), ms) };
+  });
+  const booted = wait(BOOT_MS, "sandbox did not start in time");
   return {
-    evaluate,
-    dispose() {
-      ctx.dispose();
-      runtime.dispose();
+    busy: () => Boolean(pending),
+    kill: () => end("stopped"),
+    async run(msg) {
+      const boot = await booted;
+      if (!boot.ok) return boot;
+      tell(msg);
+      return wait(KILL_AFTER_MS, "Script execution timed out");
     },
   };
 }
@@ -125,6 +112,7 @@ export function createScriptEngine({
   linkPeerNode = () => ({ ok: false, error: "kernel_unavailable" }),
 }) {
   const tracesFile = path.join(stateDir, "script_traces.jsonl");
+  let processes = 0; // running now, including scripts that do not repeat
   const activeScripts = new Map(); // script_id -> { id, author, intent, started_at, expires_at, ticks, timer, sandbox }
 
   function appendTrace(rec) {
@@ -149,7 +137,7 @@ export function createScriptEngine({
     clearInterval(entry.timer);
     clearTimeout(entry.ttlTimer);
     activeScripts.delete(scriptId);
-    entry.sandbox.dispose();
+    entry.sandbox.kill();
     appendTrace({
       schema: "void.script_trace.v1",
       event: "stop",
@@ -175,10 +163,11 @@ export function createScriptEngine({
     }));
   }
 
-  function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000 } = {}) {
+  async function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000 } = {}) {
     const src = String(code || "").trim();
     if (!src) return { ok: false, status: 400, error: "script code required" };
     if (src.length > 16_000) return { ok: false, status: 400, error: "script exceeds 16KB limit" };
+    if (processes >= MAX_PROCESSES) return { ok: false, status: 429, error: "too many scripts are running" };
 
     const t0 = performance.now();
     const scriptId = `scr_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
@@ -284,27 +273,16 @@ export function createScriptEngine({
       },
     };
 
-    let sandbox = null;
-    let returnValue = null;
-    let ok = true;
-    let error = null;
-
-    try {
-      const jsBody = transpileTypeScript(src);
-      sandbox = createSandbox((op, args) => {
-        if (!Object.hasOwn(world, op)) throw new Error(`unknown op: ${op}`);
-        return world[op](...args);
-      });
-      const json = sandbox.evaluate(`__json((function(){\n"use strict";\n${jsBody}\n})())`, `${scriptId}.void.ts`);
-      if (json !== undefined) returnValue = JSON.parse(json);
-    } catch (e) {
-      ok = false;
-      error = e?.message || String(e);
-    }
+    processes += 1;
+    const sandbox = startSandbox((op, args) => {
+      if (!Object.hasOwn(world, op)) throw new Error(`unknown op: ${op}`);
+      return world[op](...args);
+    }, () => { processes -= 1; });
+    const { ok, error = null, result: returnValue } = await sandbox.run({ code: src });
 
     reactive &&= ok;
     if (!reactive) {
-      sandbox?.dispose();
+      sandbox.kill();
     } else {
       if (activeScripts.size >= MAX_ACTIVE_SCRIPTS) {
         const oldest = activeScripts.keys().next().value;
@@ -323,14 +301,12 @@ export function createScriptEngine({
         ttlTimer: null,
         sandbox,
       };
-      entry.timer = setInterval(() => {
+      entry.timer = setInterval(async () => {
+        if (sandbox.busy()) return;
         opsInCurrentTurn = 0;
         entry.ticks += 1;
-        try {
-          sandbox.evaluate(`__tick(${entry.ticks})`, "tick.js");
-        } catch (err) {
-          stopScript(scriptId, `tick_error: ${err?.message || err}`);
-        }
+        const tick = await sandbox.run({ tick: entry.ticks });
+        if (!tick.ok) stopScript(scriptId, `tick_error: ${tick.error}`);
       }, tickIntervalMs);
       entry.ttlTimer = setTimeout(() => stopScript(scriptId, "ttl_expired"), clampedTtl);
       entry.timer.unref?.();
