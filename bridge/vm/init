@@ -1,0 +1,23 @@
+#!/bin/sh
+# The first program of an agent's microVM. The system is read-only; only /data (the agent's own disk) and /tmp are not.
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs -o mode=755 run /run
+mount -t tmpfs -o mode=1777 tmp /tmp
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 pts /dev/pts
+mount -t tmpfs -o mode=1777 shm /dev/shm
+ln -sf /proc/self/fd /dev/fd
+# Folder changes are written at once: git counts on that when it moves a branch, and the machine can end at any time.
+mount -o dirsync,commit=1 /dev/vdc /data
+[ -b /dev/vdd ] && mount -o ro /dev/vdd /opt/modules && for m in bridge web/app; do
+  [ -d /opt/modules/$m ] && [ -d /data/work/$m ] && mkdir -p /data/work/$m/node_modules && mount --bind /opt/modules/$m /data/work/$m/node_modules
+done
+ip link set lo up
+hostname agent
+# The two ways through the wall: the host asks on port 52, and the agent reaches its model through port 1080.
+socat VSOCK-LISTEN:52,fork UNIX-CONNECT:/run/void.sock,retry=50,interval=0.05 &
+setpriv --reuid 1000 --regid 1000 --clear-groups socat TCP-LISTEN:1080,bind=127.0.0.1,fork,reuseaddr VSOCK-CONNECT:2:1080 &
+/opt/void/bun /opt/void/guest.mjs
+sync
+# Ending here restarts the machine at once, which ends Firecracker.

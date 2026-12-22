@@ -14,7 +14,8 @@ import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
 import { formatToolLabel } from "./copilot-stream.mjs";
 import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
 
-const AGENT = { id: "claude", name: "Claude", color: "#FF8754" };
+const AGENT = { id: "claude", name: "Claude" };
+const COLORS = ["#FF8754", "#5AA9FF", "#34D3A5", "#B98CFF", "#F7C548", "#FF7AB6"]; // so that arrows can be told apart
 const LIVE = new Set(["starting", "working", "waiting"]);
 const ID = /^p[a-z0-9]{6}$/;
 const CELL = { w: 420, h: 320, columns: 4 };
@@ -73,9 +74,9 @@ export function createPurposeManager({
   stateDir,
   repoRoot,
   workDir = process.env.VOID_PURPOSE_DIR || path.join(stateDir, "purposes"),
-  max = Number(process.env.VOID_PURPOSE_MAX) || 1,
   onEvent = () => {},
   host = createPurposeHost(),
+  max = Number(process.env.VOID_PURPOSE_MAX) || host.max(),
   now = Date.now,
 }) {
   const file = path.join(stateDir, "purposes.json");
@@ -164,6 +165,7 @@ export function createPurposeManager({
     const e = entry(p);
     const s = spec(p);
     try {
+      await host.save(s);
       await (e.terminal ? e.terminal.close({ kill: true }) : host.kill(s));
       await e.setup; // closing the terminal ends a start that was still waiting on it
       e.terminal = null;
@@ -171,9 +173,9 @@ export function createPurposeManager({
       if (fs.existsSync(s.copy)) {
         if (p.own.base) {
           try {
-            p.commits = Number(await host.git(s, ["rev-list", "--count", "--all", "HEAD", "--not", p.own.base]));
-            p.unsaved = Boolean((await host.git(s, ["status", "--porcelain"])).trim());
-          } catch {
+            Object.assign(p, await host.left(s, p.own.base));
+          } catch (err) {
+            console.error(`[purposes] cannot read what ${p.id} left: ${err.message}`);
             p.unsaved = true; // unreadable: keep it for a person to look at
           }
         }
@@ -267,8 +269,9 @@ export function createPurposeManager({
       p.own.base = await git(s.copy, ["rev-parse", "HEAD"]);
       if (!live(p)) return;
       const modules = MODULES.filter((m) => fs.existsSync(path.join(repoRoot, m)));
-      fs.writeFileSync(s.briefPath, brief({ ...p, copy: s.copy, modules }), { mode: 0o600 });
-      host.prepare(s);
+      fs.writeFileSync(s.briefPath, brief({ ...p, copy: host.copy(s), modules }), { mode: 0o600 });
+      await host.prepare(s);
+      if (!live(p)) return;
       const terminal = follow(p);
       p.own.started = true;
       save();
@@ -307,7 +310,7 @@ export function createPurposeManager({
       created_at: new Date(at).toISOString(),
       ends_at: new Date(at + ttl_min * 60_000).toISOString(),
       ended_at: null,
-      agent: { ...AGENT },
+      agent: { ...AGENT, color: COLORS.find((c) => !records.some((r) => live(r) && r.agent.color === c)) || COLORS[records.length % COLORS.length] },
       created_by: createdBy,
       status: "starting",
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
@@ -392,7 +395,7 @@ export function createPurposeManager({
     if (now() - signedAt < SIGN_IN_MS) return;
     signedAt = now();
     for (const p of records.filter((r) => live(r) && r.own.started)) {
-      try { host.signIn(spec(p)); } catch (err) { console.error(`[purposes] sign-in for ${p.id}: ${err.message}`); }
+      host.signIn(spec(p)).catch((err) => console.error(`[purposes] sign-in for ${p.id}: ${err.message}`));
     }
   }
 

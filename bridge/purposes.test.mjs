@@ -24,10 +24,17 @@ git(repo, "commit", "--quiet", "-m", "first");
 // Stands in for the hc terminal and the jail. `alive` is what outlives a restart of the manager.
 function fakeHost() {
   const h = { alive: new Set(), terminals: [], killed: [], started: [], openResult: null };
-  h.prepare = () => {};
+  h.copy = (s) => s.copy;
+  h.max = () => 1;
+  h.prepare = async () => {};
+  h.save = async (s) => { h.saved.push([s.id, h.alive.has(s.id)]); };
+  h.saved = [];
   h.signedIn = [];
-  h.signIn = (s) => h.signedIn.push(s.id);
-  h.git = async (s, args) => git(s.copy, ...args);
+  h.signIn = async (s) => { h.signedIn.push(s.id); };
+  h.left = async (s, base) => ({
+    commits: Number(git(s.copy, "rev-list", "--count", "--all", "HEAD", "--not", base)),
+    unsaved: Boolean(git(s.copy, "status", "--porcelain")),
+  });
   h.kill = async (s) => { h.killed.push(s.id); h.alive.delete(s.id); };
   h.terminal = (s, on) => {
     const t = { s, on, sent: [], opened: [], sendResult: { ok: true }, offset: s.logOffset };
@@ -179,6 +186,7 @@ try {
     assert.deepEqual([p.status, p.result, p.hc_id, p.commits, p.unsaved], ["done", "Fixed **a.txt**.", null, 0, false]);
     assert.ok(p.ended_at);
     assert.deepEqual(t.host.killed, [t.id]);
+    assert.deepEqual(t.host.saved, [[t.id, true]], "its disk is written before it is ended");
     assert.ok(!fs.existsSync(t.copy()), "a copy with nothing in it is removed");
     assert.equal((await t.api("/api/purposes/stop", { id: t.id })).error, "not_live");
   }
@@ -419,7 +427,7 @@ esac
     fs.mkdirSync(path.join(repo, "bridge"), { recursive: true });
     const s = { repoRoot: path.join(root, "project"), copy: repo, runDir: run, logPath: path.join(run, "hooks.jsonl"), briefPath: path.join(run, "brief.md"), logOffset: 0, termName: "void-purpose-px", label: "existo para x" };
     fs.mkdirSync(run);
-    host.prepare(s);
+    await host.prepare(s);
     const config = JSON.parse(fs.readFileSync(path.join(run, "config", ".claude.json"), "utf8"));
     assert.equal(config.projects[repo].hasTrustDialogAccepted, true);
     const none = () => {};
@@ -453,19 +461,19 @@ esac
     assert.equal(fs.statSync(given).mode & 0o777, 0o600);
     clean();
     const first = fs.statSync(given).ino;
-    host.signIn(s);
+    await host.signIn(s);
     assert.equal(fs.statSync(given).ino, first, "nothing changed, nothing written");
     fs.rmSync(given);
     fs.symlinkSync(path.join(root, "victim"), given); // what an agent could plant
     signIn("ACCESS-2");
     const before = fs.readFileSync(real, "utf8");
-    host.signIn(s);
+    await host.signIn(s);
     assert.equal(held().claudeAiOauth.accessToken, "ACCESS-2");
     assert.ok(!fs.lstatSync(given).isSymbolicLink() && !fs.existsSync(path.join(root, "victim")));
     assert.equal(fs.readFileSync(real, "utf8"), before, "the person's file is only read");
     clean();
     signIn("ACCESS-3", Date.now() - 1);
-    assert.throws(() => host.prepare(s), /sign-in on this computer has expired/);
+    await assert.rejects(host.prepare(s), /sign-in on this computer has expired/);
     const settings = JSON.parse(fs.readFileSync(path.join(run, "settings.json"), "utf8"));
     assert.ok(settings.permissions.allow.includes("Bash") && settings.hooks.Stop);
   }

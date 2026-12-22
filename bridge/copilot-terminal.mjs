@@ -23,9 +23,9 @@ const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const BOOT_WAIT_MS = 20_000;
 const FIND_LOG_MS = 500;
 
-export function hookSettings(logPath) {
+export function hookSettings(logPath, script = HOOK_SCRIPT, bun = process.execPath) {
   const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
-  const command = [HOOK_SCRIPT, logPath, process.execPath].map(quote).join(" ");
+  const command = [script, logPath, bun].map(quote).join(" ");
   return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
 }
 
