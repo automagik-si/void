@@ -1048,9 +1048,7 @@ function initComposer() {
 
     // If an HMR update was safely deferred while typing, apply it smoothly now that the prompt sent!
     if (state.pendingHmrReload) {
-      saveSafeBuffer();
-      if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
-      setTimeout(() => location.reload(), 220);
+      setTimeout(reloadPage, 220);
     }
   }
 
@@ -1373,6 +1371,17 @@ function handleUiCommand(cmd) {
   }
 }
 
+// A reload would take away what somebody is writing, here or to the copilot.
+const writing = () => ["composer-input", "cs-input"].some(id => $(id)?.value.trim());
+
+function reloadPage() {
+  saveSafeBuffer();
+  if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
+  location.reload();
+}
+
+let loadedAs = null;
+// Shows the version. When a change landed since this page was loaded, loads the new page as soon as nobody is writing.
 async function showVersion() {
   try {
     const now = await (await fetch("/api/version")).json();
@@ -1381,6 +1390,9 @@ async function showVersion() {
     label.textContent = `v${now.version}`;
     label.title = now.change ? `${now.change}\n${new Date(now.landed_at).toLocaleString()} · ${now.commit}` : "";
     label.hidden = false;
+    loadedAs ??= now.commit;
+    if (now.commit !== loadedAs) state.pendingHmrReload = true;
+    if (state.pendingHmrReload && !writing()) reloadPage();
   } catch {} // The next look comes in a minute.
 }
 setInterval(() => { if (!document.hidden) showVersion(); }, 60_000);
@@ -1472,18 +1484,16 @@ function connectMatrixSse() {
         if (petCss) petCss.href = `/matrix/pet-studio-void.css?t=${data.ts}`;
         setTimeout(() => { badge.textContent = "LIVE"; }, 600);
       } else {
-        saveSafeBuffer();
-        if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
-        const inp = $("composer-input");
         // NEVER yank the page out from under a human mid-prompt! Defer until Enter or click!
-        if (inp && inp.value.trim().length > 0) {
+        if (writing()) {
+          saveSafeBuffer();
           state.pendingHmrReload = true;
           badge.textContent = "UPDATE ↻";
           badge.classList.add("pending");
           badge.title = "Matrix update waiting — auto-applies after you send, or click now (your draft is safely saved!)";
         } else {
           badge.textContent = "HMR ↻";
-          location.reload();
+          reloadPage();
         }
       }
     }
@@ -1648,9 +1658,7 @@ function initControls() {
   // Clickable deferred HMR pill
   $("hmr-badge").addEventListener("click", () => {
     if (state.pendingHmrReload) {
-      saveSafeBuffer();
-      if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
-      location.reload();
+      reloadPage();
     }
   });
 
