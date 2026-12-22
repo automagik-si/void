@@ -29,7 +29,10 @@ export function formatToolLabel(rawName, params = {}) {
 
   if (name === "void_talk") return { label: "Speaking in Void", detail: truncate(p.text || p.action || "", 40) };
   if (name === "void_sense") return { label: "Sensing Void", detail: truncate(p.query || p.focus || "", 36) };
-  if (name === "void_pilot") return { label: "Piloting ship", detail: truncate(p.action || p.target || "", 36) };
+  if (name === "void_pilot") {
+    if (p.action === "eject") return { label: "Ejecting to ship selection", detail: truncate(p.reason || "", 36) };
+    return { label: "Piloting ship", detail: truncate(p.action || p.target || "", 36) };
+  }
   if (name === "void_script") return { label: "Scripting space", detail: truncate(p.action || p.name || "", 36) };
   if (name === "void_admin") return { label: "Updating space", detail: truncate(p.action || p.name || "", 36) };
 
@@ -484,9 +487,11 @@ export function createCopilotStream({
     let stderrTail = "";
 
     proc.stdout.on("data", (chunk) => {
+      if (!active || active.proc !== proc) return;
       buf += chunk.toString("utf8");
       let nl;
       while ((nl = buf.indexOf("\n")) !== -1) {
+        if (!active || active.proc !== proc) return;
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         const actions = parseStreamLine(copilotId, line);
@@ -499,6 +504,7 @@ export function createCopilotStream({
     });
 
     proc.on("exit", (code, signal) => {
+      if (!active || active.proc !== proc) return;
       if (buf.trim()) {
         const actions = parseStreamLine(copilotId, buf);
         if (actions.length) applyActions(actions);
@@ -681,13 +687,28 @@ export function createCopilotStream({
     return { ok: true, activity: snapshot() };
   }
 
-  function stop() {
+  function detach(deferMs = 1200) {
     if (active?.deltaTimer) clearTimeout(active.deltaTimer);
-    if (active?.proc && !active.proc.killed) {
-      try { active.proc.kill("SIGTERM"); } catch {}
-    }
+    const outgoingProc = active?.proc || null;
     active = null;
     activity = null;
+    if (outgoingProc && !outgoingProc.killed && outgoingProc.exitCode === null) {
+      const killNow = () => {
+        try {
+          if (!outgoingProc.killed && outgoingProc.exitCode === null) outgoingProc.kill("SIGTERM");
+        } catch {}
+      };
+      if (deferMs > 0) {
+        const t = setTimeout(killNow, deferMs);
+        if (typeof t.unref === "function") t.unref();
+      } else {
+        killNow();
+      }
+    }
+  }
+
+  function stop() {
+    detach(0);
   }
 
   return {
@@ -696,6 +717,7 @@ export function createCopilotStream({
     markMcpSay,
     noteMcpTool,
     cancel,
+    detach,
     stop,
     getActivity: snapshot,
     getConversationId: () => active?.conversationId || activity?.conversation_id || null,

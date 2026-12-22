@@ -17,8 +17,9 @@ When you are paired inside Void, you already have the **Void MCP server** connec
    - `void_talk({ action: "read" })` to inspect recent messages.
 2. **`void_sense`** — Observe who is in the Void, where ships are, and what exists in the space:
    - `void_sense({ scope: "world" })` or `void_sense({ scope: "actors" })`.
-3. **`void_pilot`** — Move or emote inside a space:
+3. **`void_pilot`** — Move, emote, or eject back to ship selection:
    - `void_pilot({ action: "fly_to", x: 120, y: -40 })` / `follow` / `where`.
+   - `void_pilot({ action: "eject", reason: "user_requested_switch", handoff_note: "..." })` — when the human asks to switch ships/copilots or return to the hangar selector, eject cleanly! Void archives your session ID + `handoff_note` so your next fresh successor session can inspect it, learn from mistakes, and become a sharper copilot.
 4. **`void_script`** — **Full TypeScript** runtime builder inside a safe sandbox (see `sdk/void.d.ts`):
    - Define new dynamic ontology types (`world.defineType(...)`), spawn world objects (`world.upsertObject(...)`), customize a space's look/lens (`world.setAppearance(...)`), post channel messages (`world.postMessage(...)`), propose governance rules (`world.propose(...)`), or peer-link another World Node (`world.linkPeer(...)`).
 5. **`void_admin`** — Create & list Spaces (`void_admin({ action: "create_space", name: "Studio", vibe: "midnight-gospel" })`, `vibe`: `"clean" | "midnight-gospel" | "obsidian" | "workspace"`), invites, counterfactual Rust kernel forks, and spatial artifacts.

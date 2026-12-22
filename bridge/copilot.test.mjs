@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createCopilotManager, COPILOT_CATALOG } from "./copilot.mjs";
+import { formatToolLabel } from "./copilot-stream.mjs";
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "void-copilot-eject-"));
+const stateDir = path.join(tmpRoot, "state");
+fs.mkdirSync(stateDir, { recursive: true });
+
+function makeFakeStreamFactory() {
+  const starts = [];
+  const turns = [];
+  const detaches = [];
+  let callbacks = null;
+  let currentConvId = null;
+
+  const factory = (cbs) => {
+    callbacks = cbs;
+    return {
+      start(cfg) {
+        starts.push(cfg);
+        currentConvId = cfg.conversationId || null;
+        return { copilot_id: cfg.copilotId, state: "idle" };
+      },
+      sendTurn(text) {
+        turns.push(text);
+        return { ok: true };
+      },
+      markMcpSay() {},
+      noteMcpTool() {},
+      cancel() { return { ok: true, activity: null }; },
+      detach(deferMs) {
+        detaches.push({ deferMs, convId: currentConvId });
+        currentConvId = null;
+      },
+      stop() {
+        detaches.push({ deferMs: 0, convId: currentConvId });
+        currentConvId = null;
+      },
+      getActivity() { return null; },
+      getConversationId() { return currentConvId; },
+      isRunning() { return Boolean(currentConvId); },
+    };
+  };
+
+  return {
+    factory,
+    starts,
+    turns,
+    detaches,
+    emitInit(copilot_id, conversation_id) {
+      currentConvId = conversation_id;
+      callbacks.onInit({ copilot_id, conversation_id, tools: [] });
+    },
+  };
+}
+
+try {
+  const events = [];
+  const fake = makeFakeStreamFactory();
+  const mgr = createCopilotManager({
+    stateDir,
+    repoRoot: process.cwd(),
+    kernelUrl: "http://127.0.0.1:9",
+    onEvent: (e) => events.push(e),
+    streamFactory: fake.factory,
+    preflightOverride: async (id) => {
+      const spec = COPILOT_CATALOG.find((c) => c.id === id);
+      return { ok: true, copilot: spec, ready: true, checks: [] };
+    },
+  });
+
+  // 1. Launch Antigravity first time (no predecessor yet)
+  const l1 = await mgr.launch("antigravity", { ownerId: "captain", ownerName: "Captain" });
+  assert.equal(l1.ok, true);
+  assert.equal(l1.session.previous_session_id, null);
+  assert.equal(fake.starts[0].conversationId, null);
+  assert.match(fake.turns[0], /void_pilot\(\{ action: "eject"/);
+
+  // Simulate session init with real native conversation_id + human message
+  fake.emitInit("antigravity", "agy-session-001");
+  mgr.sendHumanMessage("troca pro claude por favor", { ownerName: "Captain" });
+  assert.equal(mgr.getState().conversation_id, "agy-session-001");
+
+  // 2. Copilot calls eject (including agy-doctor alias match!)
+  assert.equal(mgr.matchesActor(mgr.getState(), "agy-doctor"), true);
+  assert.equal(mgr.matchesActor(mgr.getState(), "copilot-antigravity"), true);
+  assert.equal(mgr.matchesActor(mgr.getState(), "copilot-claude"), false);
+
+  const ej = mgr.eject({
+    actorId: "agy-doctor",
+    reason: "user_requested_switch_to_claude",
+    handoffNote: "Remember to avoid suggesting DevTools when user wants in-tool eject.",
+    deferStopMs: 1200,
+  });
+  assert.equal(ej.ok, true);
+  assert.equal(ej.ejected, true);
+  assert.equal(ej.copilot_id, "antigravity");
+  assert.equal(ej.archived_session_id, "agy-session-001");
+  assert.equal(ej.return_to, "ship_selection");
+  assert.equal(mgr.getState(), null);
+  assert.equal(fake.detaches.at(-1).deferMs, 1200);
+
+  // SSE events returned UI to ship selection with ejected metadata
+  const stateNullEvt = [...events].reverse().find((e) => e.type === "copilot_state");
+  assert.equal(stateNullEvt.session, null);
+  assert.equal(stateNullEvt.ejected.copilot_id, "antigravity");
+  assert.equal(stateNullEvt.ejected.session_id, "agy-session-001");
+
+  // 3. Switch to Claude (first time for Claude -> no Claude predecessor)
+  const l2 = await mgr.launch("claude", { ownerId: "captain", ownerName: "Captain" });
+  assert.equal(l2.ok, true);
+  assert.equal(l2.session.id, "claude");
+  assert.equal(l2.session.previous_session_id, null);
+  fake.emitInit("claude", "claude-session-999");
+
+  // Eject Claude to go back to Antigravity
+  const ej2 = mgr.eject({
+    actorId: "copilot-claude",
+    reason: "returning_to_antigravity",
+    handoffNote: "Built widget X, left tests passing.",
+    deferStopMs: 800,
+  });
+  assert.equal(ej2.ok, true);
+  assert.equal(ej2.archived_session_id, "claude-session-999");
+
+  // 4. Return to Antigravity -> MUST start a FRESH session (conversationId: null)
+  //    AND provide previous_session_id + transcript hint + handoff_note in BOTH kickoff and brief!
+  const l3 = await mgr.launch("antigravity", { ownerId: "captain", ownerName: "Captain" });
+  assert.equal(l3.ok, true);
+  assert.equal(l3.session.conversation_id, null, "successor must start as a fresh session");
+  assert.equal(fake.starts.at(-1).conversationId, null, "stream.start must not resume old conversation");
+  assert.equal(l3.session.previous_session_id, "agy-session-001");
+  assert.equal(l3.session.previous_session.handoff_note, "Remember to avoid suggesting DevTools when user wants in-tool eject.");
+
+  const successorKickoff = fake.turns.at(-1);
+  assert.match(successorKickoff, /agy-session-001/);
+  assert.match(successorKickoff, /transcript\.jsonl/);
+  assert.match(successorKickoff, /avoid suggesting DevTools/);
+
+  const briefText = fs.readFileSync(l3.session.brief_path, "utf8");
+  assert.match(briefText, /Successor Session Lineage/);
+  assert.match(briefText, /agy-session-001/);
+  assert.match(briefText, /avoid suggesting DevTools/);
+
+  // 5. History API returns per-copilot lineage cleanly
+  const agyHist = mgr.getHistory("antigravity", 10);
+  assert.equal(agyHist.length, 1);
+  assert.equal(agyHist[0].session_id, "agy-session-001");
+
+  const claudeHist = mgr.getHistory("claude", 10);
+  assert.equal(claudeHist.length, 1);
+  assert.equal(claudeHist[0].session_id, "claude-session-999");
+
+  // 6. Tool label formatting for void_pilot eject
+  const lbl = formatToolLabel("void_pilot", { action: "eject", reason: "switch to claude" });
+  assert.equal(lbl.label, "Ejecting to ship selection");
+  assert.equal(lbl.detail, "switch to claude");
+
+  // 7. void_pilot MCP schema includes eject, reason, handoff_note
+  const bridgeSrc = fs.readFileSync(path.join(process.cwd(), "bridge", "void-bridge.mjs"), "utf8");
+  assert.match(bridgeSrc, /enum:\s*\["fly_to", "follow", "dock", "emote", "where", "eject"\]/);
+  assert.match(bridgeSrc, /handoff_note:\s*\{/);
+
+  console.log("copilot.test.mjs: all 7 suites passed");
+} finally {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}

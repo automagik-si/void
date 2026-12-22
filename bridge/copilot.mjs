@@ -138,10 +138,13 @@ export function createCopilotManager({
   repoRoot,
   kernelUrl,
   onEvent = () => {},
+  streamFactory = createCopilotStream,
+  preflightOverride = null,
 }) {
   const stateFile = path.join(stateDir, "copilot.json");
+  const historyFile = path.join(stateDir, "copilot-history.json");
 
-  const stream = createCopilotStream({
+  const stream = streamFactory({
     onActivity(activity) {
       onEvent({ type: "copilot_activity", activity });
     },
@@ -214,7 +217,110 @@ export function createCopilotManager({
     } catch {}
   }
 
+  function readHistory() {
+    try {
+      if (!fs.existsSync(historyFile)) return { by_copilot: {}, recent: [] };
+      const raw = JSON.parse(fs.readFileSync(historyFile, "utf8"));
+      return {
+        by_copilot: raw?.by_copilot && typeof raw.by_copilot === "object" ? raw.by_copilot : {},
+        recent: Array.isArray(raw?.recent) ? raw.recent : [],
+      };
+    } catch {
+      return { by_copilot: {}, recent: [] };
+    }
+  }
+
+  function writeHistory(hist) {
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(historyFile, JSON.stringify(hist, null, 2));
+    } catch {}
+  }
+
+  function inferTranscriptHint(copilotId, sessionId) {
+    if (!sessionId) return null;
+    if (copilotId === "antigravity") {
+      return path.join(HOME, ".gemini", "antigravity-cli", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl");
+    }
+    if (copilotId === "claude") {
+      return `Claude Code session_id=${sessionId} (JSONL transcripts under ${path.join(HOME, ".claude", "projects")})`;
+    }
+    if (copilotId === "codex") {
+      return `Codex thread_id=${sessionId} (sessions under ${path.join(HOME, ".codex", "sessions")})`;
+    }
+    return `${copilotId} session_id=${sessionId}`;
+  }
+
+  function archiveSession(cur, { reason = null, handoffNote = null } = {}) {
+    if (!cur?.id) return null;
+    const sessionId = cur.conversation_id || stream.getConversationId?.() || null;
+    const cleanReason = reason ? String(reason).trim().slice(0, 240) : null;
+    const cleanNote = handoffNote ? String(handoffNote).trim().slice(0, 1200) : null;
+    const msgs = Array.isArray(cur.messages) ? cur.messages : [];
+    if (!sessionId && msgs.length === 0 && !cleanNote) return null;
+
+    const lastHuman = [...msgs].reverse().find((m) => m.from === "human")?.text || null;
+    const record = {
+      copilot_id: cur.id,
+      copilot_name: cur.name || cur.id,
+      session_id: sessionId,
+      owner_id: cur.owner_id || "owner",
+      owner_name: cur.owner_name || "Captain",
+      space_slug: cur.space_slug || "ship",
+      space_cwd: cur.space_cwd || repoRoot,
+      paired_at: cur.paired_at || null,
+      ejected_at: new Date().toISOString(),
+      reason: cleanReason,
+      handoff_note: cleanNote,
+      message_count: msgs.length,
+      last_human_message: lastHuman ? String(lastHuman).trim().slice(0, 240) : null,
+      transcript_hint: inferTranscriptHint(cur.id, sessionId),
+    };
+
+    const hist = readHistory();
+    const list = Array.isArray(hist.by_copilot[cur.id]) ? [...hist.by_copilot[cur.id]] : [];
+    if (sessionId) {
+      const existingIdx = list.findIndex((r) => r.session_id === sessionId);
+      if (existingIdx >= 0) list.splice(existingIdx, 1);
+    }
+    list.push(record);
+    hist.by_copilot[cur.id] = list.slice(-20);
+
+    const recent = [...hist.recent];
+    if (sessionId) {
+      const rIdx = recent.findIndex((r) => r.copilot_id === cur.id && r.session_id === sessionId);
+      if (rIdx >= 0) recent.splice(rIdx, 1);
+    }
+    recent.push(record);
+    hist.recent = recent.slice(-40);
+    writeHistory(hist);
+    return record;
+  }
+
+  function getHistory(copilotId = null, limit = 10) {
+    const hist = readHistory();
+    const max = Math.max(1, Math.min(40, Number(limit) || 10));
+    if (copilotId) {
+      const key = String(copilotId).trim().toLowerCase();
+      const list = Array.isArray(hist.by_copilot[key]) ? hist.by_copilot[key] : [];
+      return list.slice(-max);
+    }
+    return hist.recent.slice(-max);
+  }
+
+  function getLatestPredecessor(copilotId) {
+    const list = getHistory(copilotId, 20);
+    if (!list.length) return null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i]?.session_id) return list[i];
+    }
+    return list[list.length - 1] || null;
+  }
+
   async function preflight(copilotId) {
+    if (typeof preflightOverride === "function") {
+      return await preflightOverride(copilotId);
+    }
     const spec = COPILOT_CATALOG.find((c) => c.id === String(copilotId || "").trim().toLowerCase());
     if (!spec) return { ok: false, status: 400, error: "unknown_copilot" };
 
@@ -298,11 +404,24 @@ export function createCopilotManager({
     return { ok: true, hc_id: hcId, name: termName, cmd: spec.loginArgs.join(" ") };
   }
 
-  function writeCopilotBrief(spec, { ownerName, mcpUrl }) {
+  function writeCopilotBrief(spec, { ownerName, mcpUrl, predecessor = null }) {
     fs.mkdirSync(stateDir, { recursive: true });
     const briefPath = path.join(stateDir, `copilot-brief-${spec.id}.md`);
     const mcpPath = path.join(stateDir, `copilot-mcp-${spec.id}.json`);
     const skillPath = path.join(repoRoot, "skills", "void", "SKILL.md");
+
+    const lineageLines = predecessor
+      ? [
+          ``,
+          `## Successor Session Lineage`,
+          `This is a **fresh session** succeeding an earlier **${spec.name}** session with ${ownerName}. Do not pretend to remember unverified details, but inspect the previous session whenever useful to understand context, learn from past mistakes, and be a sharper copilot:`,
+          predecessor.session_id ? `- **Previous session ID:** \`${predecessor.session_id}\`` : `- **Previous session ID:** (unavailable)`,
+          predecessor.transcript_hint ? `- **Transcript location:** \`${predecessor.transcript_hint}\`` : null,
+          predecessor.ejected_at ? `- **Ended at:** ${predecessor.ejected_at}` : null,
+          predecessor.reason ? `- **Switch reason:** ${predecessor.reason}` : null,
+          predecessor.handoff_note ? `- **Predecessor handoff note:** ${predecessor.handoff_note}` : null,
+        ].filter(Boolean)
+      : [];
 
     const brief = [
       `# Void Ship Copilot — ${spec.name}`,
@@ -310,8 +429,12 @@ export function createCopilotManager({
       `You are **${spec.name}**, paired as **${ownerName}**'s personal Ship Copilot inside **Void**.`,
       `Follow the global **void** skill (${skillPath}) and use your connected **Void MCP** tools (\`void_talk\`, \`void_sense\`, \`void_pilot\`, \`void_script\`, \`void_admin\`). Never use raw curl.`,
       ``,
+      `## Switching Ships / Ejecting`,
+      `If ${ownerName} asks to switch copilots/ships or return to the ship selection hangar (e.g. "trocar de nave", "trocar pro claude/codex/alex/antigravity", "voltar pra seleção de naves", "eject"), immediately call \`void_pilot({ action: "eject", reason: "...", handoff_note: "..." })\`. Write a concise, honest \`handoff_note\` capturing key lessons, mistakes, or unfinished context so your next fresh session can learn from it.`,
+      ...lineageLines,
+      ``,
       `## First Move`,
-      `Call \`void_talk({ action: "say", text: "..." })\` right now with a warm, concise 1–2 sentence greeting to ${ownerName} (zero engine jargon) and ask what they want to create or explore first.`,
+      `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,
     ].join("\n");
 
     fs.writeFileSync(briefPath, brief);
@@ -330,14 +453,33 @@ export function createCopilotManager({
     }
 
     const spec = pf.copilot;
+    const prevActive = readState();
+    if (prevActive) {
+      archiveSession(prevActive, { reason: `switched_to_${spec.id}` });
+    }
+    const predecessor = getLatestPredecessor(spec.id);
+
     const actorSlug = `copilot-${spec.id}`;
     const mcpUrl = `${mcpOrigin}/mcp?actor=${encodeURIComponent(actorSlug)}&role=copilot`;
-    const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpUrl });
+    const { briefPath, mcpPath } = writeCopilotBrief(spec, { ownerName, mcpUrl, predecessor });
+
+    const predecessorKickoff = predecessor
+      ? [
+          `This is a fresh successor session for ${spec.name}.`,
+          predecessor.session_id ? `Previous session ID: ${predecessor.session_id}.` : null,
+          predecessor.transcript_hint ? `Transcript hint: ${predecessor.transcript_hint}.` : null,
+          predecessor.reason ? `Previous switch reason: ${predecessor.reason}.` : null,
+          predecessor.handoff_note ? `Predecessor handoff note: ${predecessor.handoff_note}.` : null,
+          `Use this lineage when relevant to understand context and learn from past mistakes without inventing unverified memories.`,
+        ].filter(Boolean).join(" ")
+      : "";
 
     const kickoff = [
       `You are ${ownerName}'s Ship Copilot (${spec.name}) inside Void, connected to the Void MCP server.`,
+      `If ${ownerName} asks to switch copilots/ships or return to ship selection, call void_pilot({ action: "eject", reason: "...", handoff_note: "..." }) so Void returns them to the hangar and passes your session ID & lessons to your next fresh successor.`,
+      predecessorKickoff,
       `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,
-    ].join(" ");
+    ].filter(Boolean).join(" ");
 
     // Clean up any legacy hc terminal for this copilot so zero stale sessions linger
     const termName = `void-copilot-${spec.id}`;
@@ -355,6 +497,8 @@ export function createCopilotManager({
       owner_name: ownerName,
       transport: "stream-json",
       conversation_id: null,
+      previous_session_id: predecessor?.session_id || null,
+      previous_session: predecessor || null,
       hc_id: null,
       term_name: termName,
       space_slug: spaceSlug,
@@ -402,7 +546,19 @@ export function createCopilotManager({
   function matchesActor(cur, rawActorId) {
     if (!cur || !rawActorId) return false;
     const norm = String(rawActorId).trim().toLowerCase();
-    return norm === cur.id || norm === `copilot-${cur.id}` || norm.startsWith(`${cur.id}-`) || norm.startsWith(`copilot-${cur.id}-`);
+    if (norm === cur.id || norm === `copilot-${cur.id}` || norm.startsWith(`${cur.id}-`) || norm.startsWith(`copilot-${cur.id}-`)) {
+      return true;
+    }
+    if (cur.id === "antigravity" && (norm === "agy" || norm.startsWith("agy-") || norm.startsWith("antigravity"))) {
+      return true;
+    }
+    if (cur.id === "claude" && (norm === "claude-code" || norm.startsWith("claude"))) {
+      return true;
+    }
+    if (cur.id === "codex" && (norm === "openai-codex" || norm.startsWith("codex"))) {
+      return true;
+    }
+    return false;
   }
 
   function markConnected(rawActorId) {
@@ -501,8 +657,44 @@ export function createCopilotManager({
     return { ok: true, message: msg, delivered: false, session: cur };
   }
 
-  function unpair() {
+  function eject({ actorId = null, reason = "user_requested_switch", handoffNote = null, deferStopMs = 1200 } = {}) {
     const cur = readState();
+    if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
+    if (actorId && !matchesActor(cur, actorId)) {
+      return { ok: false, status: 409, error: "copilot_mismatch", active_copilot: cur.id };
+    }
+    const archived = archiveSession(cur, { reason, handoffNote });
+    if (typeof stream.detach === "function") stream.detach(deferStopMs);
+    else stream.stop();
+    if (cur.hc_id) {
+      spawnSync("hc", ["kill", cur.hc_id], { env: HC_ENV, timeout: 1500 });
+      spawnSync("hc", ["rm", cur.hc_id], { env: HC_ENV, timeout: 1500 });
+    }
+    writeState(null);
+    const ejectedMeta = {
+      copilot_id: cur.id,
+      name: cur.name,
+      color: cur.color || "#AC8AFF",
+      session_id: archived?.session_id || cur.conversation_id || null,
+      reason: archived?.reason || reason || null,
+    };
+    onEvent({ type: "copilot_activity", activity: null });
+    onEvent({ type: "copilot_state", session: null, ejected: ejectedMeta });
+    return {
+      ok: true,
+      action: "eject",
+      ejected: true,
+      copilot_id: cur.id,
+      copilot_name: cur.name,
+      archived_session_id: ejectedMeta.session_id,
+      archived,
+      return_to: "ship_selection",
+    };
+  }
+
+  function unpair({ reason = "unpaired", handoffNote = null } = {}) {
+    const cur = readState();
+    const archived = cur ? archiveSession(cur, { reason, handoffNote }) : null;
     stream.stop();
     if (cur?.hc_id) {
       spawnSync("hc", ["kill", cur.hc_id], { env: HC_ENV, timeout: 1500 });
@@ -511,7 +703,7 @@ export function createCopilotManager({
     writeState(null);
     onEvent({ type: "copilot_activity", activity: null });
     onEvent({ type: "copilot_state", session: null });
-    return { ok: true, session: null };
+    return { ok: true, session: null, archived };
   }
 
   function pollLiveStatus() {
@@ -531,6 +723,8 @@ export function createCopilotManager({
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    getHistory,
+    getLatestPredecessor,
     getActivity: () => stream.getActivity(),
     noteMcpTool: (toolName, args) => stream.noteMcpTool(toolName, args),
     cancelTurn: () => stream.cancel(),
@@ -542,6 +736,7 @@ export function createCopilotManager({
     markConnected,
     recordCopilotSay,
     sendHumanMessage,
+    eject,
     unpair,
   };
 }

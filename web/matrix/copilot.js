@@ -536,8 +536,10 @@
     const toast = document.createElement("div");
     toast.className = "void-join-toast";
     toast.style.setProperty("--jt-color", evt.color || "#24D7B2");
-    const verb = evt.is_copilot ? "boarded your ship" : "joined the Void";
-    toast.innerHTML = `<span class="jt-dot"></span><span>${esc(evt.name || evt.actor_id)} ${verb}</span>`;
+    const verb = typeof evt.verb === "string"
+      ? evt.verb
+      : (evt.is_copilot ? "boarded your ship" : "joined the Void");
+    toast.innerHTML = `<span class="jt-dot"></span><span>${esc(evt.name || evt.actor_id)}${verb ? ` ${esc(verb)}` : ""}</span>`;
     joinFeedEl.appendChild(toast);
     setTimeout(() => {
       toast.classList.add("leaving");
@@ -624,11 +626,15 @@
   function renderSelect() {
     ensureMounts();
     disposeLoginTerm();
+    stopElapsedTicker();
+    if (liveCall) stopLiveVoice();
+    activity = null;
+    traceOpen = false;
     phase = "select";
     preflightRes = null;
     document.body.classList.add("cruise-up");
     document.body.classList.remove("copilot-strip-active");
-    setHangarState({ mode: "select", selected: null, hovered: null });
+    setHangarState({ mode: "select", selected: null, hovered: null, working: false });
 
     hitsEl.hidden = false;
     hitsEl.innerHTML = options.map((o) => `
@@ -1022,7 +1028,19 @@
   window.addEventListener("void-sse-event", (e) => {
     const d = e.detail;
     if (!d) return;
-    if (d.type === "server_join") {
+    if (d.type === "init") {
+      fetch("/api/copilot", { cache: "no-store" })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!res?.ok) return;
+          options = res.options || options;
+          session = res.paired || null;
+          activity = res.activity || null;
+          if (session) renderSession(session);
+          else renderSelect();
+        })
+        .catch(() => {});
+    } else if (d.type === "server_join") {
       showServerJoin(d);
     } else if (d.type === "copilot_activity") {
       activity = d.activity || null;
@@ -1045,8 +1063,19 @@
       if (session) renderSession(session);
     } else if (d.type === "copilot_state") {
       session = d.session || null;
-      if (session) renderSession(session);
-      else renderSelect();
+      if (session) {
+        renderSession(session);
+      } else {
+        renderSelect();
+        if (d.ejected) {
+          showServerJoin({
+            name: d.ejected.name || d.ejected.copilot_id,
+            verb: "ejected — choose your next ship",
+            color: d.ejected.color || "#AC8AFF",
+            is_copilot: false,
+          });
+        }
+      }
     } else if (d.type === "copilot_message" && d.session) {
       session = d.session;
       renderSession(session);

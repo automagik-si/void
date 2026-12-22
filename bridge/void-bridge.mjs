@@ -1001,14 +1001,14 @@ const TOOLS = [
   {
     name: "void_pilot",
     description:
-      "Fly your ship / move your avatar in the Void Matrix. x/y are DESTINATION world coordinates — the ship animates smoothly client-side with server dead-reckoning (pass teleport=true to snap instantly). Returns current (x, y), destination (target_x, target_y), arrived flag, and eta_ms.",
+      "Fly your ship / move your avatar in the Void Matrix, or eject from the active Ship Copilot seat to return the human to ship selection. x/y are DESTINATION world coordinates — the ship animates smoothly client-side with server dead-reckoning (pass teleport=true to snap instantly). Use action='eject' when the human asks to switch ships/copilots: it archives your current session ID + handoff_note so your next fresh successor session can learn from it, then returns the human to the hangar ship selector.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["fly_to", "follow", "dock", "emote", "where"],
-          description: "fly_to(x,y), follow(target_actor), dock(room/office anchor), emote(pose/status/speech), or where() for instant position readback. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
+          enum: ["fly_to", "follow", "dock", "emote", "where", "eject"],
+          description: "fly_to(x,y), follow(target_actor), dock(room/office anchor), emote(pose/status/speech), where() for instant position readback, or eject(reason?, handoff_note?) to return the human to ship selection and archive this session ID for the successor. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
         },
         x: { type: "number", description: "Destination X world coordinate (for action='fly_to')." },
         y: { type: "number", description: "Destination Y world coordinate (for action='fly_to')." },
@@ -1018,6 +1018,8 @@ const TOOLS = [
         pose: { type: "string", description: "Avatar pose (e.g. 'idle', 'waving', 'working')." },
         status: { type: "string", description: "Short status line displayed under your nameplate." },
         speech: { type: "string", description: "Optional short speech bubble shown above your ship/avatar." },
+        reason: { type: "string", description: "Why you are ejecting (for action='eject', e.g. 'user_requested_switch_to_claude')." },
+        handoff_note: { type: "string", description: "Concise, honest lessons/mistakes/context for your next fresh successor session (for action='eject')." },
         sender_id: { type: "string", description: "Optional canonical actor ID override (defaults to your MCP session identity)." },
       },
     },
@@ -1224,6 +1226,20 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
               : args.pose || args.status || args.speech
                 ? "emote"
                 : "where");
+
+      if (inferredAction === "eject") {
+        const activeCopilot = copilotManager.getState();
+        const actorMatches = activeCopilot && (
+          copilotManager.matchesActor(activeCopilot, canonId) ||
+          copilotManager.matchesActor(activeCopilot, actor.pet)
+        );
+        return copilotManager.eject({
+          actorId: actorMatches ? activeCopilot.id : canonId,
+          reason: args.reason || "user_requested_switch",
+          handoffNote: args.handoff_note || null,
+          deferStopMs: 1200,
+        });
+      }
 
       if (inferredAction === "where") {
         const cur = getActor(canonId);
@@ -2396,7 +2412,27 @@ if (process.argv.includes("--stdio")) {
           paired: copilotManager.getState(),
           activity: copilotManager.getActivity(),
           options: copilotManager.catalog,
+          history: copilotManager.getHistory(null, 12),
         }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/history" && req.method === "GET") {
+        const cid = url.searchParams.get("id") || null;
+        const limit = Number(url.searchParams.get("limit") || 12);
+        return Response.json({
+          ok: true,
+          copilot_id: cid,
+          history: copilotManager.getHistory(cid, limit),
+          latest_predecessor: cid ? copilotManager.getLatestPredecessor(cid) : null,
+        }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/eject" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const out = copilotManager.eject({
+          reason: body.reason || "user_requested_switch",
+          handoffNote: body.handoff_note || body.handoffNote || null,
+          deferStopMs: Number.isFinite(Number(body.defer_stop_ms)) ? Number(body.defer_stop_ms) : 800,
+        });
+        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot/activity" && req.method === "GET") {
         return Response.json({ ok: true, activity: copilotManager.getActivity() }, { headers: corsHeaders });
