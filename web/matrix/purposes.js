@@ -156,8 +156,8 @@
   const world = el("div", "pf-world");
   const layer = el("div", "pf-arrows");
   layer.setAttribute("aria-hidden", "true");
-  const fitButton = button("Fit", () => { touched = true; showAll(); }, "pf-fit");
-  fitButton.setAttribute("aria-label", "Fit: show everything on the canvas");
+  const fitButton = button("Show all", () => { touched = true; showAll(); }, "pf-fit");
+  fitButton.setAttribute("aria-label", "Show everything on the canvas");
   const announce = el("div", "pf-sr");
   announce.setAttribute("aria-live", "polite");
   deck.append(world, layer);
@@ -523,12 +523,26 @@
   let velocity = { x: 0, y: 0 };
   const cut = () => { trip = null; }; // the person took the controls
 
-  const inset = () => (innerWidth / innerHeight >= 4 / 3 ? 150 : 24); // the docked ship stands in that corner
+  // The canvas fills the screen: the title stands on its top edge, the chat and the docked ship on its lower one.
+  const TOP = 64;
+  let words = 0; // how much of the lower edge the chat covers now
+  const lower = () => Math.min(size.h * 0.6, Math.max(words + 36, innerWidth > 780 ? 224 : 0));
   const framing = (boxes) => {
-    const left = inset();
-    const c = fit(boxes, { w: size.w - left, h: size.h - 40 }, 28);
-    return { z: c.z, x: c.x + left, y: c.y + 34 };
+    const c = fit(boxes, { w: size.w, h: Math.max(160, size.h - TOP - lower()) }, 28);
+    return { z: c.z, x: c.x, y: c.y + TOP };
   };
+  let strip = null;
+  function watchWords() { // the chat is made when there is one (copilot.js)
+    const now = document.getElementById("copilot-strip");
+    if (!now || now === strip) return;
+    strip = now;
+    new ResizeObserver(() => {
+      const r = strip.getBoundingClientRect();
+      words = r.height ? innerHeight - r.top : 0;
+      document.documentElement.style.setProperty("--chat-covers", `${Math.round(words)}px`);
+      if (!touched && !trip) fitOnce();
+    }).observe(strip);
+  }
   const showAll = () => fly(framing(cards()));
   function fitOnce() {
     if (touched || !size.w || !size.h) return;
@@ -702,7 +716,7 @@
     const working = activity?.state === "working";
     // Between two questions the copilot's ship is docked beside the person (dock.js).
     if (s && (dock ? ship.out : working)) {
-      out.set(COPILOT, { mode: ship.job ? "job" : ship.homing ? "homing" : "busy", name: s.name || "Copilot", color: color(s.id === "claude" ? "#D97757" : s.color), doing: ship.job?.label || (working ? activity.label || "Thinking" : ""), kind: s.id });
+      out.set(COPILOT, { mode: ship.job ? "job" : ship.homing ? "homing" : "busy", name: s.name || "Copilot", color: color(s.id === "claude" ? "#D97757" : s.color), doing: ship.job?.label || "", kind: s.id });
     }
     return out;
   }
@@ -711,7 +725,7 @@
   function roam() {
     let spot;
     for (let i = 0; i < 6; i++) {
-      spot = { x: (20 + Math.random() * Math.max(1, size.w - 90) - cam.x) / cam.z, y: (20 + Math.random() * Math.max(1, size.h - 60) - cam.y) / cam.z };
+      spot = { x: (20 + Math.random() * Math.max(1, size.w - 90) - cam.x) / cam.z, y: (TOP + 10 + Math.random() * Math.max(1, size.h - TOP - lower() - 50) - cam.y) / cam.z };
       if (!cards().some((c) => Math.abs(spot.x - c.x) < c.w / 2 + 20 && Math.abs(spot.y - c.y) < c.h / 2 + 20)) break;
     }
     return spot;
@@ -725,7 +739,7 @@
     if (a.mode === "work") return { x: Math.random() * 44, y: (Math.random() - 0.5) * 6, wait: 0.4 + Math.random() * 2.2 };
     if (a.mode === "rest") return { x: 0, y: 0, wait: 60 };
     if (a.mode === "job" || a.mode === "homing") return { x: a.x, y: a.y, wait: 60 }; // `ship` moves it
-    if (a.mode === "busy") return { ...roam(), wait: 0.5 + Math.random() * 1.8 };
+    if (a.mode === "busy") return { ...roam(), wait: 2.5 + Math.random() * 4 };
     return { ...roam(), wait: 0.8 + Math.random() * 3.5 };
   }
 
@@ -864,7 +878,8 @@
     cam = centred(at.x, at.y, at.z); // the same place stays in the middle
     applyCamera();
   }).observe(viewport);
-  const covered = new MutationObserver(() => run()); // the class says whether the chat is open
+  watchWords();
+  const covered = new MutationObserver(() => { watchWords(); run(); }); // the class says whether the chat is open
   covered.observe(document.body, { attributeFilter: ["class"] });
   if (sheet) covered.observe(sheet, { attributeFilter: ["hidden"] });
   document.addEventListener("visibilitychange", run);
@@ -971,7 +986,7 @@
         await glide({ x: (Math.min(r.right, r.left + 340) - v.left - cam.x) / cam.z, y: (r.bottom - v.top - cam.y) / cam.z - 6 }, 0.35);
       }
       c = cardsDrawn.get(id) || c;
-      if (mayFly() && (c.y + c.h) * cam.z + cam.y > size.h - 10) fly(framing([{ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h }]));
+      if (mayFly() && (c.y + c.h) * cam.z + cam.y > size.h - lower()) fly(framing([{ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h }]));
       await glide({ x: c.x + c.w + 14, y: c.y + c.h - 10 }, 0.45);
       glow(c.el);
       await pause(0.5);
@@ -994,7 +1009,7 @@
     touched = true;
     order(c?.title ? `Going to ${c.title}` : `Going to ${Math.round(box.x)}, ${Math.round(box.y)}`, async () => {
       fly(framing([box]));
-      await glide({ x: box.x - box.w / 2 - 6, y: box.y - box.h / 2 + 26 }, 1.1);
+      await glide({ x: box.x - box.w / 2 + 6, y: box.y - box.h / 2 - 26 / cam.z }, 1.1); // above it, so its name covers nothing
       const node = c?.el || it?.card;
       if (node) glow(node);
       await pause(1.2);
@@ -1008,7 +1023,7 @@
     field, world, viewport, deck,
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     middle, cards, fly, show, deploy, showAll,
-    flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y, z)); },
+    flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
     arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT })),
     onChange(tell) { watchers.add(tell); return () => watchers.delete(tell); },
     /** web/app says what it drew. `h` is measured by it. */

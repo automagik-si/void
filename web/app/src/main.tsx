@@ -31,7 +31,7 @@ const subscribe = (changed: () => void) => {
 };
 const actions = { reply: (params: Record<string, unknown>) => reply(String(params.text ?? "")) };
 
-const LAYOUT_KEY = "void.chat.layout";
+const LAYOUT_KEY = "void.chat.layout.2";
 function savedLayout(): Layout {
   try { return { ...START.layout, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") }; } catch { return START.layout; }
 }
@@ -195,7 +195,13 @@ function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivE
   useEffect(() => {
     if (!host || !body.current) return;
     let follow = true;
-    const onScroll = () => { follow = host.scrollHeight - host.scrollTop - host.clientHeight < 60; };
+    let was = 0;
+    // Only going up is the reader's doing: words that arrive fast also leave the end behind for a moment.
+    const onScroll = () => {
+      if (host.scrollHeight - host.scrollTop - host.clientHeight < 60) follow = true;
+      else if (host.scrollTop < was - 1) follow = false;
+      was = host.scrollTop;
+    };
     const toEnd = () => { if (follow) host.scrollTop = host.scrollHeight; };
     const grown = new ResizeObserver(toEnd);
     grown.observe(body.current);
@@ -219,13 +225,22 @@ function App() {
   );
   const canvas = useCanvas(chat?.streaming ?? "");
 
+  // The panel shows the last exchange: what was asked last, and everything since. The rest is one press away.
+  const messages = chat?.messages ?? [];
+  const asked = messages.findLastIndex((m) => m.from === "human");
+  const first = asked < 0 ? Math.max(0, messages.length - 1) : asked;
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const now = messages[first]?.id ?? "";
+  const all = openedAt === now && first > 0; // asking something new closes it again
+  useLayoutEffect(() => { document.body.classList.toggle("chat-all", all); }, [all]);
+
   useLayoutEffect(() => {
     const css = document.documentElement.style;
     css.setProperty("--chat-width", `${layout.chatWidth}px`);
     css.setProperty("--chat-text", `${layout.textSize}px`);
-    css.setProperty("--canvas-share", String(layout.canvasShare));
+    css.setProperty("--chat-height", `${layout.chatHeight}vh`);
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* private window */ }
-  }, [layout.chatWidth, layout.textSize, layout.canvasShare]);
+  }, [layout.chatWidth, layout.textSize, layout.chatHeight]);
 
   if (!chat) return null;
   return (
@@ -233,7 +248,10 @@ function App() {
       <Canvas {...canvas} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
-          {chat.messages.map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} />)}
+          {first > 0 && (
+            <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
+          )}
+          {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} />)}
           {chat.streaming && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
         </div>,
         chat.host,

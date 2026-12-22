@@ -13,7 +13,7 @@
  */
 import { applySpecPatch, parseSpecStreamLine, type Spec, type SpecStreamLine } from "@json-render/core";
 
-export type Layout = { chatWidth: number; textSize: number; canvasShare: number };
+export type Layout = { chatWidth: number; textSize: number; chatHeight: number };
 /** x, y is the top left corner. `h` is what a page measured; until then a guess. */
 export type Card = { id: string; title: string; spec: Spec; version: number; x: number; y: number; w: number; h: number };
 export type Box = { x: number; y: number; w: number; h: number };
@@ -21,9 +21,9 @@ export type Look = { card?: string; x?: number; y?: number };
 export type Screen = { cards: Card[]; current: string | null; layout: Layout; look: Look | null };
 
 export const LAYOUT_LIMITS: Record<keyof Layout, { min: number; max: number; start: number; about: string }> = {
-  chatWidth: { min: 420, max: 2400, start: 860, about: "chat column width in px" },
-  textSize: { min: 13, max: 28, start: 17, about: "chat text size in px" },
-  canvasShare: { min: 20, max: 80, start: 55, about: "percent of the screen the canvas takes" },
+  chatWidth: { min: 420, max: 2400, start: 620, about: "chat width in px" },
+  textSize: { min: 13, max: 28, start: 15, about: "chat text size in px" },
+  chatHeight: { min: 12, max: 80, start: 30, about: "percent of the screen's height the words may take" },
 };
 export const START: Screen = {
   cards: [],

@@ -42,6 +42,7 @@
   dock.id = "ship-dock";
   dock.hidden = true;
   dock.innerHTML = `
+    <div class="dk-zone"></div>
     <svg class="dk-rings" viewBox="0 0 170 190" aria-hidden="true">
       ${RINGS.map(([id, r]) => `<g data-ring="${id}"><path class="dk-track" d="${arc(C.x, C.y, r)}"/><path class="dk-fill" pathLength="100" d="${arc(C.x, C.y, r)}"/><path class="dk-hit" data-tell="${id === "context" ? "context" : "quota"}" d="${arc(C.x, C.y, r)}"/></g>`).join("")}
       <g class="dk-clamp">

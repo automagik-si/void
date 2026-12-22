@@ -131,13 +131,10 @@
 }
 
 /* A terminal opened while the field is up lies on the field, never on the chat. */
-body.field-open #term-sheet:not(.maximized) { position: fixed; z-index: 70; top: 72px; left: 24px; width: calc(100vw - 48px); height: calc(var(--canvas-share, 55) * 1vh - 72px); background: #0b0d12; }
+body.field-open #term-sheet:not(.maximized) { position: fixed; z-index: 70; top: 72px; left: 24px; width: calc(100vw - 48px); height: calc(100vh - max(232px, var(--chat-covers, 90px) + 24px) - 72px); background: #0b0d12; }
 body.field-open #term-sheet .term-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 16px; background: var(--vc-panel); color: var(--space-ink); font: 500 13px/1.3 "DM Sans", sans-serif; }
 body.field-open #term-sheet .term-who { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 body.field-open #term-sheet .term-meta { margin-left: 8px; color: var(--space-muted); }
 body.field-open #term-sheet .term-actions { display: flex; flex: none; gap: 6px; }
 body.field-open #term-sheet .pill-mini { min-width: 32px; min-height: 32px; color: var(--space-ink); }
 body.field-open #term-sheet #btn-term-max { display: none; }
-@media (min-aspect-ratio: 4/3) {
-  body.field-open #term-sheet:not(.maximized) { bottom: 20px; width: calc(var(--canvas-share, 55) * 1vw - 36px); height: auto; }
-}

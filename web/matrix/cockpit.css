@@ -1,48 +1,39 @@
-/* The cockpit: the window onto the canvas on top (or to the left on a wide screen), the words under it. */
+/* The canvas fills the screen. On it: the title and buttons, the docked ship, and one small panel of words. */
 #void-field {
   --ink: var(--space-ink); --soft: var(--vc-soft); --edge: var(--vc-line);
-  position: fixed; z-index: 59; top: 72px; left: 24px; right: 24px; height: calc(var(--canvas-share, 55) * 1vh - 72px);
-  overflow: clip; visibility: hidden; opacity: 0; border-radius: 28px; color: var(--ink);
-  background: color-mix(in srgb, var(--vc-page) 58%, transparent);
+  position: fixed; z-index: 59; inset: 0; overflow: clip; visibility: hidden; opacity: 0; color: var(--ink);
+  background: color-mix(in srgb, var(--vc-page) 62%, transparent);
   font-family: "DM Sans", system-ui, sans-serif;
 }
 #void-field.open { visibility: visible; opacity: 1; }
 body.field-moving #void-field { transition: opacity .4s ease, visibility .4s; }
-body.field-form #void-field { z-index: 64; }
+body.field-open .topbar { z-index: 61; background: none; }
+body.field-form #void-field { z-index: 66; }
+
 body.chat-open #copilot-strip {
-  --dock: 178px;
-  top: calc(var(--canvas-share, 55) * 1vh + 10px); bottom: 20px; transform: none;
-  width: min(var(--chat-width, 860px), 100vw - var(--dock) - 22px);
-  left: max(var(--dock), (100vw - min(var(--chat-width, 860px), 100vw - var(--dock) - 22px)) / 2);
+  --side: 184px;
+  bottom: 20px; left: 50%; transform: translateX(-50%); gap: 0; padding: 0; pointer-events: auto;
+  width: min(var(--chat-width, 620px), 100vw - 2 * var(--side));
+  border-radius: 26px; background: color-mix(in srgb, var(--vc-panel) 94%, transparent); backdrop-filter: blur(18px);
+  box-shadow: 0 0 0 1px var(--vc-line), 0 18px 44px -18px #0005;
 }
-@media (min-aspect-ratio: 4/3) {
-  #void-field { bottom: 20px; right: auto; width: calc(var(--canvas-share, 55) * 1vw - 36px); height: auto; }
-  body.chat-open #copilot-strip { top: 72px; left: calc(var(--canvas-share, 55) * 1vw + 12px); width: calc((100 - var(--canvas-share, 55)) * 1vw - 36px); }
-}
+body.chat-open #copilot-strip .cs-sky-chat { max-height: var(--chat-height, 30vh); padding: 18px 22px 8px; }
+body.chat-open.chat-all #copilot-strip .cs-sky-chat { max-height: 72vh; }
+body.chat-open #copilot-strip .cs-live-slot { margin: 0; padding: 0 14px 4px; }
+body.chat-open #copilot-strip .cs-whisper { border: 0; background: none; backdrop-filter: none; }
+body.chat-open #copilot-strip .cs-unfold-bar { padding: 6px 8px 8px 22px; border: 0; background: none; box-shadow: none; backdrop-filter: none; }
+body.chat-open.chat-terminal #copilot-strip { height: 72vh; width: min(1000px, 100vw - 2 * var(--side)); background: none; box-shadow: none; }
 
 .pf-viewport { perspective: 1100px; }
 .pf-deck { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; }
 .ck-grid { position: absolute; left: -90px; top: -90px; pointer-events: none; }
-.ck-ruler { position: absolute; inset: 0; pointer-events: none; }
-
-/* The frame of the glass: a thin edge, heavier at the corners, and a bracket under the read-out. */
-.ck-frame { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--edge), inset 0 0 70px -30px color-mix(in srgb, var(--ink) 45%, transparent); }
-.ck-frame i { position: absolute; width: 46px; height: 46px; border: 2.5px solid color-mix(in srgb, var(--ink) 55%, transparent); border-radius: 28px 0 0 0; border-right: 0; border-bottom: 0; }
-.ck-frame i:nth-child(1) { left: 0; top: 0; }
-.ck-frame i:nth-child(2) { right: 0; top: 0; rotate: 90deg; }
-.ck-frame i:nth-child(3) { right: 0; bottom: 0; rotate: 180deg; }
-.ck-frame i:nth-child(4) { left: 0; bottom: 0; rotate: 270deg; }
-.ck-frame b { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; translate: -50% -50%; opacity: .32; background: linear-gradient(var(--ink), var(--ink)) 50% 0 / 1px 7px no-repeat, linear-gradient(var(--ink), var(--ink)) 50% 100% / 1px 7px no-repeat, linear-gradient(var(--ink), var(--ink)) 0 50% / 7px 1px no-repeat, linear-gradient(var(--ink), var(--ink)) 100% 50% / 7px 1px no-repeat; }
-.ck-read {
-  position: absolute; right: 16px; top: 24px; display: flex; gap: 14px; padding: 6px 12px; pointer-events: none;
-  border-radius: 9px; background: color-mix(in srgb, var(--vc-page) 82%, transparent); box-shadow: inset 0 0 0 1px var(--edge);
-  font: 500 12px/1.3 "IBM Plex Mono", ui-monospace, monospace; color: var(--space-muted); font-variant-numeric: tabular-nums;
-}
-.ck-read b { display: inline-block; min-width: 4ch; font-weight: 600; color: var(--ink); }
-.ck-radar { position: absolute; right: 16px; bottom: 16px; width: 92px; height: 92px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--vc-page) 86%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent), var(--lift); cursor: crosshair; }
+.ck-read { position: absolute; right: 24px; bottom: 20px; pointer-events: none; white-space: pre; font: 500 11.5px/1.3 "IBM Plex Mono", ui-monospace, monospace; color: var(--space-muted); font-variant-numeric: tabular-nums; }
+.ck-radar { position: absolute; right: 22px; bottom: 44px; width: 72px; height: 72px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--vc-panel) 80%, transparent); box-shadow: 0 0 0 1px var(--vc-line); cursor: crosshair; }
+.ck-radar[hidden] { display: none; }
 .ck-radar canvas { display: block; pointer-events: none; }
 .ck-radar:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 3px; }
-#void-field .pf-fit { right: 118px; bottom: 16px; }
+#void-field .pf-fit { right: 104px; bottom: 62px; opacity: 0; visibility: hidden; transition: opacity .25s, visibility .25s; }
+#void-field.astray .pf-fit { opacity: 1; visibility: visible; }
 
 /* Cards copilots deployed. */
 .va { position: absolute; left: 0; top: 0; border-radius: 20px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), var(--lift); }
@@ -52,7 +43,9 @@ body.chat-open #copilot-strip {
 .va-head:focus-visible { outline: 2px solid var(--space-accent); outline-offset: -3px; border-radius: 18px 18px 0 0; }
 .va-title { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .va-title::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 3px; background: var(--ship, var(--by, #8a8f9e)); }
-.va-at { margin-left: auto; flex: none; font: 500 11px/1 "IBM Plex Mono", ui-monospace, monospace; opacity: .75; }
+.va-at { margin-left: auto; flex: none; font: 500 11px/1 "IBM Plex Mono", ui-monospace, monospace; opacity: 0; transition: opacity .15s; }
+.va:is(:hover, :focus-within) .va-at { opacity: .75; }
+.va.plain .va-title { font-size: 0; } /* its own heading says it */
 .va-close { width: 26px; height: 26px; border-radius: 50%; font-size: 17px; line-height: 1; cursor: pointer; opacity: 0; }
 .va:is(:hover, :focus-within) .va-close { opacity: 1; }
 .va-close:hover { background: var(--vc-soft); color: var(--space-ink); }
@@ -115,6 +108,10 @@ body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat;
   border: 0; border-radius: 50%; color: var(--space-muted); background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), 0 3px 8px #0000001c;
   transition: scale .16s ease, color .16s, background .16s;
 }
+/* The small icons come out when you point at the ship. */
+.dk-zone { position: absolute; left: -10px; top: 0; width: 190px; height: 190px; border-radius: 50%; pointer-events: auto; }
+.dk-sat { opacity: 0; visibility: hidden; transition: opacity .2s .25s, visibility .2s .25s, scale .16s ease, color .16s, background .16s; }
+#ship-dock:is(:hover, :focus-within, [data-open]) .dk-sat { opacity: 1; visibility: visible; transition-delay: 0s; }
 .dk-sat svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .dk-sat:is(:hover, [aria-expanded="true"]) { scale: 1.22; color: #fff; background: color-mix(in srgb, var(--ship) 88%, #3a1408); }
 #ship-dock button:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
@@ -145,14 +142,14 @@ body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat;
 #ship-lifeline path:last-child { stroke-width: 1.6; opacity: .55; stroke-dasharray: 2 9; animation: dkLine 1s linear infinite; }
 @keyframes dkLine { to { stroke-dashoffset: -22; } }
 
-/* A small screen has no room beside the words: the ship stands in the corner of the window. */
+/* A small screen has no room beside the words: the ship stands on top of them. */
 @media (max-width: 780px) {
-  #void-field { left: 8px; right: 8px; top: 62px; height: calc(var(--canvas-share, 55) * 1vh - 62px); }
-  body.chat-open #copilot-strip { --dock: 10px; width: calc(100vw - 20px); left: 10px; bottom: 10px; }
-  #ship-dock { bottom: calc((100 - var(--canvas-share, 55)) * 1vh + 2px); left: 4px; transform: scale(.62); transform-origin: 0 100%; }
-  body.ship-docked #authorship { bottom: calc((100 - var(--canvas-share, 55)) * 1vh + 15px); left: 35px; transform: scale(.62); transform-origin: 0 100%; background: none; }
+  body.chat-open #copilot-strip { --side: 8px; bottom: 8px; }
+  #ship-dock { bottom: calc(var(--chat-covers, 90px) + 2px); left: 4px; transform: scale(.62); transform-origin: 0 100%; }
+  body.ship-docked #authorship { bottom: calc(var(--chat-covers, 90px) + 15px); left: 35px; transform: scale(.62); transform-origin: 0 100%; background: none; }
   .dk-sat { display: none; }
-  .ck-radar { scale: .74; transform-origin: 100% 100%; } #void-field .pf-fit { right: 92px; }
+  .ck-radar { right: 12px; bottom: calc(var(--chat-covers, 90px) + 34px); } .ck-read { right: 14px; bottom: calc(var(--chat-covers, 90px) + 12px); }
+  #void-field .pf-fit { right: 92px; bottom: calc(var(--chat-covers, 90px) + 50px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .dk-tube, #ship-lifeline path, .va.lit, .pu.lit, #ship-stats { animation: none !important; }

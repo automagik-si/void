@@ -32,7 +32,7 @@ test("a long flight rises to show the way, a short one stays low", () => {
 test("numbered grid lines are round numbers, far enough apart to read, at any height", () => {
   for (const z of [0.05, 0.2, 0.61, 1, 1.7, 4]) {
     const every = spacing(z);
-    assert.ok(every * z >= 130 && every * z <= 330, `${z}: ${every}`);
+    assert.ok(every * z >= 190 && every * z <= 480, `${z}: ${every}`);
     assert.ok([1, 2, 5].includes(Number(every.toExponential().split("e")[0])));
   }
   assert.deepEqual([...lines(-250, 420, 200)], [-200, 0, 200, 400]);

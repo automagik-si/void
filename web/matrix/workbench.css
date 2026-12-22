@@ -22,10 +22,10 @@
 
 /* A conversation stays readable beside an open terminal. */
 @media (min-width: 900px) {
-  body.chat-open:is([data-workbench="left"], [data-workbench="right"]) :is(#void-field, #ship-lifeline) { visibility: hidden; }
   body.chat-open:is([data-workbench="left"], [data-workbench="right"]) #copilot-strip {
-    top: 72px; width: min(var(--chat-width, 860px), 100vw - var(--wb-space) - 64px); transform: translateX(-50%);
+    width: min(var(--chat-width, 620px), 100vw - var(--wb-space) - 64px);
   }
+  body[data-workbench="left"] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { visibility: hidden; }
   body.chat-open[data-workbench="left"] #copilot-strip { left: calc(50% + var(--wb-space) / 2); }
   body.chat-open[data-workbench="right"] #copilot-strip { left: calc(50% - var(--wb-space) / 2); }
 }
