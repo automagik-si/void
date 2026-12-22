@@ -911,6 +911,7 @@
     if (ship.job) return;
     for (let job; (job = queue.shift()); ) {
       ship.job = job;
+      ship.homing = null; // on its way home: it turns around
       try {
         if (dock && !ship.out) await dock.launch();
         syncArrows();
@@ -971,6 +972,25 @@
       glow(c.el);
       await letGo();
     }, show);
+  }
+  /** New pieces of a card: they stay hidden until the hand puts each one down. */
+  function build(id, nodes) {
+    const c = cardsDrawn.get(id);
+    if (!c || still.matches || document.hidden || !field.classList.contains("open")) return;
+    const land = (n) => { n.classList.remove("va-coming"); n.classList.add("va-landed"); setTimeout(() => n.classList.remove("va-landed"), 700); };
+    nodes.forEach((n) => n.classList.add("va-coming"));
+    order(async () => {
+      if (mayFly()) follow(cardsDrawn.get(id) || c);
+      side(0, -54);
+      for (const n of nodes.slice(0, 8)) {
+        if (!n.isConnected) continue;
+        const r = n.getBoundingClientRect(), v = viewport.getBoundingClientRect();
+        await glide({ x: (r.left + r.width / 2 - v.left - cam.x) / cam.z, y: (r.top + Math.min(20, r.height / 2) - v.top - cam.y) / cam.z });
+        await grab();
+        land(n);
+        await letGo();
+      }
+    }, () => nodes.forEach((n) => { if (n.classList.contains("va-coming")) land(n); }));
   }
   function glow(node) {
     node.classList.remove("lit");
@@ -1048,7 +1068,7 @@
     field, world, viewport, deck,
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     view: () => (size.w && size.h ? inWindow() : null),
-    middle, cards, fly, show, deploy, tow, showAll,
+    middle, cards, fly, show, deploy, build, tow, showAll,
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
     arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
     /** How the ship floats over its hand, for dock.js. */

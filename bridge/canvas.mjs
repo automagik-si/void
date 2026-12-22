@@ -29,7 +29,7 @@ function wordsOf(spec, max = 280) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], now = () => new Date().toISOString() }) {
+export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString() }) {
   const file = path.join(stateDir, "canvas.json");
   const removedFile = path.join(stateDir, "canvas-removed.jsonl");
   let state = { cards: [], current: null };
@@ -58,12 +58,14 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
 
   /** A finished reply: what it drew is kept. Returns what changed. */
   function apply(text, by = null) {
-    const { patches } = readReply(String(text || ""));
+    return put(readReply(String(text || "")).patches, by);
+  }
+  function put(patches, by, done = true) {
     if (!patches.length) return { changed: [], removed: [] };
     const before = new Map(state.cards.map((c) => [c.id, c]));
     const chosen = [...places].filter(([, p]) => Date.now() - p.at < 600_000);
     const next = applyPatches({ ...START, cards: state.cards, current: state.current }, patches, avoid(), { view, places: Object.fromEntries(chosen) });
-    places.clear();
+    if (done) places.clear(); // a reply that is still being written needs its places
     const changed = [];
     const cards = [];
     for (const card of next.cards) {
@@ -87,6 +89,18 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     }
     return { changed: changed.map((c) => c.id), removed: removed.map((c) => c.id) };
   }
+
+  /** The copilot draws while it still works: every call shows at once, so a card can grow piece by piece. */
+  function draw({ patches } = {}) {
+    const lines = Array.isArray(patches) ? patches.filter((p) => typeof p?.path === "string" && typeof p.op === "string") : [];
+    if (!lines.length || lines.length !== patches.length || lines.length > 200) return fail(400, "bad_patches", "patches is a list of 1 to 200 patch lines, each with op, path and value.");
+    if (lines.some((p) => p.op === "remove" && p.path.startsWith("/cards/"))) return fail(400, "bad_patches", "Take a card away with canvas_remove.");
+    const { changed } = put(lines, author(), false);
+    if (!changed.length) return fail(400, "nothing_drawn", "Nothing changed. Start with /root for a new card, or /card for one that is there.");
+    return { ok: true, cards: changed.map((id) => { const c = find(id); return { id, x: c.x, y: c.y, w: c.w, h: c.h, missing: missing(c.spec) }; }) };
+  }
+  /** The parts a card names but does not have (yet). They are not shown. */
+  const missing = (spec) => [...new Set([spec.root, ...Object.values(spec.elements).flatMap((e) => e?.children || [])])].filter((k) => !spec.elements[k]);
 
   /** `towed`: a copilot did it, so its ship is seen carrying the card. */
   function change(id, patch, towed = false) {
@@ -185,6 +199,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       const card = find(p.id);
       return card ? { ok: true, card: titled(card) } : fail(404, "not_found", "There is no such card on the canvas.");
     },
+    canvas_draw: draw,
     canvas_show: show,
     canvas_move: carry,
     canvas_remove: remove,

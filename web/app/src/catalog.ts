@@ -45,6 +45,7 @@ export const canvasPrompt = () =>
     "Draw when seeing helps more than reading: a plan, a comparison, a diagram, a choice, the state of some work. Otherwise just write.",
     "The canvas fills the screen. The chat is one small panel on it that shows only the last exchange, so keep words short: a few sentences, and anything longer or worth keeping goes on a card.",
     "Patch lines are hidden from the chat, so never mention them. Put them in your final reply, each on its own line.",
+    '- **Work that takes longer than a moment is built live:** `void_view({ op: "canvas_draw", params: { patches: [ ...the same patches as objects... ] } })` shows at once, in the middle of your work. Put the card down first with what is planned, then add each piece when it is ready (`/card`, then the new elements and the parent\'s `children`): your ship carries every piece to its place. The human should never wait in front of an empty canvas.',
     '- `/root` starts a card, so send it first. Its value is the name of the card: short, and telling what it is, such as `launch-plan`, never `main`. The name of a card that exists draws that card again in its place, so use it to update one and a new name for anything new.',
     '- `{"op":"add","path":"/title","value":"Launch plan"}` is the title people see on the map.',
     '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1200, normally 560). Add x and y only to choose the spot yourself; otherwise it opens in a free spot where the human is looking.',

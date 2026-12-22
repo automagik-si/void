@@ -21,6 +21,7 @@ type Field = {
   setCard(id: string, card: Placed | null): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
+  build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
@@ -127,6 +128,16 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
     setMoved(from ? field.tow(card.id, from, { x: card.x, y: card.y }, () => setMoved(null)) : null);
   }, [card.x, card.y]);
   useLayoutEffect(() => { if (fresh) field.deploy(card.id, () => pen.current); }, [card.id, card.version]);
+  // A piece that was added to a card that stands here already: the ship brings it.
+  const parts = () => new Set(el.current?.querySelectorAll(".va-body *"));
+  const before = useRef({ spec: card.spec, parts: new Set<Element>() });
+  if (before.current.spec !== card.spec) before.current = { spec: card.spec, parts: parts() };
+  useLayoutEffect(() => {
+    const had = before.current.parts;
+    if (fresh || writing || !had.size) return;
+    const added = [...parts()].filter((n) => !had.has(n) && had.has(n.parentElement!)) as HTMLElement[];
+    if (added.length) field.build(card.id, added);
+  }, [card.spec]);
   useEffect(() => {
     if (writing) return;
     const later = setTimeout(() => {

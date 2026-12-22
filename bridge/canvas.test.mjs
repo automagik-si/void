@@ -7,7 +7,7 @@ import { createCanvas } from "./canvas.mjs";
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-canvas-"));
 const events = [];
 let avoid = [];
-const open = () => createCanvas({ stateDir, onEvent: (e) => events.push(e), avoid: () => avoid });
+const open = () => createCanvas({ stateDir, onEvent: (e) => events.push(e), avoid: () => avoid, author: () => ({ id: "claude", name: "Claude", color: "#fff" }) });
 const draw = (id, text = "hi") => `{"op":"add","path":"/root","value":"${id}"}\n{"op":"add","path":"/elements/${id}","value":{"type":"Text","props":{"text":"${text}"},"children":[]}}`;
 
 try {
@@ -108,6 +108,20 @@ try {
   assert.deepEqual(events.at(-1).towed, ["web"]);
   canvas.apply('{"op":"add","path":"/card","value":"web"}\n{"op":"add","path":"/place","value":{"x":-900,"y":50}}');
   assert.deepEqual(events.at(-1).towed, ["web"]);
+  // Drawing in the middle of the work: a card grows piece by piece and is not opened again for each one.
+  const live = (...patches) => canvas.tool("canvas_draw", { patches });
+  const text = (t, children = []) => ({ type: "Text", props: { text: t }, children });
+  let drawn = live({ op: "add", path: "/root", value: "site" }, { op: "add", path: "/elements/site", value: text("Plan", ["one"]) });
+  assert.deepEqual([drawn.ok, drawn.cards[0].id, drawn.cards[0].missing], [true, "site", ["one"]], "it says what is named but not there");
+  assert.equal(canvas.list().find((c) => c.id === "site").by.name, "Claude");
+  const { version } = canvas.list().find((c) => c.id === "site");
+  drawn = live({ op: "add", path: "/card", value: "site" }, { op: "add", path: "/elements/one", value: text("First") });
+  assert.deepEqual(drawn.cards[0].missing, []);
+  assert.equal(canvas.list().find((c) => c.id === "site").version, version);
+  assert.equal(events.at(-1).changed[0].spec.elements.one.props.text, "First");
+  assert.equal(live({ op: "remove", path: "/cards/site" }).error, "bad_patches");
+  assert.equal(live({ op: "add", path: "/card", value: "nope" }, { op: "add", path: "/elements/one", value: text("x") }).error, "nothing_drawn");
+  for (const bad of [undefined, {}, { patches: "x" }, { patches: [] }, { patches: [null] }, { patches: [{ op: "add" }] }]) assert.equal(canvas.tool("canvas_draw", bad).error, "bad_patches");
   assert.equal(await http("GET", "/api/canvas/move"), null);
   assert.equal(await http("GET", "/api/canvases"), null);
   console.log("canvas tests passed");

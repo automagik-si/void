@@ -54,7 +54,9 @@ body.chat-open.chat-terminal #copilot-strip { height: 72vh; width: min(1000px, 1
 .va-body { padding: 4px 18px 18px; user-select: text; cursor: auto; font-size: 15px; line-height: 1.5; }
 .va.plain .va-body { padding: 0 2px 2px; }
 .va.plain .va-body > :first-child { max-width: none; border: 0; box-shadow: none; background: transparent; }
-.va.coming { visibility: hidden; }
+.va.coming, .va-coming { visibility: hidden; }
+.va-landed { animation: vaLand .45s cubic-bezier(.2, .8, .2, 1); }
+@keyframes vaLand { from { opacity: 0; transform: translateY(-14px) scale(.97); } }
 .va.opening { box-shadow: 0 0 0 1.5px var(--ship, #8a8f9e); }
 .va.lit, .pu.lit { animation: vaLit 2.6s ease-out; }
 @keyframes vaLit {
