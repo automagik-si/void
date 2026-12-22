@@ -1,37 +1,8 @@
-/* The purposes field: an endless canvas where the drawn canvas goes. Cards, arrows, and two small sheets. */
-#void-field {
-  --ink: var(--space-ink); --soft: var(--vc-soft); --edge: var(--vc-line);
-  position: fixed; z-index: 59; top: 72px; left: 24px; right: 24px; height: 0;
-  overflow: clip; visibility: hidden; opacity: 0;
-  border: 1px solid var(--edge); border-radius: 22px; background: var(--vc-page); box-shadow: var(--lift);
-  font-family: "DM Sans", system-ui, sans-serif; color: var(--ink);
-}
-#void-field.open { height: calc(var(--canvas-share, 55) * 1vh - 72px); visibility: visible; opacity: 1; }
-body.field-moving #void-field { transition: height .3s ease, width .3s ease, opacity .3s ease, visibility .3s; }
-body.field-moving:not(.canvas-open) #copilot-strip { transition: top .3s ease, left .3s ease, width .3s ease, transform .3s ease; }
-body.field-form #void-field { z-index: 61; }
-body.chat-open.field-open #copilot-strip { top: calc(var(--canvas-share, 55) * 1vh + 8px); }
-body.field-open #void-canvas { height: calc(var(--canvas-share, 55) * 1vh - 72px); }
-@media (min-aspect-ratio: 4/3) {
-  #void-field { bottom: 20px; right: auto; width: 0; height: auto; }
-  #void-field.open { width: calc(var(--canvas-share, 55) * 1vw - 36px); height: auto; }
-  body.field-open #void-canvas { height: auto; }
-  body.chat-open.field-open #copilot-strip {
-    top: 72px; left: calc(var(--canvas-share, 55) * 1vw + 12px); transform: none;
-    width: calc((100 - var(--canvas-share, 55)) * 1vw - 36px);
-  }
-  body.field-open #authorship { display: none; }
-}
-body:not(.chat-open) #btn-purpose { display: none; }
-.topbar #btn-purpose { min-height: 32px; }
-
+/* Purposes on the canvas: cards, arrows, and two small sheets. The window they stand in is cockpit.css. */
 #void-field *, #void-field *::before { box-sizing: border-box; }
-.pf-viewport {
-  position: absolute; inset: 0; overflow: clip; touch-action: none; user-select: none; cursor: grab;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1.4px);
-}
+.pf-viewport { position: absolute; inset: 0; overflow: clip; touch-action: none; user-select: none; cursor: grab; }
 .pf-viewport.panning { cursor: grabbing; }
-.pf-viewport:focus-visible { outline: 2px solid var(--space-accent); outline-offset: -4px; border-radius: 20px; }
+.pf-viewport:focus-visible { outline: 2px solid var(--space-accent); outline-offset: -5px; border-radius: 24px; }
 .pf-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 #void-field.empty .pf-fit { display: none; }
 
@@ -135,7 +106,7 @@ body:not(.chat-open) #btn-purpose { display: none; }
 .pf-reader > .pf-close { position: sticky; top: 0; float: right; width: 32px; padding: 0; font-size: 20px; border-radius: 50%; background: var(--vc-panel); }
 
 /* Arrows: screen-sized whatever the zoom, moved by transform only. */
-.pf-arrows { position: absolute; inset: 0; overflow: clip; pointer-events: none; z-index: 4; }
+.pf-arrows { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .pf-arrow { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity .6s ease; }
 .pf-arrow.in { animation: pfIn .5s ease both; }
 .pf-arrow.out { opacity: 0; transition-duration: 1s; }
@@ -156,7 +127,7 @@ body:not(.chat-open) #btn-purpose { display: none; }
 .pf-arrow.out[data-mode] { opacity: 0; }
 @keyframes pfIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  body.field-moving #void-field, body.field-moving:not(.canvas-open) #copilot-strip, .pf-arrow { transition: none !important; animation: none; }
+  body.field-moving #void-field, body.field-moving #copilot-strip, .pf-arrow { transition: none !important; animation: none; }
 }
 
 /* A terminal opened while the field is up lies on the field, never on the chat. */

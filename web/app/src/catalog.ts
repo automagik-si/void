@@ -35,11 +35,17 @@ export const catalog = defineCatalog(schema, {
 export const canvasPrompt = () =>
   [
     "## The canvas and the chat layout",
-    "Your reply is shown as markdown in a chat. Above or beside it is a canvas that is empty until you draw on it.",
+    "Your reply is shown as markdown in a chat. Beside it is the canvas: an endless grid with coordinates, seen from the cockpit of a ship. x grows to the right, y grows down, 0,0 is home.",
+    "What you draw becomes a card standing at its own coordinates, and it stays there for good. Your arrow flies there and draws it while the human watches.",
     "Draw when seeing helps more than reading: a plan, a comparison, a diagram, a choice, the state of some work. Otherwise just write.",
     "Patch lines are hidden from the chat, so never mention them. Put them in your final reply, each on its own line.",
-    "- Setting `/root` clears the canvas and starts a new artifact, so send it first. Without it, your patches change the artifact already there.",
-    '- `{"op":"remove","path":"/root"}` empties the canvas.',
+    '- `/root` starts a card, so send it first. Its value is the name of the card: short, and telling what it is, such as `launch-plan`, never `main`. The name of a card that exists draws that card again in its place, so use it to update one and a new name for anything new.',
+    '- `{"op":"add","path":"/title","value":"Launch plan"}` is the title people see on the map.',
+    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1200, normally 560). Add x and y only to choose the spot yourself; otherwise a free one is found.',
+    '- `{"op":"add","path":"/card","value":"launch-plan"}` goes on with a card from before: the patches after it change that card.',
+    '- `{"op":"add","path":"/look","value":"launch-plan"}` flies the human to a card, or to `{"x":0,"y":0}`. When they ask about something that is on the canvas, take them there and answer.',
+    '- `{"op":"remove","path":"/cards/launch-plan"}` removes a card. Only when the human asks.',
+    '- What is on the canvas now: `void_view({ op: "canvas" })`.',
     "- The human can ask you to change the layout, and you may change it yourself when content needs it: " +
       Object.entries(LAYOUT_LIMITS).map(([k, l]) => `\`/layout/${k}\` (${l.about}, ${l.min}-${l.max}, normally ${l.start})`).join(", ") +
       '. Example: `{"op":"replace","path":"/layout/chatWidth","value":1100}`',

@@ -1,0 +1,160 @@
+/* The cockpit: the window onto the canvas on top (or to the left on a wide screen), the words under it. */
+#void-field {
+  --ink: var(--space-ink); --soft: var(--vc-soft); --edge: var(--vc-line);
+  position: fixed; z-index: 59; top: 72px; left: 24px; right: 24px; height: calc(var(--canvas-share, 55) * 1vh - 72px);
+  overflow: clip; visibility: hidden; opacity: 0; border-radius: 28px; color: var(--ink);
+  background: color-mix(in srgb, var(--vc-page) 58%, transparent);
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+#void-field.open { visibility: visible; opacity: 1; }
+body.field-moving #void-field { transition: opacity .4s ease, visibility .4s; }
+body.field-form #void-field { z-index: 64; }
+body.chat-open #copilot-strip {
+  --dock: 178px;
+  top: calc(var(--canvas-share, 55) * 1vh + 10px); bottom: 20px; transform: none;
+  width: min(var(--chat-width, 860px), 100vw - var(--dock) - 22px);
+  left: max(var(--dock), (100vw - min(var(--chat-width, 860px), 100vw - var(--dock) - 22px)) / 2);
+}
+@media (min-aspect-ratio: 4/3) {
+  #void-field { bottom: 20px; right: auto; width: calc(var(--canvas-share, 55) * 1vw - 36px); height: auto; }
+  body.chat-open #copilot-strip { top: 72px; left: calc(var(--canvas-share, 55) * 1vw + 12px); width: calc((100 - var(--canvas-share, 55)) * 1vw - 36px); }
+}
+
+.pf-viewport { perspective: 1100px; }
+.pf-deck { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; }
+.ck-grid { position: absolute; left: -90px; top: -90px; pointer-events: none; }
+.ck-ruler { position: absolute; inset: 0; pointer-events: none; }
+
+/* The frame of the glass: a thin edge, heavier at the corners, and a bracket under the read-out. */
+.ck-frame { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--edge), inset 0 0 70px -30px color-mix(in srgb, var(--ink) 45%, transparent); }
+.ck-frame i { position: absolute; width: 46px; height: 46px; border: 2.5px solid color-mix(in srgb, var(--ink) 55%, transparent); border-radius: 28px 0 0 0; border-right: 0; border-bottom: 0; }
+.ck-frame i:nth-child(1) { left: 0; top: 0; }
+.ck-frame i:nth-child(2) { right: 0; top: 0; rotate: 90deg; }
+.ck-frame i:nth-child(3) { right: 0; bottom: 0; rotate: 180deg; }
+.ck-frame i:nth-child(4) { left: 0; bottom: 0; rotate: 270deg; }
+.ck-frame b { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; translate: -50% -50%; opacity: .32; background: linear-gradient(var(--ink), var(--ink)) 50% 0 / 1px 7px no-repeat, linear-gradient(var(--ink), var(--ink)) 50% 100% / 1px 7px no-repeat, linear-gradient(var(--ink), var(--ink)) 0 50% / 7px 1px no-repeat, linear-gradient(var(--ink), var(--ink)) 100% 50% / 7px 1px no-repeat; }
+.ck-read {
+  position: absolute; right: 16px; top: 24px; display: flex; gap: 14px; padding: 6px 12px; pointer-events: none;
+  border-radius: 9px; background: color-mix(in srgb, var(--vc-page) 82%, transparent); box-shadow: inset 0 0 0 1px var(--edge);
+  font: 500 12px/1.3 "IBM Plex Mono", ui-monospace, monospace; color: var(--space-muted); font-variant-numeric: tabular-nums;
+}
+.ck-read b { display: inline-block; min-width: 4ch; font-weight: 600; color: var(--ink); }
+.ck-radar { position: absolute; right: 16px; bottom: 16px; width: 92px; height: 92px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, var(--vc-page) 86%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent), var(--lift); cursor: crosshair; }
+.ck-radar canvas { display: block; pointer-events: none; }
+.ck-radar:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 3px; }
+#void-field .pf-fit { right: 118px; bottom: 16px; }
+
+/* Cards copilots deployed. */
+.va { position: absolute; left: 0; top: 0; border-radius: 20px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), var(--lift); }
+.va:focus-within, .va:hover { z-index: 1; }
+.va.dragging { z-index: 3; }
+.va-head { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px 0 16px; cursor: grab; touch-action: none; font: 600 12.5px/1 "DM Sans", system-ui, sans-serif; color: var(--space-muted); }
+.va-head:focus-visible { outline: 2px solid var(--space-accent); outline-offset: -3px; border-radius: 18px 18px 0 0; }
+.va-title { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.va-title::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 3px; background: var(--ship, var(--by, #8a8f9e)); }
+.va-at { margin-left: auto; flex: none; font: 500 11px/1 "IBM Plex Mono", ui-monospace, monospace; opacity: .75; }
+.va-close { width: 26px; height: 26px; border-radius: 50%; font-size: 17px; line-height: 1; cursor: pointer; opacity: 0; }
+.va:is(:hover, :focus-within) .va-close { opacity: 1; }
+.va-close:hover { background: var(--vc-soft); color: var(--space-ink); }
+.va-ask { flex: none; display: flex; align-items: center; gap: 6px; color: var(--space-ink); }
+.va .va-ask button { padding: 4px 9px; border: 1px solid var(--vc-line); border-radius: 8px; cursor: pointer; }
+.va-body { padding: 4px 18px 18px; user-select: text; cursor: auto; font-size: 15px; line-height: 1.5; }
+.va.plain .va-body { padding: 0 2px 2px; }
+.va.plain .va-body > :first-child { max-width: none; border: 0; box-shadow: none; background: transparent; }
+.va.coming { visibility: hidden; }
+.va.opening { box-shadow: 0 0 0 1.5px var(--ship, #8a8f9e); }
+.va.lit, .pu.lit { animation: vaLit 2.6s ease-out; }
+@keyframes vaLit {
+  0% { box-shadow: 0 0 0 2px var(--ship, #8a8f9e), 0 0 0 2px color-mix(in srgb, var(--ship, #8a8f9e) 60%, transparent); }
+  45% { box-shadow: 0 0 0 2px var(--ship, #8a8f9e), 0 0 0 26px transparent; }
+  100% { box-shadow: 0 0 0 1px var(--vc-line), 0 0 0 26px transparent; }
+}
+.far .va-body { pointer-events: none; }
+
+/* The copilot's arrow is its ship: larger than the others, in its colour, with the mascot's eyes. */
+.pf-arrow.ship svg { width: 25px; height: 31px; filter: drop-shadow(0 4px 9px color-mix(in srgb, var(--agent) 60%, transparent)); }
+.pf-arrow .pf-eyes { stroke: #241a1c; stroke-width: 1.5; stroke-linecap: round; filter: none; }
+.pf-arrow.ship span { left: 24px; top: 6px; color: #fff; background: color-mix(in srgb, var(--agent) 82%, #3a1408); }
+.pf-arrow.ship.flip span { left: auto; right: 8px; top: 30px; }
+.far .pf-arrow.ship span { display: flex; }
+
+/* ---- The docked ship ---- */
+#ship-dock { position: fixed; z-index: 63; left: 0; bottom: 0; width: 170px; height: 212px; pointer-events: none; }
+#ship-dock[hidden] { display: none; }
+#ship-dock > button, #ship-dock .dk-hit { pointer-events: auto; }
+body.ship-docked #authorship { z-index: 64; left: 50px; bottom: 21px; }
+body.ship-docked #authorship #inspect-author { padding: 4px 8px; border: 0; }
+body.ship-docked #authorship #author-pet { box-shadow: 0 0 0 3px var(--vc-page), 0 0 0 5.5px var(--ship); transition: box-shadow .3s ease; }
+body.ship-docked #inspect-author > span + span { display: none; }
+
+.dk-rings { position: absolute; left: 0; top: 0; width: 170px; height: 190px; overflow: visible; }
+.dk-rings path { fill: none; stroke-linecap: round; }
+.dk-track { stroke: color-mix(in srgb, var(--space-ink) 11%, transparent); stroke-width: 4; }
+.dk-fill { stroke-width: 4; stroke: var(--ring); transition: stroke-dasharray .9s cubic-bezier(.2,.8,.2,1), stroke .3s; }
+[data-ring="week"] { --ring: var(--ship); } [data-ring="hours"] { --ring: #e0a63f; } [data-ring="context"] { --ring: #6f8df0; }
+[data-ring][data-level="high"] { --ring: #dc3f52; }
+[data-ring][data-level="none"] .dk-fill { opacity: 0; }
+[data-ring][data-level="none"] .dk-track { stroke-dasharray: 1 7; }
+.dk-hit { stroke: transparent; stroke-width: 7; cursor: help; }
+.dk-num { font: 600 10.5px "IBM Plex Mono", ui-monospace, monospace; fill: var(--space-muted); }
+
+.dk-num .dk-unit { font-size: 9px; font-weight: 500; opacity: .85; }
+
+/* Two claws hold the portrait's ring; the tube is what ties you to the ship. */
+.dk-claw, .dk-collar { stroke: color-mix(in srgb, var(--ship) 78%, var(--space-ink)); stroke-width: 3; transition: transform .28s cubic-bezier(.3,1.5,.5,1); }
+.dk-tube { stroke: var(--ship); stroke-width: 6; stroke-dasharray: 2 5; stroke-linecap: butt !important; opacity: .85; animation: dkFlow 1.4s linear infinite; }
+@keyframes dkFlow { to { stroke-dashoffset: -14; } }
+body.ship-away .dk-claw.left { transform: translateX(-7px); } body.ship-away .dk-claw.right { transform: translateX(7px); }
+body.ship-away .dk-tube { animation-duration: .5s; }
+
+.dk-ship { position: absolute; left: 37px; top: 40px; width: 86px; height: 72px; padding: 0; border: 0; border-radius: 40px; background: none; cursor: help; }
+body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat; }
+#ship-body { position: fixed; z-index: 65; left: 0; top: 0; width: 190px; height: 190px; pointer-events: none; opacity: 0; filter: drop-shadow(0 7px 9px #23102026); }
+.dk-sat {
+  position: absolute; width: 24px; height: 24px; padding: 0; translate: -50% -50%; display: grid; place-items: center; cursor: help;
+  border: 0; border-radius: 50%; color: var(--space-muted); background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), 0 3px 8px #0000001c;
+  transition: scale .16s ease, color .16s, background .16s;
+}
+.dk-sat svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.dk-sat:is(:hover, [aria-expanded="true"]) { scale: 1.22; color: #fff; background: color-mix(in srgb, var(--ship) 88%, #3a1408); }
+#ship-dock button:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
+
+#ship-stats {
+  position: fixed; z-index: 80; width: 292px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; padding: 15px 18px 16px; border-radius: 18px;
+  background: var(--vc-panel); color: var(--space-ink); box-shadow: 0 0 0 1px var(--vc-line), 0 20px 50px -14px #0006;
+  font: 400 14px/1.45 "DM Sans", system-ui, sans-serif; animation: dkIn .16s ease both;
+}
+#ship-stats[hidden] { display: none; }
+#ship-stats.wide { width: 330px; }
+@keyframes dkIn { from { opacity: 0; transform: translateX(-6px); } }
+.dk-part + .dk-part { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--vc-line); }
+.dk-part h3 { margin: 0 0 6px; font: 650 14px/1.3 "DM Sans", system-ui, sans-serif; letter-spacing: 0; color: var(--space-ink); }
+.dk-row { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.dk-row span { flex: none; color: var(--space-muted); }
+.dk-row b { min-width: 0; font-weight: 550; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dk-meter + .dk-meter { margin-top: 9px; }
+.dk-bar { height: 6px; margin: 3px 0 4px; border-radius: 6px; background: var(--vc-soft); overflow: hidden; }
+.dk-bar i { display: block; height: 100%; border-radius: 6px; background: #4f9d7c; }
+[data-level="warm"] .dk-bar i { background: #e0a63f; } [data-level="high"] .dk-bar i { background: #dc3f52; }
+#ship-stats .dk-note { margin: 0; font-size: 13px; color: var(--space-muted); }
+
+#ship-lifeline { position: fixed; z-index: 60; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .35s ease; }
+#ship-lifeline.on { opacity: 1; }
+#ship-lifeline path { fill: none; stroke: var(--ship); stroke-linecap: round; }
+#ship-lifeline path:first-child { stroke-width: 5; opacity: .1; }
+#ship-lifeline path:last-child { stroke-width: 1.6; opacity: .55; stroke-dasharray: 2 9; animation: dkLine 1s linear infinite; }
+@keyframes dkLine { to { stroke-dashoffset: -22; } }
+
+/* A small screen has no room beside the words: the ship stands in the corner of the window. */
+@media (max-width: 780px) {
+  #void-field { left: 8px; right: 8px; top: 62px; height: calc(var(--canvas-share, 55) * 1vh - 62px); }
+  body.chat-open #copilot-strip { --dock: 10px; width: calc(100vw - 20px); left: 10px; bottom: 10px; }
+  #ship-dock { bottom: calc((100 - var(--canvas-share, 55)) * 1vh + 2px); left: 4px; transform: scale(.62); transform-origin: 0 100%; }
+  body.ship-docked #authorship { bottom: calc((100 - var(--canvas-share, 55)) * 1vh + 15px); left: 35px; transform: scale(.62); transform-origin: 0 100%; background: none; }
+  .dk-sat { display: none; }
+  .ck-radar { scale: .74; transform-origin: 100% 100%; } #void-field .pf-fit { right: 92px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dk-tube, #ship-lifeline path, .va.lit, .pu.lit, #ship-stats { animation: none !important; }
+  .dk-claw, .dk-fill, .dk-sat { transition: none; }
+}

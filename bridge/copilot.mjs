@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { createCopilotStats } from "./copilot-stats.mjs";
 import { createCopilotStream } from "./copilot-stream.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
@@ -140,10 +141,12 @@ export function createCopilotManager({
   repoRoot,
   kernelUrl,
   onEvent = () => {},
+  onSay = () => {}, // every finished reply, with what it draws on the canvas
   streamFactory = createCopilotStream,
   preflightOverride = null,
 }) {
   const stateFile = path.join(stateDir, "copilot.json");
+  const stats = createCopilotStats({ stateDir });
   const historyFile = path.join(stateDir, "copilot-history.json");
 
   const stream = streamFactory({
@@ -236,6 +239,7 @@ export function createCopilotManager({
       spaceSlug: cur.space_slug,
       logPath: cur.log_path || null,
       logOffset: cur.log_offset || 0,
+      statusPath: cur.id === "claude" ? stats.statusFile(cur.id) : null,
       settingsPath: path.join(stateDir, `copilot-hooks-${cur.id}.json`),
       env: HC_ENV,
     };
@@ -684,6 +688,7 @@ export function createCopilotManager({
     cur.connected_at ||= msg.ts;
     cur.messages = [...(cur.messages || []), msg].slice(-60);
     writeState(cur);
+    try { onSay(clean, cur); } catch (err) { console.error(`canvas: ${err.message}`); } // the words must still arrive
     onEvent({ type: "copilot_message", message: msg, session: cur });
     return { ok: true, message: msg, session: cur };
   }
@@ -773,6 +778,7 @@ export function createCopilotManager({
     getHistory,
     getLatestPredecessor,
     getActivity: () => stream.getActivity(),
+    getStats: (opts) => stats.read(readState(), opts),
     noteMcpTool: (toolName, args) => stream.noteMcpTool(toolName, args),
     cancelTurn: () => stream.cancel(),
     matchesActor,

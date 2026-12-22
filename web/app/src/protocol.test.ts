@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { canvasPrompt, catalog } from "./catalog";
-import { applyPatches, readReply, START } from "./protocol";
+import { applyPatches, readReply, START, titleOf } from "./protocol";
 
 const card = (id: string) => `{"op":"add","path":"/root","value":"${id}"}\n{"op":"add","path":"/elements/${id}","value":{"type":"Text","props":{"text":"hi"},"children":[]}}`;
 
@@ -27,14 +27,51 @@ test("code the copilot quotes stays in the chat", () => {
   expect(patches).toHaveLength(0);
 });
 
-test("a new root starts a new artifact; without one the current artifact changes", () => {
+test("every name is a card that stays; the same name draws that card again in its place", () => {
   const first = applyPatches(START, readReply(card("a")).patches);
-  expect([first.artifact, Object.keys(first.spec!.elements)]).toEqual([1, ["a"]]);
+  expect(first.cards.map((c) => [c.id, c.version])).toEqual([["a", 1]]);
   const edited = applyPatches(first, readReply('{"op":"replace","path":"/elements/a/props/text","value":"new"}').patches);
-  expect([edited.artifact, edited.spec!.elements.a.props.text, first.spec!.elements.a.props.text]).toEqual([1, "new", "hi"]);
+  expect(edited.cards[0]!.spec.elements.a!.props.text).toBe("new");
+  expect(first.cards[0]!.spec.elements.a!.props.text).toBe("hi");
   const second = applyPatches(edited, readReply(card("b")).patches);
-  expect([second.artifact, Object.keys(second.spec!.elements)]).toEqual([2, ["b"]]);
-  expect(applyPatches(second, readReply('{"op":"remove","path":"/root"}').patches).spec).toBeNull();
+  expect(second.cards.map((c) => c.id)).toEqual(["a", "b"]);
+  const again = applyPatches(second, readReply(card("a")).patches);
+  expect(again.cards.map((c) => [c.id, c.version, c.x, c.y])).toEqual([["a", 2, first.cards[0]!.x, first.cards[0]!.y], ["b", 1, second.cards[1]!.x, second.cards[1]!.y]]);
+});
+
+test("only a card's own name removes it: an emptied root does not", () => {
+  const two = applyPatches(START, readReply(`${card("a")}\n${card("b")}`).patches);
+  expect(applyPatches(two, [{ op: "remove", path: "/root" }]).cards).toHaveLength(2);
+  expect(applyPatches(two, [{ op: "remove", path: "/cards/a" }]).cards.map((c) => c.id)).toEqual(["b"]);
+});
+
+test("cards never cover each other or what else is there, and a chosen place is kept", () => {
+  const avoid = [{ x: -200, y: -200, w: 400, h: 400 }];
+  let screen = START;
+  for (let i = 0; i < 30; i++) screen = applyPatches(screen, [...readReply(card(`c${i}`)).patches, { op: "add", path: "/place", value: { w: 300 + (i % 5) * 180 } }], avoid);
+  const boxes = [...avoid, ...screen.cards];
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) =>
+    expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true)));
+  const chosen = applyPatches(screen, [...readReply(card("mine")).patches, { op: "add", path: "/place", value: { x: 1000, y: -400, w: 9999 } }]);
+  expect(chosen.cards.at(-1)).toMatchObject({ x: 1000, y: -400, w: 1200 });
+  // A wider card that already has its place stays there.
+  const wider = applyPatches(chosen, [{ op: "add", path: "/card", value: "c0" }, { op: "add", path: "/place", value: { w: 900 } }]);
+  expect(wider.cards[0]).toMatchObject({ x: screen.cards[0]!.x, y: screen.cards[0]!.y, w: 900 });
+});
+
+test("a card is called what its copilot says, else its first heading, else its name", () => {
+  const spec = { root: "r", elements: { r: { type: "Stack", props: {}, children: ["h"] }, h: { type: "Heading", props: { text: "Plan" }, children: [] } } };
+  expect(titleOf("r", spec as never)).toBe("Plan");
+  expect(titleOf("road-map", { root: "x", elements: {} })).toBe("road map");
+  expect(applyPatches(START, [...readReply(card("a")).patches, { op: "add", path: "/title", value: " Costs " }]).cards[0]!.title).toBe("Costs");
+});
+
+test("a copilot can fly somewhere, and nonsense goes nowhere", () => {
+  const look = (value: unknown) => applyPatches(START, [{ op: "add", path: "/look", value }]).look;
+  expect(look("plan")).toEqual({ card: "plan" });
+  expect(look({ x: 10, y: -20.4 })).toEqual({ x: 10, y: -20 });
+  expect(look({ x: "1" })).toBeNull();
+  expect(applyPatches(START, [{ op: "add", path: "/root", value: "__proto__" }]).cards).toHaveLength(0);
 });
 
 test("layout follows the copilot within limits, and bad patches do nothing", () => {

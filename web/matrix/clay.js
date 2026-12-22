@@ -2,7 +2,7 @@
 window.VoidClay = (() => {
   const profiles = {
     codex: { color: "#438EFF", trim: "#2446B5", light: "#65E9FF" },
-    claude: { color: "#FF8754", trim: "#C44730", light: "#FFD591" },
+    claude: { color: "#D97757", trim: "#B9593B", light: "#FFC98F" },
     human: { color: "#24D7B2", trim: "#047980", light: "#95FFF3" },
     gold: { color: "#F5BD4C", trim: "#A15C33", light: "#FFF1B7" },
     violet: { color: "#AC8AFF", trim: "#6746C1", light: "#F0AEFC" },

@@ -11,10 +11,12 @@
 
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
 
 const HOOK_SCRIPT = path.join(import.meta.dirname, "copilot-hook.sh");
+const STATUS_SCRIPT = path.join(import.meta.dirname, "copilot-status.sh");
 const HOOK_EVENTS = [
   "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
   "MessageDisplay", "Stop", "StopFailure",
@@ -23,10 +25,19 @@ const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const BOOT_WAIT_MS = 20_000;
 const FIND_LOG_MS = 500;
 
+const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
+
 export function hookSettings(logPath, script = HOOK_SCRIPT, bun = process.execPath) {
-  const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
   const command = [script, logPath, bun].map(quote).join(" ");
   return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
+}
+
+/** Void's status line keeps the numbers the ship shows. The person's own status line still prints below it. */
+export function statusSettings(statusPath, script = STATUS_SCRIPT, home = process.env.HOME || os.homedir()) {
+  let own = null;
+  try { own = JSON.parse(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "settings.json"), "utf8")).statusLine; } catch {}
+  const command = [script, statusPath, own?.command].filter(Boolean).map(quote).join(" ");
+  return { statusLine: { ...own, type: "command", command } };
 }
 
 // hc explains a failure as {"error":{"message","hint"}}.
@@ -49,6 +60,7 @@ function hc(args, { env, timeout = 5000 } = {}) {
 
 /**
  * cfg: { copilotId, termName, cwd, spaceSlug, mcpPath, mcpUrl, briefPath, settingsPath, logPath, logOffset, env }
+ * `statusPath`, for Claude Code only, is where its status line leaves the numbers of the session.
  * A caller that runs something else passes its own `program` (same shape as COPILOT_PROGRAMS), `purpose` label
  * and extra `settings`; with `single`, a program that is gone is never started again.
  * Callbacks: onRecord(record), onSession(id), onStatus(state, { snapshot }), onOpen({ hc_id }), onGone().
@@ -73,7 +85,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   if (program.hooks) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.closeSync(fs.openSync(logPath, "a", 0o600));
-    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath) }, null, 2), { mode: 0o600 });
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
   }
 
   function readLog() {

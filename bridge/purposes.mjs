@@ -19,6 +19,7 @@ const COLORS = ["#FF8754", "#5AA9FF", "#34D3A5", "#B98CFF", "#F7C548", "#FF7AB6"
 const LIVE = new Set(["starting", "working", "waiting"]);
 const ID = /^p[a-z0-9]{6}$/;
 const CELL = { w: 420, h: 320, columns: 4 };
+const CARD = { w: 360, h: 300 }; // its place is its middle
 const EVENT_MS = 250;
 const SIGN_IN_MS = 60_000;
 const SIGNED_OUT = "Its Claude sign-in ended. Use Claude Code once on this computer, then start it again.";
@@ -35,6 +36,7 @@ export const PURPOSE_TOOL = {
       action: { type: "string", enum: ["start", "list", "stop", "answer", "dismiss"] },
       goal: { type: "string", description: "What the agent must achieve, 1-500 characters (action='start')." },
       ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60 (action='start')." },
+      near: { type: "string", description: "Id of a card on the canvas this work is about: the agent appears beside it (action='start')." },
       id: { type: "string", description: "Purpose id (stop, answer, dismiss)." },
       text: { type: "string", description: "The answer to its question (action='answer')." },
       force: { type: "boolean", description: "Dismiss even though its work was never brought into Void. Only after you landed it, or the person said it can be thrown away." },
@@ -76,6 +78,7 @@ export function createPurposeManager({
   workDir = process.env.VOID_PURPOSE_DIR || path.join(stateDir, "purposes"),
   onEvent = () => {},
   onNews = () => {}, // for the copilot: every change to Void goes through it
+  spot = null, // (w, h, near) => { x, y } of the top left corner, on a canvas that holds other things too
   host = createPurposeHost(),
   max = Number(process.env.VOID_PURPOSE_MAX) || host.max(),
   now = Date.now,
@@ -311,7 +314,11 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     }
   }
 
-  function freeSpot() {
+  function freeSpot(near) {
+    if (spot) {
+      const at = spot(CARD.w, CARD.h, near);
+      return { x: at.x + CARD.w / 2, y: at.y + CARD.h / 2 };
+    }
     for (let i = 0; ; i++) {
       const x = (i % CELL.columns) * CELL.w;
       const y = Math.floor(i / CELL.columns) * CELL.h;
@@ -319,7 +326,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     }
   }
 
-  function start({ goal, ttl_min = 60 } = {}, createdBy = "human") {
+  function start({ goal, ttl_min = 60, near = null } = {}, createdBy = "human") {
     const text = typeof goal === "string" ? goal.trim() : "";
     if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
     if (!Number.isInteger(ttl_min) || ttl_min < 5 || ttl_min > 1440) return fail(400, "bad_ttl", "Give a time limit of 5 to 1440 minutes.");
@@ -339,7 +346,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       created_by: createdBy,
       status: "starting",
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
-      ...freeSpot(),
+      ...freeSpot(typeof near === "string" ? near : null),
       own: { offset: 0, said: "" },
     };
     records.push(p);
@@ -473,6 +480,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     resume,
     tick,
     list,
+    /** What the purposes cover on the canvas. */
+    boxes: () => records.map((p) => ({ x: p.x - CARD.w / 2, y: p.y - CARD.h / 2, ...CARD })),
     /** The void_purpose tool. */
     tool({ action, ...args } = {}) {
       if (action === "move") return fail(400, "unknown_action", "Void does not know that action.");

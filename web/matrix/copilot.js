@@ -744,6 +744,7 @@
 
   async function launchChosen(spec) {
     phase = "connecting";
+    window.__voidBoarded = spec.id; // dock.js flies the chosen ship to its place once it is ready
     renderSession({ id: spec.id, name: spec.name, color: spec.color, status: "connecting", messages: [] });
     const d = await (await fetch("/api/copilot/launch", {
       method: "POST",

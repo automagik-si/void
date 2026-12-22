@@ -1,6 +1,7 @@
 /**
- * Purposes on an endless canvas: each one is a card, each agent an arrow like a desktop cursor.
- * The field takes the drawn canvas's place (#void-canvas, which sits on top of it); the chat keeps the rest.
+ * The canvas, seen through the front window of the ship: an endless grid with coordinates. On it stand the cards
+ * copilots deployed (web/app draws those) and the purposes, each with its agent as an arrow, like a desktop cursor.
+ * cockpit.js draws the grid, the rulers and the radar; dock.js is the copilot's ship, which becomes an arrow here.
  * Words from agents only ever go in as text, never as HTML.
  */
 (() => {
@@ -16,13 +17,12 @@
     return { z, x: sx - ((sx - cam.x) / cam.z) * z, y: sy - ((sy - cam.y) / cam.z) * z };
   }
 
-  /** The camera that shows every card (by centre), never larger than life. */
+  /** The camera that shows every card (by centre, a purpose's size unless it says its own), never larger than life. */
   function fit(cards, view, pad = 24) {
     if (!cards.length) return { x: view.w / 2, y: view.h / 2, z: 1 };
-    const xs = cards.map((c) => num(c.x));
-    const ys = cards.map((c) => num(c.y));
-    const left = Math.min(...xs) - CARD.w / 2, right = Math.max(...xs) + CARD.w / 2;
-    const top = Math.min(...ys) - CARD.h / 2, bottom = Math.max(...ys) + CARD.h / 2;
+    const edge = (axis, size, side) => cards.map((c) => num(c[axis]) + (side * (c[size] || CARD[size])) / 2);
+    const left = Math.min(...edge("x", "w", -1)), right = Math.max(...edge("x", "w", 1));
+    const top = Math.min(...edge("y", "h", -1)), bottom = Math.max(...edge("y", "h", 1));
     const z = clampZoom(Math.min(1, (view.w - pad * 2) / (right - left), (view.h - pad * 2) / (bottom - top)));
     return { z, x: view.w / 2 - ((left + right) / 2) * z, y: view.h / 2 - ((top + bottom) / 2) * z };
   }
@@ -71,7 +71,42 @@
     return a;
   }
 
-  window.VoidPurposesCore = { CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, ease, hop, step };
+  /**
+   * A flight of the camera: it rises, crosses and comes down, so far places feel far and are never a blur.
+   * (van Wijk and Nuij, "Smooth and efficient zooming and panning".) `at(t)` gives the camera for t in 0..1.
+   */
+  function flight(from, to, view) {
+    const mid = (c) => ({ x: (view.w / 2 - c.x) / c.z, y: (view.h / 2 - c.y) / c.z, w: Math.max(1, view.w) / c.z });
+    const a = mid(from), b = mid(to);
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), rho = 1.3;
+    let S, where;
+    if (d < 1) {
+      S = Math.abs(Math.log(b.w / a.w)) / rho;
+      where = (s) => ({ k: S ? s / S : 1, w: a.w * Math.exp(Math.sign(b.w - a.w) * rho * s) });
+    } else {
+      const r = (w0, w1, end) => {
+        const q = (w1 * w1 - w0 * w0 + (end ? -1 : 1) * rho ** 4 * d * d) / (2 * (end ? w1 : w0) * rho * rho * d);
+        return -Math.asinh(q);
+      };
+      const r0 = r(a.w, b.w, false), r1 = r(a.w, b.w, true);
+      S = (r1 - r0) / rho;
+      where = (s) => ({
+        k: (a.w * (Math.cosh(r0) * Math.tanh(rho * s + r0) - Math.sinh(r0))) / (rho * rho * d),
+        w: (a.w * Math.cosh(r0)) / Math.cosh(rho * s + r0),
+      });
+    }
+    return {
+      seconds: clamp(0.35 + S * 0.62, 0.45, 3.2),
+      at(t) {
+        if (t >= 1) return { ...to };
+        const { k, w } = where(ease(clamp(t, 0, 1)) * S);
+        const z = Math.max(1, view.w) / w;
+        return { z, x: view.w / 2 - (a.x + dx * k) * z, y: view.h / 2 - (a.y + dy * k) * z };
+      },
+    };
+  }
+
+  window.VoidPurposesCore = { CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, ease, hop, step, flight };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -79,7 +114,10 @@
   const WORDS = { starting: "Starting", working: "Working", waiting: "Needs your answer", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
   const COPILOT = "copilot";
   const FAR = 0.55;
+  const CAMERA_KEY = "void.canvas.camera";
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const cardsDrawn = new Map(); // id -> { el, x, y, w, h }: what web/app drew, by top left corner
+  const watchers = new Set(); // told whenever the camera or what stands on the canvas changes
   const items = new Map(); // id -> { p, card, parts, lane, moved }
   const arrows = new Map(); // id -> arrow
   const drafts = new Map(); // purpose id -> the answer being typed
@@ -109,20 +147,22 @@
 
   const field = el("section");
   field.id = "void-field";
-  field.setAttribute("aria-label", "Purposes");
+  field.setAttribute("aria-label", "Canvas");
   const viewport = el("div", "pf-viewport");
   viewport.tabIndex = 0;
   viewport.setAttribute("role", "group");
-  viewport.setAttribute("aria-label", "Canvas. Arrow keys pan, plus and minus zoom, 0 shows everything.");
+  viewport.setAttribute("aria-label", "Canvas. Arrow keys or W A S D fly, plus and minus zoom, 0 shows everything.");
+  const deck = el("div", "pf-deck"); // leans while the ship flies
   const world = el("div", "pf-world");
   const layer = el("div", "pf-arrows");
   layer.setAttribute("aria-hidden", "true");
   const fitButton = button("Fit", () => { touched = true; showAll(); }, "pf-fit");
-  fitButton.setAttribute("aria-label", "Fit: show every purpose");
+  fitButton.setAttribute("aria-label", "Fit: show everything on the canvas");
   const announce = el("div", "pf-sr");
   announce.setAttribute("aria-live", "polite");
-  viewport.append(world);
-  field.append(viewport, layer, fitButton, announce);
+  deck.append(world, layer);
+  viewport.append(deck);
+  field.append(viewport, fitButton, announce);
   document.body.append(field);
 
   // ---- The new-purpose form and the reading sheet, both resting on the field ----
@@ -415,39 +455,100 @@
   }
 
   // ---- Camera ----
-  const cards = () => [...items.values()].map((it) => it.moved || it.p);
+  /** Everything standing on the canvas, by its middle. */
+  const cards = () => [
+    ...[...items.values()].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), w: CARD.w, h: CARD.h, color: color(it.p.agent?.color), agent: true }; }),
+    ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h })),
+  ];
+  const changed = () => { for (const tell of watchers) tell(); };
+  let keep = null;
   function applyCamera() {
     world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
-    let grid = 24 * cam.z;
-    while (grid < 14) grid *= 2;
-    viewport.style.backgroundSize = `${grid}px ${grid}px`;
-    viewport.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+    clearTimeout(keep); // The next visit starts where this one ended.
+    keep = setTimeout(() => { try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} }, 400);
     const far = cam.z < FAR;
     if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(); }
     if (far) world.style.setProperty("--far-text", `${Math.min(46, 11.5 / cam.z)}px`);
     paint();
+    changed();
   }
-  function showAll() {
-    cam = fit(cards(), size);
+  const middle = () => ({ x: Math.round((size.w / 2 - cam.x) / cam.z), y: Math.round((size.h / 2 - cam.y) / cam.z), z: cam.z });
+  const centred = (x, y, z) => ({ z, x: size.w / 2 - x * z, y: size.h / 2 - y * z });
+
+  // ---- Flying ----
+  let trip = null; // { path, t }
+  let lean = { x: 0, y: 0 };
+  let engine = 0, engineAt = 0;
+  const keys = new Set();
+  const speed = { x: 0, y: 0 };
+  let handsOn = 0; // when the person last moved the view: nobody else takes the controls from them then
+
+  function fly(to) {
+    if (!size.w || !size.h) return;
+    if (still.matches || document.hidden) { trip = null; cam = to; applyCamera(); return; }
+    trip = { path: flight(cam, to, size), t: 0 };
+    startEngine();
+  }
+  function startEngine() { if (!engine) { engineAt = 0; engine = requestAnimationFrame(burn); } }
+  function burn(now) {
+    const dt = engineAt ? Math.min(0.05, (now - engineAt) / 1000) : 1 / 60;
+    engineAt = now;
+    const was = middle();
+    if (trip) {
+      trip.t = Math.min(1, trip.t + dt / trip.path.seconds);
+      cam = trip.path.at(trip.t);
+      if (trip.t >= 1) trip = null;
+    }
+    const push = (a, b) => (b.some((k) => keys.has(k)) ? 1 : 0) - (a.some((k) => keys.has(k)) ? 1 : 0);
+    const dx = push(["arrowleft", "a"], ["arrowright", "d"]), dy = push(["arrowup", "w"], ["arrowdown", "s"]);
+    for (const [axis, d] of [["x", dx], ["y", dy]]) {
+      speed[axis] += (d * (keys.has("shift") ? 2600 : 1100) - speed[axis]) * Math.min(1, dt * (d ? 3.2 : 5));
+      if (!d && Math.abs(speed[axis]) < 6) speed[axis] = 0;
+    }
+    if (speed.x || speed.y) cam = { z: cam.z, x: cam.x - speed.x * dt, y: cam.y - speed.y * dt };
     applyCamera();
+    // The window leans into the movement, and is level again on arrival: what stands still is read flat.
+    const at = middle();
+    const vx = ((at.x - was.x) * cam.z) / dt, vy = ((at.y - was.y) * cam.z) / dt;
+    const ease2 = Math.min(1, dt * 6);
+    lean = { x: lean.x + (clamp(vy / 260, -7, 7) - lean.x) * ease2, y: lean.y + (clamp(vx / 260, -7, 7) - lean.y) * ease2 };
+    velocity = { x: vx, y: vy };
+    const level = Math.abs(lean.x) < 0.03 && Math.abs(lean.y) < 0.03;
+    deck.style.transform = level || still.matches ? "" : `rotateX(${(-lean.x).toFixed(2)}deg) rotateY(${lean.y.toFixed(2)}deg)`;
+    if (trip || speed.x || speed.y || keys.size || !level) { engine = requestAnimationFrame(burn); return; }
+    engine = 0;
+    velocity = { x: 0, y: 0 };
+    changed();
   }
+  let velocity = { x: 0, y: 0 };
+  const cut = () => { trip = null; }; // the person took the controls
+
+  const inset = () => (innerWidth / innerHeight >= 4 / 3 ? 150 : 24); // the docked ship stands in that corner
+  const framing = (boxes) => {
+    const left = inset();
+    const c = fit(boxes, { w: size.w - left, h: size.h - 40 }, 28);
+    return { z: c.z, x: c.x + left, y: c.y + 34 };
+  };
+  const showAll = () => fly(framing(cards()));
   function fitOnce() {
-    if (touched || !size.w || !size.h || !items.size) return;
+    if (touched || !size.w || !size.h) return;
     fitted = true;
-    showAll();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(CAMERA_KEY)); } catch {}
+    cam = saved && [saved.x, saved.y, saved.z].every(Number.isFinite) ? centred(saved.x, saved.y, clampZoom(saved.z)) : framing(cards());
+    applyCamera();
   }
   function reveal(id) {
     const it = items.get(id);
     if (!it) return;
-    if (!touched) return showAll();
     const at = it.moved || it.p;
     const x = num(at.x) * cam.z + cam.x, y = num(at.y) * cam.z + cam.y;
     if (x > 40 && x < size.w - 40 && y > 40 && y < size.h - 40) return;
-    cam = { z: cam.z, x: size.w / 2 - num(at.x) * cam.z, y: size.h / 2 - num(at.y) * cam.z };
-    applyCamera();
+    fly(centred(num(at.x), num(at.y), Math.max(0.6, cam.z)));
   }
-  const pan = (dx, dy) => { touched = true; cam = { z: cam.z, x: cam.x + dx, y: cam.y + dy }; applyCamera(); };
-  const zoom = (factor, x = size.w / 2, y = size.h / 2) => { touched = true; cam = zoomAt(cam, x, y, factor); applyCamera(); };
+  const hands = () => { touched = true; handsOn = performance.now(); cut(); };
+  const pan = (dx, dy) => { hands(); cam = { z: cam.z, x: cam.x + dx, y: cam.y + dy }; applyCamera(); };
+  const zoom = (factor, x = size.w / 2, y = size.h / 2) => { hands(); cam = zoomAt(cam, x, y, factor); applyCamera(); };
   const local = (e) => { const r = viewport.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
   viewport.addEventListener("wheel", (e) => {
@@ -461,7 +562,7 @@
   // One finger or the mouse pans, two pinch.
   const fingers = new Map();
   viewport.addEventListener("pointerdown", (e) => {
-    if (e.button > 0 || (e.target.closest("button, input, .pu-head") && !fingers.size)) return;
+    if (e.button > 0 || (e.target.closest("button, input, .pu-head, .va-head, .va-body") && !fingers.size)) return;
     moving?.end();
     fingers.set(e.pointerId, local(e));
     viewport.setPointerCapture(e.pointerId);
@@ -500,10 +601,14 @@
     paint();
   }
   function drag(card, head, id) {
+    dragBy(card, head, () => items.get(id).moved || items.get(id).p, (x, y) => moveCard(id, x, y), () => saveMove(id));
+  }
+  /** Makes `head` drag `card`: `at()` is where it stands, `moveTo` shows it elsewhere, `save` keeps that. */
+  function dragBy(card, head, at, moveTo, save) {
     head.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || fingers.size) return;
+      if (e.button > 0 || fingers.size || e.target.closest("button")) return;
       e.stopPropagation();
-      const from = items.get(id).moved || items.get(id).p;
+      const from = at();
       const start = { x: e.clientX, y: e.clientY, cx: num(from.x), cy: num(from.y) };
       let went = false;
       head.setPointerCapture(e.pointerId);
@@ -511,14 +616,14 @@
       const move = (m) => {
         if (!went && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 4) return;
         went = true;
-        moveCard(id, start.cx + (m.clientX - start.x) / cam.z, start.cy + (m.clientY - start.y) / cam.z);
+        moveTo(start.cx + (m.clientX - start.x) / cam.z, start.cy + (m.clientY - start.y) / cam.z);
       };
       const end = () => {
         head.removeEventListener("pointermove", move);
         head.removeEventListener("lostpointercapture", end);
         card.classList.remove("dragging");
         moving = null;
-        if (went) { touched = true; saveMove(id); }
+        if (went) { touched = true; save(); }
       };
       moving = { end };
       head.addEventListener("pointermove", move);
@@ -530,10 +635,10 @@
       if (!d) return;
       e.preventDefault();
       e.stopPropagation();
-      const at = items.get(id).moved || items.get(id).p;
-      moveCard(id, num(at.x) + d[0] * 40, num(at.y) + d[1] * 40);
+      const from = at();
+      moveTo(num(from.x) + d[0] * 40, num(from.y) + d[1] * 40);
       clearTimeout(later);
-      later = setTimeout(() => saveMove(id), 500);
+      later = setTimeout(save, 500);
     });
   }
 
@@ -547,17 +652,23 @@
       return;
     }
     if (e.target !== viewport) return;
-    const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
-    if (d) pan(...d);
-    else if (e.key === "+" || e.key === "=") zoom(1.2);
+    const key = e.key.toLowerCase();
+    if (key === "shift" || /^(arrow(left|right|up|down)|[wasd])$/.test(key)) {
+      if (key !== "shift") hands();
+      keys.add(key);
+      startEngine();
+    } else if (e.key === "+" || e.key === "=") zoom(1.2);
     else if (e.key === "-") zoom(1 / 1.2);
     else if (e.key === "0") showAll();
     else return;
     e.preventDefault();
   });
+  addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener("blur", () => keys.clear());
+  viewport.addEventListener("blur", () => keys.clear());
   // Tabbing to a card out of sight brings it in.
   viewport.addEventListener("focusin", (e) => {
-    const card = e.target.closest(".pu");
+    const card = e.target.closest(".pu, .va");
     if (!card || !e.target.matches(":focus-visible")) return;
     const r = e.target.getBoundingClientRect(), v = viewport.getBoundingClientRect();
     if (r.left >= v.left && r.right <= v.right && r.top >= v.top && r.bottom <= v.bottom) return;
@@ -588,9 +699,10 @@
       out.set(p.id, { mode, it, name: p.agent?.name || "Agent", color: color(p.agent?.color), doing: mode === "work" ? p.doing : "" });
     }
     const s = copilot();
-    if (s && items.size) {
-      const working = activity?.state === "working";
-      out.set(COPILOT, { mode: working ? "busy" : "drift", name: s.name || "Copilot", color: color(s.color), doing: working ? activity.label || "Thinking" : "" });
+    const working = activity?.state === "working";
+    // Between two questions the copilot's ship is docked beside the person (dock.js).
+    if (s && (dock ? ship.out : working)) {
+      out.set(COPILOT, { mode: ship.job ? "job" : ship.homing ? "homing" : "busy", name: s.name || "Copilot", color: color(s.id === "claude" ? "#D97757" : s.color), doing: ship.job?.label || (working ? activity.label || "Thinking" : ""), kind: s.id });
     }
     return out;
   }
@@ -600,7 +712,7 @@
     let spot;
     for (let i = 0; i < 6; i++) {
       spot = { x: (20 + Math.random() * Math.max(1, size.w - 90) - cam.x) / cam.z, y: (20 + Math.random() * Math.max(1, size.h - 60) - cam.y) / cam.z };
-      if (!cards().some((c) => Math.abs(spot.x - num(c.x)) < CARD.w / 2 && Math.abs(spot.y - num(c.y)) < 140)) break;
+      if (!cards().some((c) => Math.abs(spot.x - c.x) < c.w / 2 + 20 && Math.abs(spot.y - c.y) < c.h / 2 + 20)) break;
     }
     return spot;
   }
@@ -612,7 +724,8 @@
   function nextSpot(a) {
     if (a.mode === "work") return { x: Math.random() * 44, y: (Math.random() - 0.5) * 6, wait: 0.4 + Math.random() * 2.2 };
     if (a.mode === "rest") return { x: 0, y: 0, wait: 60 };
-    if (a.mode === "busy") return { x: a.home.x + (Math.random() - 0.5) * 50 / cam.z, y: a.home.y + (Math.random() - 0.5) * 30 / cam.z, wait: 0.3 + Math.random() * 1.6 };
+    if (a.mode === "job" || a.mode === "homing") return { x: a.x, y: a.y, wait: 60 }; // `ship` moves it
+    if (a.mode === "busy") return { ...roam(), wait: 0.5 + Math.random() * 1.8 };
     return { ...roam(), wait: 0.8 + Math.random() * 3.5 };
   }
 
@@ -623,12 +736,19 @@
     const path = document.createElementNS(svg.namespaceURI, "path");
     path.setAttribute("d", "M1.5 1.5v15l4-3.6 2.7 5.8 3-1.4-2.7-5.6h5.6z");
     svg.append(path);
+    if (w.kind === "claude") { // the mascot is still in there
+      const eyes = document.createElementNS(svg.namespaceURI, "path");
+      eyes.setAttribute("class", "pf-eyes");
+      eyes.setAttribute("d", "M4.2 7.6v2.6M7.6 8.6v2.4");
+      svg.append(eyes);
+    }
+    node.classList.toggle("ship", id === COPILOT);
     const label = el("span");
     const name = el("b"), doing = el("em");
     label.append(name, doing);
     node.append(svg, label);
     layer.append(node);
-    const spot = w.it ? { x: 0, y: 0 } : roam();
+    const spot = w.it ? { x: 0, y: 0 } : (id === COPILOT && ship.from) || roam();
     const a = { id, node, name, doing, mode: w.mode, it: w.it, x: spot.x, y: spot.y, hop: null, wait: 0, home: spot };
     // A new agent comes into sight beside its own card.
     if (a.mode === "drift" && a.it) Object.assign(a, { x: num(w.it.p.x) - CARD.w / 2 - 34, y: num(w.it.p.y) + 20 });
@@ -696,10 +816,11 @@
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
     for (const a of arrows.values()) { step(a, dt, nextSpot); place(a); }
+    for (const tell of ship.frames) tell(Math.min(dt, 0.1));
     frame = requestAnimationFrame(animate);
   }
   const sheet = document.getElementById("term-sheet");
-  const seen = () => !document.hidden && field.classList.contains("open") && !document.body.classList.contains("canvas-open") && sheet?.hidden !== false;
+  const seen = () => !document.hidden && field.classList.contains("open") && sheet?.hidden !== false;
   function run() {
     const go = seen() && !still.matches && arrows.size > 0;
     if (go && !frame) { last = 0; frame = requestAnimationFrame(animate); }
@@ -715,7 +836,7 @@
   function sync() {
     const chatting = Boolean(window.VoidChatState);
     if (!chatting && formOpen) { formOpen = false; form.hidden = true; }
-    const open = chatting && (items.size > 0 || formOpen);
+    const open = chatting; // The window is always there: an empty canvas is a place to go, not a missing panel.
     if (open !== field.classList.contains("open")) {
       // Only now do the field and the chat glide; a window resize moves them at once.
       document.body.classList.add("field-moving");
@@ -726,20 +847,24 @@
       document.body.classList.toggle("field-open", open);
     }
     document.body.classList.toggle("field-form", formOpen);
-    field.classList.toggle("empty", !items.size);
-    if (!items.size) { touched = fitted = false; }
+    field.classList.toggle("empty", !items.size && !cardsDrawn.size);
     measure();
     if (!fitted) fitOnce();
     syncArrows();
     run();
+    changed();
   }
 
   new ResizeObserver(([entry]) => {
+    const at = size.w && fitted ? middle() : null;
     size = { w: entry.contentRect.width, h: entry.contentRect.height };
-    if (!touched) fitOnce();
-    else paint();
+    if (!at) return fitOnce();
+    if (!size.w || !size.h) return;
+    trip = null;
+    cam = centred(at.x, at.y, at.z); // the same place stays in the middle
+    applyCamera();
   }).observe(viewport);
-  const covered = new MutationObserver(() => run());
+  const covered = new MutationObserver(() => run()); // the class says whether the chat is open
   covered.observe(document.body, { attributeFilter: ["class"] });
   if (sheet) covered.observe(sheet, { attributeFilter: ["hidden"] });
   document.addEventListener("visibilitychange", run);
@@ -763,7 +888,156 @@
     load();
     sync();
   }
+  // ---- The copilot's arrow: where it flies, what it draws ----
+  let dock = null;
+  const ship = { out: false, homing: null, from: null, job: null, frames: new Set() };
+  const queue = [];
+  const mine = () => arrows.get(COPILOT);
+  const frames = (each) => new Promise((resolve) => { // each(dt) returns true when it is finished
+    if (!frame) return resolve();
+    const go = (dt) => { if (!frame || !mine() || each(dt)) { ship.frames.delete(go); resolve(); } };
+    ship.frames.add(go);
+    setTimeout(() => { ship.frames.delete(go); resolve(); }, 8000); // a stalled page never holds a card back
+  });
+  const pause = (seconds) => frames((dt) => (seconds -= dt) <= 0);
+  function glide(to, seconds) {
+    const a = mine();
+    if (!a) return Promise.resolve();
+    a.hop = hop(a, to, () => 0.62);
+    a.hop.dur = seconds ?? clamp(0.25 + Math.hypot(to.x - a.x, to.y - a.y) * cam.z / 900, 0.3, 1.1);
+    return frames(() => !a.hop);
+  }
+  const mayFly = () => performance.now() - handsOn > 4000;
+
+  /** One job of the arrow at a time, in order. While it has jobs it does not wander. */
+  async function work() {
+    if (ship.job) return;
+    for (let job; (job = queue.shift()); ) {
+      ship.job = job;
+      try {
+        if (dock && !ship.out) await dock.launch();
+        syncArrows();
+        run();
+        await job.go();
+      } catch (err) { console.error(err); } finally { job.end?.(); ship.job = null; }
+    }
+    syncArrows();
+  }
+  const order = (label, go, end) => { queue.push({ label, go, end }); work(); };
+
+  /** Brings a card into the window, with what was drawn just before it when both fit and stay readable. */
+  let before = null; // { boxes, at }
+  function follow(c) {
+    const h = clamp(c.h, 320, 900); // it has hardly any height yet
+    const box = { x: c.x + c.w / 2, y: c.y + h / 2, w: c.w, h };
+    const both = before && performance.now() - before.at < 30_000 ? framing([...before.boxes, box]) : null;
+    before = { boxes: both && both.z >= 0.6 ? [...before.boxes, box] : [box], at: performance.now() };
+    fly(both && both.z >= 0.6 ? both : framing([box]));
+  }
+
+  /** A new card: the arrow pulls it open from corner to corner, then stays with what is being written in it. */
+  function deploy(id, writing) {
+    let c = cardsDrawn.get(id);
+    if (!c) return;
+    const show = () => { c.el.classList.remove("coming", "opening"); c.el.style.clipPath = ""; };
+    if (still.matches || document.hidden || !field.classList.contains("open")) return show();
+    c.el.classList.add("coming");
+    let newest = null;
+    const eyes = new MutationObserver((list) => {
+      for (const m of list) for (const n of m.addedNodes) newest = n.nodeType === 1 ? n : n.parentElement || newest;
+    });
+    eyes.observe(c.el, { childList: true, subtree: true, characterData: true });
+    order(`Drawing ${c.title || ""}`.trim(), async () => {
+      if (mayFly()) follow(c);
+      await glide({ x: c.x - 4, y: c.y - 4 });
+      c.el.classList.replace("coming", "opening");
+      const a = mine();
+      let t = 0;
+      await frames((dt) => {
+        c = cardsDrawn.get(id) || c; // it grows while it is written
+        t = Math.min(1, t + dt / 0.75);
+        const e = ease(t);
+        c.el.style.clipPath = `inset(-2px calc(100% - ${(c.w * e).toFixed(1)}px) calc(100% - ${(c.h * e).toFixed(1)}px) -2px round 20px)`;
+        if (a) { a.hop = null; a.x = c.x + c.w * e; a.y = c.y + c.h * e; }
+        return t >= 1;
+      });
+      show();
+      // Follow the pen for as long as the reply is being written.
+      for (let i = 0; i < 400 && writing() && mine(); i++) {
+        const r = newest?.isConnected ? newest.getBoundingClientRect() : null;
+        newest = null;
+        if (!r?.width) { await pause(0.25); continue; }
+        const v = viewport.getBoundingClientRect();
+        await glide({ x: (Math.min(r.right, r.left + 340) - v.left - cam.x) / cam.z, y: (r.bottom - v.top - cam.y) / cam.z - 6 }, 0.35);
+      }
+      c = cardsDrawn.get(id) || c;
+      if (mayFly() && (c.y + c.h) * cam.z + cam.y > size.h - 10) fly(framing([{ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h }]));
+      await glide({ x: c.x + c.w + 14, y: c.y + c.h - 10 }, 0.45);
+      glow(c.el);
+      await pause(0.5);
+    }, () => { eyes.disconnect(); show(); });
+  }
+  function glow(node) {
+    node.classList.remove("lit");
+    void node.offsetWidth;
+    node.classList.add("lit");
+    setTimeout(() => node.classList.remove("lit"), 2600);
+  }
+
+  /** Takes the person to a card, or to a place: the arrow goes ahead and the window follows. */
+  function show({ card, x, y }) {
+    const c = card && cardsDrawn.get(card);
+    const it = card && items.get(card);
+    if (card && !c && !it) return false;
+    const at = it ? it.moved || it.p : null;
+    const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: CARD.w, h: CARD.h } : { x, y, w: 500, h: 320 };
+    touched = true;
+    order(c?.title ? `Going to ${c.title}` : `Going to ${Math.round(box.x)}, ${Math.round(box.y)}`, async () => {
+      fly(framing([box]));
+      await glide({ x: box.x - box.w / 2 - 6, y: box.y - box.h / 2 + 26 }, 1.1);
+      const node = c?.el || it?.card;
+      if (node) glow(node);
+      await pause(1.2);
+    });
+    return true;
+  }
+
+  const inWorld = (p) => { const v = viewport.getBoundingClientRect(); return { x: (p.x - v.left - cam.x) / cam.z, y: (p.y - v.top - cam.y) / cam.z }; };
+
+  window.VoidField = {
+    field, world, viewport, deck,
+    camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
+    middle, cards, fly, show, deploy, showAll,
+    flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y, z)); },
+    arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT })),
+    onChange(tell) { watchers.add(tell); return () => watchers.delete(tell); },
+    /** web/app says what it drew. `h` is measured by it. */
+    setCard(id, card) {
+      if (card) cardsDrawn.set(id, card); else cardsDrawn.delete(id);
+      sync();
+    },
+    drag: dragBy,
+    /** dock.js: `launch()` flies the ship out and then calls `out(point)`. */
+    useDock(d) { dock = d; syncArrows(); },
+    out(point) { ship.out = true; ship.homing = null; ship.from = point ? inWorld(point) : null; syncArrows(); run(); },
+    busy: () => Boolean(ship.job || queue.length),
+    /** Brings the arrow to this point of the screen, and takes it off the canvas. */
+    async home(point) {
+      if (ship.job || !ship.out) return false;
+      const token = (ship.homing = {});
+      syncArrows();
+      await glide(inWorld(point), 0.7);
+      if (ship.homing !== token) return false; // called out again on the way
+      const a = mine();
+      if (a) { a.node.remove(); arrows.delete(COPILOT); }
+      Object.assign(ship, { out: false, homing: null });
+      run();
+      return true;
+    },
+  };
   window.VoidPurposes = {
+    /** What the purposes cover, as the server sees it (bridge/purposes.mjs), so both find the same free spot. */
+    boxes: () => [...items.values()].map(({ p }) => ({ x: num(p.x) - CARD.w / 2, y: num(p.y) - CARD.h / 2, w: CARD.w, h: CARD.h })),
     // A reload would take away a goal or an answer half written.
     writing: () => Boolean((formOpen && goal.value.trim()) || [...drafts.values()].some((t) => t.trim())),
   };

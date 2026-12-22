@@ -1258,6 +1258,7 @@ function collectUiState() {
     operator: state.operator || null,
     active_draft_len: ($("composer-input")?.value || "").length,
     viewport: { w: window.innerWidth, h: window.innerHeight },
+    canvas: window.VoidField?.middle() || null, // where on the canvas the person is looking
     actors: actorPoses,
   };
 }

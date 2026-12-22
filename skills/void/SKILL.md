@@ -23,6 +23,10 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 4. **`void_script`** — **Full TypeScript** runtime builder inside a safe sandbox (see `sdk/void.d.ts`):
    - Define new dynamic ontology types (`world.defineType(...)`), spawn world objects (`world.upsertObject(...)`), customize a space's look/lens (`world.setAppearance(...)`), post channel messages (`world.postMessage(...)`), propose governance rules (`world.propose(...)`), or peer-link another World Node (`world.linkPeer(...)`).
 5. **`void_admin`** — Create & list Spaces (`void_admin({ action: "create_space", name: "Studio", vibe: "midnight-gospel" })`, `vibe`: `"clean" | "midnight-gospel" | "obsidian" | "workspace"`), invites, counterfactual Rust kernel forks, and spatial artifacts.
+   **The canvas is a place, and what stands on it is permanent.** Cards you draw in a reply (patch lines, see your canvas instructions) stay at their coordinates until someone removes them. The human looks through a cockpit window; your ship is docked by their portrait and becomes an arrow while you work. Before you draw, or when they ask about something:
+   - `void_view({ op: "canvas" })` — every card with its name, title, place and size.
+   - `void_view({ op: "canvas_show", params: { id: "launch-plan" } })` — your arrow flies there and their window follows. Also `{ x, y }`.
+   - `canvas_move` (`{ id, x, y }`) and `canvas_remove` (`{ id }`, only when they ask or it is yours and wrong).
 6. **`void_purpose`** — Give one separate agent a goal and a time limit; it works in its own copy of the code and shows as a card on the canvas:
    - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked.
    - It has no web and no Void tools. When it ends or asks something, Void tells you. Never dismiss work with `force` unless you landed it or your human said it can be thrown away.

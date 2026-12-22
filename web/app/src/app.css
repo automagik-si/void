@@ -46,12 +46,9 @@
 .vc :is(h1, h2, h3, h4) { font-family: inherit; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
 .vc p { color: inherit; }
 
-/* With a conversation open, the page is for reading: no ship and nothing drifting behind the words. */
+/* With a conversation open there is the canvas (cockpit.css) and the words; nothing drifts behind them. */
 body.chat-open :is(#dust, #fleet) { display: none; }
-body.chat-open #copilot-strip {
-  top: 72px; bottom: 20px; gap: 14px; justify-content: flex-end;
-  width: min(var(--chat-width, 860px), 100vw - 40px);
-}
+body.chat-open #copilot-strip { gap: 14px; justify-content: flex-end; }
 body.chat-open .cs-sky-chat {
   flex: 0 1 auto; min-height: 0; max-height: none; display: block; padding: 24px 8px 4px; overflow-y: auto; scrollbar-width: thin;
   mask-image: linear-gradient(to bottom, transparent, #000 24px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 24px);
@@ -64,7 +61,9 @@ body.chat-open #inspect-author > span:last-child { display: none; }
   background: color-mix(in srgb, var(--space-ink) 8%, transparent); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .vc-author { display: block; margin-bottom: 4px; font: 600 12px/1.2 var(--font-mono); color: var(--space-muted); }
-.vc-drew { margin-top: 10px; padding: 4px 12px; border: 1px solid var(--vc-line); border-radius: 99px; font-size: 13px; color: var(--space-muted); cursor: pointer; }
+.vc-drawn { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.vc-drew span { margin-left: 6px; font: 500 11px/1 var(--font-mono); opacity: .75; }
+.vc-drew { padding: 4px 12px; border: 1px solid var(--vc-line); border-radius: 99px; font-size: 13px; color: var(--space-muted); cursor: pointer; }
 .vc-drew:hover { color: var(--space-ink); }
 
 .vc-prose { font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
@@ -74,24 +73,6 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .vc-prose ul { list-style: disc outside; padding-left: 1.35em; } .vc-prose ol { list-style: decimal outside; padding-left: 1.5em; }
 .vc-prose li { padding: 0.15em 0; } .vc-prose li::marker { color: var(--space-muted); }
 .vc-prose :is(table, code) { font-size: 0.9em; }
-
-#void-canvas {
-  position: fixed; z-index: 60; inset: 72px 24px auto; max-height: calc(var(--canvas-share, 55) * 1vh - 72px);
-  display: flex;
-  border: 1px solid var(--vc-line); border-radius: 22px; background: var(--vc-page); box-shadow: var(--lift);
-}
-.vc-artifact { flex: 1; min-width: 0; overflow: auto; padding: 44px 28px 28px; }
-.vc-close { position: absolute; z-index: 1; top: 10px; right: 12px; width: 32px; height: 32px; border-radius: 50%; font-size: 20px; color: var(--space-muted); cursor: pointer; }
-.vc-close:hover { background: var(--vc-soft); color: var(--space-ink); }
-body.canvas-open #copilot-strip { top: calc(var(--canvas-height, 0px) + 80px); }
-@media (min-aspect-ratio: 4/3) {
-  #void-canvas { inset: 72px auto 20px 24px; width: calc(var(--canvas-share, 55) * 1vw - 36px); max-height: none; }
-  body.canvas-open #copilot-strip {
-    top: 72px; left: calc(var(--canvas-share, 55) * 1vw + 12px); transform: none;
-    width: calc((100 - var(--canvas-share, 55)) * 1vw - 36px);
-  }
-  body.canvas-open #authorship { display: none; }
-}
 
 .vc-steps { display: grid; gap: 14px; }
 .vc-steps li { display: flex; gap: 12px; align-items: baseline; }

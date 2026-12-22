@@ -1,5 +1,7 @@
 /**
- * The conversation and the canvas. `copilot.js` owns the session, the input and the voice call; it publishes
+ * The conversation, and the cards on the canvas. The canvas is kept by Void (bridge/canvas.mjs) and arrives as
+ * `canvas` events; a reply that is still being written is drawn on top of it. `purposes.js` owns the window they
+ * stand in: the camera, the dragging and the arrow. `copilot.js` owns the session, the input and the voice call; it publishes
  * `window.VoidChatState` and fires `void-chat` whenever that changes.
  */
 import { JSONUIProvider, Renderer } from "@json-render/react";
@@ -7,12 +9,21 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Markdown } from "./markdown";
-import { applyPatches, readReply, START, type Layout } from "./protocol";
+import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look } from "./protocol";
 import { registry, reply } from "./registry";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string };
 type ChatState = { host: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
-declare global { interface Window { VoidChatState?: ChatState; VoidMarkdown?: (el: HTMLElement, text: string | null) => void } }
+type Stored = Card & { by?: { name?: string; color?: string } | null };
+type Placed = Box & { el: HTMLElement; title: string };
+type Field = {
+  world: HTMLElement;
+  setCard(id: string, card: Placed | null): void;
+  drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
+  deploy(id: string, writing: () => boolean): void;
+  show(look: Look): boolean;
+};
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[] }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -25,21 +36,159 @@ function savedLayout(): Layout {
   try { return { ...START.layout, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") }; } catch { return START.layout; }
 }
 
-const Line = memo(function Line({ from, author, text, streaming = false, onShow }: {
-  from: string; author: string; text: string; streaming?: boolean; onShow?: () => void;
-}) {
+async function send(action: string, body: object) {
+  try { return (await fetch(`/api/canvas/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).ok; } catch { return false; }
+}
+
+/** What Void keeps on the canvas. `ready` is false until it was read once: what was there before is not drawn anew. */
+type Kept = { cards: Stored[]; ready: boolean; revision: number };
+let kept: Kept = { cards: [], ready: false, revision: 0 };
+const looks = new Set<(look: Look) => void>();
+const keptChanged = new Set<() => void>();
+const setKept = (next: Partial<Kept>) => { kept = { ...kept, ...next, revision: kept.revision + 1 }; keptChanged.forEach((f) => f()); };
+async function load() {
+  try {
+    const d = await (await fetch("/api/canvas", { cache: "no-store" })).json();
+    if (d.ok) setKept({ cards: d.cards, ready: true });
+  } catch { /* the next connection reads it */ }
+}
+addEventListener("void-sse-event", (e) => {
+  const d = (e as CustomEvent).detail;
+  if (d?.type === "init") void load();
+  if (d?.type !== "canvas") return;
+  const cards = kept.cards.filter((c) => !d.removed.includes(c.id));
+  for (const c of d.changed as Stored[]) {
+    const i = cards.findIndex((o) => o.id === c.id);
+    if (i < 0) cards.push(c); else cards[i] = c;
+  }
+  if (d.changed.length || d.removed.length) setKept({ cards });
+  if (d.look) looks.forEach((f) => f(d.look));
+});
+void load();
+const useKept = () => useSyncExternalStore((f) => { keptChanged.add(f); return () => keptChanged.delete(f); }, () => kept);
+
+/** The canvas with the reply being written on it. The reply stays drawn until Void has kept it. */
+function useCanvas(streaming: string) {
+  const base = useKept();
+  const [held, setHeld] = useState({ text: "", revision: -1 });
+  useEffect(() => {
+    if (streaming) { setHeld({ text: streaming, revision: base.revision }); return; }
+    const later = setTimeout(() => setHeld({ text: "", revision: -1 }), 4000);
+    return () => clearTimeout(later);
+  }, [streaming, base.revision]);
+  const text = streaming || (held.revision === base.revision ? held.text : "");
+  return useMemo(() => {
+    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, window.VoidPurposes?.boxes?.() ?? []);
+    return { cards: cards as Stored[], look, ready: base.ready, pen: streaming ? current : null };
+  }, [text, base, streaming]);
+}
+
+const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: Stored; writing: boolean; fresh: boolean }) {
+  const el = useRef<HTMLElement>(null);
+  const head = useRef<HTMLElement>(null);
+  const [moved, setMoved] = useState<{ x: number; y: number } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const { x, y } = moved ?? card;
+  const at = useRef({ x, y }); at.current = { x, y };
+  const pen = useRef(writing); pen.current = writing;
+  const title = card.title || titleOf(card.id, card.spec);
+  const field = window.VoidField!;
+
+  useLayoutEffect(() => {
+    const node = el.current!;
+    const tell = () => field.setCard(card.id, { ...at.current, w: card.w, h: node.offsetHeight || card.h, el: node, title });
+    tell();
+    const size = new ResizeObserver(tell);
+    size.observe(node);
+    return () => size.disconnect();
+  }, [card.id, card.w, x, y, title]);
+  useEffect(() => () => field.setCard(card.id, null), [card.id]);
+  useEffect(() => {
+    field.drag(el.current!, head.current!, () => at.current, (nx, ny) => setMoved({ x: nx, y: ny }), () => {
+      const to = { x: Math.round(at.current.x), y: Math.round(at.current.y) };
+      void send("move", { id: card.id, ...to }).then((ok) => { if (!ok) setMoved(null); });
+    });
+  }, [card.id]);
+  // Void's word is final: once it has the new place, or another one, this stops insisting on its own.
+  useEffect(() => setMoved(null), [card.x, card.y]);
+  useLayoutEffect(() => { if (fresh) field.deploy(card.id, () => pen.current); }, [card.id, card.version]);
+  useEffect(() => {
+    if (writing) return;
+    const later = setTimeout(() => {
+      const h = el.current?.offsetHeight ?? 0;
+      if (h && Math.abs(h - card.h) >= 8) void send("measure", { id: card.id, h });
+    }, 1500);
+    return () => clearTimeout(later);
+  }, [writing, card.id, card.version, card.h]);
+
+  return (
+    <article ref={el} className={`va vc${card.spec.elements[card.spec.root]?.type === "Card" ? " plain" : ""}`} data-id={card.id} aria-label={title}
+      style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
+      <header ref={head} className="va-head" tabIndex={0} title="Drag to move. With the keyboard: arrow keys.">
+        <span className="va-title">{title}</span>
+        <span className="va-at">{Math.round(x)}, {Math.round(y)}</span>
+        {asking
+          ? <span className="va-ask">Remove it for good? <button type="button" onClick={() => void send("remove", { id: card.id })}>Remove</button><button type="button" onClick={() => setAsking(false)}>Keep</button></span>
+          : <button type="button" className="va-close" aria-label={`Remove ${title}`} onClick={() => setAsking(true)}>×</button>}
+      </header>
+      <div className="va-body">
+        <JSONUIProvider key={card.version} registry={registry} initialState={card.spec.state} handlers={actions}>
+          <Renderer spec={card.spec} registry={registry} loading={writing} />
+        </JSONUIProvider>
+      </div>
+    </article>
+  );
+});
+
+function Canvas({ cards: all, look, ready, pen }: ReturnType<typeof useCanvas>) {
+  // A card that has only its name so far has nothing to show, and is not there yet.
+  const cards = useMemo(() => all.filter((c) => c.spec.elements[c.spec.root]), [all]);
+  // The versions this page has shown. A card that is new to it, or drawn again, is worth watching.
+  const seen = useRef<Map<string, number> | null>(null);
+  const before = seen.current;
+  useEffect(() => { if (ready) seen.current = new Map(cards.map((c) => [c.id, c.version])); }, [cards, ready]);
+  const flown = useRef({ to: "", at: 0 });
+  const fly = (to: Look) => {
+    const key = JSON.stringify(to);
+    if (flown.current.to === key && performance.now() - flown.current.at < 15_000) return; // the reply and Void both say so
+    if (window.VoidField?.show(to)) flown.current = { to: key, at: performance.now() };
+  };
+  const wanted = look ? JSON.stringify(look) : "";
+  useEffect(() => { if (wanted) fly(JSON.parse(wanted)); }, [wanted]);
+  useEffect(() => { looks.add(fly); return () => { looks.delete(fly); }; }, []);
+  const world = window.VoidField?.world;
+  if (!world) return null;
+  return createPortal(
+    cards.map((c) => (
+      <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} />
+    )), world);
+}
+
+const Line = memo(function Line({ from, author, text, streaming = false }: { from: string; author: string; text: string; streaming?: boolean }) {
   if (from === "human") return <div className="vc-line human">{text}</div>;
   const { prose, patches } = readReply(text, streaming);
-  const drew = patches.some((p) => !p.path.startsWith("/layout"));
-  if (!prose && !drew) return null;
+  const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
+  if (!prose && !drawn.length) return null;
   return (
     <div className="vc-line copilot">
       <span className="vc-author">{author}</span>
       {prose && <Markdown text={prose} streaming={streaming} />}
-      {drew && !streaming && <button type="button" className="vc-drew" onClick={onShow}>On the canvas</button>}
+      {!streaming && drawn.length > 0 && <Drawn ids={drawn} />}
     </div>
   );
 });
+
+/** Where a reply drew: a button per card that is still there. */
+function Drawn({ ids }: { ids: string[] }) {
+  const { cards } = useKept();
+  const there = cards.filter((c) => ids.includes(c.id));
+  if (!there.length) return null;
+  return (
+    <div className="vc-drawn">
+      {there.map((c) => <button key={c.id} type="button" className="vc-drew" onClick={() => window.VoidField?.show({ card: c.id })}>{c.title || titleOf(c.id, c.spec)} <span>{c.x}, {c.y}</span></button>)}
+    </div>
+  );
+}
 
 /** Follow new words, unless the reader has scrolled up. */
 function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivElement | null>) {
@@ -60,19 +209,15 @@ function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivE
 function App() {
   const chat = useSyncExternalStore(subscribe, () => window.VoidChatState ?? null);
   const body = useRef<HTMLDivElement>(null);
-  const [closed, setClosed] = useState(-1);
   const [start] = useState(() => ({ ...START, layout: savedLayout() }));
   useFollow(chat?.host, body);
 
-  const settled = useMemo(
-    () => (chat?.messages ?? []).filter((m) => m.from === "copilot").reduce((s, m) => applyPatches(s, readReply(m.text).patches), start),
-    [chat?.messages, start],
+  const layout = useMemo(
+    () => [...(chat?.messages ?? []).filter((m) => m.from === "copilot").map((m) => readReply(m.text).patches), chat?.streaming ? readReply(chat.streaming, true).patches : []]
+      .reduce((s, patches) => applyPatches(s, patches.filter((p) => p.path.startsWith("/layout/"))), start).layout,
+    [chat?.messages, chat?.streaming, start],
   );
-  const { spec, artifact, layout } = useMemo(
-    () => applyPatches(settled, chat?.streaming ? readReply(chat.streaming, true).patches : []),
-    [settled, chat?.streaming],
-  );
-  const open = Boolean(chat && spec?.elements[spec.root] && closed !== artifact);
+  const canvas = useCanvas(chat?.streaming ?? "");
 
   useLayoutEffect(() => {
     const css = document.documentElement.style;
@@ -81,35 +226,14 @@ function App() {
     css.setProperty("--canvas-share", String(layout.canvasShare));
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* private window */ }
   }, [layout.chatWidth, layout.textSize, layout.canvasShare]);
-  // The canvas is as tall as what is on it, up to its share; the chat takes the rest.
-  const canvas = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    document.body.classList.toggle("canvas-open", open);
-    if (!canvas.current) return;
-    const fit = new ResizeObserver(([entry]) => {
-      document.documentElement.style.setProperty("--canvas-height", `${entry!.borderBoxSize[0]!.blockSize}px`);
-    });
-    fit.observe(canvas.current);
-    return () => fit.disconnect();
-  }, [open]);
 
   if (!chat) return null;
-  const show = () => setClosed(-1);
   return (
     <>
-      {open && (
-        <section id="void-canvas" ref={canvas} className="vc" aria-label="Canvas">
-          <button type="button" className="vc-close" aria-label="Close the canvas" onClick={() => setClosed(artifact)}>×</button>
-          <div className="vc-artifact">
-            <JSONUIProvider key={artifact} registry={registry} initialState={spec!.state} handlers={actions}>
-              <Renderer spec={spec} registry={registry} loading={Boolean(chat.streaming)} />
-            </JSONUIProvider>
-          </div>
-        </section>
-      )}
+      <Canvas {...canvas} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
-          {chat.messages.map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} onShow={show} />)}
+          {chat.messages.map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} />)}
           {chat.streaming && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
         </div>,
         chat.host,

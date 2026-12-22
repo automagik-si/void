@@ -1,6 +1,7 @@
 // World units inside a ship. The nose points along +Z, both engines exhaust toward -Z.
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export function lightFleet(scene) {
   scene.add(new T.HemisphereLight(0xfff8f3, 0xc6b8ef, 1.65));
@@ -20,7 +21,72 @@ const signal = new T.MeshBasicMaterial({ vertexColors:true });
 const ice = "#eefaff";
 const navy = "#1c2952";
 
+/**
+ * Claude's own ship is its mascot with engines: a square body, two upright eyes, short arms, four legs that are
+ * the thrusters, and Claude's star turning on its head. Drawn standing up and facing you (x right, y up, z to you),
+ * then laid down like every hull here: the head is the nose, the face looks up from the deck.
+ */
+const LEGS = [-.80, -.44, .44, .80];
+function sculptMascot() {
+  const body = "#D97757", shade = "#B9593B", cream = "#FFF1E2", ink = "#241a1c", gold = "#FFC98F";
+  const lay = new T.Matrix4().set(-1,0,0,0, 0,0,1,0, 0,1,0,0, 0,0,0,1);
+  const ship = new T.Group();
+  // A flat plate with this outline and soft edges.
+  function plate(points, thick) {
+    const soft = .035;
+    const geo = new T.ExtrudeGeometry(new T.Shape(points.map(p=>new T.Vector2(...p))), {depth:thick-soft*2,bevelSize:soft,bevelThickness:soft,bevelSegments:3});
+    return geo.translate(0,0,-thick/2+soft);
+  }
+  function piece(name, blocks, at = [0,0,0]) {
+    const byMaterial = new Map();
+    for (const [tint, xyz, size, { r = .07, turn = [0,0,0], material = clay, shape } = {}] of blocks) {
+      const geo = shape ? plate(shape, size[2]) : new RoundedBoxGeometry(...size, 4, Math.min(r, ...size.map(n=>n/2.01)));
+      const pigment = new T.Color(tint), pos = geo.attributes.position, colors = [];
+      for (let i = 0; i < pos.count; i++) {
+        const lit = material === signal ? 1 : .86 + .14 * (pos.getY(i) / (size[1]/2)); // darker towards the feet
+        colors.push(pigment.r*lit, pigment.g*lit, pigment.b*lit);
+      }
+      geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+      geo.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(...turn)));
+      geo.translate(...xyz);
+      geo.applyMatrix4(lay);
+      byMaterial.set(material, [...(byMaterial.get(material) || []), geo]);
+    }
+    const group = new T.Group();
+    group.name = name;
+    group.position.set(...at).applyMatrix4(lay);
+    for (const [material, list] of byMaterial) {
+      group.add(new T.Mesh(mergeGeometries(list), material));
+      for (const geo of list) geo.dispose();
+    }
+    ship.add(group);
+  }
+  const hull = [[body,[0,.12,0],[2.1,1.26,.86],{r:.11}]];
+  for (const s of [-1,1]) {
+    hull.push(
+      [body,[s*1.2,.03,.04],[.42,.36,.46],{r:.09}],                                   // arm
+      // A swept wing behind the arm, its tip in the body's colour, and a light on it.
+      [cream,[0,0,-.34],[1,1,.12],{shape:[[s*.8,.6],[s*1.7,-.36],[s*1.7,-.78],[s*.8,-.3]]}],
+      [body,[0,0,-.34],[1,1,.15],{shape:[[s*1.66,-.3],[s*2.06,-.72],[s*2.06,-1.0],[s*1.66,-.76]]}],
+      [gold,[s*1.98,-.7,-.24],[.09,.09,.09],{r:.045,material:signal}],
+      [shade,[s*.5,.2,-.6],[.6,.92,.46],{r:.16}],                                     // booster on the back
+      [cream,[s*.5,.58,-.62],[.63,.12,.5],{r:.06}],
+      [ink,[s*.5,-.34,-.6],[.42,.2,.32],{r:.08}],
+    );
+  }
+  for (const x of LEGS) hull.push([body,[x,-.66,.06],[.24,.4,.34],{r:.06}],[ink,[x,-.86,.06],[.2,.09,.28],{r:.04}]);
+  hull.push([cream,[0,-.34,.425],[2.11,.05,.03],{r:.012}],[shade,[0,.8,-.04],[.2,.16,.2],{r:.06}]);
+  piece("hull", hull);
+  piece("eyes", [-1,1].flatMap(s => [
+    [ink,[s*.5,0,0],[.2,.42,.07],{r:.045,material:signal}],
+    ["#ffffff",[s*.5-.035,.11,.034],[.07,.09,.02],{r:.01,material:signal}],
+  ]), [0,.27,.42]);
+  piece("star", Array.from({length:6},(_,i)=>[gold,[0,0,0],[.075,.74-(i%2)*.14,.085],{r:.037,turn:[0,0,i*Math.PI/6],material:signal}]), [0,1.2,-.04]);
+  return ship;
+}
+
 function sculpt(key, role = "builder") {
+  if (key === "claude") return sculptMascot();
   const { color, trim, light } = VoidClay.profiles[key] || VoidClay.profiles.violet;
   const parts = new Map([[clay, []], [glass, []], [signal, []]]);
   const ship = new T.Group();
@@ -48,10 +114,9 @@ function sculpt(key, role = "builder") {
   }
 
   const isScout = key === "codex";
-  const isTug = key === "claude";
   const isPilot = key === "human";
-  const round = isTug ? .52 : .86;
-  const base = isTug ? .98 : .82;
+  const round = .86;
+  const base = .82;
   const tail = isScout ? -1.12 : -.94;
   // Keel, ceramic fairing and a smoked, inset instrument window.
   shell([color,ice,trim], [0,0,0], [base+.04,.70,1.25], round);
@@ -73,19 +138,11 @@ function sculpt(key, role = "builder") {
   for (const s of [-1,1]) {
     // Swept wings are solid sections, curved down at the tips.
     const sweep = (x,y,z) => [x, y - .6*x*x, z - .6*s*x];
-    if (isTug) {
-      shell(trim,[s*.98,-.05,-.12],[.45,.20,.65],.54);
-      shell(color,[s*1.34,.04,.44],[.30,.32,.68],.56,[-.18,s*.12,0]);
-      shell(trim,[s*1.34,.04,.94],[.285,.306,.075],.62,[-.18,s*.12,0]);
-      shell(ice,[s*1.34,.09,1.04],[.15,.055,.045],.55,[],signal);
-      shell(color,[s*.62,.56,-.55],[.14,.32,.28],.66,[-.43,0,-s*.26]);
-    } else {
-      shell(isPilot ? color : ice,[s*1.03,-.10,-.19],[.92,.119,.5],.76,[0,0,s*.14],clay,sweep);
-      shell(color,[s*1.77,-.04,-.48],[.17,.103,.31],.78,[0,-s*.45,s*.10]);
-      shell(light,[s*1.855,.015,-.49],[.080,.038,.12],.85,[],signal);
-      if (isPilot) {
-        shell(trim,[s*.63,.42,-.60],[.12,.40,.34],.86,[-.65,0,-s*.63]);
-      }
+    shell(isPilot ? color : ice,[s*1.03,-.10,-.19],[.92,.119,.5],.76,[0,0,s*.14],clay,sweep);
+    shell(color,[s*1.77,-.04,-.48],[.17,.103,.31],.78,[0,-s*.45,s*.10]);
+    shell(light,[s*1.855,.015,-.49],[.080,.038,.12],.85,[],signal);
+    if (isPilot) {
+      shell(trim,[s*.63,.42,-.60],[.12,.40,.34],.86,[-.65,0,-s*.63]);
     }
     const ex = s * .84;
     shell(trim, [ex,.015,tail+.27],[.32,.33,.60],.78);
@@ -94,7 +151,7 @@ function sculpt(key, role = "builder") {
     shell(navy,[ex,.01,tail-.22],[.284,.28,.19],.8);
     shell(light,[ex,.01,tail-.36],[.219,.222,.09],.8,[],signal);
     shell(ice,[ex,.01,tail-.43],[.146,.151,.04],1,[],signal);
-    if (!isScout && !isTug && !isPilot) {
+    if (!isScout && !isPilot) {
       shell(color, [s*.35,.63,-.26],[.19,.34,.18], .86, [-.3,0,-s*.52]);
     }
   }
@@ -158,14 +215,23 @@ function sculpt(key, role = "builder") {
 
 const exhaust = new T.SphereGeometry(1, 14, 10);
 const colors = new Map();
+const hot = new T.MeshBasicMaterial({color:"#fffdf6"});
 export function buildShip(key, role = "builder") {
   const moldKey = `${key}:${role}`;
   if (!molds.has(moldKey)) molds.set(moldKey, sculpt(key, role));
   const model = molds.get(moldKey).clone();
-  const jets = [-1,1].map(s => {
+  const legs = key === "claude";
+  const nozzles = legs ? LEGS.map(x => [-x,.06,-.93]) : [-1,1].map(s => [s*.84,.01,key === "codex" ? -1.53 : -1.35]);
+  const jets = nozzles.map(at => {
     const jet = new T.Mesh(exhaust,signal);
-    jet.position.set(s*.84,.01,key === "codex" ? -1.53 : -1.35);
+    jet.position.set(...at);
     model.add(jet);
+    if (legs) { // the hot heart of the flame
+      const core = new T.Mesh(exhaust,hot);
+      core.scale.set(.5,.62,.6);
+      core.position.set(0,.6,.34);
+      jet.add(core);
+    }
     return jet;
   });
   function thrust(power, seam) {
@@ -173,9 +239,22 @@ export function buildShip(key, role = "builder") {
     if (!colors.has(color)) colors.set(color, new T.MeshBasicMaterial({color}));
     for (const jet of jets) {
       jet.material = colors.get(color);
-      jet.scale.set(.125,.125,.08 + power*.68);
+      const long = power*(legs ? .5 : .68);
+      jet.scale.set(legs ? .085 : .125, legs ? .085 : .125, legs ? Math.max(.001,long) : .08 + long);
+      if (legs) jet.position.z = -.9 - long*.8;
     }
   }
   thrust(0);
-  return { model, thrust };
+  // Only Claude's ship has these; for the others they do nothing.
+  const eyes = model.getObjectByName("eyes"), star = model.getObjectByName("star");
+  return {
+    model, thrust,
+    /** 1 is open, 0 is shut. x and y, from -1 to 1, are where it looks. */
+    look(open, x = 0, y = 0) {
+      if (!eyes) return;
+      eyes.scale.z = Math.max(.08, open);
+      eyes.position.set(-x*.09, eyes.position.y, .27 + y*.07);
+    },
+    turnStar(angle) { if (star) star.rotation.y = angle; },
+  };
 }

@@ -1,0 +1,383 @@
+/**
+ * The copilot's ship, docked on the person's portrait at the bottom left. Around it are the numbers of the session.
+ * Asked something, it opens its clamps, flies through the window and becomes the arrow on the canvas; a lifeline
+ * keeps the two tied. When the work ends the arrow comes home and is a ship again.
+ */
+(() => {
+  // ---- Pure: words for numbers. ----
+  const short = (n) => (n >= 999_500 ? `${(n / 1e6).toFixed(n < 9_950_000 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
+  function until(ms) {
+    const min = Math.max(0, Math.round(ms / 60_000));
+    if (min < 60) return `${Math.max(1, min)} min`;
+    if (min < 48 * 60) return `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ""}`.trim();
+    return `${Math.floor(min / 1440)} days ${Math.floor((min % 1440) / 60)} h`;
+  }
+  const level = (percent) => (percent >= 90 ? "high" : percent >= 70 ? "warm" : "calm");
+  /** An open ring: from lower left over the top to lower right. */
+  const RING = { from: 142, sweep: 256 };
+  function arc(cx, cy, r, from = RING.from, sweep = RING.sweep) {
+    const at = (deg) => [cx + r * Math.cos((deg * Math.PI) / 180), cy + r * Math.sin((deg * Math.PI) / 180)].map((n) => n.toFixed(2)).join(" ");
+    return `M${at(from)}A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${at(from + sweep)}`;
+  }
+  window.VoidDockCore = { short, until, level, arc };
+  if (typeof document === "undefined") return;
+
+  const F = window.VoidField;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const C = { x: 80, y: 80 }; // the middle of the rings, inside the dock
+  const SCALE = 21; // px of one unit of the ship when docked
+  const VIEW = 190; // px of the ship's own drawing
+  const RINGS = [["week", 63], ["hours", 56], ["context", 49]];
+  const ICONS = {
+    account: '<circle cx="12" cy="9" r="3.4"/><path d="M5.5 19a6.6 6.6 0 0 1 13 0"/>',
+    quota: '<path d="M5 17a8 8 0 1 1 14 0"/><path d="m12 13 3.4-4"/>',
+    context: '<path d="m12 5 7 3.5-7 3.5-7-3.5zM5 12l7 3.5 7-3.5M5 15.5 12 19l7-3.5"/>',
+    tokens: '<path d="M12 4v16M4 12h16M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/>',
+    session: '<circle cx="12" cy="12" r="7.5"/><path d="M12 7.8V12l2.8 2"/>',
+  };
+  const NAMES = { account: "Account", quota: "Quota", context: "Context", tokens: "Tokens", session: "Session" };
+  const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html) n.innerHTML = html; return n; };
+
+  const dock = el("section");
+  dock.id = "ship-dock";
+  dock.hidden = true;
+  dock.innerHTML = `
+    <svg class="dk-rings" viewBox="0 0 170 190" aria-hidden="true">
+      ${RINGS.map(([id, r]) => `<g data-ring="${id}"><path class="dk-track" d="${arc(C.x, C.y, r)}"/><path class="dk-fill" pathLength="100" d="${arc(C.x, C.y, r)}"/><path class="dk-hit" data-tell="${id === "context" ? "context" : "quota"}" d="${arc(C.x, C.y, r)}"/></g>`).join("")}
+      <g class="dk-clamp">
+        <path class="dk-tube" d="M80 108V136"/>
+        <path class="dk-claw left" d="M70 112L64 128Q50 133 47 150"/><path class="dk-claw right" d="M90 112L96 128Q110 133 113 150"/>
+        <path class="dk-collar" d="M62 107h36M67 112h26"/>
+      </g>
+      <text class="dk-num" x="37" y="136" text-anchor="end" data-num="week"></text>
+      <text class="dk-num" x="123" y="136" text-anchor="start" data-num="context"></text>
+    </svg>
+    <button type="button" class="dk-ship" data-tell="all" aria-expanded="false"></button>
+    ${Object.keys(ICONS).map((id, i) => {
+      const a = ((-112 + i * 32) * Math.PI) / 180;
+      return `<button type="button" class="dk-sat" data-tell="${id}" aria-expanded="false" aria-label="${NAMES[id]}" style="left:${(C.x + 80 * Math.cos(a)).toFixed(1)}px;top:${(C.y + 80 * Math.sin(a)).toFixed(1)}px"><svg viewBox="0 0 24 24">${ICONS[id]}</svg></button>`;
+    }).join("")}`;
+  const pop = el("div");
+  pop.id = "ship-stats";
+  pop.hidden = true;
+  pop.setAttribute("role", "status");
+  const flyer = el("canvas");
+  flyer.id = "ship-body";
+  flyer.setAttribute("aria-hidden", "true");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  line.id = "ship-lifeline";
+  line.setAttribute("aria-hidden", "true");
+  line.innerHTML = "<path/><path/>";
+  document.body.append(line, dock, flyer, pop);
+  const shipButton = dock.querySelector(".dk-ship");
+  const session = () => window.VoidCopilot?.get?.() || null;
+  const working = () => window.VoidCopilot?.getActivity?.()?.state === "working";
+
+  // ---- The numbers ----
+  let stats = null, asked = 0;
+  async function refresh(force = false) {
+    if (dock.hidden || document.hidden || (!force && Date.now() - asked < 4000)) return;
+    asked = Date.now();
+    try {
+      const d = await (await fetch("/api/copilot/stats", { cache: "no-store" })).json();
+      if (d.ok) { stats = d.stats; paintNumbers(); }
+    } catch {} // the last ones stay
+  }
+  const week = () => stats?.limits.find((l) => /^7-day/.test(l.label)) || stats?.limits.find((l) => l.id !== "five_hour") || null;
+  const hours = () => stats?.limits.find((l) => /hour/.test(l.label)) || null;
+  function paintNumbers() {
+    const values = { week: week()?.percent, hours: hours()?.percent, context: stats?.context?.percent };
+    for (const [id] of RINGS) {
+      const g = dock.querySelector(`[data-ring="${id}"]`), v = values[id];
+      g.dataset.level = v == null ? "none" : level(v);
+      g.querySelector(".dk-fill").style.strokeDasharray = `${v == null ? 0 : Math.max(1, v)} 200`;
+    }
+    const say = (id, name) => { dock.querySelector(`[data-num="${id}"]`).innerHTML = values[id] == null ? "" : `${Math.round(values[id])}%<tspan class="dk-unit" x="${id === "week" ? 37 : 123}" dy="11">${name}</tspan>`; };
+    say("week", "7 days");
+    say("context", "memory"); // the two that matter most, always in sight
+    if (open) fill(open);
+  }
+
+  const row = (name, value) => { const n = el("div", "dk-row"); n.append(el("span"), el("b")); n.firstChild.textContent = name; n.lastChild.textContent = value; return n; };
+  const note = (text) => { const n = el("p", "dk-note"); n.textContent = text; return n; };
+  function meter(name, percent, detail) {
+    const n = el("div", "dk-meter");
+    n.dataset.level = level(percent);
+    const bar = el("div", "dk-bar", "<i></i>");
+    bar.firstChild.style.width = `${Math.max(1, percent)}%`;
+    n.append(row(name, `${Math.round(percent)}%`), bar);
+    if (detail) n.append(note(detail));
+    return n;
+  }
+  const when = (ms) => new Date(ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const PARTS = {
+    account: (s) => (s.account
+      ? [["Name", s.account.name], ["Email", s.account.email], ["Organization", s.account.organization], ["Plan", s.account.plan]].filter(([, v]) => v).map(([k, v]) => row(k, v))
+      : [note("Its account is not known here.")]),
+    quota: (s) => (s.limits.length
+      ? s.limits.map((l) => meter(l.label, l.percent, l.resets_at ? `Starts over in ${until(l.resets_at - Date.now())} (${when(l.resets_at)})` : "It has just started over."))
+      : [note("No quota reported yet. It arrives with the next reply.")]),
+    context: (s) => [
+      ...(s.context ? [meter("Memory in use", s.context.percent, `${short(s.context.used)} of ${short(s.context.size)} tokens`)] : [note("Not known yet.")]),
+      ...(s.model ? [row("Model", s.model)] : []), ...(s.effort ? [row("Effort", s.effort)] : []),
+    ],
+    tokens: (s) => (s.tokens
+      ? [row("Written", short(s.tokens.written)), row("Read", short(s.tokens.read)), row("Read again from cache", short(s.tokens.reused)),
+        ...(s.tokens.replies ? [row("Model calls", String(s.tokens.replies))] : []), ...(s.cost_usd != null ? [row("At list price", `about $${s.cost_usd.toFixed(2)}`)] : [])]
+      : [note("Nothing counted yet.")]),
+    session: (s) => [
+      ...(s.session.since ? [row("On board for", until(Date.now() - Date.parse(s.session.since)))] : []),
+      ...(s.session.id ? [row("Session", s.session.id.slice(0, 8))] : []), ...(s.session.terminal ? [row("Terminal", s.session.terminal)] : []),
+    ],
+  };
+  let open = null, pinned = false, closing = null;
+  function fill(topic) {
+    const topics = topic === "all" ? Object.keys(PARTS) : [topic];
+    pop.replaceChildren(...topics.map((t) => {
+      const part = el("section", "dk-part");
+      const h = el("h3");
+      h.textContent = NAMES[t];
+      part.append(h, ...(stats ? PARTS[t](stats) : [note("Reading…")]));
+      return part;
+    }));
+    pop.classList.toggle("wide", topic === "all");
+  }
+  function tell(topic) {
+    clearTimeout(closing);
+    if (open !== topic) { open = topic; fill(topic); }
+    pop.hidden = false;
+    const d = dock.getBoundingClientRect();
+    pop.style.left = `${Math.min(d.right + 6, innerWidth - pop.offsetWidth - 12)}px`;
+    pop.style.bottom = `${Math.max(12, Math.min(innerHeight - d.bottom + 92, innerHeight - pop.offsetHeight - 12))}px`;
+    for (const b of dock.querySelectorAll("button[data-tell]")) b.setAttribute("aria-expanded", String(b.dataset.tell === topic));
+    dock.dataset.open = topic;
+    refresh();
+  }
+  function hush() {
+    clearTimeout(closing);
+    open = null;
+    pinned = false;
+    pop.hidden = true;
+    delete dock.dataset.open;
+    for (const b of dock.querySelectorAll("button[data-tell]")) b.setAttribute("aria-expanded", "false");
+  }
+  const leave = () => { if (!pinned) { clearTimeout(closing); closing = setTimeout(hush, 180); } };
+  dock.addEventListener("pointerover", (e) => { const t = e.target.closest("[data-tell]"); if (t && e.pointerType !== "touch" && !pinned) tell(t.dataset.tell); });
+  dock.addEventListener("pointerleave", leave);
+  pop.addEventListener("pointerenter", () => clearTimeout(closing));
+  pop.addEventListener("pointerleave", leave);
+  dock.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tell]");
+    if (!t) return;
+    if (pinned && open === t.dataset.tell) return hush();
+    tell(t.dataset.tell);
+    pinned = true;
+  });
+  dock.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) tell(e.target.dataset.tell); });
+  dock.addEventListener("focusout", leave);
+  addEventListener("pointerdown", (e) => { if (pinned && !dock.contains(e.target) && !pop.contains(e.target)) hush(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && open) hush(); });
+
+  // ---- The ship ----
+  let art = null; // { renderer, scene, camera, ship, key }
+  const pose = { x: 0, y: 0, scale: 1, roll: 0, turn: 0, thrust: 0, show: 1 }; // x, y from its place in the dock, in px
+  let state = "docked"; // docked, leaving, out, landing
+  const mouse = { x: 0, y: 0 };
+  addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+
+  const loading = Promise.all([import("three"), import("/matrix/ships.js")]).then(([T, ships]) => {
+    const renderer = new T.WebGLRenderer({ canvas: flyer, alpha: true, antialias: true });
+    renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.setSize(VIEW, VIEW, false);
+    const scene = new T.Scene();
+    ships.lightFleet(scene);
+    const camera = new T.OrthographicCamera(-VIEW / 2, VIEW / 2, VIEW / 2, -VIEW / 2, 0.1, 1000);
+    camera.position.z = 400;
+    art = { renderer, scene, camera, build: ships.buildShip, ship: null, key: "" };
+    dress();
+  }).catch(() => { document.body.classList.add("ship-flat"); }); // no 3D here: the picture of the ship stands in
+
+  function dress() {
+    const s = session();
+    if (!s) return;
+    dock.setAttribute("aria-label", `${s.name}'s ship`);
+    shipButton.setAttribute("aria-label", `${s.name}: everything about this session`);
+    shipButton.style.setProperty("--picture", `url(/matrix/ships/${{ alex: "human", antigravity: "violet" }[s.id] || s.id}.png)`);
+    document.documentElement.style.setProperty("--ship", s.id === "claude" ? "#D97757" : /^#[0-9a-f]{3,8}$/i.test(s.color || "") ? s.color : "#8a8f9e");
+    const key = `${s.profile}:${s.role}`;
+    if (!art || art.key === key) return;
+    if (art.ship) art.scene.remove(art.ship.model);
+    art.ship = art.build(s.profile || s.id, s.role || "builder");
+    art.ship.model.scale.setScalar(SCALE);
+    art.scene.add(art.ship.model);
+    art.key = key;
+  }
+
+  const place = () => { const d = dock.getBoundingClientRect(), k = d.width / 170 || 1; return { x: d.left + C.x * k, y: d.top + (C.y - 2) * k, k }; };
+  let frame = 0, last = 0, blink = 3, lids = 1, star = 0, eager = 0;
+  const flights = new Set();
+  function draw(now) {
+    frame = 0;
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
+    last = now;
+    for (const step of flights) step(dt);
+    const home = place();
+    const t = now / 1000, busy = working();
+    const live = still.matches ? 0 : 1;
+    eager += ((busy ? 1 : 0) - eager) * Math.min(1, dt * 4);
+    flyer.style.opacity = pose.show;
+    if (art?.ship && pose.show > 0) {
+      const { model, thrust, look, turnStar } = art.ship;
+      const bob = state === "docked" ? Math.sin(t * 1.7) * 1.4 * live : 0;
+      flyer.style.transform = `translate(${(home.x + pose.x - VIEW / 2).toFixed(1)}px, ${(home.y + pose.y + bob - VIEW / 2).toFixed(1)}px) scale(${(pose.scale * home.k).toFixed(3)})`;
+      const dx = Math.max(-1, Math.min(1, (mouse.x - home.x - pose.x) / 420)), dy = Math.max(-1, Math.min(1, (home.y + pose.y - mouse.y) / 320));
+      const watch = state === "docked" ? live : 0; // it looks at you, and at what you point at
+      model.rotation.set(1.3 + dy * 0.16 * watch, Math.PI + dx * 0.42 * watch + pose.turn, pose.roll + Math.sin(t * 0.9) * 0.02 * live, "ZXY");
+      blink -= dt;
+      if (blink < 0) blink = 2.4 + Math.random() * 4.5;
+      lids += ((blink < 0.12 ? 0 : 1) - lids) * Math.min(1, dt * 34);
+      look(live ? lids : 1, dx * watch, dy * watch);
+      star += dt * (0.35 + eager * 4) * live;
+      turnStar(star);
+      thrust(pose.thrust * (0.85 + 0.15 * Math.sin(t * 41)), null);
+      art.renderer.render(art.scene, art.camera);
+    }
+    drawLine(home);
+    if (!dock.hidden && !document.hidden && (live || flights.size)) frame = requestAnimationFrame(draw);
+  }
+  const wake = () => { if (!frame && !dock.hidden) { last = 0; frame = requestAnimationFrame(draw); } };
+
+  /** From the portrait up the side of the window to wherever the arrow is. */
+  function drawLine(home) {
+    const [soft, bright] = line.children;
+    const arrow = state === "out" ? F.arrows().find((a) => a.ship) : null;
+    const v = F.viewport.getBoundingClientRect();
+    const tip = arrow ? { x: arrow.sx + v.left + 3, y: arrow.sy + v.top + 9 } : state === "docked" || !pose.show ? null : { x: home.x + pose.x, y: home.y + pose.y + 16 * pose.scale };
+    line.classList.toggle("on", Boolean(tip));
+    if (!tip) return;
+    const from = { x: home.x, y: home.y + 34 * home.k };
+    const reach = Math.max(40, Math.abs(tip.y - from.y) * 0.55);
+    const d = `M${from.x.toFixed(1)} ${from.y.toFixed(1)}C${from.x.toFixed(1)} ${(from.y - reach).toFixed(1)} ${(from.x + (tip.x - from.x) * 0.3).toFixed(1)} ${(tip.y + 30).toFixed(1)} ${tip.x.toFixed(1)} ${tip.y.toFixed(1)}`;
+    soft.setAttribute("d", d);
+    bright.setAttribute("d", d);
+  }
+
+  const smooth = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+  /** Calls each(0..1) every frame for so many seconds. A page nobody looks at arrives at once. */
+  const over = (seconds, each) => new Promise((resolve) => {
+    if (still.matches || document.hidden || !art?.ship) { each(1); return resolve(); }
+    let t = 0;
+    const end = () => { flights.delete(step); clearTimeout(guard); each(1); resolve(); };
+    const step = (dt) => { t += dt / seconds; if (t >= 1) end(); else each(t); };
+    const guard = setTimeout(end, seconds * 1000 + 1500);
+    flights.add(step);
+    wake();
+  });
+  /** Where the ship goes through the glass and becomes an arrow. */
+  function gate() {
+    const v = F.viewport.getBoundingClientRect(), home = place();
+    return { x: Math.max(v.left + 60, home.x), y: Math.max(v.top + 60, Math.min(v.bottom - 70, home.y - 110)) };
+  }
+  const travel = (from, to) => (t) => {
+    const e = smooth(t), bend = Math.sin(t * Math.PI);
+    pose.x = from.x + (to.x - from.x) * e + bend * 26;
+    pose.y = from.y + (to.y - from.y) * e;
+    pose.scale = from.scale + (to.scale - from.scale) * e;
+    pose.roll = -bend * 0.34;
+  };
+
+  let task = Promise.resolve();
+  let leaving = null;
+  function launch() {
+    if (state === "out") return Promise.resolve();
+    leaving ||= (task = task.then(async () => {
+      if (state === "docked") {
+        state = "leaving";
+        document.body.classList.add("ship-away");
+        await over(0.32, (t) => { pose.thrust = t * 1.1; pose.x = Math.sin(t * 60) * 1.1 * (1 - t); pose.y = -t * 5; });
+        const g = gate(), home = place();
+        const path = travel({ x: 0, y: -5, scale: 1 }, { x: g.x - home.x, y: g.y - home.y, scale: 0.3 });
+        await over(0.62, (t) => { path(t); pose.thrust = 1.3; pose.show = t > 0.86 ? (1 - t) / 0.14 : 1; });
+        pose.show = 0;
+        F.out(g);
+        state = "out";
+        wake();
+      }
+    }).finally(() => { leaving = null; }));
+    return leaving;
+  }
+  let returning = false;
+  async function comeHome() {
+    if (returning || state !== "out") return;
+    returning = true;
+    try {
+      const g = gate();
+      if (!(await F.home(g))) return;
+      state = "landing";
+      const home = place();
+      await land({ x: g.x - home.x, y: g.y - home.y, scale: 0.3 }, 0.8);
+    } finally { returning = false; steer(); }
+  }
+  async function land(from, seconds) {
+    const path = travel(from, { x: 0, y: -6, scale: 1 });
+    pose.show = 1;
+    document.body.classList.add("ship-away");
+    await over(seconds, (t) => { path(t); pose.thrust = 0.9 - t * 0.5; });
+    document.body.classList.remove("ship-away"); // the clamps close
+    await over(0.28, (t) => { pose.y = -6 * (1 - t) + Math.sin(t * Math.PI) * 2; pose.thrust = 0.4 * (1 - t); });
+    Object.assign(pose, { x: 0, y: 0, scale: 1, roll: 0, turn: 0, thrust: 0, show: 1 });
+    state = "docked";
+    wake();
+  }
+
+  /** Out while there is work, home a moment after it ends. */
+  let resting = null;
+  function steer() {
+    if (dock.hidden) return;
+    clearTimeout(resting);
+    if (working()) { if (state === "docked") launch(); return; }
+    resting = setTimeout(() => { if (working()) return; if (F.busy()) steer(); else comeHome(); }, 1100);
+  }
+
+  function sync() {
+    const chatting = Boolean(window.VoidChatState && session());
+    if (chatting === !dock.hidden) { if (chatting) { dress(); steer(); } return; }
+    dock.hidden = !chatting;
+    document.body.classList.toggle("ship-docked", chatting);
+    if (!chatting) {
+      hush();
+      stats = null;
+      Object.assign(pose, { x: 0, y: 0, scale: 1, roll: 0, thrust: 0, show: 1 });
+      flyer.style.opacity = 0;
+      line.classList.remove("on");
+      if (state === "out") F.out(null), F.home(gate());
+      state = "docked";
+      document.body.classList.remove("ship-away");
+      return;
+    }
+    F.useDock({ launch });
+    dress();
+    refresh(true);
+    // Just picked: it flies from where it was hanging to its place beside you.
+    const chosen = window.__voidBoarded === session().id && window.VoidHangarScreen?.[session().id];
+    window.__voidBoarded = null;
+    if (chosen?.visible) {
+      state = "landing";
+      const home = place();
+      task = task.then(() => loading).then(() => land({ x: chosen.sx - home.x, y: chosen.sy - home.y, scale: chosen.scale / SCALE }, 1.35)).then(steer);
+    } else steer();
+    wake();
+  }
+
+  addEventListener("void-chat", sync);
+  addEventListener("void-sse-event", (e) => {
+    const type = e.detail?.type;
+    if (type === "copilot_activity") { steer(); refresh(); } else if (type === "init") refresh(true);
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { wake(); refresh(true); steer(); } });
+  still.addEventListener("change", wake);
+  addEventListener("resize", () => { wake(); if (open) tell(open); });
+  setInterval(() => refresh(), 30_000);
+  sync();
+})();

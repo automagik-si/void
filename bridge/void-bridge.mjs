@@ -84,6 +84,7 @@ import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
+import { createCanvas } from "./canvas.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createPractice } from "./practice.mjs";
@@ -117,6 +118,13 @@ const copilotManager = createCopilotManager({
   repoRoot: REPO_ROOT,
   kernelUrl: KERNEL_URL,
   onEvent: (evt) => broadcastMatrixEvent(evt),
+  onSay: (text, session) => canvas.apply(text, { id: session.id, name: session.name, color: session.color }),
+});
+
+const canvas = createCanvas({
+  stateDir: STATE_DIR,
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+  avoid: () => purposeManager.boxes(),
 });
 
 const spaceManager = createSpaceManager({
@@ -129,6 +137,7 @@ const purposeManager = createPurposeManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
   onEvent: (evt) => broadcastMatrixEvent(evt),
+  spot: (w, h, near) => canvas.spot(w, h, near),
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
@@ -905,18 +914,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "Control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words (params.id gives one whole card), 'canvas_show' flies the human to a card or to x,y, 'canvas_move' moves one, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["read_state", "frame_office", "open_dm", "close_dm", "toggle_metal", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_show", "canvas_move", "canvas_remove", "read_state", "frame_office", "open_dm", "close_dm", "toggle_metal", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_show({id} or {x,y}), canvas_move({id,x,y,w?}), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1278,6 +1287,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     }
 
     case "void_view": {
+      const drawn = canvas.tool(args.op, args.params);
+      if (drawn) return drawn;
       const opMap = { read_state: "read_ui_state" };
       const mappedOp = opMap[args.op] || args.op;
       const res = await dispatchUiCommand({
@@ -2261,6 +2272,8 @@ if (process.argv.includes("--stdio")) {
       if (pluginResp) return pluginResp;
       const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders });
       if (purposeResp) return purposeResp;
+      const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });
+      if (canvasResp) return canvasResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({
           ok: true,
@@ -2317,6 +2330,9 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/copilot/activity" && req.method === "GET") {
         return Response.json({ ok: true, activity: copilotManager.getActivity() }, { headers: corsHeaders });
+      }
+      if (url.pathname === "/api/copilot/stats" && req.method === "GET") {
+        return Response.json({ ok: true, stats: copilotManager.getStats({ mine: human?.role === "owner" }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/api/copilot/cancel" && req.method === "POST") {
         return Response.json(copilotManager.cancelTurn(), { headers: corsHeaders });
