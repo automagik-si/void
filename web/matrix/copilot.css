@@ -130,6 +130,9 @@ body.copilot-strip-active #composer-dock {
   border-color: color-mix(in srgb, var(--space-ink, #23202a) 22%, transparent);
 }
 .cs-whisper.error { color: #d64559; border-color: rgba(214, 69, 89, 0.28); }
+.cs-whisper.idle { opacity: 0.6; border-color: transparent; background: transparent; backdrop-filter: none; }
+.cs-whisper.idle:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.cs-whisper.idle .cw-dot { display: none; }
 .cs-whisper .cw-dot {
   width: 6px;
   height: 6px;
@@ -211,6 +214,8 @@ body.copilot-strip-active #composer-dock {
   font: 500 10.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
   color: var(--space-muted, #766e80);
 }
+.ct-foot:first-child { padding-top: 0; border-top: 0; }
+.ct-actions { display: flex; gap: 6px; }
 .ct-stop {
   border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
   background: transparent;

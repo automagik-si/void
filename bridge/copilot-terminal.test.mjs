@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createCopilotStream } from "./copilot-stream.mjs";
 import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
-import { hookSettings } from "./copilot-terminal.mjs";
+import { createCopilotTerminal, hookSettings } from "./copilot-terminal.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-terminal-"));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -240,7 +240,30 @@ try {
     assert.deepEqual(JSON.parse(out), [[null, null], ["one", "alex-tui-100-PID"], ["two", "alex-tui-200-PID"], ["two", "alex-tui-200-PID"]]);
   }
 
-  // 15. The hook script: whole records under parallel writes, patches hidden on screen only, never exit 2
+  // 15. A stop waits for the message before it, which hc can hold for a moment
+  {
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh
+case $1 in
+  get) echo '{"address":"t1","state":"live","pid":1,"status":{"app":"codex","state":"idle"}}' ;;
+  send) sleep 0.3; echo send >> "${calls}" ;;
+  interrupt) echo interrupt >> "${calls}" ;;
+esac
+`, { mode: 0o755 });
+    const none = () => {};
+    const terminal = createCopilotTerminal(
+      { copilotId: "codex", termName: "x", cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+      { onRecord: none, onSession: none, onStatus: none, onOpen: none, onGone: none },
+    );
+    terminal.send("hi", "s1");
+    await terminal.interrupt();
+    terminal.close();
+    assert.equal(fs.readFileSync(calls, "utf8"), "send\ninterrupt\n");
+  }
+
+  // 16. The hook script: whole records under parallel writes, patches hidden on screen only, never exit 2
   {
     const log = path.join(dir, "it's a log.jsonl");
     const command = hookSettings(log).hooks.MessageDisplay[0].hooks[0].command;
@@ -262,7 +285,7 @@ try {
     execFileSync("sh", ["-c", broken], { input: "{}", stdio: ["pipe", "ignore", "ignore"] }); // throws unless exit 0
   }
 
-  console.log("copilot-terminal.test.mjs: all 15 suites passed");
+  console.log("copilot-terminal.test.mjs: all 16 suites passed");
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

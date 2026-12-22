@@ -69,7 +69,7 @@ Every copilot (Claude, Codex, Antigravity, Alex) runs as a normal interactive se
 hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; ctrl+\ detaches
 ```
 
-The `>_` button replaces the chat with that terminal, and `Chat` brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
+Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
 ## Configuration (Environment Variables)
 

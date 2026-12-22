@@ -814,16 +814,18 @@
     setHangarState({ working });
     syncElapsedTicker();
 
-    if (!working && !errored) {
-      traceOpen = false;
-    }
-
     publishChat();
 
-    // Minimal 1-line live whisper + expandable trace drawer (vanishes completely when idle!)
+    // One quiet line; what the copilot did, and its terminal, are inside for whoever wants the details.
     const slot = stripEl?.querySelector("#cs-live-slot");
     if (!slot) return;
-    if (!working && !errored) {
+    // Redrawing under a pressed button would lose the click.
+    if (slot.matches(":active")) {
+      addEventListener("pointerup", () => setTimeout(renderLiveActivity), { once: true });
+      return;
+    }
+
+    if (!working && !errored && !session?.hc_id && !activity?.steps?.length) {
       slot.hidden = true;
       slot.innerHTML = "";
       return;
@@ -832,14 +834,14 @@
     const accent = session?.color || "#24D7B2";
     const elapsed = activity?.started_at ? fmtElapsed(Date.now() - activity.started_at) : "0.0s";
     const steps = Array.isArray(activity?.steps) ? activity.steps : [];
-    const label = activity?.label || (working ? "Thinking…" : "Turn failed");
+    const label = !working && !errored ? "Details" : activity?.label || (working ? "Thinking…" : "Turn failed");
     const tokens = activity?.usage?.total_tokens || 0;
 
     slot.hidden = false;
     slot.innerHTML = `
-      ${traceOpen && steps.length ? `
+      ${traceOpen ? `
         <div class="cs-trace" id="cs-trace">
-          <div class="ct-steps">
+          ${steps.length ? `<div class="ct-steps">
             ${steps.map((st) => `
               <div class="ct-step" data-state="${esc(st.state)}">
                 <span class="ct-ico">${st.state === "active" ? "●" : st.state === "error" ? "×" : "✓"}</span>
@@ -848,18 +850,22 @@
                 <span class="ct-dur">${st.duration_ms != null ? fmtElapsed(st.duration_ms) : (st.state === "active" && st.started_at ? fmtElapsed(Date.now() - st.started_at) : "")}</span>
               </div>
             `).join("")}
-          </div>
+          </div>` : ""}
           <div class="ct-foot">
-            <span class="ct-meta">${steps.length} ${steps.length === 1 ? "step" : "steps"}${tokens ? ` · ${tokens.toLocaleString()} tok` : ""}</span>
-            ${working ? `<button type="button" class="ct-stop" id="ct-stop">Stop</button>` : `<button type="button" class="ct-stop" id="ct-dismiss">Dismiss</button>`}
+            <span class="ct-meta">${steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}` : ""}${tokens ? ` · ${tokens.toLocaleString()} tok` : ""}</span>
+            <span class="ct-actions">
+              ${session?.hc_id ? `<button type="button" class="ct-stop" id="ct-term" title="hc attach ${esc(session.term_name || session.hc_id)}">Terminal</button>` : ""}
+              ${working ? `<button type="button" class="ct-stop" id="ct-stop">Stop</button>` : ""}
+              ${errored ? `<button type="button" class="ct-stop" id="ct-dismiss">Dismiss</button>` : ""}
+            </span>
           </div>
         </div>
       ` : ""}
-      <button type="button" class="cs-whisper ${errored ? "error" : ""}" id="cs-whisper" style="--cw-dot:${esc(accent)}" aria-expanded="${traceOpen}">
+      <button type="button" class="cs-whisper ${errored ? "error" : working ? "" : "idle"}" id="cs-whisper" style="--cw-dot:${esc(accent)}" aria-expanded="${traceOpen}">
         <span class="cw-dot"></span>
         <span class="cw-label">${esc(label)}</span>
         ${working ? `<span class="cw-time" id="cw-elapsed">${elapsed}</span>` : ""}
-        ${steps.length ? `<span class="cw-chev">${traceOpen ? "▾" : "▸"}</span>` : ""}
+        <span class="cw-chev">${traceOpen ? "▾" : "▸"}</span>
       </button>
     `;
 
@@ -870,15 +876,12 @@
           setTerminalView(true);
           return;
         }
-        if (errored && !steps.length) {
-          activity = null;
-          renderLiveActivity();
-          return;
-        }
         traceOpen = !traceOpen;
         renderLiveActivity();
       };
     }
+    const termBtn = slot.querySelector("#ct-term");
+    if (termBtn) termBtn.onclick = () => setTerminalView(true);
     const stopBtn = slot.querySelector("#ct-stop");
     if (stopBtn) {
       stopBtn.onclick = (e) => {
@@ -903,8 +906,15 @@
     terminalView = on;
     try { localStorage.setItem(VIEW_KEY, on ? "terminal" : "chat"); } catch {}
     syncTerminalView();
-    setTimeout(focusChatBar, 60); // once it is on screen
+    setTimeout(() => { // once it is on screen, unless the click that closed it went to another field
+      if (on || document.activeElement === document.body) focusChatBar();
+    }, 60);
   }
+
+  // A click anywhere else puts the terminal away.
+  document.addEventListener("pointerdown", (e) => {
+    if (chatTerm && !chatTerm.el.contains(e.target)) setTerminalView(false);
+  }, true);
 
   function syncTerminalView() {
     const hcId = terminalView && phase === "connected" && window.VoidWorkbench ? session?.hc_id : null;
@@ -957,7 +967,7 @@
     const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
-    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace), sess.hc_id || null]);
+    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
     if (stripEl.querySelector("#cs-form")?.dataset.look === look) {
       renderLiveActivity();
       return;
@@ -978,11 +988,6 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
           </button>
         ` : ""}
-        ${sess.hc_id ? `
-          <button type="button" class="cs-mic-btn" id="cs-term-btn" title="${esc(sess.name)}'s terminal · hc attach ${esc(sess.term_name || sess.hc_id)}" aria-label="Open ${esc(sess.name)}'s terminal">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12.5 17H19"/></svg>
-          </button>
-        ` : ""}
         <button type="submit" class="cs-send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
@@ -995,8 +1000,6 @@
     const inp = stripEl.querySelector("#cs-input");
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
-    const termBtn = stripEl.querySelector("#cs-term-btn");
-    if (termBtn) termBtn.onclick = () => setTerminalView(true);
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;

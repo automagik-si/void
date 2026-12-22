@@ -294,7 +294,8 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
       const lost = r.started && !program.resumes && earlier && !fresh;
       return type(lost ? `You are taking over a conversation whose program was closed. Its log: ${earlier}. Your brief: ${cfg.briefPath}. Read both, then answer this: ${text}` : text);
     }),
-    interrupt: () => hc(["interrupt", name, "--json"], { env, timeout: 15_000 }),
+    // In the same queue: hc can hold a message for a moment, and a stop that overtakes it stops nothing.
+    interrupt: () => enqueue(() => hc(["interrupt", name, "--json"], { env, timeout: 15_000 })),
     position: () => ({ path: logPath, offset }),
     // Empties Void's own hook log once it is all handled and has grown large. Never a program's own log.
     trimLog() {
