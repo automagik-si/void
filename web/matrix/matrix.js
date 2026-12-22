@@ -42,6 +42,43 @@ function startFlight() {
   requestAnimationFrame(frame);
 }
 
+const MATRIX_OFFICE_ANCHORS = {
+  void: { x: 0, y: 0, zoom: 1 },
+  commons: { x: 0, y: 0, zoom: 1 },
+  "world-sim": { x: 260, y: -140, zoom: 1 },
+  "arca-os": { x: -260, y: -140, zoom: 1 },
+  "metal-river": { x: 0, y: 220, zoom: 1 },
+  "ux-dogfood": { x: 340, y: 120, zoom: 1 },
+  "design-studio": { x: -320, y: 140, zoom: 1 },
+};
+
+function frameOffice(key) {
+  if (!key) {
+    sessionStorage.removeItem("matrix.office");
+    state.cam.x = 0;
+    state.cam.y = 0;
+    state.cam.zoom = 1;
+    applyCamera();
+    return;
+  }
+  const clean = String(key).trim().toLowerCase();
+  const actor = state.actors.get(clean);
+  const station = (window.VoidWorld?.getStations?.() || []).find((s) => String(s.id || "").toLowerCase() === clean);
+  const anchor = station
+    ? { x: Number(station.x) || 0, y: Number(station.y) || 0, zoom: 1 }
+    : actor
+      ? { x: Number(actor.x) || 0, y: Number(actor.y) || 0, zoom: 1 }
+      : MATRIX_OFFICE_ANCHORS[clean];
+  if (!anchor) throw new Error(`unknown_office:${clean}`);
+  const z = anchor.zoom || state.cam.zoom || 1;
+  state.cam.zoom = z;
+  state.cam.x = -anchor.x * z;
+  state.cam.y = -anchor.y * z;
+  sessionStorage.setItem("matrix.office", clean);
+  applyCamera();
+}
+window.frameOffice = frameOffice;
+
 function applyCamera() {
   const stage = $("stage");
   stage.style.setProperty("--label-zoom", Math.min(2.3,1/state.cam.zoom));

@@ -572,6 +572,42 @@ async function captureVoidScreenshot(outPath, clientId = null) {
   }
   const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0" };
   delete env.WAYLAND_DISPLAY;
+
+  // Verify the X11 window is actually viewable on the active workspace — never silently snap a different workspace!
+  if (win.window_id) {
+    const xwi = spawnSync("xwininfo", ["-id", win.window_id], { env, encoding: "utf8", timeout: 2000 });
+    if (xwi.status === 0 && xwi.stdout) {
+      const m = xwi.stdout.match(/Map State:\s*(\S+)/);
+      const mapState = m ? m[1] : null;
+      if (mapState && mapState !== "IsViewable") {
+        let uiState = null;
+        try {
+          const uiRes = await dispatchUiCommand({ op: "read_ui_state", params: {}, client_id: clientId, timeout_ms: 1500 });
+          if (uiRes?.ok) uiState = uiRes.ui_state || uiRes.result || null;
+        } catch {}
+        return {
+          ok: false,
+          error: "matrix_window_not_visible",
+          map_state: mapState,
+          window_id: win.window_id,
+          ui_state: uiState,
+          actors: listActors().map((a) => ({
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            x: a.x,
+            y: a.y,
+            target_x: a.target_x,
+            target_y: a.target_y,
+            arrived: a.arrived,
+            room: a.room,
+          })),
+          hint: `ArcaVoidMatrix window (${win.window_id}) has Map State=${mapState} (hidden on another workspace). Switch to its workspace to capture pixels, or use void_sense(scope='viewport').`,
+        };
+      }
+    }
+  }
+
   let captured = false;
   let method = "import";
   let captureErr = "";
