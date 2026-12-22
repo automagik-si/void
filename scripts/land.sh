@@ -31,7 +31,7 @@ fi
 if [ "$(git rev-parse HEAD)" = "$head" ]; then git reset -q --keep arca/dev; fi
 
 live=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-if [ "$(git -C "$live" symbolic-ref -q --short HEAD)" != dev ] || ! git -C "$live" merge -q --ff-only arca/dev; then
+if [ "$(git -C "$live" symbolic-ref -q --short HEAD)" != dev ] || ! git -C "$live" merge -q --ff-only arca/dev 2>/dev/null; then
   echo "landed, but the live checkout $live was not updated: it is not on a clean dev"
   exit 1
 fi
