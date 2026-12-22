@@ -37,10 +37,12 @@
   const chatEl = document.createElement("div");
   chatEl.id = "cs-sky-chat";
   chatEl.className = "cs-sky-chat";
+  const asksEl = document.createElement("div"); // what waits for the person's yes: right above the line they type in
 
   function publishChat() {
     window.VoidChatState = session && phase === "connected" ? {
       host: chatEl,
+      asks: asksEl,
       name: session.name || "Copilot",
       messages: session.messages || [],
       streaming: activity?.state === "working" ? String(activity.streaming_text || "").trim() : "",
@@ -996,6 +998,7 @@
     `;
 
     stripEl.prepend(chatEl);
+    stripEl.querySelector("#cs-form").before(asksEl);
 
     const form = stripEl.querySelector("#cs-form");
     const inp = stripEl.querySelector("#cs-input");

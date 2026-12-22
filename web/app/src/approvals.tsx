@@ -19,11 +19,11 @@ async function post(action: string, body: object) {
   return out;
 }
 
-export function Approvals({ host }: { host: HTMLElement }) {
+/** `place` belongs to the chat panel, which is built again now and then and puts it back each time. */
+export function Approvals({ place }: { place: HTMLElement }) {
   const [list, setList] = useState<List>(EMPTY);
   const [busy, setBusy] = useState<Busy>("");
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
-  const [place, setPlace] = useState<HTMLElement | null>(null);
   const challenge = useRef<{ id: string; bytes: ArrayBuffer } | null>(null);
 
   const load = useCallback(async () => {
@@ -36,12 +36,6 @@ export function Approvals({ host }: { host: HTMLElement }) {
     const fresh = setInterval(load, 60_000); // a statement may be signed for some minutes only
     return () => { removeEventListener("void-sse-event", onEvent); clearInterval(fresh); };
   }, [load]);
-  useEffect(() => {
-    const el = document.createElement("div");
-    host.after(el);
-    setPlace(el);
-    return () => el.remove();
-  }, [host]);
 
   const card = list.cards[0];
   const statement = card?.statement;
@@ -56,7 +50,7 @@ export function Approvals({ host }: { host: HTMLElement }) {
     return () => clearTimeout(t);
   }, [said]);
 
-  if (!place || !list.ready || (!card && !said)) return null;
+  if (!list.ready || (!card && !said)) return null;
   const here = list.origin === location.origin;
   const hasKey = Boolean(list.passkeys?.length);
 

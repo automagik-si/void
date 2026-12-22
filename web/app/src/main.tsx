@@ -14,7 +14,7 @@ import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layo
 import { registry, reply } from "./registry";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string };
-type ChatState = { host: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
+type ChatState = { host: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
 type Stored = Card & { by?: { name?: string; color?: string } | null };
 type Placed = Box & { el: HTMLElement; title: string };
 type Field = {
@@ -288,7 +288,7 @@ function App() {
         </div>,
         chat.host,
       )}
-      <Approvals host={chat.host} />
+      <Approvals place={chat.asks} />
     </>
   );
 }
