@@ -98,7 +98,10 @@ It prints one JSON line when ready. `mcp-ada.json` in that folder is an MCP clie
 your Lander (`arca-git`, part of [Arca](https://github.com/automagik-si/arca)). The Lander merges them with `dev`, runs every
 check in [`.arca/land.json`](./.arca/land.json) on the merged result in a sealed box, and only then moves `dev`, with a signed
 receipt. A change to `.arca/`, `package.json` or `scripts/pii-check.sh` waits until a person approves it, because those files
-decide what is checked. The script's first lines list its settings. A hosting site is only a copy.
+decide what is checked. The script's first lines list its settings.
+
+After each landing the Lander sends `dev` and the receipts to the copies you named, for example on another machine of yours. A
+hosting site is only one more copy. `arca-git verify void` checks every receipt and says when a copy is behind.
 
 ## Verification & Hygiene
 
