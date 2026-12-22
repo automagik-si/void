@@ -30,6 +30,10 @@
   let currentAudio = null;
 
   // The conversation and the canvas are drawn by web/app (Streamdown + json-render), inside this element.
+  const VIEW_KEY = "void.chat.view";
+  let terminalView = false;
+  try { terminalView = localStorage.getItem(VIEW_KEY) === "terminal"; } catch {}
+  let chatTerm = null; // { hcId, el, focus, close }: the terminal shown in place of the chat
   const chatEl = document.createElement("div");
   chatEl.id = "cs-sky-chat";
   chatEl.className = "cs-sky-chat";
@@ -43,6 +47,7 @@
     } : null;
     document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
     window.dispatchEvent(new Event("void-chat"));
+    syncTerminalView();
   }
 
   function pluginCap(id, cap) {
@@ -862,7 +867,7 @@
     if (whisperBtn) {
       whisperBtn.onclick = () => {
         if (activity?.phase === "blocked") {
-          openCopilotTerminal();
+          setTerminalView(true);
           return;
         }
         if (errored && !steps.length) {
@@ -893,20 +898,33 @@
     }
   }
 
-  // The copilot is a real program in a real terminal: this opens it beside the chat.
-  function openCopilotTerminal() {
-    if (session?.hc_id) window.VoidWorkbench?.openTab(session.hc_id, session.name);
+  // The copilot is a real program in a real terminal: this puts that terminal in the chat's place.
+  function setTerminalView(on) {
+    terminalView = on;
+    try { localStorage.setItem(VIEW_KEY, on ? "terminal" : "chat"); } catch {}
+    syncTerminalView();
+    setTimeout(focusChatBar, 60); // once it is on screen
   }
 
-  function toggleCopilotTerminal() {
-    const panel = document.getElementById("void-workbench");
-    if (panel && !panel.hidden && panel.querySelector(`[data-hc="${CSS.escape(session?.hc_id || "")}"]:not([hidden])`)) {
-      window.VoidWorkbench.toggleWorkbench();
-      focusChatBar();
-    } else openCopilotTerminal();
+  function syncTerminalView() {
+    const hcId = terminalView && phase === "connected" && window.VoidWorkbench ? session?.hc_id : null;
+    document.body.classList.toggle("chat-terminal", Boolean(hcId));
+    if (chatTerm && (chatTerm.hcId !== hcId || !chatTerm.el.isConnected)) {
+      chatTerm.close();
+      chatTerm.el.remove();
+      chatTerm = null;
+    }
+    if (!hcId || chatTerm) return;
+    const el = document.createElement("div");
+    el.className = "cs-term";
+    el.innerHTML = `<button type="button" class="cs-term-back" title="Back to the chat">Chat</button><div class="cs-term-mount"></div>`;
+    el.querySelector("button").onclick = () => setTerminalView(false);
+    stripEl.append(el);
+    chatTerm = { hcId, el, ...window.VoidWorkbench.mountTerminal(el.querySelector(".cs-term-mount"), hcId) };
   }
 
   function focusChatBar() {
+    if (chatTerm) { chatTerm.focus(); return; }
     const inp = stripEl?.querySelector("#cs-input");
     if (inp && document.activeElement !== inp) inp.focus();
   }
@@ -978,7 +996,7 @@
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
     const termBtn = stripEl.querySelector("#cs-term-btn");
-    if (termBtn) termBtn.onclick = toggleCopilotTerminal;
+    if (termBtn) termBtn.onclick = () => setTerminalView(true);
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
@@ -995,7 +1013,7 @@
         return;
       }
       // A slash command answers in the terminal, not in the chat.
-      if (/^\/[a-z]/i.test(text)) openCopilotTerminal();
+      if (/^\/[a-z]/i.test(text)) setTerminalView(true);
       await fetch("/api/copilot/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

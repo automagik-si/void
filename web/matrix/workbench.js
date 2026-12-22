@@ -147,7 +147,7 @@
     });
 
     const fitAndResize = () => {
-      if (sess.paneEl.hidden || root.hidden) return;
+      if (!sess.mountEl.offsetParent) return; // not on screen
       try {
         fit.fit();
         if (sess.ws?.readyState === WebSocket.OPEN) {
@@ -168,6 +168,8 @@
         else term.write(new Uint8Array(ev.data));
       };
       ws.onclose = () => {
+        if (sess.closed) return;
+        if (sess.reconnects) { setTimeout(() => { if (!sess.closed) connectWs(); }, 1500); return; }
         term.write("\r\n\x1b[90m[detached · click tab to reconnect]\x1b[0m\r\n");
       };
       sess.ws = ws;
@@ -187,13 +189,26 @@
     connectWs();
   }
 
+  function detachPty(sess) {
+    sess.closed = true;
+    try { sess.ro?.disconnect(); } catch {}
+    try { sess.ws?.close(); } catch {}
+    try { sess.term?.dispose(); } catch {}
+  }
+
+  /** A live terminal inside any element, such as the chat. */
+  function mountTerminal(mountEl, hcId) {
+    const sess = { id: hcId, mountEl, reconnects: true };
+    attachPty(sess);
+    return { focus: () => sess.term?.focus(), close: () => detachPty(sess) };
+  }
+
   function openTab(hcId, title = hcId, { role = "primary" } = {}) {
     ensureUi();
     if (!hcId) return;
     if (!sessions.has(hcId)) {
       const paneEl = document.createElement("div");
       paneEl.className = "wb-pane";
-      paneEl.dataset.hc = hcId;
       paneEl.innerHTML = `
         <div class="wb-pane-head">
           <span>● ${title} (${hcId})</span>
@@ -220,9 +235,7 @@
   function closeTab(hcId) {
     const sess = sessions.get(hcId);
     if (!sess) return;
-    try { sess.ro?.disconnect(); } catch {}
-    try { sess.ws?.close(); } catch {}
-    try { sess.term?.dispose(); } catch {}
+    detachPty(sess);
     sess.paneEl.remove();
     sessions.delete(hcId);
     if (activePrimaryId === hcId) {
@@ -307,7 +320,7 @@
 
   function init() {
     ensureUi();
-    window.VoidWorkbench = { openTab, closeTab, toggleWorkbench, openDefaultWorkbench };
+    window.VoidWorkbench = { mountTerminal, openTab, closeTab, toggleWorkbench, openDefaultWorkbench };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
