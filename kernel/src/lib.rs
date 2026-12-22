@@ -11,8 +11,10 @@
 pub mod contract;
 pub mod federation;
 pub mod fork;
+pub mod ontology;
 pub mod prng;
 pub mod server;
+pub mod store;
 
 use contract::{
     ActorProjection, CapabilityGrant, CapabilityKind, KernelError, VisibilityScope, WorldEvent,
@@ -92,6 +94,30 @@ impl WorldKernel {
     /// Insert or seed a world object directly (kernel bootstrap / fixture setup).
     pub fn seed_object(&mut self, obj: WorldObject) {
         self.objects.insert(obj.id.clone(), obj);
+    }
+
+    /// Append a committed change to the event log: what changed, and who changed it.
+    pub fn record_event(
+        &mut self,
+        actor_id: &str,
+        kind: &str,
+        object_id: Option<&str>,
+        visibility: VisibilityScope,
+        payload: serde_json::Value,
+    ) {
+        let seq = (self.events.len() as u64) + 1;
+        self.events.push(WorldEvent {
+            seq,
+            idempotency_key: None,
+            causal_parent_seq: seq.checked_sub(1).filter(|&s| s > 0),
+            actor_id: actor_id.to_string(),
+            kind: kind.to_string(),
+            object_id: object_id.map(String::from),
+            visibility,
+            occurred_at_ms: self.logical_clock_ms,
+            observed_at_ms: self.logical_clock_ms,
+            payload,
+        });
     }
 
     /// Optimistic version-checked claim of a task/object by an actor.
