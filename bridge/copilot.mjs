@@ -409,6 +409,8 @@ export function createCopilotManager({
     const briefPath = path.join(stateDir, `copilot-brief-${spec.id}.md`);
     const mcpPath = path.join(stateDir, `copilot-mcp-${spec.id}.json`);
     const skillPath = path.join(repoRoot, "skills", "void", "SKILL.md");
+    const canvasPath = path.join(repoRoot, "web", "matrix", "dist", "canvas-prompt.md"); // written by web/app/build.mjs
+    const canvas = fs.existsSync(canvasPath) ? fs.readFileSync(canvasPath, "utf8") : "";
 
     const lineageLines = predecessor
       ? [
@@ -435,6 +437,7 @@ export function createCopilotManager({
       ``,
       `## First Move`,
       `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,
+      ...(canvas ? [``, canvas] : []),
     ].join("\n");
 
     fs.writeFileSync(briefPath, brief);

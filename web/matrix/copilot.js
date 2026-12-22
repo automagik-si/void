@@ -29,6 +29,22 @@
   let rafId = 0;
   let currentAudio = null;
 
+  // The conversation and the canvas are drawn by web/app (Streamdown + json-render), inside this element.
+  const chatEl = document.createElement("div");
+  chatEl.id = "cs-sky-chat";
+  chatEl.className = "cs-sky-chat";
+
+  function publishChat() {
+    window.VoidChatState = session && phase === "connected" ? {
+      host: chatEl,
+      name: session.name || "Copilot",
+      messages: session.messages || [],
+      streaming: activity?.state === "working" ? String(activity.streaming_text || "").trim() : "",
+    } : null;
+    document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
+    window.dispatchEvent(new Event("void-chat"));
+  }
+
   function pluginCap(id, cap) {
     const p = plugins.find((x) => x.id === id);
     if (!p) return true; // default until loaded
@@ -206,19 +222,7 @@
     if (session) {
       session.messages = [...(session.messages || []), msg].slice(-60);
     }
-    const sky = stripEl?.querySelector("#cs-sky-chat");
-    if (!sky) return;
-    sky.removeAttribute("data-empty");
-    const line = document.createElement("div");
-    line.className = `vsc-line ${from}`;
-    line.innerHTML = `
-      <span class="vsc-author">${esc(author)}</span>
-      <span class="vsc-text">${esc(clean)}</span>
-    `;
-    const streamEl = sky.querySelector("#vsc-streaming");
-    if (streamEl) sky.insertBefore(line, streamEl);
-    else sky.appendChild(line);
-    sky.scrollTop = sky.scrollHeight;
+    publishChat();
   }
 
   function syncLiveVoiceActivity(label, phaseName = "listening") {
@@ -632,6 +636,7 @@
     traceOpen = false;
     phase = "select";
     preflightRes = null;
+    publishChat();
     document.body.classList.add("cruise-up");
     document.body.classList.remove("copilot-strip-active");
     setHangarState({ mode: "select", selected: null, hovered: null, working: false });
@@ -807,29 +812,9 @@
       traceOpen = false;
     }
 
-    // 1. Live streaming reply preview inside open sky (only while words are actively streaming)
-    const sky = stripEl?.querySelector("#cs-sky-chat");
-    if (sky) {
-      let streamLine = sky.querySelector("#vsc-streaming");
-      const preview = working ? String(activity?.streaming_text || "").trim() : "";
-      if (preview) {
-        if (!streamLine) {
-          streamLine = document.createElement("div");
-          streamLine.id = "vsc-streaming";
-          streamLine.className = "vsc-line copilot streaming";
-          sky.appendChild(streamLine);
-        }
-        streamLine.innerHTML = `
-          <span class="vsc-author">${esc(session?.name || "Copilot")}</span>
-          <span class="vsc-text">${esc(preview)}</span>
-        `;
-        sky.scrollTop = sky.scrollHeight;
-      } else if (streamLine) {
-        streamLine.remove();
-      }
-    }
+    publishChat();
 
-    // 2. Minimal 1-line live whisper + expandable trace drawer (vanishes completely when idle!)
+    // Minimal 1-line live whisper + expandable trace drawer (vanishes completely when idle!)
     const slot = stripEl?.querySelector("#cs-live-slot");
     if (!slot) return;
     if (!working && !errored) {
@@ -913,14 +898,12 @@
     hitsEl.hidden = true;
     stripEl.hidden = false;
     document.body.classList.add("cruise-up", "copilot-strip-active");
-    setHangarState({ mode: "hero", selected: sess.id, hovered: null });
 
     const msgs = Array.isArray(sess.messages) ? sess.messages : [];
     const connected = sess.status === "connected" || msgs.length > 0;
     phase = connected ? "connected" : "connecting";
     if (connected) disposeLoginTerm();
-
-    const draft = stripEl.querySelector("#cs-input")?.value || "";
+    setHangarState({ mode: connected ? "off" : "hero", selected: sess.id, hovered: null });
 
     if (!connected) {
       stripEl.innerHTML = `
@@ -937,15 +920,15 @@
     const sttOn = pluginCap("alexandria-voice", "stt");
     const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
 
+    // Rebuild the input only when it looks different, so a new message never moves the cursor.
+    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
+    if (stripEl.querySelector("#cs-form")?.dataset.look === look) {
+      renderLiveActivity();
+      return;
+    }
+    const draft = stripEl.querySelector("#cs-input")?.value || "";
+
     stripEl.innerHTML = `
-      <div class="cs-sky-chat" id="cs-sky-chat" ${msgs.length ? "" : "data-empty=\"1\""}>
-        ${msgs.slice(-8).map((m) => `
-          <div class="vsc-line ${esc(m.from)}">
-            <span class="vsc-author">${esc(m.author || (m.from === "copilot" ? sess.name : "You"))}</span>
-            <span class="vsc-text">${esc(m.text)}</span>
-          </div>
-        `).join("")}
-      </div>
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
         <input id="cs-input" type="text" autofocus placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
@@ -965,8 +948,7 @@
       </form>
     `;
 
-    const sky = stripEl.querySelector("#cs-sky-chat");
-    if (sky) sky.scrollTop = sky.scrollHeight;
+    stripEl.prepend(chatEl);
 
     const form = stripEl.querySelector("#cs-form");
     const inp = stripEl.querySelector("#cs-input");
@@ -975,6 +957,7 @@
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
+    form.dataset.look = look;
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (voiceRec) await stopVoiceTyping(false);

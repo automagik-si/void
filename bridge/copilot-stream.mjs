@@ -160,6 +160,7 @@ export function parseStreamLine(copilotId, rawLine) {
       if (ev.type === "content_block_start") {
         const blk = ev.content_block || {};
         if (blk.type === "thinking") actions.push({ kind: "thinking", label: "Reasoning…" });
+        else if (blk.type === "text") actions.push({ kind: "text_break" });
         else if (blk.type === "tool_use") actions.push({ kind: "tool_start", id: blk.id || `c_${ev.index}`, name: blk.name || "tool", params: blk.input || {} });
       } else if (ev.type === "content_block_delta") {
         const d = ev.delta || {};
@@ -226,7 +227,7 @@ export function parseStreamLine(copilotId, rawLine) {
       if (it.type === "command_execution" || it.type === "mcp_tool_call") {
         actions.push({ kind: "tool_done", id: it.id, name: it.tool || "run_command", output_preview: truncate(it.aggregated_output || it.result || "", 140) });
       } else if (it.type === "agent_message" && it.text) {
-        actions.push({ kind: "text_delta", text: it.text });
+        actions.push({ kind: "text_break" }, { kind: "text_delta", text: it.text });
       }
       return actions;
     }
@@ -427,6 +428,9 @@ export function createCopilotStream({
         activity.label = "Thinking…";
         activity.tool_name = null;
         needsImmediate = true;
+      } else if (a.kind === "text_break") {
+        // A new block of text after a tool call is a new paragraph.
+        if (activity.streaming_text) activity.streaming_text = `${activity.streaming_text.trimEnd()}\n\n`;
       } else if (a.kind === "text_delta") {
         finishOpenThinking();
         activity.state = "working";
@@ -450,7 +454,10 @@ export function createCopilotStream({
           activity.conversation_id = a.conversation_id;
         }
         if (a.usage) activity.usage = a.usage;
-        const finalResponse = (a.response || activity.streaming_text || "").trim();
+        const said = a.response || activity.streaming_text || "";
+        // The final response holds only the last block. Keep what was drawn on the canvas before it.
+        const drawn = activity.streaming_text.split("\n").filter((l) => /^\s*\{"op":/.test(l) && !said.includes(l.trim()));
+        const finalResponse = [...drawn, said].join("\n").trim();
         const usedMcp = Boolean(active?.saidViaMcp);
         activity.turn_count = (activity.turn_count || 0) + 1;
         activity.state = a.status === "error" ? "error" : "idle";

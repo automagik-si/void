@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { parseStreamLine, formatToolLabel } from "./copilot-stream.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createCopilotStream, parseStreamLine, formatToolLabel } from "./copilot-stream.mjs";
 
 // 1. Antigravity init + tool + text_delta + result
 {
@@ -90,4 +93,29 @@ import { parseStreamLine, formatToolLabel } from "./copilot-stream.mjs";
   assert.equal(formatToolLabel("read_file", { Path: "/tmp/SKILL.md" }).label, "Reading SKILL.md");
 }
 
-console.log("copilot-stream.test.mjs: all 4 suites passed");
+// 5. Text around a tool call: separate paragraphs, and what was drawn early is kept
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-fake-claude-"));
+  const patch = '{"op":"add","path":"/root","value":"a"}';
+  const block = (text) => [
+    { type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } },
+    { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } },
+  ];
+  const lines = [...block(`Looking.\n${patch}`), ...block("Found it."), { type: "result", result: "Found it.", session_id: "s" }];
+  fs.writeFileSync(path.join(dir, "out"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "claude"), `#!/bin/sh\nread -r _\ncat "${dir}/out"\nsleep 5\n`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}:${oldPath}`;
+  let done;
+  const stream = createCopilotStream({ onTurnComplete: (t) => done(t) });
+  const turn = new Promise((resolve) => { done = resolve; });
+  stream.start({ copilotId: "claude", cwd: dir });
+  stream.sendTurn("hi");
+  const result = await turn;
+  stream.stop();
+  process.env.PATH = oldPath;
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.response, `${patch}\nFound it.`);
+}
+
+console.log("copilot-stream.test.mjs: all 5 suites passed");

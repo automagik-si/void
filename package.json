@@ -9,13 +9,15 @@
     "url": "https://github.com/automagik-si/void.git"
   },
   "scripts": {
-    "dev": "bun bridge/void-bridge.mjs",
+    "web:build": "cd web/app && bun install --frozen-lockfile && bun run build",
+    "web:test": "cd web/app && bun test && bunx tsc -p .",
+    "dev": "npm run web:build && bun bridge/void-bridge.mjs",
     "kernel:build": "cargo build --release --manifest-path kernel/Cargo.toml",
     "kernel:test": "cargo test --manifest-path kernel/Cargo.toml",
     "test:bridge": "bun bridge/matrix-backend.test.mjs && bun bridge/avs-01-ui.test.mjs && bun bridge/pets-sow.test.mjs",
     "test:practice": "bun bridge/practice.test.mjs",
     "test:world-model": "bun world-model/predictor.test.mjs",
-    "test": "npm run kernel:test && npm run test:practice && npm run test:bridge && npm run test:world-model",
+    "test": "npm run kernel:test && npm run test:practice && npm run test:bridge && npm run web:test && npm run test:world-model",
     "pii:check": "bash scripts/pii-check.sh"
   }
 }

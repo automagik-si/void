@@ -36,6 +36,7 @@ Void replaces scattered chat tabs, hidden terminals, and static windows with one
 | [`world-model/`](./world-model) | Pluggable JEPA / Foresight interface + calibrated failure-inclusive baseline + strict rule-supremacy gate. |
 | [`bridge/`](./bridge) | Bun HTTP/HTTPS + Streamable HTTP MCP gateway (`void_ui` screen-action bus with split `screen:*` vs `api_read:*` telemetry, reliable DM delivery, Automagik ID OIDC PKCE/EdDSA, native PTY WebSocket bridge). |
 | [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, Metal River live telemetry, 3-Future Fork Bench, live terminals, `<50ms` HMR). |
+| [`web/app/`](./web/app) | The copilot chat and canvas: Streamdown for markdown, json-render for UI a copilot draws from its reply. `npm run web:build` writes it to `web/matrix/dist`. |
 | [`web/xr/`](./web/xr) | Dedicated 2.5D Three.js + WebXR room for Meta Quest 2 (`immersive-vr` & `immersive-ar` passthrough) synced live with the same Void gateway. |
 | [`beings/`](./beings) | Portable Being card schema (`card.json` + ephemeral `runtime.json`) so agent identities outlive individual terminal sessions. |
 

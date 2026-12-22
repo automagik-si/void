@@ -1,0 +1,101 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "streamdown/styles.css";
+@import "@fontsource-variable/dm-sans/wght.css";
+@source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@streamdown/code/dist/*.js";
+@source "../node_modules/@streamdown/mermaid/dist/*.js";
+@source "../node_modules/@json-render/shadcn/dist/*.mjs";
+@custom-variant dark (&:where(html:not([data-theme="day"]) *));
+
+/* The libraries speak shadcn's colour names; these point them at Void's own theme. */
+@theme inline {
+  --color-background: var(--vc-page);
+  --color-foreground: var(--space-ink);
+  --color-card: var(--vc-panel);
+  --color-card-foreground: var(--space-ink);
+  --color-popover: var(--vc-panel);
+  --color-popover-foreground: var(--space-ink);
+  --color-primary: var(--space-ink);
+  --color-primary-foreground: var(--vc-page);
+  --color-secondary: var(--vc-soft);
+  --color-secondary-foreground: var(--space-ink);
+  --color-muted: var(--vc-soft);
+  --color-muted-foreground: var(--space-muted);
+  --color-accent: var(--vc-soft);
+  --color-accent-foreground: var(--space-ink);
+  --color-destructive: #d64559;
+  --color-border: var(--vc-line);
+  --color-input: var(--vc-line);
+  --color-ring: var(--space-accent, #5aa8ff);
+  --color-sidebar: var(--vc-soft);
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+:root { --vc-page: #14121f; --vc-panel: #1d1a2b; --vc-soft: #2a263b; --vc-line: #3b364f; }
+:root[data-theme="day"] { --vc-page: #fffefc; --vc-panel: #ffffff; --vc-soft: #f4f1f7; --vc-line: #e2dce8; }
+
+@layer base {
+  .vc, .vc *, [data-radix-popper-content-wrapper] * { box-sizing: border-box; border: 0 solid var(--vc-line); }
+  .vc :where(button, input, select, textarea) { font: inherit; color: inherit; background: transparent; border-radius: 0; }
+  .vc :where(ul, ol, menu) { list-style: none; margin: 0; padding: 0; }
+  .vc :where(table) { border-collapse: collapse; }
+}
+.vc { font-family: var(--font-sans); color: var(--space-ink); }
+.vc :is(h1, h2, h3, h4) { font-family: inherit; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
+.vc p { color: inherit; }
+
+/* With a conversation open, the page is for reading: no ship and nothing drifting behind the words. */
+body.chat-open :is(#dust, #fleet) { display: none; }
+body.chat-open #copilot-strip {
+  top: 72px; bottom: 20px; gap: 14px; justify-content: flex-end;
+  width: min(var(--chat-width, 860px), 100vw - 40px);
+}
+body.chat-open .cs-sky-chat {
+  flex: 0 1 auto; min-height: 0; max-height: none; display: block; padding: 24px 8px 4px; overflow-y: auto; scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, transparent, #000 24px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 24px);
+}
+body.chat-open #inspect-author > span:last-child { display: none; }
+
+.vc-chat { display: flex; flex-direction: column; gap: 22px; font-size: var(--chat-text, 17px); line-height: 1.6; }
+.vc-line.human {
+  align-self: flex-end; max-width: 80%; padding: 9px 16px; border-radius: 18px 18px 4px 18px;
+  background: color-mix(in srgb, var(--space-ink) 8%, transparent); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.vc-author { display: block; margin-bottom: 4px; font: 600 12px/1.2 var(--font-mono); color: var(--space-muted); }
+.vc-drew { margin-top: 10px; padding: 4px 12px; border: 1px solid var(--vc-line); border-radius: 99px; font-size: 13px; color: var(--space-muted); cursor: pointer; }
+.vc-drew:hover { color: var(--space-ink); }
+
+.vc-prose { font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
+.vc-prose h1 { font-size: 1.4em; } .vc-prose h2 { font-size: 1.22em; } .vc-prose :is(h3, h4) { font-size: 1.08em; }
+.vc-prose :is(h1, h2, h3, h4) { margin: 1.1em 0 0.4em; }
+.vc-prose > :first-child, .vc-prose > :first-child > :first-child { margin-top: 0; }
+.vc-prose ul { list-style: disc outside; padding-left: 1.35em; } .vc-prose ol { list-style: decimal outside; padding-left: 1.5em; }
+.vc-prose li { padding: 0.15em 0; } .vc-prose li::marker { color: var(--space-muted); }
+.vc-prose :is(table, code) { font-size: 0.9em; }
+
+#void-canvas {
+  position: fixed; z-index: 60; inset: 72px 24px auto; max-height: calc(var(--canvas-share, 55) * 1vh - 72px);
+  display: flex;
+  border: 1px solid var(--vc-line); border-radius: 22px; background: var(--vc-page); box-shadow: var(--lift);
+}
+.vc-artifact { flex: 1; min-width: 0; overflow: auto; padding: 44px 28px 28px; }
+.vc-close { position: absolute; z-index: 1; top: 10px; right: 12px; width: 32px; height: 32px; border-radius: 50%; font-size: 20px; color: var(--space-muted); cursor: pointer; }
+.vc-close:hover { background: var(--vc-soft); color: var(--space-ink); }
+body.canvas-open #copilot-strip { top: calc(var(--canvas-height, 0px) + 80px); }
+@media (min-aspect-ratio: 4/3) {
+  #void-canvas { inset: 72px auto 20px 24px; width: calc(var(--canvas-share, 55) * 1vw - 36px); max-height: none; }
+  body.canvas-open #copilot-strip {
+    top: 72px; left: calc(var(--canvas-share, 55) * 1vw + 12px); transform: none;
+    width: calc((100 - var(--canvas-share, 55)) * 1vw - 36px);
+  }
+  body.canvas-open #authorship { display: none; }
+}
+
+.vc-steps { display: grid; gap: 14px; }
+.vc-steps li { display: flex; gap: 12px; align-items: baseline; }
+.vc-steps p { margin: 2px 0 0; color: var(--space-muted); font-size: 0.92em; }
+.vc-mark { flex: none; width: 1.2em; text-align: center; font-weight: 700; color: var(--space-muted); }
+[data-state="done"] > .vc-mark { color: #178a62; } [data-state="active"] > .vc-mark { color: var(--space-accent, #5aa8ff); }
+[data-state="blocked"] > .vc-mark { color: #d64559; } .vc-steps [data-state="todo"] strong { font-weight: 500; color: var(--space-muted); }

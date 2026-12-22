@@ -8,7 +8,7 @@ PATTERN='100\.66\.|hx470|macbook-pro|felipe|Felipe|t9sm|t9r9|t9sp|t9sq|t11m0|nam
 
 HITS=$(grep -rniE "$PATTERN" \
   README.md package.json docs/ kernel/src/ world-model/ bridge/ web/ beings/ scripts/matrix-office.mjs \
-  --exclude-dir=node_modules --exclude-dir=target --exclude='*.woff2' --exclude='*.png' --exclude='*.svg' || true)
+  --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist --exclude='*.woff2' --exclude='*.png' --exclude='*.svg' || true)
 
 if [[ -n "$HITS" ]]; then
   echo "PII / PRIVATE REFERENCE CHECK FAILED:"

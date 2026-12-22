@@ -30,6 +30,8 @@ function startFlight() {
   let previous = performance.now();
   let tick = 0;
   function frame(now) {
+    requestAnimationFrame(frame);
+    if (document.body.classList.contains("chat-open")) { previous = now; return; } // nothing to see behind the chat
     const dt = Math.max(0, Math.min(.2, (now-previous)/1000));
     previous = now;
     const pilot = state.renderPos.get(viewerId());
@@ -37,7 +39,6 @@ function startFlight() {
     VoidFlight.sky(now,state.cam,pilot);
     stepAvatars(now, ++tick, dt);
     window.VoidFleet?.draw(state.renderPos,state.cam);
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
