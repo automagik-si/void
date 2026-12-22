@@ -4,13 +4,15 @@
  * "No human flies alone":
  * 1. Real local preflight (hc daemon/socket, CLI binary, credentials/auth, Rust void-kernel health)
  * 2. Inline login terminal via `hc` if a chosen copilot isn't authenticated yet
- * 3. Fresh `hc` session spawn pre-wired with scoped Void MCP, copilot identity, and Void skills
+ * 3. Fresh session pre-wired with scoped Void MCP, copilot identity, and Void skills.
+ *    Claude runs in its own `hc` terminal, which anyone can attach to and which outlives the bridge.
  * 4. Direct bidirectional message bridge between the live copilot session and Void's Futuristic Chat Strip
  */
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createCopilotStream } from "./copilot-stream.mjs";
 
@@ -194,7 +196,80 @@ export function createCopilotManager({
         recordCopilotSay(response, copilot_id);
       }
     },
+    onTerminal({ copilot_id, hc_id }) {
+      const cur = readState();
+      if (!cur || cur.id !== copilot_id || cur.hc_id === hc_id) return;
+      cur.hc_id = hc_id;
+      writeState(cur);
+      onEvent({ type: "copilot_state", session: cur });
+    },
+    onLogOffset(offset) {
+      const cur = readState();
+      if (!cur?.log_path) return;
+      cur.log_offset = offset;
+      writeState(cur);
+    },
+    // Someone typed in the terminal: the chat shows the same conversation.
+    onHumanPrompt({ copilot_id, text, id }) {
+      const cur = readState();
+      if (!cur || cur.id !== copilot_id || cur.messages?.some((m) => m.id === id)) return;
+      addHumanMessage(cur, { id, text, ownerName: cur.owner_name });
+    },
   });
+
+  // A second Void on this machine (a test, a practice world) must not take over this one's terminal.
+  function terminalName(copilotId) {
+    const isDefault = ["void", "arca-void"].includes(path.basename(stateDir));
+    return `void-copilot-${copilotId}${isDefault ? "" : `-${createHash("sha256").update(path.resolve(stateDir)).digest("hex").slice(0, 6)}`}`;
+  }
+
+  function streamConfig(cur) {
+    return {
+      copilotId: cur.id,
+      cwd: cur.space_cwd || repoRoot,
+      mcpPath: cur.mcp_path || null,
+      briefPath: cur.brief_path || null,
+      mcpUrl: cur.mcp_url || null,
+      conversationId: cur.conversation_id || null,
+      termName: cur.term_name,
+      spaceSlug: cur.space_slug,
+      logPath: cur.log_path || null,
+      logOffset: cur.log_offset || 0,
+      settingsPath: path.join(stateDir, `copilot-hooks-${cur.id}.json`),
+      env: HC_ENV,
+    };
+  }
+
+  // Each session has its own event log. `cur` is changed in place.
+  function useTerminal(cur) {
+    if (cur.id !== "claude") return;
+    cur.transport = "terminal";
+    cur.term_name = terminalName(cur.id);
+    if (cur.log_path) return;
+    for (const f of fs.readdirSync(stateDir)) {
+      if (f.startsWith(`copilot-events-${cur.id}-`)) fs.rmSync(path.join(stateDir, f), { force: true });
+    }
+    cur.log_path = path.join(stateDir, `copilot-events-${cur.id}-${Date.now().toString(36)}.jsonl`);
+    cur.log_offset = 0;
+  }
+
+  // After a bridge restart: attach to the copilot that kept running, and read what it did meanwhile.
+  function resume() {
+    const cur = readState();
+    if (cur?.id !== "claude" || !cur.conversation_id) return false;
+    useTerminal(cur);
+    writeState(cur);
+    stream.start(streamConfig(cur));
+    return true;
+  }
+
+  function addHumanMessage(cur, { id, text, ownerName }) {
+    const msg = { id, from: "human", author: ownerName, text, ts: new Date().toISOString() };
+    cur.messages = [...(cur.messages || []), msg].slice(-60);
+    writeState(cur);
+    onEvent({ type: "copilot_message", message: msg, session: cur });
+    return msg;
+  }
 
   function readState() {
     try {
@@ -484,11 +559,6 @@ export function createCopilotManager({
       `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,
     ].filter(Boolean).join(" ");
 
-    // Clean up any legacy hc terminal for this copilot so zero stale sessions linger
-    const termName = `void-copilot-${spec.id}`;
-    spawnSync("hc", ["kill", termName], { env: HC_ENV, timeout: 1200 });
-    spawnSync("hc", ["rm", termName], { env: HC_ENV, timeout: 1200 });
-
     const session = {
       id: spec.id,
       name: spec.name,
@@ -503,7 +573,7 @@ export function createCopilotManager({
       previous_session_id: predecessor?.session_id || null,
       previous_session: predecessor || null,
       hc_id: null,
-      term_name: termName,
+      term_name: null,
       space_slug: spaceSlug,
       space_cwd: spaceCwd,
       mcp_url: mcpUrl,
@@ -513,16 +583,11 @@ export function createCopilotManager({
       paired_at: new Date().toISOString(),
       messages: [],
     };
+    fs.mkdirSync(stateDir, { recursive: true });
+    useTerminal(session);
     writeState(session);
 
-    stream.start({
-      copilotId: spec.id,
-      cwd: spaceCwd,
-      mcpPath,
-      briefPath,
-      mcpUrl,
-      conversationId: null,
-    });
+    stream.start(streamConfig(session));
     stream.sendTurn(kickoff);
 
     // Register copilot being in the Rust World Node
@@ -622,42 +687,15 @@ export function createCopilotManager({
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
     if (!clean) return { ok: false, status: 400, error: "text_required" };
-    const msg = {
-      id: `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      from: "human",
-      author: ownerName,
-      text: clean,
-      ts: new Date().toISOString(),
-    };
-    cur.messages = [...(cur.messages || []), msg].slice(-60);
-    writeState(cur);
-    onEvent({ type: "copilot_message", message: msg, session: cur });
+    if (cur.id === "claude" && cur.transport !== "terminal") useTerminal(cur);
+    const id = `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const msg = addHumanMessage(cur, { id, text: clean, ownerName });
 
-    // Primary path: Direct NDJSON stream-json engine (auto-resumes after bridge restart!)
-    const useStream = cur.transport === "stream-json" || !cur.hc_id;
-    if (useStream) {
-      if (cur.transport !== "stream-json") {
-        cur.transport = "stream-json";
-        writeState(cur);
-      }
-      const prompt = `[Void · ${ownerName}]: ${clean}`;
-      const r = stream.sendTurn(prompt, {
-        copilotId: cur.id,
-        cwd: cur.space_cwd || repoRoot,
-        mcpPath: cur.mcp_path || null,
-        briefPath: cur.brief_path || null,
-        mcpUrl: cur.mcp_url || null,
-        conversationId: cur.conversation_id || null,
-      });
-      return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
-    }
-
-    if (cur.hc_id) {
-      const relay = `[Void · ${ownerName}]: ${clean} (Reply via Void MCP tool void_talk(action="say", text="..."))`;
-      const s = spawnSync("hc", ["send", cur.hc_id, relay], { env: HC_ENV, encoding: "utf8", timeout: 3000 });
-      return { ok: true, message: msg, delivered: s.status === 0, session: cur };
-    }
-    return { ok: true, message: msg, delivered: false, session: cur };
+    // In a real session a slash command is a command, so it goes in exactly as typed.
+    const isCommand = cur.transport === "terminal" && /^\/[a-z]/i.test(clean);
+    // The config lets a restarted bridge attach to, or resume, this conversation.
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${ownerName}]: ${clean}`, streamConfig(cur));
+    return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 
   function eject({ actorId = null, reason = "user_requested_switch", handoffNote = null, deferStopMs = 1200 } = {}) {
@@ -669,10 +707,6 @@ export function createCopilotManager({
     const archived = archiveSession(cur, { reason, handoffNote });
     if (typeof stream.detach === "function") stream.detach(deferStopMs);
     else stream.stop();
-    if (cur.hc_id) {
-      spawnSync("hc", ["kill", cur.hc_id], { env: HC_ENV, timeout: 1500 });
-      spawnSync("hc", ["rm", cur.hc_id], { env: HC_ENV, timeout: 1500 });
-    }
     writeState(null);
     const ejectedMeta = {
       copilot_id: cur.id,
@@ -699,10 +733,6 @@ export function createCopilotManager({
     const cur = readState();
     const archived = cur ? archiveSession(cur, { reason, handoffNote }) : null;
     stream.stop();
-    if (cur?.hc_id) {
-      spawnSync("hc", ["kill", cur.hc_id], { env: HC_ENV, timeout: 1500 });
-      spawnSync("hc", ["rm", cur.hc_id], { env: HC_ENV, timeout: 1500 });
-    }
     writeState(null);
     onEvent({ type: "copilot_activity", activity: null });
     onEvent({ type: "copilot_state", session: null });
@@ -713,7 +743,7 @@ export function createCopilotManager({
     const cur = readState();
     if (!cur) return { ok: true, session: null, hc: null, activity: null };
     const info = cur.hc_id ? inspectHcTerminal(cur.hc_id) : null;
-    const hcStatus = info?.status || info?.state || null;
+    const hcStatus = info?.status?.state || info?.state || null;
     const blocked = hcStatus === "blocked";
     return {
       ok: true,
@@ -736,6 +766,7 @@ export function createCopilotManager({
     preflight,
     startInlineLogin,
     launch,
+    resume,
     markConnected,
     recordCopilotSay,
     sendHumanMessage,

@@ -36,7 +36,7 @@
           <button class="wb-btn" id="wb-close" title="Close Workbench (Ctrl+Shift+B)">×</button>
         </div>
       </div>
-      <div class="wb-panes split-2" id="wb-panes"></div>
+      <div class="wb-panes" id="wb-panes"></div>
       <div class="wb-resize-handle" id="wb-resize"></div>
     `;
     document.body.appendChild(root);
@@ -46,7 +46,6 @@
     root.querySelector("#wb-split").onclick = () => {
       splitMode = !splitMode;
       root.querySelector("#wb-split").classList.toggle("on", splitMode);
-      panesEl.classList.toggle("split-2", splitMode);
       syncPaneVisibility();
     };
     root.querySelector("#wb-side").onclick = () => {
@@ -58,6 +57,15 @@
       applyDockClass();
     };
     root.querySelector("#wb-close").onclick = () => closeWorkbench();
+
+    // The chat moves over instead of hiding behind the panel (see workbench.css).
+    const makeRoom = () => {
+      const width = root.hidden || dockMode === "full" ? 0 : root.offsetWidth;
+      document.body.style.setProperty("--wb-space", `${width}px`);
+      document.body.dataset.workbench = width ? dockMode : "";
+    };
+    new ResizeObserver(makeRoom).observe(root);
+    new MutationObserver(makeRoom).observe(root, { attributeFilter: ["hidden", "class"] });
 
     // Drag-resize width cleanly
     const handle = root.querySelector("#wb-resize");
@@ -185,6 +193,7 @@
     if (!sessions.has(hcId)) {
       const paneEl = document.createElement("div");
       paneEl.className = "wb-pane";
+      paneEl.dataset.hc = hcId;
       paneEl.innerHTML = `
         <div class="wb-pane-head">
           <span>● ${title} (${hcId})</span>
@@ -245,10 +254,13 @@
   }
 
   function syncPaneVisibility() {
+    let shown = 0;
     for (const sess of sessions.values()) {
       const show = sess.id === activePrimaryId || (splitMode && sess.id === secondaryId && sess.id !== activePrimaryId);
       sess.paneEl.hidden = !show;
+      if (show) shown++;
     }
+    panesEl.classList.toggle("split-2", shown > 1);
     fitAllVisible();
   }
 

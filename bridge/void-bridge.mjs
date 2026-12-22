@@ -3008,5 +3008,8 @@ if (process.argv.includes("--stdio")) {
     console.error(`[void-bridge] HTTPS Matrix & Quest WebXR listening on https://${HOST}:${tlsServer.port}/matrix & /xr`);
   }
 
+  // The copilot kept running while the bridge was away. It needs /mcp, so this comes last.
+  if (!PRACTICE) copilotManager.resume();
+
   console.error(`[void-bridge] v0.1.0 Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix, /xr & /mcp`);
 }

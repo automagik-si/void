@@ -601,8 +601,9 @@
     term.open(mountEl);
     setTimeout(() => { fit?.fit(); term.focus(); }, 60);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/ws/term/${encodeURIComponent(hcId)}`);
-    ws.onmessage = (ev) => term.write(ev.data);
+    const ws = new WebSocket(`${proto}//${location.host}/ws/hc/${encodeURIComponent(hcId)}?cols=${term.cols}&rows=${term.rows}`);
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = (ev) => term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
     term.onData((data) => { if (ws.readyState === 1) ws.send(data); });
     loginTerm = { term, ws, fit, hcId };
   }
@@ -860,6 +861,10 @@
     const whisperBtn = slot.querySelector("#cs-whisper");
     if (whisperBtn) {
       whisperBtn.onclick = () => {
+        if (activity?.phase === "blocked") {
+          openCopilotTerminal();
+          return;
+        }
         if (errored && !steps.length) {
           activity = null;
           renderLiveActivity();
@@ -886,6 +891,19 @@
         renderLiveActivity();
       };
     }
+  }
+
+  // The copilot is a real program in a real terminal: this opens it beside the chat.
+  function openCopilotTerminal() {
+    if (session?.hc_id) window.VoidWorkbench?.openTab(session.hc_id, session.name);
+  }
+
+  function toggleCopilotTerminal() {
+    const panel = document.getElementById("void-workbench");
+    if (panel && !panel.hidden && panel.querySelector(`[data-hc="${CSS.escape(session?.hc_id || "")}"]:not([hidden])`)) {
+      window.VoidWorkbench.toggleWorkbench();
+      focusChatBar();
+    } else openCopilotTerminal();
   }
 
   function focusChatBar() {
@@ -921,7 +939,7 @@
     const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
-    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
+    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace), sess.hc_id || null]);
     if (stripEl.querySelector("#cs-form")?.dataset.look === look) {
       renderLiveActivity();
       return;
@@ -942,6 +960,11 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
           </button>
         ` : ""}
+        ${sess.hc_id ? `
+          <button type="button" class="cs-mic-btn" id="cs-term-btn" title="${esc(sess.name)}'s terminal · hc attach ${esc(sess.term_name || sess.hc_id)}" aria-label="Open ${esc(sess.name)}'s terminal">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12.5 17H19"/></svg>
+          </button>
+        ` : ""}
         <button type="submit" class="cs-send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
@@ -954,6 +977,8 @@
     const inp = stripEl.querySelector("#cs-input");
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
+    const termBtn = stripEl.querySelector("#cs-term-btn");
+    if (termBtn) termBtn.onclick = toggleCopilotTerminal;
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping("stt");
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
@@ -969,6 +994,8 @@
         liveCall.client.sendUtterance(text);
         return;
       }
+      // A slash command answers in the terminal, not in the chat.
+      if (/^\/[a-z]/i.test(text)) openCopilotTerminal();
       await fetch("/api/copilot/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -15,9 +15,10 @@
     "kernel:build": "cargo build --release --manifest-path kernel/Cargo.toml",
     "kernel:test": "cargo test --manifest-path kernel/Cargo.toml",
     "test:bridge": "bun bridge/matrix-backend.test.mjs && bun bridge/avs-01-ui.test.mjs && bun bridge/pets-sow.test.mjs",
+    "test:copilot": "bun bridge/copilot.test.mjs && bun bridge/copilot-stream.test.mjs && bun bridge/copilot-terminal.test.mjs",
     "test:practice": "bun bridge/practice.test.mjs",
     "test:world-model": "bun world-model/predictor.test.mjs",
-    "test": "npm run kernel:test && npm run test:practice && npm run test:bridge && npm run web:test && npm run test:world-model",
+    "test": "npm run kernel:test && npm run test:practice && npm run test:copilot && npm run test:bridge && npm run web:test && npm run test:world-model",
     "pii:check": "bash scripts/pii-check.sh"
   }
 }

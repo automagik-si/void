@@ -20,6 +20,15 @@
 #void-workbench.dock-right { left: auto; right: 16px; }
 #void-workbench.dock-full { left: 16px; right: 16px; width: auto; top: 68px; bottom: 16px; }
 
+/* A conversation stays readable beside an open terminal. */
+@media (min-width: 900px) {
+  body.chat-open:not(.canvas-open):is([data-workbench="left"], [data-workbench="right"]) #copilot-strip {
+    width: min(var(--chat-width, 860px), 100vw - var(--wb-space) - 64px);
+  }
+  body.chat-open:not(.canvas-open)[data-workbench="left"] #copilot-strip { left: calc(50% + var(--wb-space) / 2); }
+  body.chat-open:not(.canvas-open)[data-workbench="right"] #copilot-strip { left: calc(50% - var(--wb-space) / 2); }
+}
+
 .wb-bar {
   display: flex;
   align-items: center;
