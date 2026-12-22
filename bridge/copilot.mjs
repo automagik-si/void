@@ -508,7 +508,7 @@ export function createCopilotManager({
       `# Void Ship Copilot — ${spec.name}`,
       ``,
       `You are **${spec.name}**, paired as **${ownerName}**'s personal Ship Copilot inside **Void**.`,
-      `Follow the global **void** skill (${skillPath}) and use your connected **Void MCP** tools (\`void_talk\`, \`void_sense\`, \`void_pilot\`, \`void_script\`, \`void_admin\`). Never use raw curl.`,
+      `Follow the global **void** skill (${skillPath}) and use your connected **Void MCP** tools (\`void_talk\`, \`void_sense\`, \`void_pilot\`, \`void_script\`, \`void_admin\`, \`void_purpose\`). Never use raw curl.`,
       ``,
       `## Switching Ships / Ejecting`,
       `If ${ownerName} asks to switch copilots/ships or return to the ship selection hangar (e.g. "trocar de nave", "trocar pro claude/codex/alex/antigravity", "voltar pra seleção de naves", "eject"), immediately call \`void_pilot({ action: "eject", reason: "...", handoff_note: "..." })\`. Write a concise, honest \`handoff_note\` capturing key lessons, mistakes, or unfinished context so your next fresh session can learn from it.`,
@@ -704,6 +704,14 @@ export function createCopilotManager({
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 
+  /** News from Void itself. It starts a turn like a message does, but the chat does not show it as the person's. */
+  function tell(from, text) {
+    const cur = readState();
+    if (!cur?.conversation_id) return false;
+    if (cur.transport !== "terminal") useTerminal(cur);
+    return Boolean(stream.sendTurn(`[Void · ${from}]: ${text}`, streamConfig(cur)).ok);
+  }
+
   function eject({ actorId = null, reason = "user_requested_switch", handoffNote = null, deferStopMs = 1200 } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
@@ -776,6 +784,7 @@ export function createCopilotManager({
     markConnected,
     recordCopilotSay,
     sendHumanMessage,
+    tell,
     eject,
     unpair,
   };

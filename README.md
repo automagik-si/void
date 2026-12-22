@@ -78,7 +78,8 @@ Open the details line under the last message and press `Terminal` to put that te
 - Each agent runs in its own Firecracker microVM, with its own disk, 4 GB of memory and no network card. It sees nothing of this computer or of other agents, and reaches only its model. It cannot browse the web or download anything.
 - `scripts/vm-setup.sh` makes the files the microVMs start from, without root. Until you run it, or without `/dev/kvm`, an agent runs in a bubblewrap jail instead: it writes only in its copy and does not see your home folder, but it can read this computer's system files.
 - It signs in with a copy of your Claude Code sign-in that cannot be renewed. A long purpose needs another Claude Code session on the computer, such as your copilot, to keep that fresh.
-- Its commits stay with it until somebody lands them. The card says so, and asks before it throws them away. From a microVM they come out as `<copy>/work.bundle`: `git fetch <copy>/work.bundle HEAD`.
+- Every change to Void goes through your copilot: when an agent ends with commits, Void tells the copilot, which reads them, tests them and lands them. An agent the copilot started also sends it its questions and results.
+- Its commits stay with it until then. The card says so, and asks before it throws them away. From a microVM they come out as `<copy>/work.bundle`: `git fetch <copy>/work.bundle HEAD`.
 - `VOID_PURPOSE_MAX` is how many may run at once (default 4 in microVMs, 1 in the jail). `VOID_PURPOSE_DIR` is where the copies go, and `VOID_VM_DIR` where the microVM files are.
 
 It needs `hc`, `bwrap` and Claude Code on Linux, and `mksquashfs` and `mkfs.ext4` for microVMs.

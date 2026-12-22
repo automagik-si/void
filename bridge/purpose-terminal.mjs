@@ -202,6 +202,9 @@ export function createPurposeHost({ env: inherited = process.env, home = os.home
   });
 
   return {
+    /** What `git fetch` takes to bring its commits in. */
+    source: (p) => (inVm(p) ? path.join(p.copy, "work.bundle") : p.copy),
+
     /** How many agents may run at once. Only a machine limits the memory and processor one can take. */
     max: () => (machineFiles(vmDir) ? 4 : 1),
 

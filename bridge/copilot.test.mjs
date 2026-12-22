@@ -164,7 +164,19 @@ try {
   assert.match(bridgeSrc, /enum:\s*\["fly_to", "follow", "dock", "emote", "where", "eject"\]/);
   assert.match(bridgeSrc, /handoff_note:\s*\{/);
 
-  console.log("copilot.test.mjs: all 7 suites passed");
+  // 8. News from Void reaches the copilot, and the chat does not show it as something its human said
+  const before = mgr.getState().messages?.length || 0;
+  const sent = fake.turns.length;
+  assert.equal(mgr.tell("purposes", "An agent ended."), false, "nobody to tell before the conversation exists");
+  assert.equal(fake.turns.length, sent);
+  fake.emitInit(mgr.getState().id, "session-1000");
+  assert.equal(mgr.tell("purposes", "An agent ended."), true);
+  assert.equal(fake.turns.at(-1), "[Void · purposes]: An agent ended.");
+  assert.equal(mgr.getState().messages?.length || 0, before);
+  mgr.unpair();
+  assert.equal(mgr.tell("purposes", "x"), false);
+
+  console.log("copilot.test.mjs: all 8 suites passed");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

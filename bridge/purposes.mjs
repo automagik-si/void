@@ -37,7 +37,7 @@ export const PURPOSE_TOOL = {
       ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60 (action='start')." },
       id: { type: "string", description: "Purpose id (stop, answer, dismiss)." },
       text: { type: "string", description: "The answer to its question (action='answer')." },
-      force: { type: "boolean", description: "Dismiss even though its work was never brought into Void. Only after the person said it can be thrown away." },
+      force: { type: "boolean", description: "Dismiss even though its work was never brought into Void. Only after you landed it, or the person said it can be thrown away." },
     },
     required: ["action"],
   },
@@ -75,6 +75,7 @@ export function createPurposeManager({
   repoRoot,
   workDir = process.env.VOID_PURPOSE_DIR || path.join(stateDir, "purposes"),
   onEvent = () => {},
+  onNews = () => {}, // for the copilot: every change to Void goes through it
   host = createPurposeHost(),
   max = Number(process.env.VOID_PURPOSE_MAX) || host.max(),
   now = Date.now,
@@ -183,10 +184,29 @@ export function createPurposeManager({
       }
       remove(s.runDir);
       p.own.swept = true;
+      reportEnd(p, s);
     } catch (err) {
       console.error(`[purposes] cleaning up ${p.id}: ${err.message}`);
     }
     if (records.includes(p)) changed();
+  }
+
+  // The agent's words are quoted, last, and named as such: the copilot must not take them for the person's.
+  const news = (p, what, words) => onNews(`${what}
+
+Purpose ${p.id}, started by ${p.created_by === "copilot" ? "you" : "your human"}: ${p.goal}
+
+This note is from Void, not from your human. What follows is what the agent wrote:
+${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
+
+  function reportEnd(p, s) {
+    const mine = p.created_by === "copilot" && p.status !== "stopped";
+    if (!records.includes(p) || !(mine || p.commits || p.unsaved)) return;
+    const left = [
+      p.commits && `It made ${p.commits} commit${p.commits > 1 ? "s" : ""}. Read before landing: git fetch ${host.source(s)} HEAD`,
+      p.unsaved && "It left changes that it did not commit.",
+    ].filter(Boolean).join(" ");
+    news(p, `An agent's purpose ended: ${p.status}. ${left || "It changed no code."}`, p.result || "(nothing)");
   }
 
   function turnEnded(p, action) {
@@ -198,7 +218,12 @@ export function createPurposeManager({
     const said = (action.response || p.own.said || "").trim();
     e.blocked = false;
     // The whole message is kept: what comes before the question can matter to answer it.
-    if (QUESTION.test(said)) return set(p, { status: "waiting", question: said.replace(QUESTION, "").trim() || said, doing: "" });
+    if (QUESTION.test(said)) {
+      set(p, { status: "waiting", question: said.replace(QUESTION, "").trim() || said, doing: "" });
+      // Whoever gave the goal answers.
+      if (p.created_by === "copilot") news(p, "An agent asks you something. Answer with void_purpose (action='answer'). If only your human can know, ask them.", p.question);
+      return;
+    }
     end(p, "done", said || "The agent finished without writing a result.");
   }
 

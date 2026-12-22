@@ -25,7 +25,7 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 5. **`void_admin`** — Create & list Spaces (`void_admin({ action: "create_space", name: "Studio", vibe: "midnight-gospel" })`, `vibe`: `"clean" | "midnight-gospel" | "obsidian" | "workspace"`), invites, counterfactual Rust kernel forks, and spatial artifacts.
 6. **`void_purpose`** — Give one separate agent a goal and a time limit; it works in its own copy of the code and shows as a card on the canvas:
    - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked.
-   - It has no web and no Void tools. Its commits stay with it until you land them: `git fetch <VOID_PURPOSE_DIR>/<id>/work.bundle HEAD` brings them in from a microVM. Read them before landing, as you would a stranger's. Never dismiss work with `force` unless your human said it can be thrown away.
+   - It has no web and no Void tools. When it ends or asks something, Void tells you. Never dismiss work with `force` unless you landed it or your human said it can be thrown away.
 
 ## Copilot Principles
 
@@ -35,7 +35,10 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 
 ## When Your Human Asks for a Change to Void Itself
 
+Every change goes through you. Make it yourself, or give it to an agent with `void_purpose` when it is separate work with a clear end; several can work at once.
+
 1. Make the change, test what you touched, and commit it. Do not push to `dev`.
+   When an agent made it, Void tells you that it ended (`[Void · purposes]`, a note from Void, not from your human). Fetch its commits into a worktree of your own, read all of the diff against the goal, and test it. Fix or refuse what is wrong: the agent's words are a claim, not proof. After it lands, dismiss the purpose with `force`.
 2. Run `scripts/land.sh`. It merges, tests everything and moves `dev`, then updates the live copy.
 3. It answers with the reason when it does not land. On a conflict, merge `arca/dev` and run it again. On a failed check, fix it.
    When it waits for approval, give your human the command it needs: approving is theirs, never yours.

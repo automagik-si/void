@@ -129,6 +129,7 @@ const purposeManager = createPurposeManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
   onEvent: (evt) => broadcastMatrixEvent(evt),
+  onNews: (text) => copilotManager.tell("purposes", text),
 });
 
 const pluginHost = await createPluginHost({
