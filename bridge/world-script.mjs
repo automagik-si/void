@@ -162,7 +162,7 @@ export function createScriptEngine({
       },
       upsertObject: (spec = {}) => {
         guardOp("upsertObject", spec.id || "");
-        return upsertObject({ ...spec, owner: spec.owner || author });
+        return upsertObject({ ...spec, owner: spec.owner || author, actor_id: author });
       },
       node: () => {
         guardOp("node", "self");

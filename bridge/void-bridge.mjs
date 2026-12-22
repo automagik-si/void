@@ -82,17 +82,29 @@ import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createPractice } from "./practice.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const HOME = process.env.HOME || "/tmp";
 const SOCK_PATH = process.env.VOID_SOCK || process.env.ARCA_VOID_SOCK || "/tmp/void.sock";
-const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || "0.0.0.0";
+const PRACTICE = process.env.VOID_PRACTICE === "1";
+const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || (PRACTICE ? "127.0.0.1" : "0.0.0.0");
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
 const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_HTTPS_PORT || 7743);
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
 const OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
 const OWNER_NAME = (process.env.VOID_OWNER_NAME || "Owner").trim();
 const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
+
+// A practice bridge fails here, before it listens, unless the kernel says its world is practice.
+const practice = PRACTICE
+  ? await createPractice({
+      kernelUrl: KERNEL_URL,
+      kernelTokenFile: process.env.VOID_KERNEL_TOKEN_FILE || null,
+      loginsFile: process.env.VOID_PRACTICE_LOGINS_FILE,
+      isValidActor: (id) => canonicalActorId(id) === id && !isHumanAddress(id),
+    })
+  : null;
 
 const copilotManager = createCopilotManager({
   stateDir: STATE_DIR,
@@ -286,6 +298,7 @@ function getTelemetrySummary(limit = 25) {
 /* -------------------- Direct Unix Socket RPC (optional native host) -------------------- */
 
 function rpcVoid(payloadObj, timeoutMs = 3000) {
+  if (practice) return Promise.reject(new Error("practice worlds have no native host"));
   const t0 = performance.now();
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(SOCK_PATH);
@@ -1583,19 +1596,22 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: { listChanged: true }, resources: { subscribe: true, listChanged: true } },
           serverInfo: { name: "void-mcp", version: "0.2.0" },
-          instructions: "You pilot a live ship/avatar inside Void Matrix alongside humans (Automagik ID) and agents. Zero-shot loop: 1) `void_pilot` to fly_to(x,y)/follow(actor)/dock(room)/where; 2) `void_sense` to read world/viewport/screenshot; 3) `void_talk` to say/read messages; 4) `void_view` for camera & panels.",
+          instructions: practice ? practice.instructions : "You pilot a live ship/avatar inside Void Matrix alongside humans (Automagik ID) and agents. Zero-shot loop: 1) `void_pilot` to fly_to(x,y)/follow(actor)/dock(room)/where; 2) `void_sense` to read world/viewport/screenshot; 3) `void_talk` to say/read messages; 4) `void_view` for camera & panels.",
         },
       };
     }
     if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
-    if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+    if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: practice ? practice.tools : TOOLS } };
     if (method === "tools/call") {
-      const payload = await handleToolCall(params?.name, params?.arguments || {}, sid, meta);
+      const payload = practice
+        ? await practice.call(params?.name, params?.arguments || {}, meta.actor)
+        : await handleToolCall(params?.name, params?.arguments || {}, sid, meta);
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError: payload?.ok === false } };
     }
-    if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: RESOURCES } };
+    if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: practice ? [] : RESOURCES } };
     if (method === "prompts/list") return { jsonrpc: "2.0", id, result: { prompts: [] } };
     if (method === "resources/read") {
+      if (practice) throw new Error(`Unknown resource URI: ${params?.uri}`);
       const text = await handleResourceRead(params?.uri);
       return { jsonrpc: "2.0", id, result: { contents: [{ uri: params?.uri, mimeType: "application/json", text }] } };
     }
@@ -1752,6 +1768,8 @@ if (process.argv.includes("--stdio")) {
   const handleHttpRequest = async (req, srv) => {
       const url = new URL(req.url);
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+      if (practice && url.pathname === "/health") return Response.json({ ok: true, service: "void-bridge", mode: "practice" });
+      if (practice && url.pathname !== "/mcp") return Response.json({ ok: false, error: "practice_serves_only_mcp" }, { status: 404 });
 
       const cookie = req.headers.get("cookie");
       const human = getHumanByCookie(cookie);
@@ -2549,13 +2567,23 @@ if (process.argv.includes("--stdio")) {
       }
 
       if (url.pathname === "/mcp") {
+        const practiceActor = practice?.actorFor(req.headers.get("authorization"));
+        if (practice) {
+          if (!practiceActor) return Response.json({ ok: false, error: "login_required" }, { status: 401 });
+          const named = url.searchParams.get("actor") || req.headers.get("x-void-actor");
+          const session = sessions.get(req.headers.get("mcp-session-id"));
+          if ((named && named !== practiceActor) || (session && session.agentId !== practiceActor)) {
+            return Response.json({ ok: false, error: "identity_is_fixed", me: practiceActor }, { status: 403 });
+          }
+        }
         if (req.method === "DELETE") {
           const sid = req.headers.get("mcp-session-id");
           if (sid && sessions.has(sid)) {
             const s = sessions.get(sid);
             sessions.delete(sid);
             disconnectActorMcp(s.agentId);
-            if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
+            if (practice) await practice.leave(practiceActor);
+            else if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
               rpcVoid({ cmd: "agent_leave", id: s.agentId }, 500).catch(() => {});
             }
           }
@@ -2601,8 +2629,12 @@ if (process.argv.includes("--stdio")) {
           if (isInit) sid = crypto.randomUUID();
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
-          const meta = { actor: url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
-          if (isInit && meta.actor) {
+          const meta = { actor: practiceActor || url.searchParams.get("actor") || req.headers.get("x-void-actor") || null };
+          if (isInit && practice) {
+            try { await practice.join(practiceActor, body.params?.clientInfo?.name || practiceActor); } catch (err) {
+              return Response.json({ jsonrpc: "2.0", id: body.id ?? null, error: { code: -32000, message: err.message } }, { status: 503 });
+            }
+          } else if (isInit && meta.actor) {
             const rawActor = String(meta.actor);
             const activeCopilot = copilotManager.getState();
             const isCopilot = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, rawActor));

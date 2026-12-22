@@ -71,6 +71,16 @@ Open:
 | `VOID_OWNER_ID` / `VOID_OWNER_NAME` | `owner` / `Owner` | Local host human identity when running unauthenticated |
 | `AUTOMAGIK_ID_ISSUER` | `https://id.automagik.si/api/auth` | OIDC issuer for Automagik ID human login & RFC 8628 agent pairing |
 
+## Practice spaces
+
+A practice space is a private world where nothing reaches the real one. The kernel checks every object against the world's ontology and records every change with its actor.
+
+```bash
+bun scripts/practice-space.mjs --dir /path/to/space --actor ada
+```
+
+It prints one JSON line when ready. `mcp-ada.json` in that folder is an MCP client config holding Ada's login. Stop it with SIGTERM; start it again with the same folder to continue the same world, or delete the folder. Add `--kernel-url` and `--kernel-token-file` to use a kernel that runs inside an Arca microVM ([`deploy/arca/void-node.json`](./deploy/arca/void-node.json)).
+
 ## Verification & Hygiene
 
 ```bash
