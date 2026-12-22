@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createCopilotStream } from "./copilot-stream.mjs";
-import { createRecordReader, hookSettings } from "./copilot-terminal.mjs";
+import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
+import { hookSettings } from "./copilot-terminal.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-terminal-"));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -12,11 +13,12 @@ const patch = '{"op":"add","path":"/root","value":"a"}';
 
 // The real engine with a stand-in for the hc terminal.
 function setup(cfg = {}) {
+  const { copilotId = "claude" } = cfg;
   const t = { turns: [], typed: [], offsets: [], sent: [], opened: [], interrupts: 0, closes: [], on: null, end: 0 };
   t.stream = createCopilotStream({
     onTurnComplete: (x) => t.turns.push(x),
     onHumanPrompt: (x) => t.typed.push(x),
-    onLogOffset: (x) => t.offsets.push(x),
+    onLogOffset: (x) => t.offsets.push(x.offset),
     terminalFactory: (_, on) => {
       t.on = on;
       return {
@@ -24,20 +26,21 @@ function setup(cfg = {}) {
         send: async (text, sessionId, fresh) => { t.sent.push({ text, sessionId, fresh }); return t.sendResult || { ok: true }; },
         interrupt: async () => { t.interrupts++; },
         close: (o = {}) => { t.closes.push(o); },
-        readLog() {}, trimLog() {},
+        position: () => ({ path: "log", offset: t.end }), trimLog() {},
       };
     },
   });
-  t.rec = (hook_event_name, fields = {}) => t.on.onRecord({ hook_event_name, prompt_id: "p1", ...fields }, (t.end += 10));
+  t.raw = (rec) => { t.end += 10; t.on.onRecord(rec); };
+  t.rec = (hook_event_name, fields = {}) => t.raw({ hook_event_name, prompt_id: "p1", ...fields });
   t.text = (message_id, index, delta, prompt_id = "p1") => t.rec("MessageDisplay", { message_id, index, delta, prompt_id });
-  t.stream.start({ copilotId: "claude", cwd: dir, ...cfg });
+  t.stream.start({ copilotId, cwd: dir, ...cfg });
   return t;
 }
 
 try {
   // 1. Batches logged out of order are put back in order; a subagent's events are ignored
   {
-    const r = createRecordReader();
+    const r = COPILOT_PROGRAMS.claude.createReader();
     const show = (index, delta, extra = {}) => r.read({ hook_event_name: "MessageDisplay", message_id: "m", index, delta, ...extra });
     assert.deepEqual(show(1, "b"), [{ kind: "text_break" }]);
     assert.deepEqual(show(0, "a"), [{ kind: "text_delta", text: "a" }, { kind: "text_delta", text: "b" }]);
@@ -70,7 +73,7 @@ try {
   // 3. Typed in the terminal: reaches the chat. Notes from hc and commands from the chat do not.
   {
     const t = setup({ conversationId: "s1" });
-    assert.deepEqual(t.opened, [{ sessionId: "s1" }]);
+    assert.deepEqual(t.opened, [{ sessionId: "s1", attachOnly: false }]);
     t.rec("UserPromptSubmit", { prompt: "typed by hand" });
     t.rec("UserPromptSubmit", { prompt: '<hc from="t7 review">done</hc>' });
     t.stream.sendTurn("/verify the build");
@@ -98,6 +101,14 @@ try {
     await wait(760);
     assert.equal(t.stream.getActivity().state, "idle");
     assert.equal(t.turns[0].response, "Half an answer");
+    t.stream.sendTurn("again");
+    t.on.onStatus("idle");
+    await wait(760);
+    assert.equal(t.stream.getActivity().state, "working", "idle while the message waits to be picked up is not the end");
+    t.on.onStatus("working");
+    t.on.onStatus("idle");
+    await wait(760);
+    assert.equal(t.turns[1].response, "", "an empty turn does not repeat the last answer");
   }
 
   // 6. Blocked on a question, then answered
@@ -131,7 +142,105 @@ try {
     assert.deepEqual(t.closes, [{}, { kill: true }]);
   }
 
-  // 9. The hook script: whole records under parallel writes, patches hidden on screen only, never exit 2
+  // 9. Codex: whole messages, commands taken from its scripts, its own end of turn
+  {
+    const t = setup({ copilotId: "codex" });
+    const event = (payload) => t.raw({ type: "event_msg", payload: { turn_id: "t1", ...payload } });
+    const said = (type, text) => event({ type: "item_completed", item: { type, content: [{ text }] } });
+    t.on.onSession("cx-1");
+    said("UserMessage", "typed by hand");
+    assert.deepEqual(t.typed.map((x) => x.text), ["typed by hand"]);
+    said("AgentMessage", "On it.");
+    t.raw({ type: "response_item", payload: { type: "custom_tool_call", call_id: "c1", name: "exec", input: 'await tools.exec_command({cmd:"cargo \\"x\\" test"})' } });
+    assert.equal(t.stream.getActivity().label, 'Running cargo "x" test');
+    t.raw({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1" } });
+    said("AgentMessage", "Done.");
+    event({ type: "task_complete", last_agent_message: "Done." });
+    assert.deepEqual(t.turns.map((x) => [x.response, x.conversation_id]), [["Done.", "cx-1"]]);
+  }
+
+  // 10. Antigravity: no end of turn in its log, so the state from hc ends it with the last message
+  {
+    const t = setup({ copilotId: "antigravity" });
+    t.stream.sendTurn("[Void · Captain]: hi");
+    t.on.onStatus("working");
+    t.raw({ type: "USER_INPUT", source: "USER_EXPLICIT", content: "<USER_REQUEST>\n[Void · Captain]: hi\n</USER_REQUEST>\n<USER_SETTINGS>x" });
+    t.raw({ type: "PLANNER_RESPONSE", step_index: 1, content: "Looking.", tool_calls: [{ name: "run_command", args: { CommandLine: '"ls"' } }] });
+    assert.equal(t.stream.getActivity().label, "Running ls");
+    t.raw({ type: "GENERIC" });
+    t.raw({ type: "PLANNER_RESPONSE", step_index: 3, content: "All good." });
+    t.on.onStatus("done");
+    await wait(760);
+    assert.equal(t.typed.length, 0);
+    assert.deepEqual(t.turns.map((x) => x.response), ["All good."]);
+    // Read again by a restarted bridge, after its state was already "done"
+    t.raw({ type: "PLANNER_RESPONSE", step_index: 4, content: "Later." });
+    await wait(760);
+    assert.equal(t.stream.getActivity().state, "idle");
+    assert.equal(t.turns[1].response, "Later.");
+  }
+
+  // 11. Alex: the reply ends the turn, an unreachable model is said out loud, and it is not reopened when closed
+  {
+    const t = setup({ copilotId: "alex", conversationId: "alex-tui-1-2" });
+    assert.equal(t.opened[0].attachOnly, true);
+    t.stream.sendTurn("hi");
+    t.raw({ type: "llm_retry_incident", http_status: 503 });
+    assert.match(t.stream.getActivity().label, /not answering \(503\)/);
+    t.raw({ type: "message", finish_reason: "tool_calls", message: { role: "assistant", content: [{ type: "toolCall", id: "a", name: "bash", arguments: { command: "ls" } }] } });
+    assert.equal(t.stream.getActivity().label, "Running ls");
+    t.raw({ type: "tool_result", tool_call_id: "a", ok: true, output_preview: "x" });
+    t.raw({ type: "message", finish_reason: "stop", message: { role: "assistant", content: [{ type: "thinking", thinking: "…" }, { type: "text", text: "Hello." }] } });
+    assert.equal(t.turns[0].response, "Hello.");
+  }
+
+  // 12. A message sent while the program is asking something is reported, and the turn stays open
+  {
+    const t = setup({ conversationId: "s1" });
+    t.on.onStatus("blocked");
+    t.sendResult = { ok: false, error: "terminal is waiting on a dialog (typing would answer its dialog)" };
+    t.stream.sendTurn("hi");
+    await wait(5);
+    const a = t.stream.getActivity();
+    assert.deepEqual([a.state, a.phase, a.label], ["working", "blocked", "Not sent: answer the terminal first"]);
+  }
+
+  // 13. How each program is started: resuming, its first message, and only Void's tools pre-approved in Codex
+  {
+    const argv = (id, opts) => COPILOT_PROGRAMS[id].argv({ mcpUrl: "http://x/mcp", settingsPath: "/s" }, { sessionId: null, prompt: null, ...opts });
+    const codex = argv("codex", { sessionId: "c1", prompt: "hi" });
+    assert.deepEqual(codex.slice(-3), ["resume", "c1", "hi"]);
+    assert.deepEqual(codex.filter((x) => /approv|bypass/.test(x)), ['mcp_servers.void.default_tools_approval_mode="approve"']);
+    assert.deepEqual(argv("antigravity", { sessionId: "a1", prompt: "hi" }).slice(-4), ["--conversation", "a1", "-i", "hi"]);
+    assert.deepEqual(argv("claude", { sessionId: "k1", prompt: "hi" }).slice(-5), ["--resume", "k1", "--settings", "/s", "hi"]);
+    assert.deepEqual(argv("alex", {}), ["alex", "tui"]);
+  }
+
+  // 14. After "new conversation" a program can hold two logs: the one written last is followed
+  {
+    const agy = path.join(dir, ".gemini", "antigravity-cli");
+    const script = `
+      import fs from "node:fs";
+      import { COPILOT_PROGRAMS } from ${JSON.stringify(path.join(import.meta.dirname, "copilot-programs.mjs"))};
+      fs.mkdirSync("${agy}/presence", { recursive: true });
+      const touch = (file, time) => { fs.writeFileSync(file, "{}\\n"); fs.utimesSync(file, time, time); };
+      fs.mkdirSync("${dir}/alex/x", { recursive: true });
+      const see = () => ["antigravity", "alex"].map((k) => COPILOT_PROGRAMS[k].findLog(process.pid)?.sessionId.replace(String(process.pid), "PID") ?? null);
+      const seen = [see()];
+      for (const [id, time] of [["one", 100], ["two", 200], ["three", 150]]) {
+        fs.openSync("${agy}/presence/" + id + ".lock", "w");
+        const logs = "${agy}/brain/" + id + "/.system_generated/logs";
+        fs.mkdirSync(logs, { recursive: true });
+        touch(logs + "/transcript_full.jsonl", time);
+        touch("${dir}/alex/x/alex-tui-" + time + "-" + process.pid + ".jsonl", time);
+        seen.push(see());
+      }
+      console.log(JSON.stringify(seen));`;
+    const out = execFileSync(process.execPath, ["-e", script], { env: { ...process.env, HOME: dir, ALEX_SESSIONS_DIR: path.join(dir, "alex") }, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(out), [[null, null], ["one", "alex-tui-100-PID"], ["two", "alex-tui-200-PID"], ["two", "alex-tui-200-PID"]]);
+  }
+
+  // 15. The hook script: whole records under parallel writes, patches hidden on screen only, never exit 2
   {
     const log = path.join(dir, "it's a log.jsonl");
     const command = hookSettings(log).hooks.MessageDisplay[0].hooks[0].command;
@@ -153,7 +262,7 @@ try {
     execFileSync("sh", ["-c", broken], { input: "{}", stdio: ["pipe", "ignore", "ignore"] }); // throws unless exit 0
   }
 
-  console.log("copilot-terminal.test.mjs: all 9 suites passed");
+  console.log("copilot-terminal.test.mjs: all 15 suites passed");
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -1,20 +1,19 @@
 /**
  * Void Copilot Stream Engine
  *
- * Emits real-time normalized activity (thinking, tool calls, streaming text deltas,
- * timings, token usage) over Void SSE, with zero terminal scraping.
- *   - Claude (`claude`) runs in its own `hc` terminal: see copilot-terminal.mjs.
- *   - Antigravity (`agy`), Codex (`codex`) and Alex (`alex`) are still children of the
- *     bridge, driven over their NDJSON pipes.
+ * Emits real-time normalized activity (thinking, tool calls, streaming text, timings) over
+ * Void SSE. Every copilot runs in its own `hc` terminal (copilot-terminal.mjs); nothing here
+ * owns a process or scrapes a screen.
  */
 
-import { spawn } from "node:child_process";
 import path from "node:path";
-import { createCopilotTerminal, createRecordReader } from "./copilot-terminal.mjs";
+import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
+import { createCopilotTerminal } from "./copilot-terminal.mjs";
 
 const MAX_STEPS = 40;
 const DELTA_THROTTLE_MS = 90;
-const NO_STOP_MS = 700; // an interrupted turn has no Stop event
+const NO_STOP_MS = 700; // an interrupted turn, and any turn of Antigravity, ends without a record
+const PICKUP_MS = 20_000; // how long a sent message may wait before the program starts on it
 
 function truncate(s, max = 44) {
   const clean = String(s || "").replace(/\s+/g, " ").trim();
@@ -68,141 +67,6 @@ export function formatToolLabel(rawName, params = {}) {
   return { label: `Calling ${truncate(pretty, 30)}`, detail: truncate(JSON.stringify(p), 80) };
 }
 
-/**
- * Pure parser for a single NDJSON event line from any supported copilot.
- * Returns zero or more normalized actions:
- *   - { kind: "init", conversation_id, tools }
- *   - { kind: "thinking", label? }
- *   - { kind: "tool_start", id?, name, params }
- *   - { kind: "tool_done", id?, name, duration_ms?, output_preview?, error? }
- *   - { kind: "text_delta", text }
- *   - { kind: "usage", usage }
- *   - { kind: "result", status, response, duration_ms?, usage?, error? }
- */
-export function parseStreamLine(copilotId, rawLine) {
-  const line = String(rawLine || "").trim();
-  if (!line || line[0] !== "{") return [];
-  let obj;
-  try {
-    obj = JSON.parse(line);
-  } catch {
-    return [];
-  }
-
-  const actions = [];
-
-  // 1. Antigravity (`agy --output-format stream-json`)
-  if (obj.event) {
-    if (obj.event === "init") {
-      actions.push({
-        kind: "init",
-        conversation_id: obj.conversation_id || obj.init?.conversation_id || null,
-        tools: Array.isArray(obj.init?.tools) ? obj.init.tools : [],
-      });
-      return actions;
-    }
-    if (obj.event === "step_update" && obj.step_update) {
-      const su = obj.step_update;
-      const stepKey = `agy_${su.step_index ?? 0}`;
-      if (su.step_type === "user_input") {
-        actions.push({ kind: "thinking", label: "Thinking…" });
-      } else if (su.step_type === "tool") {
-        const tName = su.tool_name || su.tool_info?.name || "tool";
-        const tParams = su.tool_info?.parameters || {};
-        if (su.state === "ACTIVE") {
-          actions.push({ kind: "tool_start", id: stepKey, name: tName, params: tParams });
-        } else {
-          actions.push({
-            kind: "tool_done",
-            id: stepKey,
-            name: tName,
-            duration_ms: su.duration_seconds ? Math.round(su.duration_seconds * 1000) : null,
-            output_preview: truncate(su.tool_info?.output || "", 140),
-            error: su.state === "ERROR" ? (su.error || "tool_error") : null,
-          });
-        }
-      } else if (su.step_type === "agent_response") {
-        if (su.thinking_delta) {
-          actions.push({ kind: "thinking", label: "Reasoning…" });
-        }
-        if (su.text_delta) {
-          actions.push({ kind: "text_delta", text: su.text_delta });
-        }
-        if (su.usage) {
-          actions.push({ kind: "usage", usage: su.usage });
-        }
-        if (su.state === "DONE" && !su.text_delta) {
-          actions.push({ kind: "thinking", label: "Working…" });
-        }
-      }
-      return actions;
-    }
-    if (obj.event === "result" && obj.result) {
-      const r = obj.result;
-      actions.push({
-        kind: "result",
-        conversation_id: r.conversation_id || obj.conversation_id || null,
-        status: String(r.status || "SUCCESS").toUpperCase() === "ERROR" ? "error" : "ok",
-        response: typeof r.response === "string" ? r.response : "",
-        duration_ms: r.duration_seconds ? Math.round(r.duration_seconds * 1000) : null,
-        usage: r.usage || null,
-        error: r.error || null,
-      });
-      return actions;
-    }
-  }
-
-  // 2. Codex (`codex exec --json`)
-  if (obj.type) {
-    if (obj.type === "thread.started") {
-      actions.push({ kind: "init", conversation_id: obj.thread_id || null, tools: [] });
-      return actions;
-    }
-    if (obj.type === "turn.started") {
-      actions.push({ kind: "thinking", label: "Thinking…" });
-      return actions;
-    }
-    if (obj.type === "item.started" && obj.item) {
-      const it = obj.item;
-      if (it.type === "reasoning") actions.push({ kind: "thinking", label: truncate(it.text || "Reasoning…", 42) });
-      else if (it.type === "command_execution") actions.push({ kind: "tool_start", id: it.id, name: "run_command", params: { command: it.command } });
-      else if (it.type === "mcp_tool_call") actions.push({ kind: "tool_start", id: it.id, name: it.tool || "mcp", params: it.arguments || {} });
-      return actions;
-    }
-    if (obj.type === "item.completed" && obj.item) {
-      const it = obj.item;
-      if (it.type === "command_execution" || it.type === "mcp_tool_call") {
-        actions.push({ kind: "tool_done", id: it.id, name: it.tool || "run_command", output_preview: truncate(it.aggregated_output || it.result || "", 140) });
-      } else if (it.type === "agent_message" && it.text) {
-        actions.push({ kind: "text_break" }, { kind: "text_delta", text: it.text });
-      }
-      return actions;
-    }
-    if (obj.type === "turn.completed") {
-      actions.push({ kind: "result", status: "ok", response: "", usage: obj.usage || null });
-      return actions;
-    }
-
-    // 3. Alex (`alex run --events-jsonl`)
-    if (copilotId === "alex") {
-      if (obj.type === "thinking" || obj.type === "reasoning") {
-        actions.push({ kind: "thinking", label: truncate(obj.text || obj.summary || "Reasoning…", 42) });
-      } else if (obj.type === "tool_start" || obj.type === "tool_call") {
-        actions.push({ kind: "tool_start", id: obj.id || obj.call_id, name: obj.tool || obj.name || "tool", params: obj.args || obj.arguments || {} });
-      } else if (obj.type === "tool_end" || obj.type === "tool_result") {
-        actions.push({ kind: "tool_done", id: obj.id || obj.call_id, name: obj.tool || obj.name || "tool", duration_ms: obj.duration_ms || null, output_preview: truncate(obj.output || obj.result || "", 140) });
-      } else if (obj.type === "text_delta" || obj.type === "delta" || obj.type === "token") {
-        if (obj.text || obj.delta) actions.push({ kind: "text_delta", text: obj.text || obj.delta });
-      } else if (obj.type === "done" || obj.type === "final" || obj.type === "complete") {
-        actions.push({ kind: "result", status: obj.error ? "error" : "ok", response: obj.text || obj.response || "", usage: obj.usage || null, error: obj.error || null });
-      }
-      return actions;
-    }
-  }
-
-  return actions;
-}
-
 export function createCopilotStream({
   onActivity = () => {},
   onInit = () => {},
@@ -212,13 +76,13 @@ export function createCopilotStream({
   onLogOffset = () => {},
   terminalFactory = createCopilotTerminal,
 } = {}) {
-  let active = null; // { copilotId, cwd, mcpPath, briefPath, mcpUrl, conversationId, proc, persistent, terminal, saidViaMcp, deltaTimer }
+  let active = null; // the launch config plus { conversationId, terminal, saidViaMcp, deltaTimer }
   let activity = null;
 
   function makeIdleActivity(copilotId, conversationId = null) {
     return {
       copilot_id: copilotId,
-      transport: active?.terminal ? "terminal" : "stream-json",
+      transport: "terminal",
       conversation_id: conversationId,
       state: "idle",
       phase: "idle",
@@ -443,129 +307,53 @@ export function createCopilotStream({
     else if (needsThrottle) emitThrottled();
   }
 
-  function attachStdout(proc, copilotId) {
-    let buf = "";
-    let stderrTail = "";
-
-    proc.stdout.on("data", (chunk) => {
-      if (!active || active.proc !== proc) return;
-      buf += chunk.toString("utf8");
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        if (!active || active.proc !== proc) return;
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        const actions = parseStreamLine(copilotId, line);
-        if (actions.length) applyActions(actions);
-      }
-    });
-
-    proc.stderr.on("data", (chunk) => {
-      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-600);
-    });
-
-    proc.on("exit", (code, signal) => {
-      if (!active || active.proc !== proc) return;
-      if (buf.trim()) {
-        const actions = parseStreamLine(copilotId, buf);
-        if (actions.length) applyActions(actions);
-      }
-      if (active && active.proc === proc) {
-        active.proc = null;
-        if (activity && activity.state === "working") {
-          activity.state = code === 0 ? "idle" : "error";
-          activity.phase = code === 0 ? "idle" : "error";
-          activity.label = code === 0 ? "" : truncate(stderrTail || `Process exited (${code ?? signal})`, 52);
-          activity.last_error = code === 0 ? null : activity.label;
-          const fallbackText = activity.streaming_text.trim();
-          activity.streaming_text = "";
-          emitNow();
-          if (fallbackText && !active.saidViaMcp) {
-            onTurnComplete({
-              copilot_id: copilotId,
-              conversation_id: active.conversationId,
-              status: code === 0 ? "ok" : "error",
-              response: fallbackText,
-              said_via_mcp: false,
-              error: activity.last_error,
-              usage: activity.usage,
-            });
-          }
-        }
-      }
-    });
-  }
-
-  function spawnPersistent(cfg) {
-    let cmd;
-    let args;
-    if (cfg.copilotId === "antigravity") {
-      cmd = "agy";
-      args = [
-        "--input-format", "stream-json",
-        "--output-format", "stream-json",
-        "--dangerously-skip-permissions",
-      ];
-      if (cfg.conversationId) args.push("--conversation", cfg.conversationId);
-      args.push("--print=");
-    } else {
-      return null;
-    }
-
-    const proc = spawn(cmd, args, {
-      cwd: cfg.cwd || process.cwd(),
-      env: { ...process.env },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    attachStdout(proc, cfg.copilotId);
-    return proc;
-  }
-
-  function spawnTurnProcess(cfg, text) {
-    let cmd;
-    let args;
-    if (cfg.copilotId === "codex") {
-      cmd = "codex";
-      args = cfg.conversationId
-        ? ["exec", "resume", cfg.conversationId, "--json", text]
-        : ["exec", "--json", ...(cfg.mcpUrl ? ["-c", `mcp_servers.void.url="${cfg.mcpUrl}"`] : []), text];
-    } else {
-      cmd = "alex";
-      args = ["run", "--events-jsonl", "--cwd", cfg.cwd || process.cwd(), "-p", text];
-    }
-    const proc = spawn(cmd, args, {
-      cwd: cfg.cwd || process.cwd(),
-      env: { ...process.env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    attachStdout(proc, cfg.copilotId);
-    return proc;
-  }
-
-  // Claude in its own terminal. Everything below reads the hook log; nothing here owns the process.
   function attachTerminal(session) {
-    const reader = createRecordReader();
+    const program = COPILOT_PROGRAMS[session.copilotId];
+    const reader = program.createReader();
+    let block = ""; // the last block of text: what the chat keeps when the turn ends
     let finishedPrompt = null; // hooks run in parallel: lines logged after Stop must not open a new turn
     let currentPrompt = null;
     let prompted = false; // the current turn's prompt was handled
     let lastStatus = null;
-    let seen = session.logOffset || 0;
+    let pickup = null; // set while a sent message waits for the program to start on it
     session.sent = []; // prompts Void typed, so they are not mistaken for a person's
 
     const working = () => activity?.state === "working";
+    const pickedUp = () => { clearTimeout(pickup); pickup = null; };
+
+    session.awaitPickup = () => {
+      pickedUp();
+      pickup = setTimeout(() => { pickup = null; if (active === session && working()) endIfIdle(); }, PICKUP_MS);
+    };
 
     function finish(action) {
       finishedPrompt = currentPrompt;
       prompted = false;
       reader.reset();
-      applyActions([action]);
-      onLogOffset(seen);
+      const response = action.response || block.trim();
+      block = "";
+      applyActions([{ ...action, response }]);
+      savePosition();
       session.terminal.trimLog();
     }
+
+    const savePosition = () => onLogOffset(session.terminal.position());
 
     function begin() {
       beginTurn(session.copilotId);
       activity.conversation_id = session.conversationId || null;
+    }
+
+    // The program stopped working. Unless a record ends the turn in a moment, this does.
+    function endIfIdle() {
+      const turn = activity.started_at;
+      setTimeout(() => {
+        if (active !== session || !working() || activity.started_at !== turn || pickup) return;
+        if (lastStatus === "working" || lastStatus === "blocked") return;
+        finish(lastStatus === "error"
+          ? { kind: "result", status: "error", error: "Stopped with an error: see the terminal" }
+          : { kind: "result", status: "ok" });
+      }, NO_STOP_MS);
     }
 
     function onPrompt(text, promptId) {
@@ -574,18 +362,18 @@ export function createCopilotStream({
       if (i !== -1) session.sent.splice(i, 1);
       if (!working()) begin();
       // A restarted bridge reads this turn again from here, without its prompt.
-      if (!prompted) onLogOffset(seen);
+      if (!prompted) savePosition();
       prompted = true;
       // `<…>` is a note from hc or Claude Code itself, not a person.
       const typed = i === -1 && !clean.startsWith("[Void · ") && !/^<[a-z]/.test(clean);
-      if (typed && clean) onHumanPrompt({ copilot_id: session.copilotId, text: text.trim(), id: `hm_${promptId}_${seen}` });
+      if (typed && clean) onHumanPrompt({ copilot_id: session.copilotId, text: text.trim(), id: `hm_${promptId || session.conversationId}_${session.terminal.position().offset}` });
     }
 
-    function onRecord(rec, end) {
+    function onRecord(rec) {
       if (active !== session) return;
-      seen = end;
-      const promptId = rec.prompt_id || null;
+      const promptId = reader.turnOf(rec);
       for (const action of reader.read(rec)) {
+        if (action.kind !== "init") pickedUp();
         if (action.kind === "init") {
           applyActions([action]);
         } else if (action.kind === "prompt") {
@@ -597,15 +385,18 @@ export function createCopilotStream({
         } else {
           if (!working()) {
             if (action.kind === "tool_done" || (promptId && promptId === finishedPrompt)) {
-              onLogOffset(seen);
+              savePosition();
               continue;
             }
             begin(); // a turn nobody typed, such as a background task reporting back
+            if (lastStatus && lastStatus !== "working") endIfIdle();
           }
           currentPrompt = promptId;
           if (action.kind === "tool_start" && /void_talk$/.test(action.name) && (action.params.action || "say") === "say") {
             session.saidViaMcp = true;
           }
+          if (action.kind === "text_break") block = "";
+          else if (action.kind === "text_delta") block += action.text;
           applyActions([action]);
         }
       }
@@ -620,29 +411,24 @@ export function createCopilotStream({
         activity.label = "Waiting for you in the terminal";
         emitNow();
       } else if (status === "working") {
+        pickedUp();
         if (!working() && snapshot) begin();
         else if (activity?.phase === "blocked") {
           activity.phase = "thinking";
           activity.label = "Thinking…";
           emitNow();
         }
-      } else if (working()) {
-        const turn = activity.started_at;
-        setTimeout(() => {
-          if (active !== session || !working() || activity.started_at !== turn) return;
-          if (lastStatus === "working" || lastStatus === "blocked") return;
-          finish({ kind: "result", status: "ok", response: "" });
-        }, NO_STOP_MS);
-      }
+      } else if (working()) endIfIdle();
     }
 
     session.terminal = terminalFactory(session, {
       onRecord,
       onStatus,
+      onSession: (id) => { if (active === session) applyActions([{ kind: "init", conversation_id: id, tools: [] }]); },
       onOpen: ({ hc_id }) => { if (active === session) onTerminal({ copilot_id: session.copilotId, hc_id }); },
       onGone: () => {
         if (active !== session) return;
-        session.terminal.readLog();
+        pickedUp();
         if (working()) finish({ kind: "result", status: "error", response: "", error: "The terminal was closed" });
         onTerminal({ copilot_id: session.copilotId, hc_id: null });
       },
@@ -652,13 +438,22 @@ export function createCopilotStream({
   function sendToTerminal(text) {
     const session = active;
     // Slash commands such as /model answer in the terminal and may not start a turn.
-    if (activity.state !== "working" && !text.startsWith("/")) beginTurn(session.copilotId);
+    const waits = activity.state !== "working" && !text.startsWith("/");
+    if (waits) beginTurn(session.copilotId);
     session.sent.push(text.replace(/\s+/g, " ").trim());
     if (session.sent.length > 20) session.sent.shift();
     const fresh = !session.conversationId && !session.opened;
     session.opened = true;
+    if (waits) session.awaitPickup();
     session.terminal.send(text, session.conversationId, fresh).then((r) => {
       if (r.ok || active !== session) return;
+      if (/dialog/.test(r.error || "")) {
+        // The program is asking something, so hc did not type over it. The turn is still open.
+        activity.phase = "blocked";
+        activity.label = "Not sent: answer the terminal first";
+        emitNow();
+        return;
+      }
       activity.state = "error";
       activity.phase = "error";
       activity.label = truncate(r.error || "The terminal did not take the message", 48);
@@ -670,21 +465,13 @@ export function createCopilotStream({
 
   function start(cfg) {
     stop();
-    const persistent = cfg.copilotId === "antigravity";
-    active = {
-      ...cfg,
-      persistent,
-      proc: null,
-      saidViaMcp: false,
-      deltaTimer: null,
-    };
-    if (cfg.copilotId === "claude") attachTerminal(active);
+    active = { ...cfg, saidViaMcp: false, deltaTimer: null };
+    attachTerminal(active);
     activity = makeIdleActivity(cfg.copilotId, cfg.conversationId || null);
-    if (active.terminal) {
-      // A known conversation is attached to, or resumed. A new one starts with its first message.
-      if (cfg.conversationId) active.terminal.open({ sessionId: cfg.conversationId });
-    } else if (persistent) {
-      active.proc = spawnPersistent(active);
+    // A known conversation is attached to, or resumed. A new one starts with its first message,
+    // and so does one whose program was closed and cannot resume.
+    if (cfg.conversationId) {
+      active.terminal.open({ sessionId: cfg.conversationId, attachOnly: !COPILOT_PROGRAMS[cfg.copilotId].resumes });
     }
     return snapshot();
   }
@@ -692,32 +479,7 @@ export function createCopilotStream({
   function sendTurn(text, cfgFallback = null) {
     if (!active && cfgFallback) start(cfgFallback);
     if (!active) return { ok: false, error: "stream_not_started" };
-    if (active.terminal) return sendToTerminal(text);
-
-    beginTurn(active.copilotId);
-
-    if (active.persistent) {
-      if (!active.proc || active.proc.killed || active.proc.exitCode !== null) {
-        active.proc = spawnPersistent(active);
-      }
-      const wire = JSON.stringify({ event: "user", message: { content: text } });
-      try {
-        active.proc.stdin.write(wire + "\n");
-        return { ok: true };
-      } catch (err) {
-        activity.state = "error";
-        activity.phase = "error";
-        activity.label = truncate(err?.message || "stdin_write_failed", 48);
-        emitNow();
-        return { ok: false, error: activity.label };
-      }
-    } else {
-      if (active.proc && !active.proc.killed && active.proc.exitCode === null) {
-        try { active.proc.kill("SIGTERM"); } catch {}
-      }
-      active.proc = spawnTurnProcess(active, text);
-      return { ok: true };
-    }
+    return sendToTerminal(text);
   }
 
   function markMcpSay() {
@@ -749,54 +511,24 @@ export function createCopilotStream({
 
   function cancel() {
     if (!active) return { ok: true, activity: null };
-    if (active.terminal) {
-      // The turn ends when the terminal reports that it stopped.
-      if (activity?.state === "working") {
-        activity.label = "Stopping…";
-        emitNow();
-        active.terminal.interrupt();
-      }
-      return { ok: true, activity: snapshot() };
-    }
-    if (active.proc && !active.proc.killed) {
-      try { active.proc.kill("SIGTERM"); } catch {}
-      active.proc = null;
-    }
-    if (activity) {
-      activity.state = "idle";
-      activity.phase = "idle";
-      activity.label = "";
-      activity.detail = "";
-      activity.streaming_text = "";
+    // The turn ends when the terminal reports that it stopped.
+    if (activity?.state === "working") {
+      activity.label = "Stopping…";
       emitNow();
+      active.terminal.interrupt();
     }
     return { ok: true, activity: snapshot() };
   }
 
   function detach(deferMs = 1200) {
     if (active?.deltaTimer) clearTimeout(active.deltaTimer);
-    const outgoingProc = active?.proc || null;
-    const outgoingTerminal = active?.terminal || null;
+    const terminal = active?.terminal;
     active = null;
     activity = null;
-    if (outgoingTerminal) {
-      outgoingTerminal.close();
-      if (deferMs > 0) setTimeout(() => outgoingTerminal.close({ kill: true }), deferMs);
-      else outgoingTerminal.close({ kill: true });
-    }
-    if (outgoingProc && !outgoingProc.killed && outgoingProc.exitCode === null) {
-      const killNow = () => {
-        try {
-          if (!outgoingProc.killed && outgoingProc.exitCode === null) outgoingProc.kill("SIGTERM");
-        } catch {}
-      };
-      if (deferMs > 0) {
-        const t = setTimeout(killNow, deferMs);
-        if (typeof t.unref === "function") t.unref();
-      } else {
-        killNow();
-      }
-    }
+    if (!terminal) return;
+    terminal.close();
+    if (deferMs > 0) setTimeout(() => terminal.close({ kill: true }), deferMs);
+    else terminal.close({ kill: true });
   }
 
   function stop() {
@@ -813,6 +545,6 @@ export function createCopilotStream({
     stop,
     getActivity: snapshot,
     getConversationId: () => active?.conversationId || activity?.conversation_id || null,
-    isRunning: () => Boolean(active?.terminal) || Boolean(active?.proc && !active.proc.killed && active.proc.exitCode === null),
+    isRunning: () => Boolean(active),
   };
 }

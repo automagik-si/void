@@ -63,13 +63,13 @@ Open:
 
 ### Your copilot is a program you own
 
-Claude runs as a normal interactive session in its own `hc` (herdr-core) terminal, not inside the bridge. The chat and the terminal are the same conversation, and restarting the bridge does not stop it.
+Every copilot (Claude, Codex, Antigravity, Alex) runs as a normal interactive session in its own `hc` (herdr-core) terminal, not inside the bridge. The chat and the terminal are the same conversation, and restarting the bridge does not stop it.
 
 ```bash
-hc attach void-copilot-claude   # take it over; ctrl+\ detaches
+hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; ctrl+\ detaches
 ```
 
-The terminal button in the chat opens it in the page, and a slash command typed in the chat (`/context`, `/model`) runs there. Antigravity, Codex and Alex still run as children of the bridge.
+The terminal button in the chat opens it in the page, and a slash command typed in the chat (`/context`, `/model`) runs there.
 
 ## Configuration (Environment Variables)
 

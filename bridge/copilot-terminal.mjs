@@ -4,13 +4,15 @@
  * hc owns the process, so it outlives the bridge, and a person can attach to it and type.
  * Void is one more client:
  *   - messages go in with `hc send`
- *   - Claude Code hooks append every event to a log file, which Void follows
+ *   - the program's own log of its session, which Void follows, says what it does
  *   - `hc events` reports the state: working, blocked, idle, closed
+ * What differs between the programs is in copilot-programs.mjs.
  */
 
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
 
 const HOOK_SCRIPT = path.join(import.meta.dirname, "copilot-hook.sh");
 const HOOK_EVENTS = [
@@ -19,6 +21,7 @@ const HOOK_EVENTS = [
 ];
 const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const BOOT_WAIT_MS = 20_000;
+const FIND_LOG_MS = 500;
 
 export function hookSettings(logPath) {
   const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
@@ -26,87 +29,60 @@ export function hookSettings(logPath) {
   return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
 }
 
-/** Turns hook records into the actions the stream engine applies. */
-export function createRecordReader() {
-  let messages = new Map(); // message_id -> { next, held }: batches can be logged out of order
-  return {
-    reset() { messages = new Map(); },
-    read(rec) {
-      if (!rec || rec.agent_id) return []; // a subagent's events are not this conversation
-      switch (rec.hook_event_name) {
-        case "SessionStart":
-          return [{ kind: "init", conversation_id: rec.session_id || null, tools: [] }];
-        case "UserPromptSubmit":
-          return [{ kind: "prompt", text: String(rec.prompt || "") }];
-        case "PreToolUse":
-          return [{ kind: "tool_start", id: rec.tool_use_id, name: rec.tool_name || "tool", params: rec.tool_input || {} }];
-        case "PostToolUse": {
-          const out = rec.tool_response?.stdout ?? rec.tool_response ?? "";
-          const text = typeof out === "string" ? out : JSON.stringify(out);
-          return [{ kind: "tool_done", id: rec.tool_use_id, output_preview: text.slice(0, 140) }];
-        }
-        case "PostToolUseFailure":
-          return [{ kind: "tool_done", id: rec.tool_use_id, error: String(rec.error || "tool_error").slice(0, 100) }];
-        case "MessageDisplay": {
-          const actions = [];
-          let msg = messages.get(rec.message_id);
-          if (!msg) {
-            messages.set(rec.message_id, (msg = { next: 0, held: new Map() }));
-            actions.push({ kind: "text_break" });
-          }
-          msg.held.set(rec.index, rec.delta || "");
-          while (msg.held.has(msg.next)) {
-            actions.push({ kind: "text_delta", text: msg.held.get(msg.next) });
-            msg.held.delete(msg.next++);
-          }
-          return actions;
-        }
-        case "Stop":
-          return [{ kind: "result", status: "ok", response: rec.last_assistant_message || "" }];
-        case "StopFailure":
-          return [{ kind: "result", status: "error", response: "", error: String(rec.error_details || rec.error || "The turn failed") }];
-        default:
-          return [];
-      }
-    },
-  };
+// hc explains a failure as {"error":{"message","hint"}}.
+function explain(text) {
+  try {
+    const { message, hint } = JSON.parse(text).error;
+    return hint ? `${message} (${hint})` : message;
+  } catch {
+    return text;
+  }
 }
 
 function hc(args, { env, timeout = 5000 } = {}) {
   return new Promise((resolve) => {
     execFile("hc", args, { env, timeout, encoding: "utf8" }, (err, stdout, stderr) => {
-      resolve({ ok: !err, stdout: stdout || "", error: err ? (stderr || stdout || err.message).trim() : null });
+      resolve({ ok: !err, stdout: stdout || "", error: err ? explain((stderr || stdout || err.message).trim()) : null });
     });
   });
 }
 
 /**
- * cfg: { termName, cwd, spaceSlug, mcpPath, briefPath, settingsPath, logPath, logOffset, env }
- * Callbacks: onRecord(record, endOffset), onStatus(state, { snapshot }), onOpen({ hc_id }), onGone().
+ * cfg: { copilotId, termName, cwd, spaceSlug, mcpPath, mcpUrl, briefPath, settingsPath, logPath, logOffset, env }
+ * Callbacks: onRecord(record), onSession(id), onStatus(state, { snapshot }), onOpen({ hc_id }), onGone().
  */
-export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone }) {
-  const { termName: name, logPath, settingsPath, env = process.env } = cfg;
+export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOpen, onGone }) {
+  const { termName: name, settingsPath, env = process.env } = cfg;
+  const program = COPILOT_PROGRAMS[cfg.copilotId];
+  let logPath = cfg.logPath || null;
   let offset = cfg.logOffset || 0;
   let partial = Buffer.alloc(0);
   let closed = false;
   let address = null; // of this copilot's terminal; the name can already belong to its successor
+  let pid = null;
+  let createdMs = 0;
   let watcher = null;
+  let finder = null;
   let events = null;
-  let started = null; // resolves when the program that was just launched reports in
+  let boot = null; // { resolve, prompted, status }: the program that was just launched
   let queue = Promise.resolve();
 
-  fs.mkdirSync(path.dirname(logPath), { recursive: true });
-  fs.closeSync(fs.openSync(logPath, "a", 0o600));
-  fs.writeFileSync(settingsPath, JSON.stringify(hookSettings(logPath), null, 2), { mode: 0o600 });
+  if (program.hooks) {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.closeSync(fs.openSync(logPath, "a", 0o600));
+    fs.writeFileSync(settingsPath, JSON.stringify(hookSettings(logPath), null, 2), { mode: 0o600 });
+  }
 
   function readLog() {
-    if (closed) return;
-    const fd = fs.openSync(logPath, "r");
+    if (closed || !logPath) return;
+    const file = logPath;
+    let fd;
+    try { fd = fs.openSync(file, "r"); } catch { return; } // its owner moved or deleted it
     try {
       if (fs.fstatSync(fd).size < offset + partial.length) { offset = 0; partial = Buffer.alloc(0); }
       const chunk = Buffer.alloc(256 * 1024);
       let n;
-      while (!closed && (n = fs.readSync(fd, chunk, 0, chunk.length, offset + partial.length)) > 0) {
+      while (!closed && file === logPath && (n = fs.readSync(fd, chunk, 0, chunk.length, offset + partial.length)) > 0) {
         partial = Buffer.concat([partial, chunk.subarray(0, n)]);
         let nl;
         while (!closed && (nl = partial.indexOf(10)) !== -1) {
@@ -116,8 +92,8 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
           let rec = null;
           try { rec = JSON.parse(line); } catch {}
           if (!rec) continue;
-          if (rec.hook_event_name === "SessionStart") started?.(true);
-          onRecord(rec, offset);
+          if (rec.hook_event_name === "SessionStart") ready(true);
+          onRecord(rec);
         }
       }
     } finally {
@@ -126,12 +102,61 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
   }
 
   function follow() {
-    if (watcher) return;
+    watcher?.close();
+    watcher = null;
     const fsWatcher = fs.watch(logPath, readLog);
     const timer = setInterval(readLog, 1000); // in case the file system drops a notification
     timer.unref?.();
     watcher = { close() { fsWatcher.close(); clearInterval(timer); } };
     readLog();
+  }
+
+  // The program chooses its own log, and changes it when a person starts another conversation in it.
+  function findLog() {
+    if (closed || !pid) return;
+    const found = program.findLog(pid);
+    if (!found || (found.path === logPath && watcher)) return;
+    if (found.path !== logPath) {
+      readLog();
+      const { birthtimeMs, size } = fs.statSync(found.path);
+      logPath = found.path;
+      // An older conversation was reopened: what it already holds is not news.
+      offset = birthtimeMs >= createdMs - 2000 ? 0 : size;
+      partial = Buffer.alloc(0);
+    }
+    onSession(found.sessionId);
+    ready(true);
+    follow();
+  }
+
+  function followProgram(info) {
+    pid = info?.pid || null;
+    createdMs = info?.created_ms || Date.now();
+    if (!program.findLog) return follow();
+    clearInterval(finder);
+    // These files belong to the program: one can vanish between two steps. The next look sorts it out.
+    const look = () => { try { findLog(); } catch {} };
+    finder = setInterval(look, FIND_LOG_MS);
+    finder.unref?.();
+    look();
+  }
+
+  function ready(ok) {
+    if (!boot) return;
+    const { resolve, status } = boot;
+    boot = null;
+    resolve(ok);
+    if (ok && status) onStatus(status, { snapshot: false });
+  }
+
+  function gotStatus(state, snapshot) {
+    // Programs report a few states while they start. They say nothing about a turn.
+    if (boot && !program.hooks) {
+      boot.status = state;
+      if (!boot.prompted && (state === "idle" || state === "done")) ready(true);
+      return;
+    }
+    onStatus(state, { snapshot });
   }
 
   function watchStatus(id) {
@@ -152,15 +177,13 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
         try { msg = JSON.parse(line); } catch { continue; }
         if (msg.terminals) {
           const state = msg.terminals[0]?.status?.state;
-          if (state) onStatus(state, { snapshot: true });
+          if (state) gotStatus(state, true);
         } else if (msg.params?.type === "status") {
           const state = msg.params.data?.status?.state;
-          if (state) onStatus(state, { snapshot: false });
+          if (state) gotStatus(state, false);
         } else if (["finished", "removed", "lost"].includes(msg.params?.type) && !gone) {
           gone = true;
-          address = null;
-          started?.(false);
-          onGone();
+          ended();
         }
       }
     });
@@ -172,9 +195,18 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
         const info = await inspect();
         if (closed || events !== proc) return;
         if (info?.state === "live") watchStatus(info.address);
-        else onGone();
+        else ended();
       }, 2000).unref?.();
     });
+  }
+
+  function ended() {
+    clearInterval(finder);
+    readLog();
+    address = null;
+    pid = null;
+    ready(false);
+    onGone();
   }
 
   async function inspect() {
@@ -188,49 +220,62 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
     await hc(["rm", id, "--json"], { env });
   }
 
+  // Is this the program Void started? After a crash hc brings a terminal back without Void's settings.
+  function isOurs(info) {
+    if (info?.state !== "live") return false;
+    if (program.hooks) return Boolean(info.foreground?.argv?.includes(settingsPath));
+    return Boolean(info.status?.app) && (!info.foreground || info.foreground.pid === info.pid);
+  }
+
   // Attaches to the running copilot, or starts it. Returns whether `prompt` was delivered by starting it.
-  async function open({ sessionId = null, prompt = null, fresh = false } = {}) {
+  async function open({ sessionId = null, prompt = null, fresh = false, attachOnly = false } = {}) {
     const info = await inspect();
-    // A terminal hc brought back after a crash runs without Void's hooks, so it counts as not running.
-    const ours = info?.state === "live" && info.foreground?.argv?.includes(settingsPath);
-    if (ours && !fresh) {
+    if (!fresh && isOurs(info)) {
       if (address !== info.address) {
         address = info.address;
         if (closed) return { ok: false, error: "closed" };
-        follow();
+        followProgram(info);
         watchStatus(address);
         onOpen({ hc_id: address });
       }
       return { ok: true, delivered: false };
     }
+    if (attachOnly) return { ok: false, error: "not running" };
     if (info) await remove(info.address);
     if (closed) return { ok: false, error: "closed" };
 
-    const booted = new Promise((resolve) => { started = resolve; });
+    const first = program.takesPrompt ? prompt : null;
     const run = await hc([
       "run", "--bg", "--json", "--keep", "--rm", "--no-parent", "--outlive-parent", "--no-notify",
       "--name", name, "--cwd", cfg.cwd,
       "--label", `void_space=${cfg.spaceSlug || "ship"}`,
       "--label", "purpose=existo para ser o copiloto do Void, acabo quando ele for ejetado",
-      "--", "claude", "--dangerously-skip-permissions",
-      ...(cfg.mcpPath ? ["--mcp-config", cfg.mcpPath] : []),
-      ...(cfg.briefPath ? ["--append-system-prompt-file", cfg.briefPath] : []),
-      ...(sessionId ? ["--resume", sessionId] : []),
-      "--settings", settingsPath, // takes one value, so the prompt can follow it
-      ...(prompt ? [prompt] : []),
+      "--", ...program.argv(cfg, { sessionId, prompt: first }),
     ], { env, timeout: 15_000 });
     if (!run.ok) return { ok: false, error: run.error };
     address = JSON.parse(run.stdout).address;
     if (closed) return { ok: false, error: "closed" };
-    follow();
+    const booted = new Promise((resolve) => { boot = { resolve, prompted: Boolean(first), status: null }; });
+    watcher?.close();
+    watcher = null;
+    followProgram(await inspect());
     watchStatus(address);
     onOpen({ hc_id: address });
-    // Claude Code can open with a question, such as trusting the folder. Only a person answers it:
+    // A program can open with a question, such as trusting the folder. Only a person answers it:
     // a message typed now would be taken as the answer.
     const asking = setTimeout(() => { if (!closed) onStatus("blocked", { snapshot: false }); }, BOOT_WAIT_MS);
     const up = await booted;
     clearTimeout(asking);
-    return up ? { ok: true, delivered: Boolean(prompt) } : { ok: false, error: "The terminal was closed" };
+    return up ? { ok: true, delivered: Boolean(first), started: true } : { ok: false, error: "The terminal was closed" };
+  }
+
+  // hc holds a message while a person has an unfinished draft in the terminal, up to a minute.
+  async function type(text) {
+    for (let tries = 0; ; tries++) {
+      const sent = await hc(["send", name, text, "--json"], { env, timeout: 90_000 });
+      if (sent.ok || tries >= 20 || !/still starting/.test(sent.error)) return { ok: sent.ok, error: sent.error };
+      await new Promise((r) => setTimeout(r, 700));
+    }
   }
 
   const enqueue = (job) => {
@@ -241,18 +286,19 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
 
   return {
     open: (opts) => enqueue(() => open(opts)),
-    // hc holds a message while a person has an unfinished draft in the terminal, up to a minute.
     send: (text, sessionId, fresh = false) => enqueue(async () => {
+      const earlier = logPath;
       const r = await open({ sessionId, prompt: text, fresh });
       if (!r.ok || r.delivered) return r;
-      const sent = await hc(["send", name, text, "--json"], { env, timeout: 90_000 });
-      return { ok: sent.ok, error: sent.error };
+      // Closed by a person, and unable to resume: tell the new one where the conversation is.
+      const lost = r.started && !program.resumes && earlier && !fresh;
+      return type(lost ? `You are taking over a conversation whose program was closed. Its log: ${earlier}. Your brief: ${cfg.briefPath}. Read both, then answer this: ${text}` : text);
     }),
     interrupt: () => hc(["interrupt", name, "--json"], { env, timeout: 15_000 }),
-    readLog,
-    // Empties the log once everything in it has been handled and it has grown large.
+    position: () => ({ path: logPath, offset }),
+    // Empties Void's own hook log once it is all handled and has grown large. Never a program's own log.
     trimLog() {
-      if (offset < MAX_LOG_BYTES || partial.length) return;
+      if (!program.hooks || offset < MAX_LOG_BYTES || partial.length) return;
       const script = 'flock 9; [ "$(stat -c %s "$1")" = "$2" ] && : > "$1"';
       execFile("sh", ["-c", `{ ${script}; } 9>>"$1"`, "sh", logPath, String(offset)], () => {});
     },
@@ -261,7 +307,8 @@ export function createCopilotTerminal(cfg, { onRecord, onStatus, onOpen, onGone 
       closed = true;
       watcher?.close();
       events?.kill();
-      started?.(false);
+      clearInterval(finder);
+      ready(false);
       if (kill) return enqueue(() => remove(address));
     },
   };

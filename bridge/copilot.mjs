@@ -5,7 +5,7 @@
  * 1. Real local preflight (hc daemon/socket, CLI binary, credentials/auth, Rust void-kernel health)
  * 2. Inline login terminal via `hc` if a chosen copilot isn't authenticated yet
  * 3. Fresh session pre-wired with scoped Void MCP, copilot identity, and Void skills.
- *    Claude runs in its own `hc` terminal, which anyone can attach to and which outlives the bridge.
+ *    Every copilot runs in its own `hc` terminal, which anyone can attach to and which outlives the bridge.
  * 4. Direct bidirectional message bridge between the live copilot session and Void's Futuristic Chat Strip
  */
 
@@ -203,9 +203,10 @@ export function createCopilotManager({
       writeState(cur);
       onEvent({ type: "copilot_state", session: cur });
     },
-    onLogOffset(offset) {
+    onLogOffset({ path: logPath, offset }) {
       const cur = readState();
-      if (!cur?.log_path) return;
+      if (!cur) return;
+      cur.log_path = logPath;
       cur.log_offset = offset;
       writeState(cur);
     },
@@ -240,12 +241,12 @@ export function createCopilotManager({
     };
   }
 
-  // Each session has its own event log. `cur` is changed in place.
+  // `cur` is changed in place.
   function useTerminal(cur) {
-    if (cur.id !== "claude") return;
     cur.transport = "terminal";
     cur.term_name = terminalName(cur.id);
-    if (cur.log_path) return;
+    // The others write a log of their own. Claude Code's comes from Void's hooks, one file per session.
+    if (cur.id !== "claude" || cur.log_path) return;
     for (const f of fs.readdirSync(stateDir)) {
       if (f.startsWith(`copilot-events-${cur.id}-`)) fs.rmSync(path.join(stateDir, f), { force: true });
     }
@@ -256,7 +257,7 @@ export function createCopilotManager({
   // After a bridge restart: attach to the copilot that kept running, and read what it did meanwhile.
   function resume() {
     const cur = readState();
-    if (cur?.id !== "claude" || !cur.conversation_id) return false;
+    if (!cur?.conversation_id) return false;
     useTerminal(cur);
     writeState(cur);
     stream.start(streamConfig(cur));
@@ -322,6 +323,9 @@ export function createCopilotManager({
     }
     if (copilotId === "codex") {
       return `Codex thread_id=${sessionId} (sessions under ${path.join(HOME, ".codex", "sessions")})`;
+    }
+    if (copilotId === "alex") {
+      return `Alex run_id=${sessionId} (sessions under ${path.join(HOME, ".alex", "sessions")})`;
     }
     return `${copilotId} session_id=${sessionId}`;
   }
@@ -553,6 +557,8 @@ export function createCopilotManager({
       : "";
 
     const kickoff = [
+      // Only Claude Code takes the brief as part of its system prompt.
+      spec.id === "claude" ? null : `Before anything else, read ${briefPath}: it is your brief for this session, including how to draw on the canvas.`,
       `You are ${ownerName}'s Ship Copilot (${spec.name}) inside Void, connected to the Void MCP server.`,
       `If ${ownerName} asks to switch copilots/ships or return to ship selection, call void_pilot({ action: "eject", reason: "...", handoff_note: "..." }) so Void returns them to the hangar and passes your session ID & lessons to your next fresh successor.`,
       predecessorKickoff,
@@ -568,7 +574,7 @@ export function createCopilotManager({
       color: spec.color,
       owner_id: ownerId,
       owner_name: ownerName,
-      transport: "stream-json",
+      transport: "terminal",
       conversation_id: null,
       previous_session_id: predecessor?.session_id || null,
       previous_session: predecessor || null,
@@ -687,12 +693,12 @@ export function createCopilotManager({
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
     if (!clean) return { ok: false, status: 400, error: "text_required" };
-    if (cur.id === "claude" && cur.transport !== "terminal") useTerminal(cur);
+    if (cur.transport !== "terminal") useTerminal(cur);
     const id = `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const msg = addHumanMessage(cur, { id, text: clean, ownerName });
 
     // In a real session a slash command is a command, so it goes in exactly as typed.
-    const isCommand = cur.transport === "terminal" && /^\/[a-z]/i.test(clean);
+    const isCommand = /^\/[a-z]/i.test(clean);
     // The config lets a restarted bridge attach to, or resume, this conversation.
     const r = stream.sendTurn(isCommand ? clean : `[Void · ${ownerName}]: ${clean}`, streamConfig(cur));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
