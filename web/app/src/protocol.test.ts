@@ -89,3 +89,21 @@ test("copilots are told about every component they can use", () => {
   for (const name of catalog.componentNames) expect(prompt).toContain(name);
   expect(prompt).toContain("/layout/chatWidth");
 });
+
+test("a new card opens where the person looks, and where their page already drew it", () => {
+  const draw = (id: string) => [{ op: "add", path: "/root", value: id }] as Parameters<typeof applyPatches>[1];
+  const view = { x: 4000, y: -3000, w: 1400, h: 1500 };
+  const inside = (c: { x: number; y: number; w: number; h: number }) => c.x >= view.x && c.y >= view.y && c.x + c.w <= view.x + view.w && c.y + c.h <= view.y + view.h;
+  const one = applyPatches(START, draw("a"), [], { view });
+  expect(inside(one.cards[0]!)).toBe(true);
+  // Beside or below the first one, still in sight, and not on it.
+  const two = applyPatches(one, draw("b"), [], { view }).cards;
+  expect(inside(two[1]!)).toBe(true);
+  const [a, b] = two as [typeof two[0], typeof two[0]];
+  expect(a!.x + a!.w <= b!.x || b!.x + b!.w <= a!.x || a!.y + a!.h <= b!.y || b!.y + b!.h <= a!.y).toBe(true);
+  // The place the page chose wins, unless something stands there by now.
+  expect(applyPatches(START, draw("a"), [], { view, places: { a: { x: 7, y: 9 } } }).cards[0]).toMatchObject({ x: 7, y: 9 });
+  expect(applyPatches(one, draw("b"), [], { view, places: { b: one.cards[0]! } }).cards[1]).toMatchObject({ x: b!.x, y: b!.y });
+  // Nobody is looking: the middle of the canvas, as before.
+  expect(applyPatches(START, draw("a")).cards[0]).toMatchObject({ x: -280, y: -200 });
+});

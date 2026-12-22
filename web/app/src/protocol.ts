@@ -37,12 +37,17 @@ const GUESS_H = 420;
 const GAP = 40;
 const STEP = 40; // cards start on a line of the grid
 
-/** The free spot nearest to the middle of the canvas. Sideways counts less than up and down: screens are wide. */
-export function freeSpot(taken: Box[], w: number, h = GUESS_H): { x: number; y: number } {
+/**
+ * The free spot nearest to the middle of what the person sees (`view`), inside it when there is room, or nearest to the
+ * middle of the canvas. Sideways counts less than up and down: screens are wide.
+ */
+export function freeSpot(taken: Box[], w: number, h = GUESS_H, view: Box | null = null): { x: number; y: number } {
+  const mid = view ? { x: view.x + view.w / 2, y: view.y + view.h / 2 } : { x: 0, y: 0 };
+  const outside = (x: number, y: number) => Boolean(view) && !(x >= view!.x && y >= view!.y && x + w <= view!.x + view!.w && y + h <= view!.y + view!.h);
   const free = (x: number, y: number) =>
     taken.every((b) => x + w + GAP <= b.x || b.x + b.w + GAP <= x || y + h + GAP <= b.y || b.y + b.h + GAP <= y);
   const snap = (n: number) => Math.round(n / STEP) * STEP;
-  const home = { x: snap(-w / 2), y: snap(-h / 2) };
+  const home = { x: snap(mid.x - w / 2), y: snap(mid.y - h / 2) };
   if (free(home.x, home.y)) return home;
   // The nearest free spot touches the edge of something: only those have to be tried.
   const xs = new Set([home.x]), ys = new Set([home.y]);
@@ -52,7 +57,7 @@ export function freeSpot(taken: Box[], w: number, h = GUESS_H): { x: number; y: 
   }
   let best = { x: home.x, y: home.y, cost: Infinity };
   for (const y of ys) for (const x of xs) {
-    const cost = Math.hypot(x + w / 2, (y + h / 2) * 1.6);
+    const cost = Math.hypot(x + w / 2 - mid.x, (y + h / 2 - mid.y) * 1.6) + (outside(x, y) ? 2 * FAR_AWAY : 0);
     if (cost < best.cost && free(x, y)) best = { x, y, cost };
   }
   return { x: best.x, y: best.y };
@@ -104,10 +109,18 @@ const UNSAFE = /\/(__proto__|constructor|prototype)(\/|$)/;
 const NAME = /^[\w .:-]{1,64}$/;
 const place = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.min(FAR_AWAY, Math.max(-FAR_AWAY, Math.round(v))) : null);
 
+/** Where new cards go: `view` is what the person sees, `places` what their page already chose for a card of that name. */
+export type Start = { view?: Box | null; places?: Record<string, { x: number; y: number }> };
+
 /** `avoid` holds what else stands on the canvas, so that a new card does not cover it. */
-export function applyPatches(screen: Screen, patches: SpecStreamLine[], avoid: Box[] = []): Screen {
+export function applyPatches(screen: Screen, patches: SpecStreamLine[], avoid: Box[] = [], { view = null, places = {} }: Start = {}): Screen {
   if (!patches.length) return screen;
   const next = structuredClone(screen);
+  const spot = (id: string, taken: Box[], w: number) => {
+    const at = Object.hasOwn(places, id) ? places[id]! : null;
+    const free = at && taken.every((b) => at.x + w <= b.x || b.x + b.w <= at.x || at.y + GUESS_H <= b.y || b.y + b.h <= at.y);
+    return free ? { x: at.x, y: at.y } : freeSpot(taken, w, GUESS_H, view);
+  };
   const fresh = new Set<string>(); // cards that start here: only these may still look for a spot
   for (const patch of patches) {
     const paths = [patch.path, patch.from ?? ""];
@@ -131,7 +144,7 @@ export function applyPatches(screen: Screen, patches: SpecStreamLine[], avoid: B
       const old = next.cards.find((c) => c.id === id);
       if (old) Object.assign(old, { spec, version: old.version + 1 });
       else {
-        next.cards.push({ id, title: "", spec, version: 1, w: CARD_WIDTH.start, h: GUESS_H, ...freeSpot([...avoid, ...next.cards], CARD_WIDTH.start) });
+        next.cards.push({ id, title: "", spec, version: 1, w: CARD_WIDTH.start, h: GUESS_H, ...spot(id, [...avoid, ...next.cards], CARD_WIDTH.start) });
         fresh.add(id);
       }
       next.current = id;
@@ -151,7 +164,7 @@ export function applyPatches(screen: Screen, patches: SpecStreamLine[], avoid: B
       const w = place(v.w), x = place(v.x), y = place(v.y);
       if (w !== null) card.w = Math.min(CARD_WIDTH.max, Math.max(CARD_WIDTH.min, w));
       if (x !== null && y !== null) { Object.assign(card, { x, y }); fresh.delete(card.id); }
-      else if (w !== null && fresh.has(card.id)) Object.assign(card, freeSpot([...avoid, ...next.cards.filter((c) => c !== card)], card.w));
+      else if (w !== null && fresh.has(card.id)) Object.assign(card, spot(card.id, [...avoid, ...next.cards.filter((c) => c !== card)], card.w));
     } else if (DRAWABLE.test(patch.path)) {
       try { applySpecPatch(card.spec, patch); } catch { /* one bad patch must not lose the rest */ }
     }

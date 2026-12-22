@@ -86,6 +86,14 @@ try {
   const free = canvas.tool("canvas_move", { id: "web", side: "right" }).to;
   assert.ok(free.x + web.w <= 2000 || free.x >= 2600 || free.y + web.h <= 1000 || free.y >= 1900, JSON.stringify(free));
   avoid = [];
+  assert.equal((await http("POST", "/api/canvas/place", { id: "chosen", x: 1040, y: "1" })).status, 400);
+  assert.equal((await http("POST", "/api/canvas/place", { id: "chosen", x: 9000, y: 9040 })).status, 200);
+  canvas.apply(draw("chosen", "Stays where the page drew it"));
+  assert.deepEqual(events.at(-1).changed.map((c) => [c.id, c.x, c.y]), [["chosen", 9000, 9040]]);
+  canvas.tool("canvas_move", { id: "web", x: 0, y: -4000 });
+  canvas.apply(draw("seen", "Opens in view"));
+  assert.equal(canvas.tool("canvas").cards.find((c) => c.id === "seen").in_view, true);
+  for (const id of ["chosen", "seen"]) canvas.tool("canvas_remove", { id });
   canvas.apply(draw("other", "Second"));
   canvas.tool("canvas_move", { id: "other", x: 0, y: 5000 });
   const other = canvas.list().find((c) => c.id === "other");

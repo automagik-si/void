@@ -471,11 +471,13 @@
     paint();
     changed();
   }
+  /** The part of the canvas in the window, without what the title and the chat cover. */
+  const inWindow = () => ({ x: Math.round(-cam.x / cam.z), y: Math.round((TOP - cam.y) / cam.z), w: Math.round(size.w / cam.z), h: Math.round(Math.max(160, size.h - TOP - lower()) / cam.z) });
   /** Void knows what the person sees, so that a copilot can say "to the right" instead of working out numbers. */
   let told = "";
   function tellView() {
     if (!size.w || !size.h || document.hidden || !field.classList.contains("open")) return;
-    const view = JSON.stringify({ x: Math.round(-cam.x / cam.z), y: Math.round((TOP - cam.y) / cam.z), w: Math.round(size.w / cam.z), h: Math.round(Math.max(160, size.h - TOP - lower()) / cam.z) });
+    const view = JSON.stringify(inWindow());
     if (view === told) return;
     told = view;
     fetch("/api/canvas/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: view }).catch(() => { told = ""; });
@@ -1045,6 +1047,7 @@
   window.VoidField = {
     field, world, viewport, deck,
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
+    view: () => (size.w && size.h ? inWindow() : null),
     middle, cards, fly, show, deploy, tow, showAll,
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
     arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),

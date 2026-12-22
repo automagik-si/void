@@ -42,7 +42,7 @@ export const canvasPrompt = () =>
     "Patch lines are hidden from the chat, so never mention them. Put them in your final reply, each on its own line.",
     '- `/root` starts a card, so send it first. Its value is the name of the card: short, and telling what it is, such as `launch-plan`, never `main`. The name of a card that exists draws that card again in its place, so use it to update one and a new name for anything new.',
     '- `{"op":"add","path":"/title","value":"Launch plan"}` is the title people see on the map.',
-    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1200, normally 560). Add x and y only to choose the spot yourself; otherwise a free one is found.',
+    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1200, normally 560). Add x and y only to choose the spot yourself; otherwise it opens in a free spot where the human is looking.',
     '- `{"op":"add","path":"/card","value":"launch-plan"}` goes on with a card from before: the patches after it change that card.',
     '- `{"op":"add","path":"/look","value":"launch-plan"}` flies the human to a card, or to `{"x":0,"y":0}`. When they ask about something that is on the canvas, take them there and answer.',
     '- `{"op":"remove","path":"/cards/launch-plan"}` removes a card. Only when the human asks.',

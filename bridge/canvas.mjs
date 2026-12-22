@@ -42,6 +42,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
   }
 
   let view = null; // what a person sees of the canvas now: {x, y, w, h}. The page that moved last says it.
+  const places = new Map(); // card id -> where a page already draws it while its reply is being written
   const find = (id) => state.cards.find((c) => c.id === id);
   const titled = (c) => ({ ...c, title: c.title || titleOf(c.id, c.spec) });
 
@@ -60,7 +61,9 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     const { patches } = readReply(String(text || ""));
     if (!patches.length) return { changed: [], removed: [] };
     const before = new Map(state.cards.map((c) => [c.id, c]));
-    const next = applyPatches({ ...START, cards: state.cards, current: state.current }, patches, avoid());
+    const chosen = [...places].filter(([, p]) => Date.now() - p.at < 600_000);
+    const next = applyPatches({ ...START, cards: state.cards, current: state.current }, patches, avoid(), { view, places: Object.fromEntries(chosen) });
+    places.clear();
     const changed = [];
     const cards = [];
     for (const card of next.cards) {
@@ -113,14 +116,8 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       }[side];
     const place = { x: Math.round(at.x), y: Math.round(at.y) };
     const others = [...avoid(), ...state.cards.filter((c) => c !== card)];
-    return others.some((b) => covers({ ...place, w, h }, b)) ? spotAround(others, w, h, place.x + w / 2, place.y + h / 2) : place;
+    return others.some((b) => covers({ ...place, w, h }, b)) ? freeSpot(others, w, h, { ...place, w, h }) : place;
   }
-  function spotAround(taken, w, h, x, y) {
-    const cx = Math.round(x / 40) * 40, cy = Math.round(y / 40) * 40;
-    const at = freeSpot(taken.map((b) => ({ ...b, x: b.x - cx, y: b.y - cy })), w, h);
-    return { x: at.x + cx, y: at.y + cy };
-  }
-
   /** The copilot's move: to x, y, to a side of what the person sees, or beside another card. A short answer. */
   function carry({ id, x, y, w, side, beside } = {}) {
     const card = find(id), next = beside === undefined ? null : find(beside);
@@ -133,6 +130,13 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
     const from = { x: card.x, y: card.y };
     const out = move({ id, x, y, w }, true);
     return out.ok ? { ok: true, id, from, to: { x: card.x, y: card.y }, w: card.w, h: card.h } : out;
+  }
+
+  /** A page drew a card that is still being written: Void keeps it there, so that it does not jump when it is done. */
+  function choose({ id, x, y } = {}) {
+    if (typeof id !== "string" || id.length > 64 || ![x, y].every(isPlace) || (!places.has(id) && places.size >= 50)) return fail(400, "bad_position", "That is not a place on the canvas.");
+    places.set(id, { x: Math.round(x), y: Math.round(y), at: Date.now() });
+    return { ok: true };
   }
 
   /** A page says which part of the canvas the person sees. It is not kept on disk. */
@@ -189,18 +193,17 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
   return {
     list: () => state.cards.map(titled),
     apply,
-    /** A free spot for something of this size, near a card when one is named. The answer is its top left corner. */
+    /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
       const taken = [...avoid(), ...state.cards];
       const by = near && find(near);
-      if (!by) return freeSpot(taken, w, h);
-      return spotAround(taken, w, h, by.x + by.w / 2, by.y + by.h / 2);
+      return freeSpot(taken, w, h, by || view);
     },
     /** The canvas_* operations of void_view. Null when it is not one of them. */
     tool: (op, params) => (Object.hasOwn(OPS, op) ? OPS[op](params || {}) : null),
     /** The /api/canvas routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {} } = {}) {
-      const action = /^\/api\/canvas(?:\/(move|measure|remove|view))?$/.exec(url.pathname);
+      const action = /^\/api\/canvas(?:\/(move|measure|remove|view|place))?$/.exec(url.pathname);
       if (!action) return null;
       let out;
       if (!action[1]) {
@@ -209,7 +212,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], n
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = { move: (b) => move(b), measure, remove, view: look }[action[1]](body);
+        out = { move: (b) => move(b), measure, remove, view: look, place: choose }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });

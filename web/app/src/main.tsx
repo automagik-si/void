@@ -21,6 +21,7 @@ type Field = {
   setCard(id: string, card: Placed | null): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
+  view(): Box | null;
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
@@ -81,10 +82,16 @@ function useCanvas(streaming: string) {
     return () => clearTimeout(later);
   }, [streaming, base.revision]);
   const text = streaming || (held.revision === base.revision ? held.text : "");
-  return useMemo(() => {
-    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, window.VoidPurposes?.boxes?.() ?? []);
+  // New cards open where the person was looking when the reply began, and stay there while the view goes on.
+  const start = useRef<{ writing: boolean; view: Box | null }>({ writing: false, view: null });
+  if (Boolean(streaming) !== start.current.writing) start.current = { writing: Boolean(streaming), view: streaming ? window.VoidField?.view() ?? null : start.current.view };
+  const drawn = useMemo(() => {
+    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, window.VoidPurposes?.boxes?.() ?? [], { view: start.current.view });
     return { cards: cards as Stored[], look, ready: base.ready, pen: streaming ? current : null };
   }, [text, base, streaming]);
+  const chosen = streaming ? JSON.stringify(drawn.cards.filter((c) => !base.cards.some((b) => b.id === c.id)).map(({ id, x, y }) => ({ id, x, y }))) : "[]";
+  useEffect(() => { for (const at of JSON.parse(chosen)) void send("place", at); }, [chosen]);
+  return drawn;
 }
 
 const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: Stored; writing: boolean; fresh: boolean }) {
