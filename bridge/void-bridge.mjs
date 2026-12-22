@@ -85,6 +85,7 @@ import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
+import { createServerWatch } from "./server-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createPractice } from "./practice.mjs";
@@ -122,6 +123,7 @@ const copilotManager = createCopilotManager({
   onSay: (text, session) => canvas.apply(text, { id: session.id, name: session.name, color: session.color }),
 });
 
+const serverWatch = createServerWatch();
 const canvas = createCanvas({
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
@@ -2276,6 +2278,8 @@ if (process.argv.includes("--stdio")) {
       if (purposeResp) return purposeResp;
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });
       if (canvasResp) return canvasResp;
+      const serverResp = await serverWatch.handleHttp(req, url, { corsHeaders });
+      if (serverResp) return serverResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
         return Response.json({
           ok: true,

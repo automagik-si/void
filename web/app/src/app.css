@@ -81,3 +81,54 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .vc-mark { flex: none; width: 1.2em; text-align: center; font-weight: 700; color: var(--space-muted); }
 [data-state="done"] > .vc-mark { color: #178a62; } [data-state="active"] > .vc-mark { color: var(--space-accent, #5aa8ff); }
 [data-state="blocked"] > .vc-mark { color: #d64559; } .vc-steps [data-state="todo"] strong { font-weight: 500; color: var(--space-muted); }
+
+/* The server, live (server.tsx). One hue for amounts; yellow and red only ever mean that something is wrong. */
+.sv {
+  --sv-1: #338ced; --sv-2: #e76624; --sv-warning: #fbb315; --sv-critical: #dc3c3d; --sv-good: #0aac23;
+  container-type: inline-size; display: grid; gap: 18px; font-variant-numeric: tabular-nums;
+}
+:root[data-theme="day"] .sv { --sv-1: #257de0; --sv-2: #f47230; }
+.sv :is(h2, h3, p) { margin: 0; }
+.sv header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.sv h2 { font-size: 22px; }
+.sv h3 { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--space-muted); }
+.sv header p, .sv .sv-note { font-size: 13px; color: var(--space-muted); }
+.sv header b { color: var(--space-ink); font-weight: 600; }
+
+.sv-fine span { color: var(--sv-good); font-weight: 700; }
+.sv-problems { display: grid; gap: 6px; }
+.sv-problems li { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--sv-level) 13%, transparent); }
+.sv-problems [data-level="warning"] { --sv-level: var(--sv-warning); --sv-on: #2a1d00; } .sv-problems [data-level="critical"] { --sv-level: var(--sv-critical); --sv-on: #fff; }
+.sv-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sv-level); color: var(--sv-on); font-size: 12px; font-weight: 800; line-height: 1; }
+.sv-problems div { flex: 1; min-width: 0; } .sv-problems b { font-weight: 600; } .sv-problems div span { margin-left: 10px; font-size: 13px; color: var(--space-muted); overflow-wrap: anywhere; }
+.sv-problems button { flex: none; padding: 5px 12px; border: 1px solid color-mix(in srgb, var(--space-ink) 22%, transparent); border-radius: 9px; background: var(--vc-panel); font-size: 13px; font-weight: 550; cursor: pointer; }
+.sv-problems button:hover:enabled { border-color: var(--space-ink); } .sv-problems button:disabled { opacity: .6; cursor: default; }
+
+.sv-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 28px; }
+.sv-tile { min-width: 0; }
+.sv-value { height: 38px; font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 38px; }
+.sv-two { display: flex; gap: 14px; font-size: 17px; letter-spacing: 0; white-space: nowrap; }
+.sv-two span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; background: var(--sv-tone); }
+.sv [data-tone="1"] { --sv-tone: var(--sv-1); } .sv [data-tone="2"] { --sv-tone: var(--sv-2); }
+.sv-trend { position: relative; height: 56px; margin: 4px 0 6px; touch-action: pan-y; }
+.sv-trend.empty { display: grid; align-items: end; border-bottom: 1px solid var(--vc-line); font-size: 12px; color: var(--space-muted); }
+.sv-trend svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.sv-trend path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.sv-line { stroke: var(--sv-tone); stroke-width: 2; } .sv-trend .sv-area { fill: var(--sv-tone); opacity: .1; }
+.sv-base { stroke: var(--vc-line); } .sv-cross { stroke: var(--space-muted); }
+.sv-tip { position: absolute; top: calc(100% + 3px); z-index: 2; padding: 4px 9px; border-radius: 8px; background: var(--space-ink); color: var(--vc-page); font-size: 12px; white-space: nowrap; pointer-events: none; }
+
+.sv-halves { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px 36px; padding-top: 16px; border-top: 1px solid var(--vc-line); }
+.sv-programs { width: 100%; margin-top: 6px; font-size: 14px; table-layout: fixed; }
+.sv-programs th { padding: 2px 0 4px; font-size: 12px; font-weight: 500; color: var(--space-muted); text-align: right; } .sv-programs th:first-child { width: 46%; text-align: left; }
+.sv-programs th button { padding: 0; cursor: pointer; } .sv-programs [aria-sort="descending"] button { color: var(--space-ink); font-weight: 650; } .sv-programs th button:hover { color: var(--space-ink); }
+.sv-programs td { padding: 4px 0; text-align: right; white-space: nowrap; } .sv-programs td:first-child { overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.sv-programs b { font-weight: 550; } .sv-programs td span { margin-left: 8px; font-size: 12.5px; color: var(--space-muted); }
+.sv-bar i { display: block; height: 6px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--sv-1); }
+.sv-drive { margin: 8px 0 14px; font-size: 14px; } .sv-drive p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; } .sv-drive b { font-weight: 600; } .sv-drive p span { font-size: 12.5px; color: var(--space-muted); }
+.sv-disk { display: grid; grid-template-columns: 116px 1fr 128px; align-items: center; gap: 12px; padding-top: 5px; } .sv-disk > :last-child { text-align: right; font-size: 13px; }
+.sv-meter { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sv-fill, var(--sv-1)) 20%, transparent); overflow: hidden; } .sv-meter i { display: block; height: 100%; border-radius: 4px; background: var(--sv-fill, var(--sv-1)); }
+.sv-meter[data-level="warning"] { --sv-fill: var(--sv-warning); } .sv-meter[data-level="critical"] { --sv-fill: var(--sv-critical); }
+.sv-here { margin: 6px 0 0; font-size: 14px; } .sv-here div { display: flex; justify-content: space-between; padding: 3px 0; } .sv-here dd { margin: 0; }
+.va.plain .va-body > .sv { padding: 0 16px 16px; }
+@container (max-width: 720px) { .sv-halves { grid-template-columns: minmax(0, 1fr); } .sv-problems li { flex-wrap: wrap; } .sv-problems div span { display: block; margin: 0; } }

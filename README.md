@@ -71,6 +71,10 @@ hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; 
 
 Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
+### Mission control: this server, live
+
+Ask your copilot for mission control and it puts a card on the canvas with what this server is doing: what needs attention first, then processor, memory, graphics, network, programs and drives. It refreshes every 3 seconds while it is in sight and keeps the last half hour in memory. The same numbers are at `GET /api/server` (`bridge/server-watch.mjs`).
+
 ### Purposes: agents on the canvas
 
 **New purpose** in the top bar gives one agent a goal and a time limit. Neither can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.

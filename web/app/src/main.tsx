@@ -137,7 +137,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
   }, [writing, card.id, card.version, card.h]);
 
   return (
-    <article ref={el} className={`va vc${card.spec.elements[card.spec.root]?.type === "Card" ? " plain" : ""}`} data-id={card.id} aria-label={title}
+    <article ref={el} className={`va vc${/^(Card|ServerMonitor)$/.test(card.spec.elements[card.spec.root]?.type ?? "") ? " plain" : ""}`} data-id={card.id} aria-label={title}
       style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title="Drag to move. With the keyboard: arrow keys.">
         <span className="va-title">{title}</span>

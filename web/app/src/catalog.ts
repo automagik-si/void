@@ -23,6 +23,11 @@ export const catalog = defineCatalog(schema, {
       description: "A plan or the progress of work, one row per step.",
       example: { items: [{ title: "Read the code", detail: null, state: "done" }] },
     },
+    ServerMonitor: {
+      props: z.object({}),
+      description: "This server, live: what is wrong first, then processor, memory, graphics, network, programs, drives and agents. It reads and refreshes itself, so give it no numbers. Use it as the root of its own card, with a /place of w 1080.",
+      example: {},
+    },
   },
   actions: {
     reply: {
