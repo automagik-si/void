@@ -106,6 +106,42 @@ try {
   }
   assert.deepEqual((await copilot("thing_get", {})).things, []);
 
+  // Results of a task, under the board's own schema: one changes at a time, and Void writes the times.
+  const { default: board } = await import("../plugins/work-board/plugin.mjs");
+  assert.equal((await copilot("kind_define", { kind: "task", schema: board.kinds.task.schema })).ok, true);
+  const lie = "2001-01-01T00:00:00.000Z";
+  const results = [{ text: "You can sign in", state: "open", shown_at: lie }, { text: "Old links still work", state: "checked", checked_at: lie }];
+  assert.equal((await copilot("thing_put", { id: "job", kind: "task", data: { title: "Sign-in", state: "now", results } })).ok, true);
+  const read = async () => (await copilot("thing_get", { id: "job" })).data.results;
+  let [first, second] = await read();
+  assert.deepEqual([first.shown_at, first.checked_at], [undefined, undefined]);
+  assert.ok(second.checked_at > "2026" && second.shown_at > "2026", "not the caller's times");
+  const shown = await copilot("result", { id: "job", n: 1, state: "shown" });
+  assert.deepEqual([shown.ok, shown.results.map((r) => r.state), shown.results[1]], [true, ["shown", "checked"], second], JSON.stringify(shown));
+  assert.ok(shown.results[0].shown_at > "2026" && !shown.results[0].checked_at);
+  const ticked = await copilot("result", { id: "job", n: 1, state: "checked" });
+  assert.equal(ticked.results[0].shown_at, shown.results[0].shown_at);
+  assert.ok(ticked.results[0].checked_at > "2026");
+  const back = await copilot("result", { id: "job", n: 1, state: "open", note: "The button does nothing." });
+  assert.deepEqual(back.results[0], { text: "You can sign in", state: "open", note: "The button does nothing." });
+  assert.equal((await copilot("result", { id: "job", n: 1, state: "shown" })).results[0].note, undefined, "an old note goes");
+  for (const [params, why] of [[{ n: 3, state: "shown" }, "bad_n"], [{ n: 0, state: "shown" }, "bad_n"], [{ n: 1, state: "finished" }, "refused"], [{ n: 1, state: "open", note: "x".repeat(201) }, "refused"]]) {
+    const out = await copilot("result", { id: "job", ...params });
+    assert.ok(!out.ok && (why === "refused" || out.error === why), JSON.stringify([params, out]));
+  }
+  const many = Array.from({ length: 8 }, (_, i) => ({ text: `Result ${i}`, state: "open" }));
+  assert.equal((await copilot("thing_put", { id: "job", data: { results: many } })).ok, false, "at most 7");
+  assert.equal((await copilot("thing_put", { id: "job", data: { results: [{ text: "x".repeat(141), state: "open" }] } })).ok, false);
+  assert.equal((await view(guest)("result", { id: "job", n: 1, state: "checked" })).error, "not_your_copilot");
+  // A script, even the copilot's, may keep the results as they are but never change them.
+  const run = async (code) => (await client("?actor=copilot-claude&role=copilot"))("void_script", { code });
+  const now = await read();
+  const rewrite = (list) => `return world.upsertObject({ id: "job", kind: "task", data: ${JSON.stringify({ title: "Sign-in", state: "now", results: list })} });`;
+  assert.equal((await run(rewrite(now.map((r) => ({ ...r, state: "checked" }))))).result.error, "results_by_void_view");
+  assert.equal((await run(rewrite(now))).result.ok, true);
+  assert.deepEqual(await read(), now);
+  await copilot("thing_remove", { id: "job" });
+
   const screen = await page();
   const kind = await copilot("kind_define", { kind: "note", face: face("any note") });
   assert.equal(kind.ok, true, JSON.stringify(kind));

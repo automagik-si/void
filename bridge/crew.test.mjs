@@ -101,6 +101,16 @@ try {
   assert.ok((await (await get({ role: "owner" })).json()).agents.length);
   assert.equal(await crew.handleHttp(new Request("http://x/api/other"), new URL("http://x/api/other")), null);
 
+  // What it has ready goes to the guess, unless it keeps steps of its own.
+  meta("ddd", {});
+  line("ddd", hears(500, "Go."));
+  const counted = createCrew({ session: () => "s1", claudeDir: home, estimates, progress: (a) => ({ ready: 1, of: a.id === "ddd" ? 4 : 2 }), now: () => clock });
+  asked.length = 0;
+  await counted.list();
+  counted.close();
+  const of = (id) => asked.find((a) => a.started_at === stamp(id === "ddd" ? 500 : 1)); // aaa lost its first line above
+  assert.deepEqual([of("ddd").ready, of("ddd").of, of("aaa").of], [1, 4, undefined]);
+
   const none = createCrew({ session: () => null, claudeDir: home });
   assert.deepEqual(await none.list(), []);
   console.log("crew ok");
@@ -359,3 +369,21 @@ try {
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }
+
+// ---- The first agent of a session: there is no folder yet, and it is still seen within three seconds ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-first-"));
+  let seen = null;
+  const its = createCrew({ session: () => "s9", claudeDir: at, onEvent: () => { seen?.(); } });
+  await its.list();
+  its.watch();
+  const sub = path.join(at, "projects", "-made-up", "s9", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  const heard = new Promise((done) => { seen = () => done(true); });
+  fs.writeFileSync(path.join(sub, "agent-f.meta.json"), JSON.stringify({ description: "First" }));
+  fs.writeFileSync(path.join(sub, "agent-f.jsonl"), `${JSON.stringify(says(1, [{ type: "text", text: "Here." }]))}\n`);
+  assert.equal(await Promise.race([heard, Bun.sleep(3000).then(() => false)]), true, "it was not seen in time");
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+console.log("ALL CREW TESTS PASSED");

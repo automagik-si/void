@@ -102,13 +102,34 @@ function span(low, high) {
   return b <= 60 ? `${a} to ${b} min more` : `${a} min to ${amount(b)} more`;
 }
 
+const say = (words, why, low_ms = null, high_ms = null) => ({ low_ms, high_ms, words, why });
+
+/** How far the unfinished tasks that name this agent are: { ready: shown or checked, of }, or null without results. */
+export function progressOf(tasks, { id, title }) {
+  const all = tasks
+    .filter((t) => t.data.state !== "done" && [t.data.agent].flat().some((n) => [id, title].includes(n?.id ?? n)))
+    .flatMap((t) => t.data.results ?? []);
+  return all.length ? { ready: all.filter((r) => r.state !== "open").length, of: all.length } : null;
+}
+
+/** From the agent's own pace, the rest may take half to twice as long. Null when that says too little. */
+function paced(elapsed, ready, of) {
+  if (ready >= of) return say("All results are ready", "Nothing is left to make.");
+  const left = (elapsed / ready) * (of - ready), low = roundDown(left / 2), high = roundUp(left * 2);
+  if (elapsed < 60_000 || high - low >= TOO_WIDE_MS) return null;
+  const worked = amount(Math.round(elapsed / 60_000));
+  return say(span(low, high), `${ready} of ${of} results are ready after ${worked} of work. From that pace; time spent waiting is not counted.`, low, high);
+}
+
 /**
- * The guess itself. `history` is [{ kind, active }] of finished agents, `elapsed` the working time so far.
+ * The guess itself. `history` is [{ kind, active }] of finished agents, `elapsed` the working time so far, `ready` of
+ * `of` the results it has ready: with none ready they say nothing.
  * { low_ms, high_ms, words, why }: the time still to go. low_ms and high_ms are null when no number would be true.
  */
-export function estimate(history, { type, elapsed }) {
-  if (!history.length || !Number.isFinite(elapsed)) return null;
-  const say = (words, why, low_ms = null, high_ms = null) => ({ low_ms, high_ms, words, why });
+export function estimate(history, { type, elapsed, ready = 0, of = 0 }) {
+  if (!Number.isFinite(elapsed)) return null;
+  const pace = ready > 0 && of > 0 ? paced(elapsed, ready, of) : null;
+  if (pace || !history.length) return pace;
   if (history.length < ENOUGH) return say("Too early to say", `Only ${history.length} finished agents on record.`);
   const kind = kindOf(type);
   const same = history.filter((r) => r.kind === kind);
@@ -190,11 +211,11 @@ export function createEstimates({ projectsDir, cacheFile, now = Date.now }) {
      * `active_ms`, when the caller has it (fold() counts it), is the working time so far. Without it the clock is
      * used, which also counts every wait before last_at and so guesses worse.
      */
-    guess({ type, started_at, last_at, active_ms } = {}) {
+    guess({ type, started_at, last_at, active_ms, ready, of } = {}) {
       const start = time(started_at), last = time(last_at);
       const quiet = Number.isFinite(last) ? Math.min(Math.max(0, now() - last), GAP_CAP_MS) : 0;
       const worked = Number.isFinite(active_ms) ? active_ms : (Number.isFinite(last) ? last : now()) - start;
-      return estimate(history, { type, elapsed: Math.max(0, worked) + quiet });
+      return estimate(history, { type, elapsed: Math.max(0, worked) + quiet, ready, of });
     },
   };
 }

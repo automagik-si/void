@@ -71,7 +71,7 @@ function program(name, at) {
 
 /** The disk with one agent's program and the inside half of this file. */
 export const toolsDisk = (dir, { bun, ...agent }) =>
-  pack(dir, "tools", [[bun, "bun"], ...Object.entries(agent).map(([name, at]) => program(name, at)), ...["vm/init", "vm/guest.mjs", "copilot-hook.sh", "copilot-hide-patches.mjs", "codex-run.mjs"].map((f) => [path.join(import.meta.dirname, f), path.basename(f)])]);
+  pack(dir, "tools", [[bun, "bun"], ...Object.entries(agent).map(([name, at]) => program(name, at)), ...["vm/init", "vm/guest.mjs", "copilot-hook.sh", "copilot-hide-patches.mjs", "copilot-no-tick.mjs", "codex-run.mjs"].map((f) => [path.join(import.meta.dirname, f), path.basename(f)])]);
 
 /** The disk with the packages the repository's tests need: [folder, its place in the copy, lock file]. */
 export const modulesDisk = async (dir, folders) =>

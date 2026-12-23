@@ -1,7 +1,7 @@
 //! The part of JSON Schema a world's ontology may use, and the check of data against it.
 //!
-//! Supported: `type`, `required`, `properties`, `enum`, `additionalProperties` (true or false).
-//! `title` and `description` are allowed as notes. Any other keyword is refused when a type is
+//! Supported: `type`, `required`, `properties`, `enum`, `additionalProperties` (true or false),
+//! `items`, `maxItems`, `maxLength` (in characters). `title` and `description` are allowed as notes. Any other keyword is refused when a type is
 //! defined, so a rule is never accepted and then silently ignored.
 
 use serde_json::Value;
@@ -51,6 +51,12 @@ pub fn check_schema(schema: &Value, path: &str) -> Result<(), Violation> {
                     return Err(violation(&here, "must be true or false"));
                 }
             }
+            "items" => check_schema(rule, &here)?,
+            "maxItems" | "maxLength" => {
+                if !rule.is_u64() {
+                    return Err(violation(&here, "must be a whole number, zero or more"));
+                }
+            }
             "title" | "description" => {}
             _ => return Err(violation(&here, "keyword not supported")),
         }
@@ -82,6 +88,24 @@ pub fn check_data(schema: &Value, value: &Value, path: &str) -> Result<(), Viola
         && !options.contains(value)
     {
         return Err(violation(path, format!("must be one of {}", Value::from(options.clone()))));
+    }
+    let most = |key: &str| schema.get(key).and_then(Value::as_u64).map(|n| n as usize);
+    if let (Some(n), Some(text)) = (most("maxLength"), value.as_str())
+        && text.chars().count() > n
+    {
+        return Err(violation(path, format!("must be at most {n} characters")));
+    }
+    if let Some(list) = value.as_array() {
+        if let Some(n) = most("maxItems")
+            && list.len() > n
+        {
+            return Err(violation(path, format!("must have at most {n} entries")));
+        }
+        if let Some(sub) = schema.get("items") {
+            for (i, item) in list.iter().enumerate() {
+                check_data(sub, item, &format!("{path}.{i}"))?;
+            }
+        }
     }
     let Some(fields) = value.as_object() else {
         return Ok(());
@@ -137,6 +161,23 @@ mod tests {
         ] {
             assert_eq!(check_data(&schema, &bad, "data").unwrap_err().path, path, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_list_and_a_text_can_be_bounded() {
+        let schema = json!({ "properties": { "list": { "type": "array", "maxItems": 2, "items": {
+            "type": "object", "required": ["text"], "properties": { "text": { "type": "string", "maxLength": 3 } }
+        } } } });
+        check_schema(&schema, "schema").unwrap();
+        assert_eq!(check_data(&schema, &json!({ "list": [{ "text": "abc" }, { "text": "ééé" }] }), "data"), Ok(()));
+        for (bad, path) in [
+            (json!({ "list": [{ "text": "a" }, { "text": "b" }, { "text": "c" }] }), "data.list"),
+            (json!({ "list": [{ "text": "a" }, {}] }), "data.list.1.text"),
+            (json!({ "list": [{ "text": "abcd" }] }), "data.list.0.text"),
+        ] {
+            assert_eq!(check_data(&schema, &bad, "data").unwrap_err().path, path, "{bad}");
+        }
+        assert_eq!(check_schema(&json!({ "maxLength": -1 }), "schema").unwrap_err().path, "schema.maxLength");
     }
 
     #[test]

@@ -10,8 +10,9 @@ export default function Face() {
   const results: any[] = d.results ?? [];
   const checked = results.filter((r) => r.state === "checked").length;
   const over = Boolean(a?.ended_at), fell = a?.state === "failed" || a?.state === "stopped", done = results.length > 0 && checked === results.length;
-  const state = done ? "Done" : !a ? "No agent on this" : fell ? "Stopped" : over ? "Agent finished, Claude is checking" : a.state === "quiet" ? "Quiet for a while" : "Working";
-  const words = over ? "" : a?.now ?? "";
+  // A card Void made by itself (cards.mjs) has nobody checking it: it says how its agent ended, with a sentence of its report.
+  const state = done ? "Done" : !a ? (d.auto ? "Not running any more" : "No agent on this") : fell ? "Stopped" : over ? (d.auto ? "Finished" : "Agent finished, Claude is checking") : a.state === "quiet" ? "Quiet for a while" : "Working";
+  const words = over ? (d.auto ? d.note ?? "" : "") : a?.now ?? "";
   const left = !a || over ? "" : /longer/i.test(a.estimate?.words ?? "") ? "longer than usual" : (a.estimate?.words ?? "").replace(/ more$/, " left");
   const line = [a?.started_at && mins(Date.parse(a.last_at ?? a.started_at) - Date.parse(a.started_at)), left, a?.cost_usd != null && `$${a.cost_usd.toFixed(2)}`].filter(Boolean).join(" · ");
   const go = view.day ? "#177a4b" : "#6fdca4", wait = view.day ? "#b4531a" : "#ffb07a";

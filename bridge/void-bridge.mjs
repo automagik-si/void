@@ -20,6 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { spawn, spawnSync } from "node:child_process";
 import {
   OIDC_ISSUER,
@@ -76,7 +77,7 @@ import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createCrew } from "./crew.mjs";
 import { createTabs } from "./tabs.mjs";
-import { createEstimates } from "./estimate.mjs";
+import { createEstimates, progressOf } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
@@ -126,6 +127,7 @@ const crew = createCrew({
   claudeDir: CLAUDE_DIR,
   estimates,
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
+  progress: (agent) => progressOf(things.list("task"), agent),
   ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
   onEvent: (evt) => { broadcastMatrixEvent(evt); void pluginHost?.refresh(); },
 });
@@ -214,6 +216,7 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 1800) {
 
 const NO_FACE = { ok: false, error: "face_needs_void_view", message: "Give a face with void_view: thing_put or kind_define." };
 const NOT_YOURS = { ok: false, error: "not_yours", message: "That is private to the owner." };
+const RESULTS_ONLY = { ok: false, error: "results_by_void_view", message: "Change results with void_view: result or thing_put. A script keeps them as they are." };
 const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
@@ -229,8 +232,11 @@ const scriptEngine = createScriptEngine({
   },
   upsertObject: (spec, trusted) => {
     if (spec.data?.face !== undefined) return NO_FACE;
-    const old = trusted ? null : kernelSyncGet(`/objects/${encodeURIComponent(String(spec.id ?? "").trim())}`).object;
-    return !trusted && (things.isPrivate(spec.kind) || things.isPrivate(old?.kind)) ? NOT_YOURS : kernelSyncPost("/objects", spec);
+    const old = kernelSyncGet(`/objects/${encodeURIComponent(String(spec.id ?? "").trim())}`).object;
+    if (!trusted && (things.isPrivate(spec.kind) || things.isPrivate(old?.kind))) return NOT_YOURS;
+    // Results change only through void_view, where a subagent's tick is stopped (copilot-hook.sh).
+    const keeps = things.kind(spec.kind ?? old?.kind)?.schema?.properties?.results;
+    return keeps && !isDeepStrictEqual(spec.data?.results, old?.data?.results) ? RESULTS_ONLY : kernelSyncPost("/objects", spec);
   },
   getNodeInfo: (trusted) => (trusted ? kernelSyncGet("/node") : things.redact(kernelSyncGet("/node"))),
   setAppearance: (patch) => {
@@ -852,18 +858,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "result", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },

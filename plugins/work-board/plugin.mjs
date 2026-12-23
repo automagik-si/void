@@ -8,8 +8,18 @@
  *   live.work   { agents: the copilot's subagents at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
+import { cards } from "./cards.mjs";
+
 const STATES = ["you", "now", "waiting", "next", "later", "done"];
 const text = { type: "string" };
+// What the person will get. The bridge writes the times, and only the copilot may set "checked" (bridge/copilot-hook.sh).
+const results = {
+  type: "array", maxItems: 7,
+  items: {
+    type: "object", required: ["text", "state"],
+    properties: { text: { type: "string", maxLength: 140 }, state: { enum: ["open", "shown", "checked"] }, note: { type: "string", maxLength: 200 }, shown_at: text, checked_at: text },
+  },
+};
 const AT_WORK = new Set(["working", "quiet"]); // a crew agent that has not ended
 const ADDRESS = /^(?:[\w.-]+\/)?t[0-9a-z]+$/; // t9w7, mac/t11s4
 const REPORT = 2000;
@@ -84,7 +94,7 @@ export default {
         type: "object",
         required: ["title", "state"],
         properties: {
-          title: text, project: text, state: { enum: STATES }, order: { type: "number" }, note: text, agent: {}, // one name or a list
+          title: text, project: text, state: { enum: STATES }, order: { type: "number" }, note: text, results, agent: {}, // one name or a list
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" } } },
         },
       },
@@ -92,4 +102,5 @@ export default {
   },
   things: [{ id: "work", kind: "board", data: { title: "Work", shows: ["task"] } }],
   live: createLive(),
+  cards,
 };

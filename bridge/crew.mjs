@@ -14,6 +14,7 @@ const DAY = 86_400_000;
 const QUIET = 5 * 60_000; // working, but nothing written for this long
 const AGAIN = 1000; // never read more often
 const TICK = 10_000; // another session, a new folder, an agent going quiet: nothing on disk says these
+const SOON = 2000; // while there is no folder to watch yet
 const MAX_REPORT = 8000;
 const KEEP = 300; // entries of each agent a panel can show
 const HEARD = 20; // messages remembered, so that what the person wrote is found again
@@ -42,7 +43,7 @@ const plain = (text) => clip(String(text ?? "").slice(0, 1000).replace(SECRET, "
 // What only somebody who codes would read: code, paths, file names, flags, programs.
 const TECHNICAL = /[`\\/_={}<>$|]|\w\(|\b[\w-]+\.(?:[cm]?[jt]sx?|json|md|css|html|rs|py|sh|toml|yml)\b|(?:^|\s)--?[a-z]|\b[a-z]+[A-Z]\w*|\b(?:git|bun|npm|pnpm|yarn|cargo|grep|sed|curl|tsc|bash)\b/;
 /** The first sentence of what it said that anybody can read, or null. */
-function humanSentence(text) {
+export function humanSentence(text) {
   for (const line of String(text ?? "").slice(0, 4000).replace(/```[\s\S]*?(?:```|$)/g, "\n").split("\n")) {
     const clean = line.replace(/^\s*(?:#+|>|[-*]\s|\d+\.\s)\s*/, "").replace(/\*\*/g, "").trim();
     for (const sentence of clean.split(/(?<=[.!?:])\s+/)) {
@@ -322,6 +323,7 @@ export function createCrew({
   ownPorts = [], // Void's own: never shown as a preview
   estimates = null, // bridge/estimate.mjs, when there is one
   wrote = () => [], // (agent id) => what the person wrote to it: [{ text, ts }]
+  progress = () => null, // ({ id, title }) => { ready, of } of the results its tasks have, or null
   onEvent = () => {},
   now = Date.now,
 }) {
@@ -329,7 +331,7 @@ export function createCrew({
   let current = null; // { id, dir, watcher, records: Map(file name -> record) }
   let agents = [];
   let told = "[]";
-  let running = null, pending = null, tick = null, readAt = -Infinity, learnedAt = -Infinity;
+  let running = null, pending = null, tick = null, looking = null, readAt = -Infinity, learnedAt = -Infinity;
 
   async function folder(id) {
     for (const project of await fs.promises.readdir(root).catch(() => [])) {
@@ -369,7 +371,7 @@ export function createCrew({
       preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
-      try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active }) ?? null; } catch {}
+      try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active, ...(!one.steps.length && progress(one)) }) ?? null; } catch {}
     }
     return one;
   }
@@ -418,7 +420,12 @@ export function createCrew({
 
   /** Reads again when something is written, and now and then. */
   function watch() {
-    if (!tick) { tick = setInterval(poke, TICK); tick.unref?.(); }
+    if (tick) return;
+    tick = setInterval(poke, TICK);
+    tick.unref?.();
+    // The folder of a session appears with its first agent, and that one must be seen at once.
+    looking = setInterval(() => { if (current?.id !== (session() || null) || (current?.id && !current.dir)) poke(); }, SOON);
+    looking.unref?.();
   }
 
   return {
@@ -442,6 +449,7 @@ export function createCrew({
     },
     close() {
       clearInterval(tick);
+      clearInterval(looking);
       clearTimeout(pending);
       current?.watcher?.close();
       tick = pending = current = null;

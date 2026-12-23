@@ -285,6 +285,32 @@ esac
     execFileSync("sh", ["-c", broken], { input: "{}", stdio: ["pipe", "ignore", "ignore"] }); // throws unless exit 0
   }
 
+  // 16b. A subagent cannot tick: the hook refuses it, lets everything else be, and refuses it too when it cannot look
+  {
+    const log = path.join(dir, "ticks.jsonl");
+    const ask = (tool_input, more = { agent_id: "a1" }, script, bun) => {
+      const command = hookSettings(log, script, bun).hooks.PreToolUse[0].hooks[0].command;
+      const out = execFileSync("sh", ["-c", command], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "mcp__void__void_view", tool_input, ...more }), encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+      return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : "";
+    };
+    const tick = { op: "result", params: { id: "job", n: 1, state: "checked" } };
+    const list = [{ text: "x", state: "checked" }];
+    for (const refused of [tick, { op: "thing_put", params: { id: "job", data: { results: list } } }, { op: "thing_put", params: { id: "job", data: { results: null } } },
+      { op: "thing_put", params: { things: [{ id: "a", data: {} }, { id: "job", data: { results: list } }] } }, { op: "result", params: JSON.stringify(tick.params) }]) {
+      assert.equal(ask(refused), "deny", JSON.stringify(refused));
+    }
+    for (const fine of [{ op: "result", params: { id: "job", n: 1, state: "shown" } }, { op: "result", params: { id: "job", n: 1, state: "open", note: "results checked" } },
+      { op: "thing_put", params: { id: "job", data: { title: "results checked" } } }, { op: "thing_get", params: { id: "results" } }]) {
+      assert.equal(ask(fine), "", JSON.stringify(fine));
+    }
+    assert.equal(ask(tick, {}), "", "the copilot itself ticks");
+    assert.equal(ask(tick, { agent_id: "a1", tool_name: "mcp__other__write" }), "");
+    assert.equal(ask(tick, { agent_id: "a1" }, undefined, "/nowhere/bun"), "deny", "a check that cannot run does not let a tick through");
+    assert.equal(ask({ op: "canvas" }, { agent_id: "a1" }, undefined, "/nowhere/bun"), "", "and stops nothing else");
+    assert.equal(ask(tick, {}, undefined, "/nowhere/bun"), "");
+    assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 14, "every event is still logged");
+  }
+
   // 17. A caller's own program: its label and settings, and a single one is never started twice
   {
     const bin = path.join(dir, "bin17");

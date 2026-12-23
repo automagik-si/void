@@ -5,7 +5,8 @@
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
- *   ([{ id, kind, data }], made once) and `live({ things, agents, terminals })`, which answers { thingId: now }.
+ *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now }, and
+ *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs).
  */
 
 import fs from "node:fs";
@@ -144,8 +145,9 @@ export async function createPluginHost({
    * Gives the world what enabled plugins bring, and keeps it so: a face file that changes is defined again, and `live` is
    * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks.
    */
-  async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150 }) {
-    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live);
+  async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
+    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards);
+    const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
     const given = new Map(); // plugin id -> ids it gave something live
@@ -195,8 +197,30 @@ export async function createPluginHost({
       } catch (err) { console.error(`[void-plugins] ${plugin.id}: its faces are not watched: ${err.message}`); }
     }
 
+    /** Makes things and their cards as the plugin says they should be. */
+    async function arrange(plugin, agents) {
+      const has = things.cards;
+      if (!has || !(await things.load()).ok || Object.keys(plugin.kinds ?? {}).some((kind) => !things.kind(kind))) return;
+      const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id) }));
+      for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
+        const { id, kind, data, show, remove, ...where } = want;
+        if (remove) { await has.remove(id); continue; }
+        const old = things.get(id);
+        // A card a person or the copilot took away does not come back for the same thing.
+        const unwanted = has.removedBy(id) === "person";
+        if (!old && unwanted) continue;
+        if (data) {
+          const next = { ...old?.data };
+          for (const [key, value] of Object.entries(data)) if (value === null) delete next[key]; else next[key] = value;
+          if (!isDeepStrictEqual(next, old?.data) && !(await things.put({ id, kind, data: next })).ok) continue;
+        }
+        if (show === false) has.take(id);
+        else if (show && !unwanted) has.stand(id, where);
+      }
+    }
+
     async function tell(ask) {
-      const live = bringing.filter((p) => p.live);
+      const live = bringing.filter((p) => p.live || p.cards);
       if (!live.length) return;
       const on = live.filter((p) => isEnabled(p.id));
       if (on.length && (ask || watched()) && Date.now() - readAt >= every) {
@@ -204,7 +228,8 @@ export async function createPluginHost({
         rows = await terminals();
       }
       const agents = on.length && crew ? await crew.list() : [];
-      for (const plugin of live) {
+      for (const plugin of on) if (plugin.cards) await arrange(plugin, agents);
+      for (const plugin of live.filter((p) => p.live)) {
         const before = given.get(plugin.id) ?? new Set(), after = new Set();
         const out = on.includes(plugin) ? plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows }) ?? {} : {};
         for (const [id, now] of Object.entries(out)) {
@@ -221,7 +246,9 @@ export async function createPluginHost({
 
     host = { setup, refresh };
     things.watch({ changed: () => void refresh(), reading: () => refresh(true) });
-    if (bringing.some((p) => p.live)) crew?.watch?.();
+    if (bringing.some((p) => p.live || p.cards)) crew?.watch?.();
+    // A card leaves when its time is up, also with no page open and nothing happening.
+    if (bringing.some((p) => p.cards)) setInterval(() => void refresh(), beat).unref?.();
     setInterval(() => { if (watched()) void refresh(); }, Math.min(every, 2000)).unref?.(); // a page that opens soon has it all
     const again = setInterval(() => { if (done) clearInterval(again); else void setup().then(() => refresh()); }, retry);
     again.unref?.();

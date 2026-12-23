@@ -65,8 +65,23 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     fs.renameSync(`${file}.next`, file);
   }
 
-  function keepRemoved(cards) {
-    if (cards.length) fs.appendFileSync(removedFile, cards.map((c) => `${JSON.stringify({ ...c, removed_at: now() })}\n`).join(""), { mode: 0o600 });
+  let gone = null; // thing id -> who took its card away last: "self" (Void, by itself) or "person" (anybody else)
+  const thingIn = (c) => (c.spec?.elements?.[c.spec.root]?.type === "Thing" ? c.spec.elements[c.spec.root].props?.id : null);
+  const note = (c) => { if (thingIn(c)) gone.set(thingIn(c), c.why === "self" ? "self" : "person"); };
+  function removedThings() {
+    if (gone) return gone;
+    gone = new Map();
+    let text = "";
+    try { text = fs.readFileSync(removedFile, "utf8"); } catch (err) { if (err.code !== "ENOENT") console.error(`[canvas] ${err.message}`); }
+    for (const line of text.split("\n")) try { note(JSON.parse(line)); } catch {} // a half written line says nothing
+    return gone;
+  }
+
+  function keepRemoved(cards, why) {
+    if (!cards.length) return;
+    const kept = cards.map((c) => ({ ...c, removed_at: now(), ...(why && { why }) }));
+    fs.appendFileSync(removedFile, kept.map((c) => `${JSON.stringify(c)}\n`).join(""), { mode: 0o600 });
+    if (gone) kept.forEach(note);
   }
 
   /** A finished reply: what it drew is kept. Returns what changed. */
@@ -187,10 +202,10 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     return change(id, { h: Math.round(h) });
   }
 
-  function remove({ id } = {}) {
+  function remove({ id } = {}, why) {
     const card = find(id);
     if (!card) return fail(404, "not_found", "There is no such card on the canvas.");
-    keepRemoved([card]);
+    keepRemoved([card], why);
     state = { cards: state.cards.filter((c) => c !== card), current: state.current === id ? null : state.current };
     save();
     emit({ type: "canvas", changed: [], removed: [id], look: null }, [card]);
@@ -223,8 +238,8 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     save();
     return placed(cardOf(thing));
   }
-  function unstand(thing) {
-    for (let card; (card = cardOf(thing));) remove({ id: card.id });
+  function unstand(thing, why) {
+    for (let card; (card = cardOf(thing));) remove({ id: card.id }, why);
   }
 
   const summary = (c) => ({ id: c.id, title: titled(c).title, x: c.x, y: c.y, w: c.w, h: c.h, by: c.by, updated_at: c.updated_at, words: wordsOf(c.spec), ...(view ? { in_view: covers(c, view) } : {}) });
@@ -249,7 +264,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     canvas_draw: draw,
     canvas_show: show,
     canvas_move: carry,
-    canvas_remove: remove,
+    canvas_remove: (p) => remove(p),
   };
 
   return {
@@ -258,6 +273,9 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     stand,
     unstand,
     showing: (thing) => placed(cardOf(thing)),
+    since: (thing) => cardOf(thing)?.created_at ?? null,
+    removedBy: (thing) => removedThings().get(thing) ?? null,
+    move: (card, x, y) => move({ id: card, x, y }),
     hasSecret: () => state.cards.some(secret),
     /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
@@ -279,7 +297,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => move(b), measure, remove, view: look, place: choose }[action[1]](body);
+        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => move(b), measure, remove: (b) => remove(b), view: look, place: choose }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });

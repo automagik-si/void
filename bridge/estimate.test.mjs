@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { GAP_CAP_MS, blank, createEstimates, estimate, fold, kindOf, readLines } from "./estimate.mjs";
+import { GAP_CAP_MS, blank, createEstimates, estimate, fold, kindOf, progressOf, readLines } from "./estimate.mjs";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-01-01T00:00:00Z");
@@ -44,6 +44,22 @@ assert.match(at("stranger", 0).why, /agents of all kinds/);
 const wild = history("wild", 1, 2, 3, 5, 10, 60, 120, 240, 300, 400);
 assert.deepEqual([at("wild", 0, wild).words, at("wild", 0, wild).high_ms], ["Too early to say", null]);
 assert.equal(at("long", 0, spread("long", 62, 2, 20)).words, "1 to 2 h more");
+
+// ---- With results, what is ready says how far the agent is ----
+const got = (min, ready, of, list = both) => estimate(list, { type: "builder", elapsed: min * MIN, ready, of });
+assert.deepEqual(got(30, 0, 4), at("builder", 30), "nothing ready says no more than before");
+assert.deepEqual([got(20, 2, 4).words, got(20, 2, 4).low_ms, got(20, 2, 4).high_ms], ["10 to 45 min more", 10 * MIN, 45 * MIN]);
+assert.equal(got(20, 2, 4).why, "2 of 4 results are ready after 20 min of work. From that pace; time spent waiting is not counted.");
+assert.equal(got(30, 3, 4, []).words, "5 to 20 min more", "no earlier agent is needed for it");
+assert.deepEqual(got(30, 1, 7), at("builder", 30), "a pace that says too little leaves the answer as it was");
+assert.deepEqual(got(0, 1, 4), at("builder", 0), "no pace before a minute of work");
+assert.deepEqual([got(30, 4, 4).words, got(30, 4, 4).low_ms, got(30, 4, 4).high_ms], ["All results are ready", null, null]);
+
+// Which results an agent has: those of the unfinished tasks that name it, by id or title.
+const task = (agent, state, ...states) => ({ data: { agent, state, results: states.map((s) => ({ state: s })) } });
+const tasks = [task("a1", "now", "shown", "open"), task(["t9", { id: "Build it", as: "B" }], "you", "checked"), task("a1", "done", "open"), task("other", "now", "open"), task("a1", "now")];
+assert.deepEqual(progressOf(tasks, { id: "a1", title: "Build it" }), { ready: 2, of: 3 });
+assert.equal(progressOf(tasks, { id: "zz", title: "None" }), null);
 
 // ---- Records on disk, and the cache ----
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "void-estimate-"));

@@ -18,6 +18,16 @@ const AGENT_MAY = new Set(["answer"]);
 const byAgent = (kind) => Boolean(kind?.face && kind.registered_by && kind.registered_by !== "owner");
 const named = (name) => typeof name === "string" && /^[\w.:-]{1,64}$/.test(name) && !/^(__proto__|constructor|prototype)$/.test(name);
 const badName = (what) => fail(400, "bad_name", `${what} is 1 to 64 letters, digits or _ . : -`);
+const TIMES = { shown: ["shown_at"], checked: ["shown_at", "checked_at"] };
+/** A list of results with the times only the bridge writes: when each was first ready, and when it was ticked. */
+function timed(list, before, at) {
+  return list.map((r) => {
+    if (!r || typeof r !== "object") return r;
+    const { shown_at, checked_at, ...own } = r, old = Array.isArray(before) ? before.find((o) => o.text === r.text) : null;
+    for (const key of TIMES[r.state] ?? []) own[key] = old?.[key] ?? at;
+    return own;
+  });
+}
 
 export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, every = 2000, patience = 10_000, settle = 400 }) {
   const things = new Map(), kinds = new Map(), live = new Map();
@@ -154,6 +164,14 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     await sync();
     return { ok: true, thing: d.object };
   }
+  /** Its card goes first, so that whoever hears that the thing is gone already knows who took the card. */
+  async function drop(id, actor, why) {
+    const d = await kernel("/objects/remove", { id, actor_id: actor });
+    if (!d.ok) return d;
+    canvas?.unstand(id, why);
+    await sync();
+    return { ok: true };
+  }
   async function define({ kind, label, schema, actions, face, private: secret }, actor = "owner") {
     if (secret) declared.add(kind);
     const there = await load();
@@ -261,6 +279,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (bad) return bad;
     const next = { ...old?.data };
     for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
+    if (Array.isArray(data?.results) && keepsResults(kind ?? old.kind)) next.results = timed(data.results, old?.data.results, new Date().toISOString());
     if (face !== undefined) {
       delete next.face;
       delete next.face_by;
@@ -277,6 +296,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, make: place !== undefined || (!old && !shown.length) }) ?? null;
     return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
   }
+
+  const keepsResults = (kind) => Boolean(kinds.get(kind)?.schema?.properties?.results);
 
   async function putOne(params, by) {
     const { changes, t, ...out } = await inTurn(() => write(params, by));
@@ -328,12 +349,24 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       return { ok: results.every((r) => r.ok), things: results };
     },
 
+    /** Changes one result of one thing, `n` from 1, without the list being sent again. */
+    async result({ id, n, state, note }, by) {
+      const out = await inTurn(() => {
+        const t = things.get(id);
+        if (!t) return fail(404, "not_found", "There is no such thing.");
+        const list = t.data?.results;
+        if (!keepsResults(t.kind) || !Array.isArray(list) || !list.length) return fail(400, "no_results", "It has no results. Write them with thing_put, as data.results.");
+        if (!Number.isInteger(n) || n < 1 || n > list.length) return fail(400, "bad_n", `n is the number of a result, 1 to ${list.length}.`);
+        const { note: _, ...kept } = list[n - 1];
+        return write({ id, data: { results: list.with(n - 1, { ...kept, state, ...(note && { note }) }) } }, by);
+      });
+      return out.ok ? { ok: true, id, results: things.get(id).data.results } : out;
+    },
+
     async thing_remove({ id }, by) {
       if (!things.has(id)) return fail(404, "not_found", "There is no such thing.");
-      const d = await kernel("/objects/remove", { id, actor_id: by });
+      const d = await drop(id, by);
       if (!d.ok) return d;
-      await sync();
-      canvas?.unstand(id);
       return { ok: true, removed: id };
     },
 
@@ -350,8 +383,23 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     },
   };
 
+  /** The cards of things, for Void itself: what it takes away by itself may come back, what anybody else did may not. */
+  const cards = canvas && {
+    of: (id) => { const at = canvas.showing(id); return at && { ...at, since: canvas.since(id) }; },
+    removedBy: (id) => canvas.removedBy(id),
+    shown: (kind) => shownBy(kind).length > 0,
+    /** Gives it a card, at `at` or in a free place near the card `near`. One that has a card is moved to `at`. */
+    stand(id, { title, at, near, w = 360, h = 220 } = {}) {
+      const has = canvas.showing(id);
+      if (has) return at && canvas.move(has.id, at.x, at.y);
+      return canvas.stand(id, { title, place: at ? { x: at.x, y: at.y, w: at.w } : { ...canvas.spot(w, h, near), w }, make: true });
+    },
+    take: (id) => canvas.unstand(id, "self"),
+    remove: (id) => drop(id, "owner", "self"),
+  };
+
   return {
-    load, put, define, setLive, act, code, sync, hidden, redact, isPrivate,
+    cards, load, put, define, setLive, act, code, sync, hidden, redact, isPrivate,
     keepPrivate: (kind) => { declared.add(kind); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
     /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */

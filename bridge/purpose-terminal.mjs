@@ -19,7 +19,7 @@ import { agentDisk, machineFiles, modulesDisk, onDisk, put, save, toolsDisk } fr
 const VM = path.join(import.meta.dirname, "purpose-vm.mjs");
 const NET = path.join(import.meta.dirname, "purpose-net.mjs");
 const RUNNER = path.join(import.meta.dirname, "codex-run.mjs");
-const BRIDGE_FILES = [NET, ...["copilot-hook.sh", "copilot-hide-patches.mjs", "codex-run.mjs"].map((f) => path.join(import.meta.dirname, f))];
+const BRIDGE_FILES = [NET, ...["copilot-hook.sh", "copilot-hide-patches.mjs", "copilot-no-tick.mjs", "codex-run.mjs"].map((f) => path.join(import.meta.dirname, f))];
 const HIDDEN = ["/home", "/root", "/run", "/var/lib", "/var/tmp", "/mnt", "/media", "/srv"];
 // What the repository's tests need and a clone does not have.
 export const MODULES = ["bridge/node_modules", "web/app/node_modules"];
