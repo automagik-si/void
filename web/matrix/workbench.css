@@ -142,3 +142,29 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
 }
 #void-workbench.dock-right .wb-resize-handle { right: auto; left: 0; }
 #void-workbench.stacked .wb-resize-handle { display: none; }
+
+/* The owner's other terminals: a group of their own under the tabs, which scrolls when there are many. */
+.wb-others {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #10131b;
+  border-bottom: 1px solid rgba(235, 230, 218, 0.12);
+}
+.wb-others-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wb-others-name { font: 600 11.5px/1.2 "DM Sans", sans-serif; color: #8f96a6; white-space: nowrap; }
+.wb-filter {
+  flex: 0 1 220px;
+  min-width: 0;
+  border: 1px solid rgba(235, 230, 218, 0.14);
+  background: #0b0d12;
+  color: #ebe6da;
+  border-radius: 9px;
+  padding: 4px 9px;
+  font: 450 12px/1.2 "DM Sans", sans-serif;
+}
+.wb-filter:focus { outline: none; border-color: #6ad2f8; }
+.wb-others-list { display: flex; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow-y: auto; }
+.wb-no-match { margin: 0; font: 450 12px/1.3 "DM Sans", sans-serif; color: #8f96a6; }
+.wb-others[hidden], .wb-no-match[hidden] { display: none; }

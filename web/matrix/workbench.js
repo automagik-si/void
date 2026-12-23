@@ -1,7 +1,9 @@
 /**
  * The Workbench (`Ctrl+Shift+B`): the terminals that are running now, beside the chat.
  *
- * - Its tabs are the copilot's terminal and those of live purposes, and nothing else. They come and go with them.
+ * - Its tabs are the copilot's terminal and those of live purposes. They come and go with them.
+ * - Below them, in a group of their own, the owner's other running `hc` terminals, by label, with a filter.
+ *   None is attached until picked. The bridge gives the list and the terminals to the signed-in owner only.
  * - It takes only free space: the chat moves over (workbench.css), and what is still in the way is cut off the panel.
  * - Dock left / right, the whole width above the chat, drag to resize, two panes at once.
  */
@@ -9,15 +11,36 @@
   // ---- Pure: which terminals, and where the panel goes ----
   const LIVE = new Set(["starting", "working", "waiting"]);
   const EMPTY = "No terminal is running now.";
+  const PICK = "Pick a terminal above.";
+  const NOT_OWNER = "Only the owner can open terminals.";
+  const NO_MATCH = "No terminal matches.";
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  /** The terminals to show: [{ id, title }], the copilot's first, each purpose by its goal. */
+  /** The terminals to show: [{ id, title }], the copilot's first, each purpose by its title. */
   function running(copilot, purposes, gone = new Set()) {
     const list = [];
     const add = (id, title) => { if (id && !gone.has(id) && !list.some((t) => t.id === id)) list.push({ id, title }); };
     add(copilot?.hc_id, copilot?.name || "Copilot");
-    for (const p of purposes || []) if (LIVE.has(p?.status)) add(p.hc_id, String(p.goal || "").replace(/\s+/g, " ").trim() || "Purpose");
+    for (const p of purposes || []) if (LIVE.has(p?.status)) add(p.hc_id, String(p.title || p.goal || "").replace(/\s+/g, " ").trim() || "Purpose");
     return list;
+  }
+
+  /** The other running terminals: those of `terminals` ([{ id, label }]) that have no tab in `shown`, by label. */
+  function others(terminals, shown, gone = new Set()) {
+    const taken = new Set([...shown.map((t) => t.id), ...gone]);
+    const list = [];
+    for (const t of terminals || []) {
+      if (!t?.id || taken.has(t.id)) continue;
+      taken.add(t.id);
+      list.push({ id: t.id, title: t.label || t.id, other: true });
+    }
+    return list.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  }
+
+  /** Those with every word typed in their label or id. */
+  function matching(terms, typed) {
+    const words = String(typed || "").toLowerCase().split(/\s+/).filter(Boolean);
+    return terms.filter((t) => words.every((w) => `${t.title} ${t.id}`.toLowerCase().includes(w)));
   }
 
   /**
@@ -54,7 +77,7 @@
     return { left: r.left, top: r.top, right: Math.max(r.left, r.right), bottom: Math.max(r.top, r.bottom) };
   }
 
-  window.VoidWorkbenchCore = { EMPTY, running, plan, cut };
+  window.VoidWorkbenchCore = { EMPTY, PICK, NOT_OWNER, NO_MATCH, running, others, matching, plan, cut };
   if (typeof document === "undefined") return;
 
   const FONT_STACK = '"JetBrainsMono Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "IBM Plex Mono", "Ubuntu Sans Mono", monospace';
@@ -63,6 +86,10 @@
   let tabsEl = null;
   let panesEl = null;
   let emptyEl = null;
+  let groupEl = null;
+  let filterEl = null;
+  let othersEl = null;
+  let noMatchEl = null;
   let splitBtn = null;
   let splitMode = true;
   let dockMode = "left"; // left | right | full
@@ -70,6 +97,9 @@
   let activeId = null;
   let drawn = "";
   let purposes = [];
+  let hcTerminals = []; // every running one, as the bridge last told the owner
+  let notOwner = false; // the bridge refused this person
+  let asking = false;
   const gone = new Set(); // terminals that turned out to be closed, whatever the list says
   const sessions = new Map(); // id -> { id, title, term, fit, ws, mountEl, paneEl, ro }
 
@@ -83,7 +113,11 @@
     return e;
   }
   const isOpen = () => Boolean(root && !root.hidden);
-  const list = () => running(window.VoidCopilot?.get?.(), purposes, gone);
+  const list = () => (notOwner ? [] : running(window.VoidCopilot?.get?.(), purposes, gone));
+  const all = () => {
+    const main = list();
+    return [...main, ...others(hcTerminals, main, gone)];
+  };
 
   function ensureUi() {
     if (root) return;
@@ -101,9 +135,28 @@
     const fullBtn = make("button", "wb-btn wb-full", "⤢", "Use the whole width above the chat");
     const closeBtn = make("button", "wb-btn", "×", "Close (Ctrl+Shift+B)");
     const handle = make("div", "wb-resize-handle");
+    groupEl = make("div", "wb-others");
+    groupEl.hidden = true;
+    groupEl.setAttribute("role", "group");
+    groupEl.setAttribute("aria-label", "Other terminals");
+    const head = make("div", "wb-others-head");
+    filterEl = make("input", "wb-filter");
+    filterEl.type = "search";
+    filterEl.placeholder = "Type to filter";
+    filterEl.setAttribute("aria-label", "Filter the other terminals");
+    filterEl.addEventListener("input", showOthers);
+    filterEl.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const [first] = matching(all().filter((t) => t.other), filterEl.value);
+      if (first) openTab(first.id);
+    });
+    head.append(make("span", "wb-others-name", "Other terminals"), filterEl);
+    othersEl = make("div", "wb-others-list");
+    noMatchEl = make("p", "wb-no-match", NO_MATCH);
+    groupEl.append(head, othersEl, noMatchEl);
     controls.append(splitBtn, sideBtn, fullBtn, closeBtn);
     bar.append(tabsEl, controls);
-    root.append(bar, emptyEl, panesEl, handle);
+    root.append(bar, groupEl, emptyEl, panesEl, handle);
     document.body.append(root);
 
     splitBtn.onclick = () => {
@@ -272,32 +325,47 @@
   }
 
   // ---- Tabs and panes ----
+  function tab(t) {
+    const b = make("button", `wb-tab${t.id === activeId ? " active" : ""}`, t.title, t.other ? `${t.title} (${t.id})` : t.title);
+    b.setAttribute("aria-pressed", String(t.id === activeId));
+    b.onclick = () => openTab(t.id);
+    return b;
+  }
+
+  function showOthers() {
+    const rest = all().filter((t) => t.other);
+    const found = matching(rest, filterEl.value);
+    othersEl.replaceChildren(...found.map(tab));
+    noMatchEl.hidden = found.length > 0;
+    groupEl.hidden = !rest.length;
+  }
+
   /** Makes the tabs match what is running. */
   function sync() {
     if (!isOpen()) return;
-    const terms = list();
-    const look = JSON.stringify([terms, activeId]);
+    const terms = all(), main = terms.filter((t) => !t.other);
+    // Another terminal is attached only when picked: attaching resizes it under whoever is using it.
+    if (!terms.some((t) => t.id === activeId)) activeId = main[0]?.id || null;
+    const look = JSON.stringify([terms, activeId, notOwner]);
     if (look !== drawn) {
       for (const sess of [...sessions.values()]) if (!terms.some((t) => t.id === sess.id)) drop(sess);
-      if (!terms.some((t) => t.id === activeId)) activeId = terms[0]?.id || null;
-      drawn = JSON.stringify([terms, activeId]);
-      tabsEl.replaceChildren(...terms.map((t) => {
-        const b = make("button", `wb-tab${t.id === activeId ? " active" : ""}`, t.title, t.title);
-        b.setAttribute("aria-pressed", String(t.id === activeId));
-        b.onclick = () => openTab(t.id);
-        return b;
-      }));
-      emptyEl.hidden = terms.length > 0;
-      panesEl.hidden = !terms.length;
-      splitBtn.hidden = terms.length < 2;
+      drawn = look;
+      tabsEl.replaceChildren(...main.map(tab));
+      showOthers();
+      emptyEl.textContent = notOwner ? NOT_OWNER : terms.length ? PICK : EMPTY;
+      emptyEl.hidden = Boolean(activeId);
+      panesEl.hidden = !activeId;
+      splitBtn.hidden = !activeId || !main.some((t) => t.id !== activeId);
     }
     layout();
   }
 
   function showPanes() {
-    const terms = list();
-    const other = splitMode && root.offsetHeight >= 360 ? terms.find((t) => t.id !== activeId) : null;
-    const shown = terms.filter((t) => t.id === activeId || t === other);
+    const terms = all();
+    const active = terms.find((t) => t.id === activeId);
+    // The second pane is the copilot's or a purpose's, never one nobody picked.
+    const other = active && splitMode && root.offsetHeight >= 360 ? terms.find((t) => !t.other && t !== active) : null;
+    const shown = terms.filter((t) => t === active || t === other);
     for (const t of shown) if (!sessions.has(t.id)) attach(t);
     for (const sess of sessions.values()) sess.paneEl.hidden = !shown.some((t) => t.id === sess.id);
     panesEl.classList.toggle("split-2", shown.length > 1);
@@ -321,7 +389,7 @@
 
   /** Opens the Workbench on this terminal, if it is running. */
   function openTab(id) {
-    if (list().some((t) => t.id === id)) activeId = id;
+    if (all().some((t) => t.id === id)) activeId = id;
     if (isOpen()) sync();
     else openWorkbench();
     focusActive();
@@ -339,12 +407,13 @@
     if (sheet && !sheet.hidden && typeof closeHcTerminal === "function") {
       const id = state.openTermHcId;
       closeHcTerminal(true);
-      if (list().some((t) => t.id === id)) activeId = id; // it goes on here
+      if (all().some((t) => t.id === id)) activeId = id; // it goes on here
     }
     root.hidden = false;
     sync();
     focusActive();
     loadPurposes();
+    loadTerminals();
   }
 
   function closeWorkbench() {
@@ -367,10 +436,25 @@
       if (d.ok && Array.isArray(d.purposes)) { purposes = d.purposes; sync(); }
     } catch {} // The next event brings them.
   }
+  async function loadTerminals() {
+    if (asking) return;
+    asking = true;
+    try {
+      const res = await fetch("/api/hc/terminals", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) { notOwner = true; hcTerminals = []; sync(); return; }
+      const d = await res.json();
+      // When hc does not answer, what is open stays open.
+      if (d.ok && Array.isArray(d.terminals)) { notOwner = false; hcTerminals = d.terminals; sync(); }
+    } catch {
+    } finally {
+      asking = false;
+    }
+  }
   window.addEventListener("void-sse-event", (e) => {
     const d = e.detail;
     if (d?.type === "purposes" && Array.isArray(d.purposes)) { purposes = d.purposes; sync(); }
-    else if (d?.type === "init") loadPurposes();
+    else if (d?.type === "init") { loadPurposes(); loadTerminals(); }
+    else if (d?.type === "activity" && isOpen()) loadTerminals(); // the bridge sends it every few seconds
     else if (d?.type === "copilot_state") setTimeout(sync); // once copilot.js has read it
   });
   window.addEventListener("void-chat", sync);
@@ -385,6 +469,7 @@
   function init() {
     ensureUi();
     loadPurposes();
+    loadTerminals();
     window.VoidWorkbench = { mountTerminal, openTab, toggleWorkbench, running: list };
   }
 

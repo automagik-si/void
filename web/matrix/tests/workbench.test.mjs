@@ -7,14 +7,14 @@ const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const core = {};
 for (const file of ["workbench.js", "command-palette.js"]) runInNewContext(read(file), {window: core});
-const {EMPTY, running, plan, cut} = core.VoidWorkbenchCore;
+const {EMPTY, PICK, NOT_OWNER, running, others, matching, plan, cut} = core.VoidWorkbenchCore;
 
 const copilot = {name: "Ember", hc_id: "t01"};
 const purposes = [
   {id: "p1", goal: "Fix the\n  footer", status: "working", hc_id: "t02"},
   {id: "p2", goal: "Old one", status: "done", hc_id: "t03"},
   {id: "p3", goal: "Not up yet", status: "starting", hc_id: null},
-  {id: "p4", goal: "Pick a color", status: "waiting", hc_id: "t04"},
+  {id: "p4", goal: "Ask which color the page should have", title: "Pick a color", status: "waiting", hc_id: "t04"},
 ];
 const three = [{id: "t01", title: "Ember"}, {id: "t02", title: "Fix the footer"}, {id: "t04", title: "Pick a color"}];
 
@@ -105,7 +105,7 @@ test("whatever else is in the way is left free too", () => {
 });
 
 // ---- The real script on a page just large enough for it ----
-function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["chat-open", "chat-terminal"]} = {}) {
+function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["chat-open", "chat-terminal"], terminals = [], status = 200} = {}) {
   const watchers = [], sockets = [], heard = {}, timers = [];
   class El {
     constructor(tag) {
@@ -122,7 +122,7 @@ function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["
     replaceChildren(...els) { this.children = []; this.append(...els); }
     remove() { this.parent.children = this.parent.children.filter((e) => e !== this); }
     setAttribute(k, v) { this.attrs[k] = v; }
-    addEventListener() {}
+    addEventListener(type, f) { ((this.on ||= {})[type] ||= []).push(f); }
     get offsetHeight() { return this.hidden ? 0 : parseFloat(this.style.height); }
     get offsetParent() { return this; }
     all() { return [this, ...this.children.flatMap((c) => c.all())]; }
@@ -142,7 +142,9 @@ function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["
     window, state, WebSocket: Socket, ResizeObserver: Observer, MutationObserver: Observer, clearTimeout() {},
     document: {readyState: "complete", body, createElement: (t) => new El(t), querySelector: () => actions, getElementById: (id) => body.all().find((e) => e.id === id) || null},
     location: {protocol: "http:", host: "void.test"}, navigator: {}, setTimeout: (f) => timers.push(f),
-    fetch: async () => ({json: async () => ({ok: true, purposes: list})}),
+    fetch: async (url) => (url === "/api/hc/terminals"
+      ? {status, json: async () => (status === 200 ? {ok: true, terminals} : {ok: false})}
+      : {status: 200, json: async () => ({ok: true, purposes: list})}),
     Terminal: class { loadAddon() {} open() {} attachCustomKeyEventHandler() {} onData() {} dispose() {} focus() {} write() {} },
     FitAddon: {FitAddon: class { fit() {} }},
     closeHcTerminal() { sheet.hidden = true; state.openTermHcId = null; },
@@ -160,6 +162,13 @@ function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["
     changed: (el) => watchers.filter(([e]) => e === el).forEach(([, f]) => f()),
     run: () => timers.splice(0).forEach((f) => f()),
     sockets, list: (next) => { list = next; },
+    hc: (next, code = 200) => { terminals = next; status = code; },
+    group: () => (by("wb-others")[0].hidden ? null : by("wb-others-list")[0].children.map((t) => t.textContent)),
+    filter: (typed, key) => {
+      const input = by("wb-filter")[0];
+      input.value = typed;
+      for (const f of input.on[key ? "keydown" : "input"]) f({key});
+    },
   };
 }
 
@@ -223,5 +232,66 @@ test("on the page it stays off the chat while that changes, and gives its place 
     p.sheet.hidden = false;
     p.changed(p.sheet);
     assert.equal(p.root.hidden, true);
+  }
+});
+
+// ---- The owner's other terminals ----
+const hc = [{id: "t01", label: "Ember's own"}, {id: "t09", label: "server logs"}, {id: "t02", label: "seen as a purpose"}, {id: "t07", label: "Deploy shell"}];
+
+test("the others are those without a tab already, by label, and typing narrows them", () => {
+  const rest = others(hc, running(copilot, purposes));
+  assert.deepEqual(plain(rest.map((t) => [t.id, t.title])), [["t07", "Deploy shell"], ["t09", "server logs"]]);
+  assert.deepEqual(plain(others(hc, [], new Set(["t01", "t02", "t07"])).map((t) => t.id)), ["t09"]);
+  for (const [typed, ids] of [["", ["t07", "t09"]], ["LOG", ["t09"]], ["shell dep", ["t07"]], ["t09", ["t09"]], ["nope", []]]) {
+    assert.deepEqual(plain(matching(rest, typed).map((t) => t.id)), ids, typed);
+  }
+});
+
+test("they are in their own group, filtered by typing, and opened like any tab", async () => {
+  const p = page({session: copilot, list: purposes, terminals: hc});
+  await p.settle();
+  const wb = p.window.VoidWorkbench;
+  wb.toggleWorkbench();
+  await p.settle();
+  assert.deepEqual(p.group(), ["Deploy shell", "server logs"]);
+  assert.deepEqual(p.attached(), ["t01", "t02"], "none of the others is attached unasked");
+  p.filter("log");
+  assert.deepEqual(p.group(), ["server logs"]);
+  p.filter("log", "Enter");
+  assert.deepEqual(p.attached().sort(), ["t01", "t02", "t09"], "Enter opens the first match; what was open stays");
+  assert.deepEqual(p.root.all().filter((e) => e.classList.contains("wb-pane") && !e.hidden).length, 2);
+  p.filter("zzz");
+  assert.deepEqual(p.group(), []);
+  assert.ok(p.attached().includes("t09"), "filtering does not close what is open");
+
+  p.hc([], 503);
+  p.tell({type: "activity"});
+  await p.settle();
+  assert.ok(p.attached().includes("t09"), "hc not answering closes nothing");
+  p.hc([hc[3]]);
+  p.tell({type: "activity"});
+  await p.settle();
+  assert.ok(!p.attached().includes("t09"), "one that stopped is taken off");
+  wb.toggleWorkbench();
+  assert.deepEqual(p.attached(), []);
+});
+
+test("with only other terminals it waits for one to be picked", async () => {
+  const p = page({terminals: hc});
+  await p.settle();
+  p.window.VoidWorkbench.toggleWorkbench();
+  await p.settle();
+  assert.deepEqual([p.line(), p.attached(), p.group().length], [PICK, [], 4]);
+  p.window.VoidWorkbench.openTab("t07");
+  assert.deepEqual([p.line(), p.attached()], [null, ["t07"]]);
+});
+
+test("someone who is not the owner is offered no terminal at all", async () => {
+  for (const status of [403, 401]) {
+    const p = page({session: copilot, list: purposes, terminals: hc, status});
+    await p.settle();
+    p.window.VoidWorkbench.toggleWorkbench();
+    await p.settle();
+    assert.deepEqual([p.tabs(), p.group(), p.attached(), p.line()], [[], null, [], NOT_OWNER]);
   }
 });

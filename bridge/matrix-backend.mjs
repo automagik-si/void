@@ -1211,6 +1211,31 @@ export function listHcTerminals() {
   return [];
 }
 
+/** The running terminals in `hc ls` rows, as [{ id, label }] and nothing else about them. */
+export function runningHcTerminals(data) {
+  const rows = data?.terminals ?? data;
+  const out = [];
+  for (const t of Array.isArray(rows) ? rows : []) {
+    const id = String(t?.address || t?.id || "");
+    // An id is handed to `hc attach`, so it must never read as an option.
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._\/-]*$/.test(id) || (t.state && t.state !== "live")) continue;
+    const label = [t.label, t.labels?.purpose, t.name, t.agent].find((v) => typeof v === "string" && v.trim());
+    out.push({ id, label: label ? label.replace(/\s+/g, " ").trim() : id, folder: path.basename(String(t.cwd || "")) });
+  }
+  // Several can be called "bash": then the folder each is in tells them apart.
+  const many = (label) => out.filter((t) => t.label === label).length > 1;
+  return out.map(({ id, label, folder }) => ({ id, label: folder && many(label) ? `${label} · ${folder}` : label }));
+}
+
+/** The same, asked of `hc` now. Null when `hc` does not answer, which is not the same as nothing running. */
+export function readRunningHcTerminals() {
+  return new Promise((resolve) => {
+    execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500 }, (err, stdout) => {
+      try { resolve(err ? null : runningHcTerminals(JSON.parse(stdout))); } catch { resolve(null); }
+    });
+  });
+}
+
 export function disconnectActorMcp(rawActorId, { removeEphemeral = true } = {}) {
   const id = canonicalActorId(rawActorId);
   const existing = actors.get(id);
@@ -1288,6 +1313,10 @@ export const ptyWebsocketHandlers = {
         },
       });
       ws.data.proc = proc;
+      // Signing out ends the view of the terminal, never the program in it.
+      const { signedOut } = ws.data;
+      if (signedOut?.aborted) ws.close();
+      else signedOut?.addEventListener("abort", () => ws.close(), { once: true });
       proc.exited.then((code) => {
         try {
           ws.send(`\r\n\x1b[90m[void-pty] detached from ${hcId} (exit ${code})\x1b[0m\r\n`);

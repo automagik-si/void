@@ -62,6 +62,7 @@ import {
   clearActiveConversation,
   createMatrixSseResponse,
   listHcTerminals,
+  readRunningHcTerminals,
   ptyWebsocketHandlers,
   reloadBeingsFromDisk,
   dispatchUiCommand,
@@ -1699,12 +1700,23 @@ if (process.argv.includes("--stdio")) {
         return new Response(null, {status:303,headers:{Location:"/signin","Set-Cookie":"void_session=; Max-Age=0; "+cookieFlags}});
       }
 
+      // A terminal is a shell on this computer: only the owner may list or open one.
+      const isOwner = human?.role === "owner";
+      const ownerOnly = () => Response.json({ok:false,error:"owner_only"}, {status:403});
+      if (url.pathname === "/api/hc/terminals" && req.method === "GET") {
+        if (!isOwner) return ownerOnly();
+        const terminals = await readRunningHcTerminals();
+        return Response.json(terminals ? {ok:true, terminals} : {ok:false, error:"hc_unavailable"},
+          {status: terminals ? 200 : 503, headers:{"Cache-Control":"no-store"}});
+      }
+
       // WebSocket Live `hc attach <id>` PTY Bridge — Matrix HMR reloads NEVER kill `hc` terminals!
       if (url.pathname.startsWith("/ws/hc/")) {
+        if (!isOwner) return ownerOnly();
         const hcId = decodeURIComponent(url.pathname.slice("/ws/hc/".length));
         const cols = Number(url.searchParams.get("cols") || 100);
         const rows = Number(url.searchParams.get("rows") || 32);
-        if (srv.upgrade(req, { data: { hcId, cols, rows } })) return;
+        if (srv.upgrade(req, { data: { hcId, cols, rows, signedOut: human.disconnect?.signal } })) return;
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
@@ -1831,7 +1843,7 @@ if (process.argv.includes("--stdio")) {
           actors: listActors(),
           ...(human ? listRoomsSummary() : {rooms:[],threads:[]}),
           messages: human ? readThreadMessages({ room: qRoom, thread: qThread, limit: 60 }).messages : [],
-          hc_terminals: listHcTerminals(),
+          hc_terminals: human?.role === "owner" ? listHcTerminals() : [],
           paired_agents: listPairedAgents(),
           oidc_issuer: OIDC_ISSUER,
         };
