@@ -13,6 +13,7 @@
     "check:newest": "bun checks/newest.mjs",
     "check:tabs": "bun checks/tabs.mjs",
     "check:together": "bun checks/together.mjs",
+    "check:here": "bun checks/here.mjs",
     "check:terminal": "bun checks/terminal.mjs",
     "check:watch": "bun checks/watch.mjs",
     "check:queue": "bun checks/queue.mjs",

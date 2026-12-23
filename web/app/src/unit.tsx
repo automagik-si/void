@@ -3,7 +3,7 @@
  * agent, and the chat takes the agent's colour. copilot.js builds its field and its box, tabs.ts has the rules, fold.tsx
  * makes it small. The chat of this Void has a panel of its own (void-chat.tsx).
  */
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
 import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
@@ -17,6 +17,7 @@ import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
 import { TabTerminal } from "./tab-terminal";
+import { whoIsHere } from "./here";
 import { Drawer, RoomTalk } from "./void-chat";
 
 // ---- Whom it is for ----
@@ -260,6 +261,13 @@ function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors
   ].filter((c) => c.name.toLowerCase().includes(query));
 }
 
+/** The time, again each minute while `on`: an overseer that stays silent is away without any news. */
+function useMinute(on: boolean) {
+  const [, again] = useState(0);
+  useEffect(() => { if (!on) return; const t = setInterval(() => again((n) => n + 1), 60_000); return () => clearInterval(t); }, [on]);
+  return Date.now();
+}
+
 /** Everything in the chat that changes with whom it is for. `claude` draws what was said with Claude, about a card or not. */
 export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card?: string) => React.ReactNode }) {
   const { tabs, terms, room, seen, failed } = useUnit(), terminal = chat.guest ? undefined : terms[tabs.at];
@@ -275,6 +283,9 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   });
   const open = all.find((t) => t.key === tabs.at);
   const about = aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
+  const now = useMinute(agents.some((a) => a.leads));
+  const here = whoIsHere({ me: window.VoidViewer?.()?.id, actors: rooms.actors, agents, now,
+    copilot: chat.guest ? null : { name: chat.name, color: chat.color, connected: window.VoidCopilot?.get()?.status === "connected", busy: Boolean(chat.doing || chat.streaming), stuck: Boolean(chat.stuck) } });
   const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
 
   usePresses(find, agents);
@@ -318,7 +329,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
     <div style={{ display: "contents" }} {...inside}>
       {createPortal(<><Handle />{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
-          : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "everybody in this Void", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
+          : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
       {aim.to === "claude" ? claude(aim.card?.id)
         : aim.to === "agent" && lead ? <LeadWords key={aim.id} agent={lead} />
@@ -326,7 +337,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
       <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
     </div>
-    <Drawer title={rooms.title} words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} />
+    <Drawer words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} who={here} />
     </>
   );
 }

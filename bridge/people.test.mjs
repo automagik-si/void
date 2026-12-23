@@ -129,6 +129,20 @@ try {
   assert.equal((await send("/api/purposes", { ...home, cookie: `void_session=${OTHER}` }, "POST", { goal: "x" })).status, 403, "a collaborator starts an agent");
   // The owner's words to one other person.
   const events = async (headers) => { const r = await send("/api/matrix/events", headers), reader = r.body.getReader(), seen = { text: "", over: false }; void (async () => { for (;;) { const { done, value } = await reader.read().catch(() => ({ done: true })); if (done) { seen.over = true; return; } seen.text += new TextDecoder().decode(value); } })(); return seen; };
+  // Who has Void open is here, for as long as one page of theirs is.
+  const isIn = async () => (await json("/api/matrix/world", home)).actors.find((a) => a.id === id)?.here;
+  assert.equal(await isIn(), false, "signed in, and no page open");
+  const pages = [new AbortController(), new AbortController()], owners = await events(home);
+  const lines = []; // held: a page nobody holds is closed for them
+  for (const { signal } of pages) lines.push(await fetch(`${here}/api/matrix/events`, { headers: bob, signal }));
+  await until(() => owners.text.split("\n").some((l) => l.includes('"type":"presence"') && JSON.parse(l.slice(6)).actors.some((a) => a.id === id && a.here)), "the owner hears that he came");
+  pages[0].abort();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await isIn(), true, "his other page is still open");
+  assert.equal(lines.length, 2);
+  pages[1].abort();
+  await until(async () => (await isIn()) === false, "he left");
+  await until(() => JSON.parse(owners.text.split("\n").filter((l) => l.includes('"type":"presence"')).at(-1).slice(6)).actors.find((a) => a.id === id).here === false, "and the owner hears it");
   const his = await events(bob), hers = await events(home);
   await until(() => his.text.includes('"type":"init"') && hers.text.includes('"type":"init"'), "the events");
   assert.ok(hers.text.includes("a private word") && his.text.includes("for the room"));

@@ -2,9 +2,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStick } from "./agent-chat";
+import type { Here } from "./here";
 import { PlainMarkdown } from "./markdown";
 import { newSince, ROOM_THREAD, say, useRooms, type Words } from "./rooms";
+import { useSmall } from "./small";
 import { showRoom } from "./unit";
+import { WhoIsHere } from "./who";
 
 const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
 const when = (ms: number) => new Date(ms).toLocaleString([], { ...(today(ms) ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
@@ -43,25 +46,27 @@ function useRead(words: Words[], reading: boolean) {
   return read === null || reading ? 0 : newSince(words, read, me);
 }
 
-export function Drawer({ title, words, open }: { title: string; words: Words[]; open: boolean }) {
-  const fresh = useRead(words, open);
+const NAME = "Void chat";
+export function Drawer({ words, open, who }: { words: Words[]; open: boolean; who: Here[] }) {
+  const fresh = useRead(words, open), online = who.filter((w) => w.here).length, phone = Boolean(useSmall());
   useLayoutEffect(() => { document.body.classList.toggle("room-open", open); return () => document.body.classList.remove("room-open"); }, [open]);
   return createPortal(
     <>
       <button type="button" className="rm-handle" aria-expanded={open} aria-controls="void-room" onClick={() => showRoom(!open)}
-        aria-label={open ? `Close ${title}` : `Open ${title}${fresh ? `, ${fresh} new` : ""}`} title={open ? `Close ${title}` : `Open ${title}`}>
+        aria-label={open ? `Close the ${NAME}` : `Open the ${NAME}, ${online} here${fresh ? `, ${fresh} new` : ""}`}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           {open ? <path d="M9 5l7 7-7 7" /> : <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" />}
         </svg>
-        {fresh > 0 && <span>{fresh > 99 ? "99+" : fresh}</span>}
+        {!open && !phone && <><b>{NAME}</b><small>{online} here</small></>}
+        {!open && fresh > 0 && <em>{fresh > 99 ? "99+" : fresh}{!phone && " new"}</em>}
       </button>
-      <Panel title={title} words={words} open={open} />
+      <Panel words={words} open={open} who={who} />
     </>, document.body);
 }
 
 const DRAFT = "void.draft:room";
 const kept = () => { try { return sessionStorage.getItem(DRAFT) ?? ""; } catch { return ""; } };
-function Panel({ title, words, open }: { title: string; words: Words[]; open: boolean }) {
+function Panel({ words, open, who }: { words: Words[]; open: boolean; who: Here[] }) {
   const stick = useStick(words.filter((m) => m.sender_id === window.VoidViewer?.()?.id).length);
   const [text, setText] = useState(kept);
   const [failed, setFailed] = useState("");
@@ -84,14 +89,15 @@ function Panel({ title, words, open }: { title: string; words: Words[]; open: bo
     }
   }
   return (
-    <aside id="void-room" className="rm" data-open={open || undefined} inert={!open} aria-label={title}>
-      <header><h2>{title}</h2><small>Everybody in this Void reads this.</small></header>
-      <div ref={stick.ref} onScroll={stick.onScroll} className="rm-log" role="log" tabIndex={0} aria-label={`What was said in ${title}`}>
+    <aside id="void-room" className="rm" data-open={open || undefined} inert={!open} aria-label={NAME}>
+      <header><h2>{NAME}</h2><small>Everybody in this Void reads what is written here.</small></header>
+      <WhoIsHere who={who} />
+      <div ref={stick.ref} onScroll={stick.onScroll} className="rm-log" role="log" tabIndex={0} aria-label={`What was said in the ${NAME}`}>
         <RoomTalk words={words} quiet="Nothing said here yet." />
       </div>
       <form onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
         {failed && <p className="un-failed" role="alert">{failed}</p>}
-        <input ref={input} value={text} onChange={(e) => { setText(e.target.value); setFailed(""); }} placeholder={`Write in ${title}…`} aria-label={`Write in ${title}`} autoComplete="off" />
+        <input ref={input} value={text} onChange={(e) => { setText(e.target.value); setFailed(""); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
         <button type="submit" aria-label="Send" disabled={!text.trim()}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
         </button>
