@@ -32,7 +32,7 @@ land("feat: people in one Void see each other on the canvas");
 /** What a landed change to the page does to its files. */
 const page = () => fs.appendFileSync(path.join(copy, "web/matrix/phone.js"), "\n");
 
-const [port, kernelPort] = [await freePort(), await freePort()], here = `http://127.0.0.1:${port}`, sid = "a".repeat(32);
+const [port, inner, kernelPort] = [await freePort(), await freePort(), await freePort()], here = `http://127.0.0.1:${port}`, sid = "a".repeat(32);
 write(path.join(state, "human_sessions.json"), JSON.stringify({ [sid]: { id: "ada", name: "Ada", role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 3_600_000 } }));
 write(path.join(state, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", status: "connected", messages: [{ id: "m1", from: "copilot", author: "Claude", text: "The garden is nearly done." }], conversation_id: "s1" }));
 const crewDir = path.join(dir, ".claude/projects/-made-up/s1/subagents");
@@ -46,10 +46,23 @@ const run = (...args) => { const child = spawn(...args); running.add(child); ret
 const stop = (child) => new Promise((done) => { running.delete(child); child.once("exit", (code, signal) => done(signal)); child.kill(); });
 run(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" });
 await until(async () => (await fetch(`http://127.0.0.1:${kernelPort}/health`)).ok);
+// Who stands in front of Void, as Tailscale does: while nobody listens it answers 502. `onNews` is called when a page is told that files changed.
+const open = new Set();
+let onNews = null;
+const front = net.createServer((from) => {
+  const to = net.connect(inner, "127.0.0.1");
+  let up = false;
+  open.add(from);
+  to.on("connect", () => { up = true; from.pipe(to); to.pipe(from); });
+  to.on("data", (d) => { if (onNews && d.includes('"type":"hmr"')) { const then = onNews; onNews = null; then(); } });
+  to.on("error", () => { if (up) from.destroy(); else from.once("data", () => from.end("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")); }).on("close", () => { if (up) from.end(); });
+  from.on("error", () => {}).on("close", () => { open.delete(from); to.destroy(); });
+});
+await new Promise((ready) => front.listen(port, "127.0.0.1", ready));
 async function startVoid() {
   const child = run(process.execPath, [path.join(copy, "bridge/void-bridge.mjs")], {
     env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: path.join(dir, ".claude"), PATH: `${path.join(dir, ".local/bin")}:${process.env.PATH}`, HC_TERMINAL_SOCKET: path.join(dir, "no.sock"), VOID_STATE_DIR: state, VOID_BEINGS_DIR: path.join(dir, "beings"),
-      VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_PUBLIC_ORIGIN: here, VOID_KERNEL_URL: `http://127.0.0.1:${kernelPort}`, VOID_EMPTY: "1", VOID_MCP_REQUIRE_AUTH: "0" },
+      VOID_PORT: String(inner), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_PUBLIC_ORIGIN: here, VOID_KERNEL_URL: `http://127.0.0.1:${kernelPort}`, VOID_EMPTY: "1", VOID_MCP_REQUIRE_AUTH: "0" },
     stdio: ["ignore", "ignore", process.env.LOUD ? "inherit" : "ignore"],
   });
   await until(async () => (await fetch(`${here}/health`)).ok);
@@ -65,7 +78,7 @@ async function view(op, params) {
 let failed = 0, chrome;
 const shot = async (name) => { if (process.env.SHOTS) await Promise.race([chrome.shot(path.join(process.env.SHOTS, `${name}.png`)), later(4000)]); };
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-${failed}`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); };
-const js = (code) => chrome.run(`JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
+const js = (code) => chrome.run(`(async () => JSON.stringify(await (${code})))()`).then((v) => v && JSON.parse(v));
 // From its first moment each page writes down what the tag, the light, the line and the cards do.
 const WATCH = `(() => {
   const seen = window.seen = { signs: 0, light: 0, lights: 0, lit: 0, moved: 0, words: [], first: null, held: null, lasted: 0, at: null };
@@ -74,6 +87,7 @@ const WATCH = `(() => {
   let last = 0;
   let was = false;
   addEventListener("pagereveal", (e) => { seen.held = Boolean(e.viewTransition); e.viewTransition?.ready.catch((err) => { seen.held = String(err); }); });
+  if (location.pathname === "/matrix") sessionStorage.setItem("check.loads", Number(sessionStorage.getItem("check.loads") ?? 0) + 1);
   requestAnimationFrame(function look(now) {
     const tag = document.getElementById("void-version"), light = document.querySelector(".uv-light"), line = document.querySelector(".uv-line");
     if (tag && !tag.hidden) seen.first ??= tag.textContent;
@@ -90,6 +104,7 @@ const WATCH = `(() => {
   });
 })()`;
 const cam = () => js(`(() => { const c = window.VoidField.camera(); return [c.x, c.y, c.z].map((n) => Math.round(n * 100) / 100); })()`);
+const loadsNow = () => js(`Number(sessionStorage.getItem("check.loads"))`).catch(() => null); // a page of the browser itself has none
 const number = () => js(`document.getElementById("void-version").textContent`);
 const line = () => js(`(() => { const l = document.querySelector(".uv-line"); return l.hidden ? null : l.querySelector(".uv-words").textContent; })()`);
 /** Whether it can be seen and pressed: in the window, and nothing over it. */
@@ -133,7 +148,8 @@ try {
     await until(line);
     const next = `v0.1.${Number(start.split(".")[2]) + 1}`;
     let seen = await js("seen");
-    await check("the new page begins with the old number, one sign turns, and the new one stands", seen.first === start && seen.signs === 1 && (await number()) === next, [seen, await number()]);
+    const turning = [...next].filter((sign, i) => sign !== start[i]).length;
+    await check("the new page begins with the old number, only the signs that differ turn, and the new one stands", seen.first === start && seen.signs === turning && (await number()) === next, [seen, await number()]);
     await check("the picture of the page before stayed until this one was drawn", seen.held === true, seen.held);
     await check("the light runs out once, and cards it passes give a little", seen.lights === 1 && seen.light > 5 && seen.moved > 0, seen);
     await check("it begins at the number, on a phone at one's own picture", await js(`(() => { const r = document.querySelector(${small ? '"#inspect-author"' : '"#void-version"'}).getBoundingClientRect(), [x, y] = window.seen.at; return r.width > 20 && x > r.left && x < r.right && y > r.top && y < r.bottom; })()`), (await js("seen")).at);
@@ -222,9 +238,58 @@ try {
     await check("a page loaded once more keeps the line and does not begin again", (await line()) === "Three · and 2 more" && (await js("seen.signs + seen.light")) === 0, await line());
     await until(line, (l) => l === null, 15_000);
     await check("after some seconds the line is gone", (await line()) === null && (await js(`document.getElementById("void-version").dataset.is ?? null`)) === null, await line());
+
+    // ---- The server stops in the moment in which it told the page of new files, and is back a little later ----
+    await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+    await js(`(() => { const i = document.getElementById("cs-input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`); // nobody writes
+    const HIDE = `Object.defineProperty(Navigator.prototype, "serviceWorker", { value: undefined })`;
+    for (const worker of [false, true]) {
+      const as = worker ? "with the worker" : "without the worker";
+      let hidden = null;
+      if (!worker) {
+        await js(`navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).then(() => 1)`);
+        hidden = (await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: HIDE })).result.identifier;
+      }
+      await chrome.go("about:blank");
+      await chrome.go(`${here}/matrix`);
+      await ready();
+      if (worker) await until(() => chrome.run(`navigator.serviceWorker.ready.then((r) => r.active.state === "activated" && Boolean(navigator.serviceWorker.controller))`));
+      await check(`${as}: it is the page one thinks it is`, (await chrome.run("Boolean(navigator.serviceWorker?.controller)")) === worker);
+      await later(1500);
+      await until(() => js(`!document.querySelector(".uv-light, .uv-sign")`));
+      const was = await number(), then = `v0.1.${Number(was.split(".")[2]) + 1}`, loads = await loadsNow();
+      page_ = await born();
+      let back;
+      const stopped = new Promise((done) => { onNews = () => { bridge.kill("SIGKILL"); running.delete(bridge); done(); back = later(1500).then(startVoid); }; });
+      land("feat: the page waits for its server", () => { page(); setTimeout(page, 150); setTimeout(page, 300); });
+      await stopped;
+      const said = await until(() => js(`document.getElementById("void-version").dataset.word`), (word) => word === "updating", 1400);
+      await check(`${as}: while nobody listens the page stays, and says that it is updating`, said === "updating" && (await born()) === page_, [said, await js("location.href + document.body.innerText.slice(0, 80)")]);
+      bridge = await back;
+      await anew(page_);
+      await ready();
+      await until(number, (n) => n === then);
+      await check(`${as}: it stands again by itself, as the new version, after one reload`, (await loadsNow()) === loads + 1 && (await number().catch(() => null)) === then, [await js(`[location.href, document.body.innerText.slice(0, 120)]`), await loadsNow(), loads]);
+      if (worker) {
+        await check("the picture of the page before is held through the worker, too", (await js("seen.held")) === true, await js("seen.held"));
+        // Somebody loads it by hand in that moment.
+        await until(() => js(`!document.querySelector(".uv-light, .uv-sign")`), Boolean, 5000);
+        page_ = await born();
+        await stop(bridge);
+        const again = later(1500).then(startVoid);
+        await chrome.run("setTimeout(() => location.reload()), 1");
+        bridge = await again;
+        await anew(page_);
+        await ready();
+        await check("loaded by hand while nobody listens it comes, too, without a notice", (await number()) === then && (await js("performance.getEntriesByType('navigation')[0].responseStatus")) === 200, await js("document.body.innerText.slice(0, 120)"));
+        await check("the worker keeps no page", (await js("caches.keys()")).length === 0);
+        if (!small) await check("a computer is offered nothing to install", await js(`document.getElementById("app-install").hidden && !document.getElementById("app-offer")`));
+      } else await chrome.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: hidden });
+    }
     await check("no script failed", chrome.errors.length === 0, chrome.errors);
     await chrome.close();
+    chrome = null; // closed once: a second time would wait for ever
   }
-} finally { await stop(bridge); await chrome?.close().catch(() => {}); }
+} finally { front.close(); for (const s of open) s.destroy(); await stop(bridge); await chrome?.close().catch(() => {}); }
 console.log(failed ? `update: ${failed} failed` : "update: all good");
 process.exit(failed ? 1 : 0);

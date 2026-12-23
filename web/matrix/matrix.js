@@ -75,7 +75,7 @@ function setOperator(mode) {
 function loadViewer(viewer) {
   if (!viewer?.id) { location.replace("/matrix"); return; }
   const before = state.viewer;
-  if (before && (before.id !== viewer.id || before.authenticated !== viewer.authenticated)) return reloadPage();
+  if (before && (before.id !== viewer.id || before.authenticated !== viewer.authenticated)) return leavePage(); // at once: what stands here is not theirs
   if (before) {
     state.viewer = viewer;
     setOperator(state.operator);
@@ -311,9 +311,30 @@ function handleUiCommand(cmd) {
 // A reload would take away what somebody is writing, here or to the copilot.
 const writing = () => Boolean($("cs-input")?.value.trim() || document.querySelector("#void-room input")?.value.trim()) || Boolean(window.VoidPurposes?.writing());
 
-function reloadPage() {
+function leavePage() {
   if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
   if (!window.VoidUpdate?.leave()) location.reload();
+}
+// A page that leaves while the server restarts ends at an error, and nothing brings it back. So it stays until the server
+// has answered twice in a row, and its files have been still for a moment: a landing changes them first and then restarts it.
+const going = { on: false, pressed: false, good: 0, stirred: 0 }; // pressed: the person asked for it, also with words half written
+const answers = () => fetch("/health", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then((r) => r.status < 500, () => false);
+async function reloadPage(pressed = false) {
+  going.pressed ||= pressed;
+  if (pressed) window.dispatchEvent(new CustomEvent("void-restarts")); // answered at once
+  if (going.on) return;
+  Object.assign(going, { on: true, good: 0 });
+  for (;;) {
+    const ok = await answers();
+    going.good = ok ? going.good + 1 : 0;
+    if (going.good >= 2 && Date.now() - going.stirred >= 1200) break;
+    if (!ok) window.dispatchEvent(new CustomEvent("void-restarts"));
+    await new Promise((go) => setTimeout(go, 400));
+  }
+  if (going.pressed || !writing()) return leavePage();
+  going.on = false; // somebody began to write meanwhile
+  state.pendingHmrReload = true;
+  showVersion();
 }
 let looking = 0;
 function reloadWhenQuiet() { looking ||= setInterval(() => { if (!writing()) reloadPage(); }, 1500); }
@@ -329,7 +350,7 @@ async function showVersion() {
     // A page that was opened just before a restart may hold files from before and after it.
     servedBy ??= now.started_at;
     if (now.commit !== loadedAs || now.started_at !== servedBy) state.pendingHmrReload = true;
-    if (state.pendingHmrReload && !writing()) return reloadPage();
+    if (state.pendingHmrReload && !writing()) { void reloadPage(); return; }
     if (state.pendingHmrReload) reloadWhenQuiet();
     window.dispatchEvent(new CustomEvent("void-version", { detail: { ...now, waits: now.commit !== loadedAs } }));
   } catch {} // The next look comes in a minute.
@@ -355,6 +376,7 @@ function connectMatrixSse() {
   es.onerror = () => {
     applyActivity([]);
     if (es !== line.es) return;
+    going.good = 0;
     window.dispatchEvent(new CustomEvent("void-away"));
     // A browser tries again by itself, but not after an answer that is no line, as from who stands in front of a Void that restarts.
     if (es.readyState !== EventSource.CLOSED) return;
@@ -397,7 +419,10 @@ function connectMatrixSse() {
     } else if (data.type === "message" && data.actors) {
       state.actors = new Map(data.actors.map(a => [a.id,a]));
       updateAttention();
+    } else if (data.type === "updating") {
+      going.good = 0;
     } else if (data.type === "hmr") {
+      going.stirred = Date.now();
       const badge = $("hmr-badge");
       if (data.cssOnly) {
         badge.textContent = "HMR ↻";
@@ -438,7 +463,7 @@ function initControls() {
   // Clickable deferred HMR pill
   $("hmr-badge").addEventListener("click", () => {
     if (state.pendingHmrReload) {
-      reloadPage();
+      reloadPage(true);
     }
   });
 

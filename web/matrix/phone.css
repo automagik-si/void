@@ -4,6 +4,9 @@
 /* What can be pressed in this panel looks like it. */
 #profile-panel .quiet-pill { width:100%; min-height:44px; padding:10px 16px; border-radius:14px; background:var(--vc-soft); color:var(--space-ink); font:600 14px/1.3 "DM Sans",sans-serif; text-align:center; }
 @media (max-width: 780px), (max-height: 500px) and (pointer: coarse) { #profile-panel .quiet-pill { min-height:48px; border-radius:16px; font-size:16px; } }
+#profile-panel #phone > .quiet-pill { background:var(--space-accent); color:#0d1b20; }
+:root[data-theme="day"] #profile-panel #phone > .quiet-pill { color:#fff; }
+#profile-panel #phone > .quiet-pill:hover { background:color-mix(in srgb, var(--space-accent) 84%, var(--space-ink)); }
 #profile-panel .quiet-pill:hover { background:color-mix(in srgb, var(--space-accent) 16%, var(--vc-soft)); }
 /* A reader needs dark on light with a border, by day and by night. */
 #phone svg { display:block; width:100%; max-width:264px; margin:0 auto; border-radius:14px; background:#fff; }

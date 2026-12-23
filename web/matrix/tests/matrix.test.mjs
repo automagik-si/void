@@ -54,7 +54,8 @@ function page(query = "") {
     innerWidth: 1200, innerHeight: 800, performance, URL, URLSearchParams, Event, CustomEvent, AbortSignal,
     async fetch(url, options) {
       requests.push({ url, body: options && JSON.parse(options.body || "null") });
-      return { ok: true, json: async () => url === "/api/version" ? version : {} };
+      if (url === "/health" && env.down) throw new Error("nobody listens");
+      return { ok: true, status: 200, json: async () => url === "/api/version" ? version : {} };
     },
   };
   env.window = env;
@@ -64,7 +65,7 @@ function page(query = "") {
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
   return { get, ids, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env,
-    later, line: () => stream, opened: () => opened, after(ms) { clock += ms; for (const [fn, every] of each) if (every === 5000) fn(); }, tell(type) { for (const fn of on[type] || []) fn(); } };
+    later, async wait(ms = 400) { clock += ms; for (let i = 0; i < 20; i++) await null; for (const [fn] of later.splice(0).filter(([, after]) => after === 400)) fn(); for (let i = 0; i < 20; i++) await null; }, line: () => stream, opened: () => opened, after(ms) { clock += ms; for (const [fn, every] of each) if (every === 5000) fn(); }, tell(type) { for (const fn of on[type] || []) fn(); } };
 }
 
 test("the page hears of activity without a background renderer", () => {
@@ -103,7 +104,7 @@ test("an agent's orders go to the one chat, and see only conversations with some
 });
 
 test("theme toggles and a new version waits for the current draft", async () => {
-  const { get, ids, root, stream, events, version, reloads } = page();
+  const { get, ids, root, stream, events, version, reloads, wait } = page();
   get("btn-theme").handlers.click();
   assert.equal(get("btn-theme").textContent, "Day");
   get("btn-theme").handlers.click();
@@ -117,7 +118,44 @@ test("theme toggles and a new version waits for the current draft", async () => 
   assert.equal(events.at(-1).detail.waits, true, "the page can say that a new version waits");
   get("cs-input").value = "";
   await stream.onopen();
+  await wait(1200);
   assert.equal(reloads(), 1);
+});
+
+test("the page leaves only for a server that stands: once, however often it is told to", async () => {
+  const { emit, stream, env, reloads, events, wait } = page();
+  await wait(5000);
+  for (let i = 0; i < 3; i++) { emit({ type: "hmr", file: "a.js" }); await wait(300); }
+  assert.equal(reloads(), 0, "its files still change");
+  env.down = true;
+  stream.onerror();
+  for (let i = 0; i < 10; i++) await wait();
+  assert.equal(reloads(), 0, "nobody listens");
+  assert.equal(events.at(-1).type, "void-restarts", "and it says why it waits");
+  env.down = false;
+  await wait();
+  assert.equal(reloads(), 0, "one answer is not enough");
+  await wait();
+  assert.equal(reloads(), 1);
+  for (let i = 0; i < 5; i++) await wait();
+  assert.equal(reloads(), 1);
+});
+
+test("who begins to write while the server restarts keeps the page, unless they asked for the new one", async () => {
+  for (const pressed of [false, true]) {
+    const { emit, ids, get, env, reloads, events, wait, version } = page();
+    await wait(5000);
+    env.down = true;
+    emit({ type: "hmr", file: "a.js" });
+    await wait(1300);
+    ids.set("cs-input", { value: "Half a" });
+    version.commit = "second";
+    if (pressed) { emit({ type: "hmr", file: "a.js" }); get("hmr-badge").handlers.click(); }
+    env.down = false;
+    for (let i = 0; i < 6; i++) await wait();
+    assert.equal(reloads(), pressed ? 1 : 0);
+    if (!pressed) assert.equal(events.at(-1).type, "void-version", "the tag says what is so now");
+  }
 });
 
 test("somebody else signed in: the page loads again", () => {

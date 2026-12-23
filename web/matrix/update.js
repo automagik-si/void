@@ -5,7 +5,7 @@
  * of it happens on the new page, which can be used from the start.
  *
  * matrix.js asks the server and says `void-version` (its answer; `waits`: the new page is held back while somebody
- * writes) and `void-away` (the line to the server broke), and calls `leave` before it loads the page again.
+ * writes), `void-away` (the line to the server broke) and `void-restarts`, and calls `leave` before it loads the page again.
  */
 (() => {
   // ---- Pure ----
@@ -242,7 +242,9 @@
     if (!arriving) void arrive(detail);
   });
   const breathe = () => be(told ? "updating" : "lost", told ? "updating" : "reconnecting");
-  addEventListener("void-sse-event", ({ detail }) => { if (detail?.type === "updating") { told = true; breathe(); } });
+  const restarts = () => { told = true; breathe(); };
+  addEventListener("void-sse-event", ({ detail }) => { if (detail?.type === "updating") restarts(); });
+  addEventListener("void-restarts", restarts); // this page is on its way to the new version
   addEventListener("void-away", () => {
     if (away || tag.hidden) return;
     away = setTimeout(() => { breathe(); away = setTimeout(() => { told = false; breathe(); }, 60_000); }, told ? 0 : 1500);

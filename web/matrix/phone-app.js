@@ -83,7 +83,7 @@
   addEventListener("appinstalled", () => { keep(HAS, "yes"); offer(); });
 
   addEventListener("DOMContentLoaded", () => {
-    if (matchMedia("(pointer: coarse)").matches && isSecureContext) navigator.serviceWorker?.register("/matrix/app/worker.js", { scope: "/matrix", updateViaCache: "none" }).catch(() => {}); // without it Void is as it was
+    if (isSecureContext) navigator.serviceWorker?.register("/matrix/app/worker.js", { scope: "/matrix", updateViaCache: "none" }).catch(() => {}); // on every device: it bridges a restart. Without it Void is as it was
 
     // The first moment ends with the first card, or when there is none.
     const start = document.getElementById("app-start"), began = performance.now();

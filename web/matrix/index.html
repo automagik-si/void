@@ -40,7 +40,8 @@
       if (tries >= 5 || window.__voidMissing) return;
       window.__voidMissing = true;
       sessionStorage.setItem("void_script_tries", tries + 1);
-      setTimeout(() => location.reload(), 1500 * (tries + 1));
+      const again = () => fetch("/health", { cache: "no-store" }).then((r) => r.status < 500, () => false).then((ok) => { if (ok) location.reload(); else setTimeout(again, 500); });
+      setTimeout(again, 1500 * (tries + 1));
     }, true);
     addEventListener("load", () => { if (!window.__voidMissing) sessionStorage.removeItem("void_script_tries"); });
   </script>
@@ -87,9 +88,9 @@
         <div><small>Automagik ID</small><strong id="profile-name">Profile</strong></div>
       </header>
       <p id="profile-source"></p>
+      <div id="phone" hidden></div>
       <dl id="profile-details" hidden></dl>
       <div id="profile-plugins" class="profile-plugins" hidden></div>
-      <div id="phone" hidden></div>
       <div id="app-install" hidden></div>
       <button type="button" class="quiet-pill" id="btn-pair" style="margin-top:8px;width:100%">Invite / Pair</button>
       <form method="post" action="/auth/logout" id="logout" hidden>

@@ -304,11 +304,12 @@
   gap: 6px;
 }
 .pp-title {
-  font: 700 10.5px/1.2 "DM Sans", system-ui, sans-serif;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  min-height: 32px;
+  font: 500 14px/32px "DM Sans", system-ui, sans-serif;
   color: var(--space-muted, #766e80);
+  cursor: pointer;
 }
+.pp-list { display: grid; gap: 6px; padding: 4px 0 6px; }
 .pp-row {
   display: flex;
   align-items: center;

@@ -144,7 +144,7 @@ try {
   down = true;
   await chrome.go("about:blank");
   await chrome.go(AT);
-  const told = await soon(() => js("document.body.innerText"), (t) => /cannot be reached/.test(t));
+  const told = await soon(() => js("document.body.innerText"), (t) => /cannot be reached/.test(t), 15_000);
   await check("opened while Void does not answer it says so, in place of the browser's error", /Void cannot be reached/.test(told), told);
   await shot("away");
   down = false;
@@ -181,7 +181,7 @@ try {
   // ---- Signed out, nothing of theirs stays ----
   await run(`(() => { const f = document.querySelector("#logout"); f.addEventListener("submit", (e) => e.preventDefault()); f.requestSubmit(); })()`);
   await chrome.go("about:blank"); await Bun.sleep(200);
-  down = true; await chrome.go(AT); await Bun.sleep(500);
+  down = true; await chrome.go(AT); await soon(() => js("document.body.innerText"), (t) => /cannot be reached/.test(t), 15_000);
   await check("signed out, the phone keeps no words", (await js(`localStorage.getItem("void.app.left")`)) === null, await js(`localStorage.getItem("void.app.left")`));
   await check("the page had no errors", !chrome.errors.length, chrome.errors.slice(0, 3));
 } finally { await chrome.close(); front.close(); day.close(); }

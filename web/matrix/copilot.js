@@ -119,7 +119,8 @@
     if (!box) return;
     if (!plugins.length) { box.hidden = true; return; }
     box.hidden = false;
-    box.innerHTML = `<div class="pp-title">Plugins</div>` + plugins.map((p) => {
+    const open = box.querySelector("details")?.open ?? false;
+    box.innerHTML = `<details${open ? " open" : ""}><summary class="pp-title">Plugins</summary><div class="pp-list">` + plugins.map((p) => {
       const caps = Object.entries(p.capabilities || {});
       return `
         <div class="pp-row">
@@ -139,7 +140,7 @@
           </div>
         ` : ""}
       `;
-    }).join("");
+    }).join("") + "</div></details>";
     box.querySelectorAll(".pp-toggle[data-pid]").forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
