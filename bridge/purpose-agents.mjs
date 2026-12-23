@@ -150,6 +150,7 @@ const codex = {
     "AGENTS.md": brief,
     // The microVM or the jail is the wall. Codex's own sandbox cannot be opened inside it.
     // Web search and apps run at OpenAI, past the wall: without these lines it could read the web and the person's connected accounts.
+    // Its plan is what its card shows as steps, and Codex leaves that tool out unless it is asked for.
     "config.toml": `approval_policy = "never"
 sandbox_mode = "danger-full-access"
 web_search = "disabled"
@@ -160,6 +161,9 @@ cli_auth_credentials_store = "file"
 apps = false
 plugins = false
 multi_agent = false
+
+[tools.update_plan]
+enabled = true
 
 [analytics]
 enabled = false

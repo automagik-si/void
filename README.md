@@ -91,6 +91,13 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 **New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
 
+**On the card**, the ship follows the agent's work. Void reads the agent's log from Claude Code's hooks or Codex's session records.
+
+- **Steps** come from the agent's own plan (`TodoWrite` or `update_plan`). You see what it finished, what it is doing and what comes next.
+- **Files** come from Claude's `Edit` and `Write` calls or Codex's `apply_patch` calls. You see the latest files with lines added and removed. Changes made through the shell do not show.
+- **When it may be done** depends on the agent's pace. Once Void has seen two steps finish, it uses the time they took to estimate the rest. The card shows the time left and warns you if it looks too short.
+- **The preview** is a picture of what the agent is making. The agent draws it piece by piece with canvas patches in `/tmp/void-preview.jsonl` on its own machine. Nothing there runs, takes clicks or loads from outside.
+
 A purpose moves through four stages:
 
 | Stage | What it means | Who moves it there |
@@ -107,9 +114,6 @@ How the agent itself is doing (working, waiting, done, failed…) is its `status
 - It signs in with a copy of your Claude Code or Codex sign-in that cannot be renewed: it never gets the refresh token. A long purpose needs another session of the same program on the computer, such as your copilot, to keep that fresh.
 - An agent that is not installed or not signed in is refused at the start, with the reason. Codex must be signed in with ChatGPT (`codex login`) and keep that in `auth.json`: an API key never expires, so Void does not give one to an agent. Codex's own web search and connected apps are off.
 - Every change to Void goes through your copilot: when an agent ends with commits, Void tells the copilot, which reads them, tests them and lands them. An agent the copilot started also sends it its questions and results.
-- While it works, its card shows the time left, its steps, the files it edits, and a small picture of what it makes, drawn piece by piece. The ship stands next to whatever the agent is working on. All of it is read from the agent's log: Claude Code's hooks, or Codex's own session records (its plan tool and its patches). Files changed through the shell do not show.
-- When it may be done is worked out from the steps it finished. The card says so when it is too early to tell, when a step takes longer than the others, and when the time left will not be enough.
-- For the picture, the agent writes canvas patches to `/tmp/void-preview.jsonl` in its own machine. The page draws them with plain components only: no actions, no links, no HTML, and nothing is loaded from outside.
 - Its commits stay with it until then. The card says so, and asks before it throws them away. From a microVM they come out as `<copy>/work.bundle`: `git fetch <copy>/work.bundle HEAD`.
 - `VOID_PURPOSE_MAX` is how many may run at once (default 4 in microVMs, 1 in the jail). `VOID_PURPOSE_DIR` is where the copies go, and `VOID_VM_DIR` where the microVM files are.
 
