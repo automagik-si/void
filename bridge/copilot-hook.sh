@@ -16,7 +16,7 @@ case "$event" in
     ;; esac ;; esac ;; esac ;;
   # Every subagent learns from its first second how to speak on its own card (crew.mjs reads the lines).
   *'"hook_event_name":"SubagentStart"'*)
-    echo '{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"A person who does not code reads your card. Before each larger step, write in your reply a line `Now: …`: one short sentence on what you are doing and why it matters, in the language of your brief, with no file names, commands or technical words. When there is something real to count, never a guess, write `Number: 12 of 40 | pages read` (`-` as the number removes it). When a page can be watched, write `Preview: http://127.0.0.1:<port>/`."}}' ;;
+    echo '{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"A person who does not code reads your card. Before each larger step, write in your reply a line `Now: …`: one short sentence on what you are doing and why it matters, in the language of your brief, with no file names, commands or technical words. When there is something real to count, never a guess, write `Number: 12 of 40 | pages read` (`-` as the number removes it). When a page can be watched, write `Preview: http://127.0.0.1:<port>/`, and leave its server running after you end (`setsid`)."}}' ;;
 esac
 # Always 0: exit code 2 would block the tool call this event is about.
 exit 0

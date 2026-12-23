@@ -3,8 +3,9 @@
  * thing `work`, of kind `board`, shows them all with its own face (board.tsx). Both kinds are private.
  *
  * Live, never written to the world:
- *   live[task]  { agents }: the crew agents and `hc` terminals its `agent` names, one or a list (id, exact title or
- *               terminal address, or { id, as } to give it a short name)
+ *   live[task]  { agents, preview }: the crew agents and `hc` terminals its `agent` names, one or a list (id, exact title or
+ *               terminal address, or { id, as } to give it a short name), and
+ *               where the page they make can be opened while it answers (bridge/previews.mjs)
  *   live.work   { agents: the copilot's subagents at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
@@ -38,7 +39,7 @@ const ofTerminal = ({ id, title, state, where, project }) => ({ id, title: reada
 export function createLive({ now = Date.now } = {}) {
   const stoppedSince = new Map(); // terminal address -> when it was first seen not at work
 
-  return ({ things, agents, terminals }) => {
+  return ({ things, agents, terminals, open = {} }) => {
     const out = {}, named = new Set(), stale = [];
     const look = (address, terminal) => {
       if (terminal?.state === "working") stoppedSince.delete(address);
@@ -69,7 +70,7 @@ export function createLive({ now = Date.now } = {}) {
         if (terminal?.state === "working" || !(stoppedSince.get(name) > (task.updated_at_ms ?? 0))) atWork = true;
         else doubts.push(terminal ? `terminal ${name} is ${terminal.state}` : `terminal ${name} is closed`);
       }
-      if (its.length) out[task.id] = { agents: its };
+      if (its.length || open[task.id]) out[task.id] = { agents: its, ...(open[task.id] && { preview: open[task.id] }) };
       if (isDone(task.data) && !isFinished(task.data) && !isRead(task.data)) stale.push({ id: task.id, why: "it is done, but there is no proof yet" });
       if (state === "now" && !names.length) stale.push({ id: task.id, why: "no agent is named" });
       else if (state === "now" && !atWork) stale.push({ id: task.id, why: doubts.join("; ") });
@@ -90,6 +91,8 @@ function verdict({ data }, now, { happy, words }) {
     say: `Not yet. What is missing: ${said}`,
   };
 }
+
+const live = createLive();
 
 export default {
   id: "work-board",
@@ -127,7 +130,7 @@ export default {
     },
   },
   things: [{ id: "work", kind: "board", data: { title: "Work", shows: ["task"] } }],
-  live: createLive(),
+  live: async ({ previews, ...now }) => live({ ...now, open: await previews?.look(now.things("task"), now.agents) }),
   acts: { task: { verdict } },
   cards,
 };

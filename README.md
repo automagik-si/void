@@ -87,7 +87,7 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 ### Crew: your copilot's agents
 
-Ask for a crew card. It shows your copilot's own subagents, read from what Claude Code already writes, and your purposes: one small ship each, with what it is at. A press opens a large panel with the page it builds, live, and its report. An agent shows a page by serving it on this computer and writing a line `Preview: http://127.0.0.1:<port>/`.
+Ask for a crew card. It shows your copilot's own subagents, read from what Claude Code already writes, and your purposes: one small ship each, with what it is at. A press opens a large panel with the page it builds, live, and its report. An agent shows a page by serving it on this computer and writing a line `Preview: http://127.0.0.1:<port>/`. **Open preview** on its card opens that page in a browser tab, at an address such as `http://calm-river-4821.localhost:7777/` that stays the same for the whole job and ends with your "Yes". It works only on this computer, and Void's sign-in never goes there (`bridge/previews.mjs`).
 
 ### Web pages on the canvas
 

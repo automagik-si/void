@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 
 const PHONE = 390;
 const LOCAL = ["127.0.0.1", "localhost", "[::1]"];
+/** Whether this window, open at that host, runs on the computer Void runs on. */
+export const isHere = (voidHost: string) => LOCAL.includes(voidHost) || voidHost.endsWith(".localhost");
 
 /** What is wrong, said over the page and in the line above it. */
 export const SAYS: Record<string, [string, string]> = {
@@ -27,7 +29,7 @@ export function tabHref(url: string, voidHost: string): string | null {
   try { to = new URL(url); } catch { return null; }
   if (to.protocol !== "http:" && to.protocol !== "https:") return null;
   if (!LOCAL.includes(to.hostname)) return to.hostname === voidHost ? null : to.href;
-  if (!(LOCAL.includes(voidHost) || voidHost.endsWith(".localhost"))) return null; // that computer is another one
+  if (!isHere(voidHost)) return null; // that computer is another one
   to.hostname = `preview-${to.port || 80}.localhost`;
   return to.href;
 }

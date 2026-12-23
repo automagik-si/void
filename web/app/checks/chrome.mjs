@@ -59,6 +59,13 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
       const busy = Bun.spawnSync(["top", "-H", "-b", "-n", "2", "-d", "1", "-w", "200", ...[...mine].slice(0, 20).flatMap((p) => ["-p", String(p)])]).stdout.toString().split("top - ").at(-1).split("\n").slice(6).filter((l) => Number(l.trim().split(/\s+/)[8]) > 5).slice(0, 12);
       return `${seen.join("\n")}\nworkers known: ${[...sessions.values()].filter((s) => s.type === "worker").length}\n${busy.join("\n")}`;
     }, send: (method, params) => send(method, params, sessionId),
+    /** Another tab, open at an address like this. */
+    tab: async (like) => {
+      const found = (await send("Target.getTargets")).result.targetInfos.find((t) => t.type === "page" && like.test(t.url));
+      if (!found) return null;
+      const { result: { sessionId: its } } = await send("Target.attachToTarget", { targetId: found.targetId, flatten: true });
+      return { run: (expression) => run(expression, its), go: (url) => send("Page.navigate", { url }, its) };
+    },
     go: async (url) => { await send("Page.navigate", { url }, sessionId); },
     /** Runs in every frame that is not the page, and gives all answers. */
     frames: async (expression) => {

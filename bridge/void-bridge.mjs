@@ -77,6 +77,7 @@ import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createCrew } from "./crew.mjs";
+import { createPreviews } from "./previews.mjs";
 import { createProofs } from "./proofs.mjs";
 import { createTabs } from "./tabs.mjs";
 import { createEstimates, progressOf } from "./estimate.mjs";
@@ -107,6 +108,7 @@ if (!process.env.VOID_KERNEL_URL && (process.env.VOID_STATE_DIR || process.env.A
   process.exit(1);
 }
 const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
+const OWN_PORTS = [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)];
 
 // A practice bridge fails here, before it listens, unless the kernel says its world is practice.
 const practice = PRACTICE
@@ -139,7 +141,7 @@ const crew = createCrew({
   estimates,
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
   progress: (agent) => progressOf(things.list("task"), agent),
-  ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
+  ownPorts: OWN_PORTS,
   onEvent: (evt) => {
     broadcastMatrixEvent(evt);
     void pluginHost?.refresh();
@@ -148,7 +150,7 @@ const crew = createCrew({
 });
 
 // Web pages shown on the canvas are real tabs of a headless Chrome, which never opens a port of Void's own.
-const tabs = createTabs({ dir: path.join(STATE_DIR, "tabs-profile"), ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)] });
+const tabs = createTabs({ dir: path.join(STATE_DIR, "tabs-profile"), ownPorts: OWN_PORTS });
 
 const serverWatch = createServerWatch();
 const fleetWatch = createFleetWatch();
@@ -193,6 +195,8 @@ const cardAnswers = createCardAnswers({
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
 const things = createThings({ proofs, kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: () => listConnectedUiClients().length > 0 });
+// The page an agent makes, at a name of its own.
+const previews = createPreviews({ file: path.join(STATE_DIR, "previews.json"), port: PORT, ownPorts: OWN_PORTS, task: (id) => things.get(id), signedIn: (cookie) => Boolean(getHumanByCookie(cookie)) });
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   const copilot = copilotManager.getState();
@@ -205,7 +209,7 @@ pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
+if (!practice) void pluginHost.bring({ things, crew, previews, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
 
 function kernelSyncGet(endpoint) {
   try {
@@ -1735,6 +1739,7 @@ if (process.argv.includes("--stdio")) {
 
   const handleHttpRequest = async (req, srv) => {
       const url = new URL(req.url);
+      if (previews.owns(url.hostname)) return previews.pass(req, srv, url); // nothing of Void is at such a name
       const cookie = req.headers.get("cookie");
       const human = getHumanByCookie(cookie);
       const origin = req.headers.get("origin");
@@ -2504,6 +2509,7 @@ if (process.argv.includes("--stdio")) {
         return;
       }
       if (ws.data?.kind === "tab") return tabs.socket.open(ws);
+      if (ws.data?.kind === "preview") return previews.socket.open(ws);
       return ptyWebsocketHandlers.open?.(ws);
     },
     message(ws, msg) {
@@ -2515,6 +2521,7 @@ if (process.argv.includes("--stdio")) {
         return;
       }
       if (ws.data?.kind === "tab") return tabs.socket.message(ws, msg);
+      if (ws.data?.kind === "preview") return previews.socket.message(ws, msg);
       return ptyWebsocketHandlers.message?.(ws, msg);
     },
     close(ws, code, reason) {
@@ -2524,6 +2531,7 @@ if (process.argv.includes("--stdio")) {
         return;
       }
       if (ws.data?.kind === "tab") return tabs.socket.close(ws);
+      if (ws.data?.kind === "preview") return previews.socket.close(ws, code, reason);
       return ptyWebsocketHandlers.close?.(ws, code, reason);
     },
   };

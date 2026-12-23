@@ -29,13 +29,15 @@ export function pageUrl(text, ownPorts) {
   return ownPorts.includes(Number(url.port || (url.protocol === "http:" ? 80 : 443))) ? null : url.href;
 }
 
-/** Whether something listens at a page of this computer. */
-const listens = (url) => new Promise((done) => {
-  const { hostname, port } = new URL(url);
-  const socket = net.connect({ host: hostname.replace(/[[\]]/g, ""), port: Number(port || 80), timeout: 1000 });
-  const end = (yes) => { socket.destroy(); done(yes); };
-  socket.once("connect", () => end(true)).once("error", () => end(false)).once("timeout", () => end(false));
-});
+/** Whether something listens at a page of this computer. `localhost` has two addresses, and a server may be at either. */
+export async function listens(url) {
+  const { hostname, port } = new URL(url), hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/[[\]]/g, "")];
+  return (await Promise.all(hosts.map((host) => new Promise((done) => {
+    const socket = net.connect({ host, port: Number(port || 80), timeout: 1000 });
+    const end = (yes) => { socket.destroy(); done(yes); };
+    socket.once("connect", () => end(true)).once("error", () => end(false)).once("timeout", () => end(false));
+  })))).includes(true);
+}
 
 /** Chrome at the other end of the pipe: it reads descriptor 3 and writes descriptor 4, one JSON and a zero byte each. */
 function start(program, args) {

@@ -11,7 +11,7 @@ import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
 import { Proof } from "./proof";
 import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
-import { drawnBare, isTerminal, lookAt, press, showWork, type ThingData, type Worker } from "./things";
+import { drawnBare, isTerminal, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
 
 /** How a card stands: in the queue whole, short or as one line, or by itself. main.tsx says it. */
 export const Stand = createContext<{ form?: Form; open?: () => void; close?: () => void; back?: () => void }>({});
@@ -128,6 +128,12 @@ function Ways() {
   return back || close ? <p className="vt-end">{back && <button type="button" onClick={back}>Back to the queue</button>}{close && <button type="button" onClick={close}>Show less</button>}</p> : null;
 }
 
+/** The page that is made, itself, in a browser tab of its own. Nothing while there is none, or it does not answer. */
+function Preview({ id, short = false }: { id: string; short?: boolean }) {
+  const href = previewOf(id), way = href && <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>Open preview</a>;
+  return !way ? null : short ? <span className="vt-peek">{way}</span> : <p className="vt-try"><span>The page itself, as it is now</span>{way}</p>;
+}
+
 /** The last thing a card says: what you have now, and what it took. */
 function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
   const all = Array.isArray(thing.data.results) ? thing.data.results.filter(isResult) : [], words = reportOf(thing.data), ways = linksOf(thing.data.links);
@@ -139,6 +145,7 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
       {words && <p className="vt-words">{words}</p>}
       {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div>{r.text}</div></li>)}</ul></section>}
       {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
+      <Preview id={thing.id} />
       {!thing.data.auto && <Happy id={thing.id} />}
       <Ways />
     </div>
@@ -154,6 +161,7 @@ function Behind({ thing, form, word, tone, now, all, onOpen }: { thing: ThingDat
       <h2><button type="button" aria-expanded={false}>{String(data.title ?? thing.id)}</button></h2>
       <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" ? "bad" : undefined}>{tone === "bad" ? word : whyOf(data) || word}</b>
       <p className="vt-doing">{doing}</p>
+      {form === "short" && <Preview id={thing.id} short />}
       {!done && all.length > 0 && <Bar all={all} />}
     </div>
   );
@@ -191,6 +199,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
       {ended && <p>{String(note)}</p>}
       {now?.started_at && <Dash key={now.id} agent={now} />}
       {promised.length > 0 && <Bar all={promised} />}
+      <Preview id={thing.id} />
       {page && <div className="vt-page" data-silent={!answers || undefined} inert={!answers}><LivePage url={page.preview_url} title={name} bar={false} onAnswers={setAnswers} /><button type="button" className="vt-large" onClick={() => lookAt(page.id)}>Make it large</button></div>}
       {promised.length > 0 && <Results all={promised} onLook={page && answers ? () => lookAt(page.id) : undefined} />}
       {face}

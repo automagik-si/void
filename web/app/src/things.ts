@@ -3,6 +3,7 @@
  * window, never by what it says: a message counts only for the thing that window was given.
  */
 import type { Agent } from "./crew";
+import { isHere } from "./live-page";
 
 export type Face = { hash: string; by?: string } | null;
 export type ThingData = { id: string; kind: string; version: number; status: string; owner: string | null; data: Record<string, unknown>; face: Face };
@@ -146,6 +147,11 @@ export function workersOf(t: ThingData, crew: Agent[] = []): Worker[] {
     const { id: name, as } = (typeof n === "string" ? { id: n } : n ?? {}) as { id?: unknown; as?: unknown };
     return typeof name === "string" && name ? [{ name, ...(typeof as === "string" && as && { as }), now: now.find((a) => a.id === name || a.title === name) }] : [];
   });
+}
+/** Where the page they make opens in a tab of its own (bridge/previews.mjs): while it answers, and only on the computer it is on. */
+export function previewOf(id: string): string | null {
+  const at = (live.get(id) as { preview?: unknown } | undefined)?.preview;
+  return typeof at === "string" && /^http:\/\/[a-z0-9-]+\.localhost[:/]/.test(at) && isHere(location.hostname) ? at : null;
 }
 /** Whether things of its kind take an answer: then they are work, also while nobody is on it. */
 export const isWork = (t: ThingData) => Boolean(kinds.get(t.kind)?.actions?.includes("answer"));

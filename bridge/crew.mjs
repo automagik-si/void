@@ -192,7 +192,7 @@ function spentBy(replies) {
   return { tokens, cost_usd: cost === null ? null : Math.round(cost * 1e4) / 1e4 };
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, preview_at: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -221,7 +221,7 @@ function take(a, record, ownPorts) {
   if (at && a.last_at) a.active += Math.min(Math.max(0, Date.parse(at) - Date.parse(a.last_at)), GAP_CAP_MS);
   if (at && !(at < a.last_at)) a.last_at = at;
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
-  const said = (text) => { a.preview_url = previewOf(text, ownPorts) || a.preview_url; };
+  const said = (text) => { const url = previewOf(text, ownPorts); if (url) Object.assign(a, { preview_url: url, preview_at: at }); };
   const end = (state) => {
     a.end = { state, at };
     a.doing = "";
@@ -442,7 +442,7 @@ export function createCrew({
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at, active_ms: a.active,
       doing: end ? "" : a.doing, now: a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
-      preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
+      preview_url: a.preview_url, preview_at: a.preview_at, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active, ...(!one.steps.length && progress(one)) }) ?? null; } catch {}

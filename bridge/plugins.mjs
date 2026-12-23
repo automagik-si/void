@@ -5,7 +5,7 @@
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, face: "file.tsx" } }), `things`
- *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now },
+ *   ([{ id, kind, data }], made once), `live({ things, agents, terminals, previews })`, which answers { thingId: now },
  *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
  *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null,
  *   `acts` ({ kind: { action: (thing, now, args) => { data to lay over it, say?: words for who works on it }, { wrong } or null } }),
@@ -151,7 +151,7 @@ export async function createPluginHost({
    * Gives the world what enabled plugins bring, and keeps it so: a face file that changes is defined again, and `live` is
    * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks.
    */
-  async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
+  async function bring({ things, crew = null, previews = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
     const bringing = [settings, ...[...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep)];
     const isOn = (p) => p === settings || isEnabled(p.id);
     const since = now(); // what was over before now gets no card
@@ -252,9 +252,10 @@ export async function createPluginHost({
       }
       const agents = on.length && crew ? await crew.list() : [];
       for (const plugin of on) if (plugin.cards) await arrange(plugin, agents);
+      const known = previews && (await things.load()).ok; // of a world that does not answer nobody knows which tasks are gone
       for (const plugin of live.filter((p) => p.live)) {
         const before = given.get(plugin.id) ?? new Set(), after = new Set();
-        const out = on.includes(plugin) ? plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows }) ?? {} : {};
+        const out = on.includes(plugin) ? (await plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows, previews: known && previews })) ?? {} : {};
         for (const [id, now] of Object.entries(out)) {
           // What agents and terminals do is the owner's alone, so only a private thing may carry it.
           const t = things.get(id);
