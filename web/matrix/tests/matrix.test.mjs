@@ -35,7 +35,7 @@ function page(query = "") {
   const get = id => ids.get(id);
   const storage = new Map();
   const events = [], requests = [], frames = [];
-  let stream, reloads = 0;
+  let stream, loaded, reloads = 0;
   const version = { version: "1", commit: "first" };
   const root = element();
   const env = {
@@ -46,7 +46,7 @@ function page(query = "") {
     localStorage: { getItem: () => null, setItem() {} },
     EventSource: class { constructor() { stream = this; } },
     ResizeObserver: class { observe() {} },
-    addEventListener() {}, dispatchEvent(e) { events.push(e); },
+    addEventListener(type, fn) { if (type === "DOMContentLoaded") loaded = fn; }, dispatchEvent(e) { events.push(e); },
     requestAnimationFrame(fn) { frames.push(fn); },
     setInterval() {}, setTimeout() {}, clearTimeout() {},
     matchMedia: () => ({ matches: false }),
@@ -58,6 +58,8 @@ function page(query = "") {
   };
   env.window = env;
   runInNewContext(read("matrix.js"), env);
+  assert.equal(stream, undefined, "no news before every script can hear it");
+  loaded();
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
   return { get, ids, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };

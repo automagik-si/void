@@ -18,7 +18,7 @@ export type Agent = {
   checks?: { run: number; failed: number; last_failed: boolean };
   news?: string; // moves when its transcript does
   now?: string; // what it is at, in its own words
-  leads?: string; hc?: string; ends_at?: string; joined?: boolean; mood?: string; word?: string; // an overseer (bridge/overseers.mjs): its project, its terminal, how long its pass holds. Its last_at is its last call to Void
+  leads?: string; hc?: string; ends_at?: string; joined?: boolean; mood?: string; word?: string; on?: string | null; called?: boolean; // an overseer (bridge/overseers.mjs): its project, its terminal, how long its pass holds. Its last_at is its last call to Void
 };
 type More = { input?: string; output?: string | null; note?: string };
 export type Purpose = {

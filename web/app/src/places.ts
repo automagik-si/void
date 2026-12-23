@@ -1,7 +1,7 @@
 /** Which card each agent works on: the card of the thing whose `agent` names it, by its id or its exact title. */
 import type { Agent } from "./crew";
 
-export type Assigned = Agent & { card: string | null; asks: boolean };
+export type Assigned = Agent & { card: string | null; asks: boolean; home?: boolean };
 type Place = { id: string; data: Record<string, unknown> };
 
 export const namesOf = (data: Place["data"]) => [data.agent].flat().map((n) => (n && typeof n === "object" ? (n as { id?: unknown }).id : n));

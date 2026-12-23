@@ -14,6 +14,7 @@ import { execFile, spawn } from "node:child_process";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 import { viewFor } from "./guest-view.mjs";
 import { isOwner, manages } from "./roles.mjs";
+import { callsIn } from "../web/app/src/called.ts";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
@@ -186,6 +187,10 @@ function changePages(id, change) {
   const was = isHere(id);
   change();
   if (isHere(id) !== was) refreshHumanPresence();
+  if (was || !isHere(id)) return;
+  const waited = threadStore.messages.filter((m) => m.away?.includes(id)); // now they can read who called them
+  for (const m of waited) { m.away = m.away.filter((one) => one !== id); emitDeliveryEvent(m); }
+  if (waited.length) saveThreadsStore();
 }
 function pageOpens(send, client_id) {
   // Whoever was alone until now had nobody to tell that they are there.
@@ -453,6 +458,7 @@ function emitDeliveryEvent(msg, extra = {}) {
     type: "delivery",
     id: msg.id,
     delivery: msg.delivery,
+    ...(msg.away ? { away: msg.away } : {}), // called with @, and not here since
     ...(msg.delivered_at ? {delivered_at:msg.delivered_at} : {}),
     room: msg.room,
     thread: msg.thread,
@@ -762,6 +768,9 @@ export function postMatrixMessage({
     fromActor.status = `replied · ${fromActor.hc_id || "live"}`;
   }
 
+  const people = [...actors.values()].filter((a) => a.kind === "human").map(({ id, name }) => ({ id, names: [id, name] }));
+  const away = finalThread.startsWith("room:") ? callsIn(clean, people).flatMap((c) => c.who.map((w) => w.id)).filter((id, i, all) => id !== fromId && !isHere(id) && all.indexOf(id) === i) : [];
+
   const msg = {
     id: `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     room,
@@ -778,6 +787,7 @@ export function postMatrixMessage({
     ts: Date.now(),
     ...(parentMsg ? { reply_to: parentMsg.id } : {}),
     ...(aside === null ? {} : { aside }),
+    ...(away.length && { away }),
     ...(pingTargets.length > 0 ? { delivery: "pending", target_agent: pingTargets[0].id } : {}),
   };
 

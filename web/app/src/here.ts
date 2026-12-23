@@ -3,8 +3,8 @@ import type { Agent } from "./crew";
 import type { Actor } from "./rooms";
 import { CLAUDE, type Aim } from "./tabs";
 
-/** `aim`: whom a press talks to; without one it is who looks. `ship`: one stands for it, else its name's first letters do. */
-export type Here = { key: string; name: string; color?: string | null; ship?: boolean; word: string; says: string; here: boolean; aim?: Aim };
+/** `aim`: whom a press talks to; without one it is who looks. `names`: what @ calls it by. `ship`: one stands for it, else its name's first letters do. */
+export type Here = { key: string; names: string[]; name: string; color?: string | null; ship?: boolean; leads?: boolean; word: string; says: string; here: boolean; aim?: Aim };
 export type Copilot = { name: string; color?: string; connected: boolean; busy: boolean; stuck: boolean };
 
 /** An overseer calls Void when it has something to say or to read. Silent for longer, only its terminal at work says that it is there. */
@@ -15,13 +15,23 @@ export function whoIsHere({ me, actors, copilot, agents, now }: { me?: string; a
   const people = actors.filter((a) => a.kind === "human" && a.here).sort((a, b) => Number(b.id === me) - Number(a.id === me) || a.name.localeCompare(b.name));
   const leads = agents.filter((a) => a.leads).map((a): Here => {
     const works = a.mood === "works", here = works || (Boolean(a.joined) && now - Date.parse(a.last_at) < CALLED);
-    return { key: `agent ${a.id}`, name: a.title, color: a.color, ship: true, word: works ? "working" : here ? "here" : "away", says: `leads ${a.leads}`, here, aim: { to: "agent", id: a.id, title: a.title } };
+    return { key: `agent ${a.id}`, names: [a.title, a.id], name: a.title, color: a.color, ship: true, word: works ? "working" : here ? "here" : "away", says: `leads ${a.leads}`, leads: true, here, aim: { to: "agent", id: a.id, title: a.title } };
   });
   return [
-    ...people.map((a): Here => (a.id === me ? { key: a.id, name: a.name, color: a.color, word: "you", says: "", here: true }
-      : { key: a.id, name: a.name, color: a.color, word: "here", says: "", here: true, aim: { to: "person", id: a.id, title: a.name } })),
-    ...(copilot ? [{ key: "claude", name: copilot.name, color: copilot.color, ship: true, word: !copilot.connected ? "away" : copilot.stuck ? "stuck" : copilot.busy ? "working" : "ready", says: "", here: copilot.connected, aim: CLAUDE }] : []),
+    ...people.map((a): Here => (a.id === me ? { key: a.id, names: [a.name, a.id], name: a.name, color: a.color, word: "you", says: "", here: true }
+      : { key: a.id, names: [a.name, a.id], name: a.name, color: a.color, word: "here", says: "", here: true, aim: { to: "person", id: a.id, title: a.name } })),
+    ...(copilot ? [{ key: "claude", names: [copilot.name, "copilot"], name: copilot.name, color: copilot.color, ship: true, word: !copilot.connected ? "away" : copilot.stuck ? "stuck" : copilot.busy ? "working" : "ready", says: "", here: copilot.connected, aim: CLAUDE }] : []),
     ...leads,
-    ...agents.filter((a) => !a.leads && AT_WORK[a.state]).map((a): Here => ({ key: `agent ${a.id}`, name: a.title, color: a.color, ship: true, word: AT_WORK[a.state]!, says: a.now || a.doing, here: true, aim: { to: "agent", id: a.id, title: a.title } })),
+    ...agents.filter((a) => !a.leads && AT_WORK[a.state]).map((a): Here => ({ key: `agent ${a.id}`, names: [a.title, a.id], name: a.title, color: a.color, ship: true, word: AT_WORK[a.state]!, says: a.now || a.doing, here: true, aim: { to: "agent", id: a.id, title: a.title } })),
   ].sort((a, b) => Number(b.here) - Number(a.here));
+}
+
+/**
+ * Whom a message in the Void chat can call, those here first. An overseer hears everybody and a person reads it, but the
+ * copilot and its agents hear only the `owner` there (bridge/void-bridge.mjs), so nobody else is offered them.
+ */
+export function callable({ here, actors, me, owner }: { here: Here[]; actors: Actor[]; me?: string; owner: boolean }): Here[] {
+  const away = actors.filter((a) => a.kind === "human" && !a.here && a.id !== me).map((a): Here =>
+    ({ key: a.id, names: [a.name, a.id], name: a.name, color: a.color, word: "away", says: "", here: false, aim: { to: "person", id: a.id, title: a.name } }));
+  return [...here.filter((w) => w.aim && (owner || w.aim.to === "person" || w.leads)), ...away].sort((a, b) => Number(b.here) - Number(a.here));
 }

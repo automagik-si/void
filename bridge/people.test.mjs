@@ -167,6 +167,32 @@ try {
   await until(() => read(sent).includes("[Void · Bob Stone]: Go."), "the copilot hears who speaks");
   assert.ok(!read(sent).includes("[Void · Ada"), "he can not write the owner's name in front");
   assert.equal((await json("/api/copilot/message", home, "POST", { text: "Mine" })).message.author_id, "owner");
+
+  // ---- Who is called with @ in the Void chat ----
+  const works = path.join(dir, ".claude/projects/p/s1/subagents"), now = new Date().toISOString();
+  fs.mkdirSync(works, { recursive: true });
+  for (const [agent, title, ended] of [["a1", "Sign-in"], ["a2", "Sign-in page"], ["a3", "Old work", true]]) {
+    fs.writeFileSync(path.join(works, `agent-${agent}.meta.json`), JSON.stringify({ agentType: "builder", description: title }));
+    fs.writeFileSync(path.join(works, `agent-${agent}.jsonl`), `${JSON.stringify({ type: "assistant", timestamp: now, message: { model: "m", stop_reason: ended ? "end_turn" : "tool_use", content: ended ? [{ type: "text", text: "Done." }] : [{ type: "tool_use", id: "x", name: "Read", input: {} }] } })}\n`);
+  }
+  await until(async () => (await json("/api/crew", home)).agents.filter((a) => a.state === "working").length === 2, "two at work, one done");
+  const calls = async (who, text) => (await json("/api/matrix/say", who, "POST", { room: "void", thread: "room:void", text, ...(who === home && { account_id: "owner", authenticated: true, operator_mode: "self" }) })).message;
+  const nowOf = async (m) => (await json("/api/matrix/world?room=void&thread=room:void", home)).messages.find((w) => w.id === m.id);
+  const toOne = await calls(home, "Look, @Sign-in page: make it blue");
+  await until(() => read(sent).includes("[Void · Ada Lane → agent Sign-in page (a2)]: Look, @Sign-in page: make it blue"), "the copilot gets it to pass on, as from the agent's tab");
+  await until(async () => (await nowOf(toOne)).delivery === "delivered", "and the message says so");
+  assert.ok(!read(sent).includes("agent Sign-in (a1)"), "the longer name is meant, not the one it begins with");
+  await calls(home, "@Old work is over, and mail@Sign-in is nobody");
+  await calls(bob, "@Sign-in, from me");
+  await calls(home, "@Sign-in, from the owner");
+  await until(() => read(sent).includes("agent Sign-in (a1)]: @Sign-in, from the owner"), "the next one");
+  assert.ok(!/Old work \(|mail@|, from me/.test(read(sent)), "nobody else is told: who has ended, half a word, or by who is not the owner");
+  // Somebody who is away: the message knows it until they are back.
+  const toCleo = await calls(home, "@Cleo and @Bob Stone, look at this");
+  assert.deepEqual(toCleo.away, ["human-other"], "Bob has a page open");
+  const cleos = await events({ ...home, cookie: `void_session=${OTHER}` });
+  await until(async () => (await nowOf(toCleo)).away.length === 0, "she came");
+  await until(() => hers.text.split("\n").some((l) => l.includes('"type":"delivery"') && l.includes(toCleo.id) && l.includes('"away":[]')), "and the page of who wrote hears it");
   await until(() => read(sent).includes("[Void · Ada Lane]: Mine"), "the owner as ever");
 
   // ---- A press on a card ----

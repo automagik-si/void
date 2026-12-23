@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Agent } from "./crew";
-import { CALLED, whoIsHere } from "./here";
+import { callable, CALLED, whoIsHere } from "./here";
 
 const NOW = Date.parse("2026-01-05T12:00:00Z"), ago = (ms: number) => new Date(NOW - ms).toISOString();
 const person = (id: string, name: string, here = true) => ({ id, name, kind: "human", color: "#C58BF2", here });
@@ -32,4 +32,12 @@ test("an overseer is here by its last call or its terminal at work, and else sta
 
 test("of the agents only those at work are here", () => {
   expect(said({ agents: [agent("w", { state: "working" }), agent("q", { state: "waiting" }), agent("d", { state: "done" }), agent("f", { state: "failed" })] })).toEqual(["w: working", "q: asks"]);
+});
+
+test("those who hear an @ in the Void chat can be called, away ones last, and only the owner calls Claude and its agents", () => {
+  const actors = [person("ada", "Ada"), person("ben", "Ben"), person("cleo", "Cleo", false), { id: "x", name: "Some agent", kind: "agent" }];
+  const here = whoIsHere({ me: "ada", actors, copilot: claude, agents: [agent("a1", { state: "working" }), agent("d", { state: "done" }), lead("l1", {})], now: NOW });
+  const can = (owner: boolean) => callable({ here, actors, me: "ada", owner }).map((w) => `${w.name}${w.here ? "" : " (away)"}`);
+  expect(can(true)).toEqual(["Ben", "Claude", "a1", "l1 (away)", "Cleo (away)"]);
+  expect(can(false)).toEqual(["Ben", "l1 (away)", "Cleo (away)"]);
 });

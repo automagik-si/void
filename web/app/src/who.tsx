@@ -10,9 +10,11 @@ function Ship({ color }: { color: string }) {
   return <canvas ref={pic} data-flat={flat || undefined} aria-hidden="true" />;
 }
 
-/** Who is here, and the overseers that are not. A press on one opens the talk with them. */
-export function WhoIsHere({ who }: { who: Here[] }) {
-  const talk = (aim: Here["aim"]) => { if (small.matches) showRoom(false); go(aim!); }; // a phone has room for one of the two
+/** Opens the talk with somebody. A phone has room for one of the two. */
+export const talk = (aim: Here["aim"]) => { if (small.matches) showRoom(false); go(aim!); };
+
+/** Who is here, and the overseers that are not. A press on one opens the talk with them, and on its @ calls it here. */
+export function WhoIsHere({ who, calls, onCall }: { who: Here[]; calls: Here[]; onCall(w: Here): void }) {
   return (
     <ul className="rm-who" aria-label="Who is here">
       {who.map((w) => {
@@ -25,6 +27,7 @@ export function WhoIsHere({ who }: { who: Here[] }) {
         return (
           <li key={w.key} data-away={!w.here || undefined} style={{ "--who": w.color } as React.CSSProperties}>
             {w.aim ? <button type="button" title={w.says || undefined} aria-label={`Talk to ${w.name}, ${[w.word, w.says].filter(Boolean).join(", ")}`} onClick={() => talk(w.aim)}>{inside}</button> : <div>{inside}</div>}
+            {calls.some((c) => c.key === w.key) && <button type="button" className="rm-at" title={`Call ${w.name} here`} aria-label={`Call ${w.name} here`} onClick={() => onCall(w)}>@</button>}
           </li>
         );
       })}

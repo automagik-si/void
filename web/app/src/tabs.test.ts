@@ -51,8 +51,8 @@ test("a card's tab has what was said about that card, and no more", () => {
 });
 
 test("@ and # open the list only at the start of a word, and leave the other words alone", () => {
-  expect(asked("@", 1)).toEqual({ sign: "@", query: "", rest: "" });
-  expect(asked("make it blue @The Sign", 22)).toEqual({ sign: "@", query: "the sign", rest: "make it blue" });
-  expect(asked("tell #vo everybody", 8)).toEqual({ sign: "#", query: "vo", rest: "tell everybody" });
+  expect(asked("@", 1)).toEqual({ sign: "@", query: "", rest: "", from: 0, to: 1 });
+  expect(asked("make it blue @The Sign", 22)).toEqual({ sign: "@", query: "the sign", rest: "make it blue", from: 13, to: 22 });
+  expect(asked("tell #vo everybody", 8)).toEqual({ sign: "#", query: "vo", rest: "tell everybody", from: 5, to: 8 });
   for (const words of ["ada@example", "issue#12", "hello", "@ada "]) expect(words === "@ada " ? asked(words, 5)!.query : asked(words, words.length)).toBe(words === "@ada " ? "ada" : null);
 });

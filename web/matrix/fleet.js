@@ -1,6 +1,6 @@
 /**
  * The fleet: every subagent of the copilot is a small Claude in a colour of its own (`color`, from the bridge). Its berth
- * is at the left, over the copilot's dock. An agent that is given a card flies there once and holds it, in a ray of light,
+ * is at the left, over the copilot's dock; the home of one that leads a project is beside that project's name (web/app/src/lead.tsx). An agent that is given a card flies there once and holds it, in a ray of light,
  * for the whole job; when the job ended, or the card goes into the void, it lets go and flies home. At a card that waits in
  * the queue it stands at the left. It goes along wherever its card goes. So whoever looks at a place sees who works there.
  * A held card floats a little, by the compositor alone. Everything else that moves was caused by something the agent really
@@ -100,7 +100,7 @@
   const F = window.VoidField;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const HOME = 0.72; // its size at the berth
-  const TURNS = [-0.95, -0.62, -0.3, 0, 0.3, 0.62, 0.95], AHEAD = 3, CELL = 144;
+  const TURNS = [-0.95, -0.62, -0.3, 0, 0.3, 0.62, 0.95], AHEAD = 3, ASIDE_TURN = 6, CELL = 144; // the Void chat opens at the right
   const el = (tag, cls, parent) => { const n = document.createElement(tag); if (cls) n.className = cls; if (tag === "button") n.type = "button"; parent?.append(n); return n; };
   const EASE = "cubic-bezier(.3,0,.2,1)";
 
@@ -129,20 +129,21 @@
     const made = await studio;
     try { s.sheet = made.poses(s.color, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
     s.shown = "";
-    show(s, AHEAD, 0);
+    faces(s);
     rests(s.rest, s.sheet);
   }
-  function rests(c, sheet) {
+  function rests(c, sheet, turn = AHEAD) {
     const pen = c.getContext("2d");
     pen.clearRect(0, 0, CELL, CELL);
-    pen.drawImage(sheet, AHEAD * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
+    pen.drawImage(sheet, turn * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
   }
-  /** Draws a ship in this colour, for a part of the page that has one standing somewhere else. False: no 3D here. */
-  async function portrait(c, color) {
+  /** Draws a ship in this colour, for a part of the page that has one standing somewhere else. `aside`: turned to the chat. False: no 3D here. */
+  async function portrait(c, color, aside) {
     const made = await studio;
     c.width = c.height = CELL;
-    try { rests(c, made.poses(color, TURNS, CELL)); return true; } catch { return false; }
+    try { rests(c, made.poses(color, TURNS, CELL), aside ? ASIDE_TURN : AHEAD); return true; } catch { return false; }
   }
+  const faces = (s) => show(s, s.a.called ? ASIDE_TURN : AHEAD, 0);
   function show(s, turn, row) {
     if (!s.sheet || s.shown === `${turn},${row}`) return;
     s.shown = `${turn},${row}`;
@@ -203,7 +204,18 @@
   function hush() { told = null; tip.hidden = true; }
 
   // ---- Where they are ----
-  const homeOf = (s) => { const r = s.berth.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, k: HOME }; };
+  /** The picture beside its project's name, for one that leads a project which has a place. */
+  const ownHome = (s) => (s.a.home ? document.querySelector(`.ld-ship[data-id="${CSS.escape(s.id)}"] canvas`) : null);
+  function homeOf(s) {
+    const own = ownHome(s), r = (own ?? s.berth).getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, k: own ? r.width / SIDE : HOME };
+  }
+  /** It is never in two places: at home its picture shows only while it is there. */
+  function leaves(s) {
+    s.berth.hidden = Boolean(s.a.home);
+    s.berth.classList.toggle("empty", Boolean(s.spot || s.trip));
+    ownHome(s)?.parentElement.toggleAttribute("data-out", Boolean(s.spot || s.trip));
+  }
   const isShort = (c) => ["short", "line"].includes(c.el?.dataset.form); // web/app gives the queue its forms
   const waits = (c) => isShort(c) || c.el?.dataset.form === "opened";
   // The title line of a bare card shows nothing until it is pointed at: the ray may cross it. On a short one it lies over all of it.
@@ -221,10 +233,10 @@
   /** Arrived, or there from the start. */
   function settle(s, quick) {
     s.trip = null;
-    show(s, AHEAD, 0);
+    faces(s);
     s.node.classList.remove("flies");
     s.node.classList.toggle("out", Boolean(s.spot));
-    s.berth.classList.toggle("empty", Boolean(s.spot));
+    leaves(s);
     if (s.spot) stand(s, F.camera(), quick);
   }
   function stand(s, cam, quick) {
@@ -286,9 +298,9 @@
     s.spot = spot;
     s.stood = null;
     if (quick || !from) { settle(s, true); return; }
-    s.berth.classList.add("empty");
     s.node.classList.add("out", "flies");
     fliesFrom(s, from);
+    leaves(s);
   }
   function fliesFrom(s, from) {
     s.stood = null;
@@ -513,12 +525,15 @@
       const { seen, acts } = actsSince(s.seen, a);
       s.seen = seen;
       s.berth.dataset.mood = s.rig.dataset.mood = mood;
+      s.rig.toggleAttribute("data-called", Boolean(a.called));
+      if (!s.trip) faces(s);
       send(s, placeOf(a), quick);
       // It stopped: the ray goes out, the card stands on the ground and the ship on the card. Or it took its work up again.
       if (s.spot && !s.trip && !s.leaves && !s.at.side && (mood === "stopped") !== (was === "stopped")) {
         if (mood === "stopped") letGo(s, quick);
         if (quick) settle(s, true); else fliesFrom(s, s.at);
       }
+      leaves(s);
       if (acts.length && s.ray.on && !quick) pulse(s);
       s.word.textContent = wordOf(a, mood);
       s.node.setAttribute("aria-label", `${a.title}: ${saysOf(a, mood)} Open it`);

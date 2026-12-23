@@ -240,7 +240,7 @@ try {
   fs.writeFileSync(path.join(old, "words.jsonl"), `${JSON.stringify(plain)}\n`);
   assert.equal(createOwnerWords({ file: path.join(old, "words.jsonl") }).to(one)[0].by.owner, true);
   fs.writeFileSync(path.join(old, "overseers.json"), JSON.stringify({ overseers: [came("one"), came("two")] }));
-  const first = createOverseers({ stateDir: old, things: {}, room: { read: () => [] }, words: { to: () => [] } }), [c1, c2] = first.ships().map((s) => s.color);
+  const first = createOverseers({ stateDir: old, things: { list: () => [] }, room: { read: () => [] }, words: { to: () => [] } }), [c1, c2] = first.ships().map((s) => s.color);
   first.close();
   assert.ok(c1 && c2 && c1 !== c2, "each has a colour of its own");
   // Even one that got a terminal by the older way of joining.
@@ -358,6 +358,56 @@ try {
   time += 2 * 86_400_000;
   assert.equal(small.verify(auth), null, "a pass ends on its day");
   small.close();
+
+  // ---- Its ship flies to the card it works on: only where that is known, and for everybody the same ----
+  {
+  const cards = new Map(), said = [], runs = { machines: {}, terminals: { t7: "working", t8: "working" } }, made = (id, data) => cards.set(id, { id, kind: "task", data: { title: id, project: "Harbour", state: "now", ...data } }).get(id);
+  let news = 0;
+  const fleet = createOverseers({ stateDir: path.join(dir, "fleet"), here: "http://void", now: () => time, terminals: async () => structuredClone(runs), onEvent: () => news++, tell: () => true, room: { read: () => said }, words: { to: () => [] },
+    things: { sync: async () => ({ ok: true }), get: (id) => cards.get(id) ?? null, list: () => [...cards.values()], change: async () => ({ ok: true }), patch: async (id, _kind, data) => { Object.assign(cards.get(id).data, data); return { ok: true }; } } });
+  const pier = async () => { time += 11_000; await fleet.handleHttp(new Request("http://void/api/crew"), new URL("http://void/api/crew"), { human: { role: "owner", kind: "human" } }); return fleet.ships()[0]; };
+  const { invitation } = await fleet.tool({ action: "invite", name: "Pier lead", project: "Harbour", terminal: "t7" }, true);
+  const its = fleet.verify((await (await fleet.handleHttp(new Request("http://void/api/overseers/join", { method: "POST", body: `code=${/code=(\w+)/.exec(invitation)[1]}` }), new URL("http://void/api/overseers/join"))).json()).mcpServers.void.headers.Authorization);
+  const does = async (name, args) => (await (await fleet.handleMcp(new Request("http://void/mcp", { method: "POST", body: JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: args } }) }), its)).json()).result.structuredContent;
+  made("others", { agent: "t8" }); made("later", { agent: "t7", state: "next" }); made("elsewhere", { agent: "t7", project: "Island" });
+  assert.equal((await pier()).on, null, "no card names it as what goes on now");
+  made("lamps", { agent: [{ id: "t7", as: "Pier lead" }] });
+  const before = news;
+  assert.deepEqual([(await pier()).on, news > before], ["lamps", true], "the one card that names it, and the page hears of it");
+  made("ropes", { agent: "t7" });
+  assert.equal((await pier()).on, null, "of two nobody knows which");
+  assert.equal((await does("void_project", { op: "put", id: "others", data: { note: "Half of them hang" } })).ok, true);
+  assert.deepEqual([(await pier()).on, fleet.ships()[0].tool_calls], ["others", 1], "the one it changed itself");
+  assert.equal((await does("void_project", { op: "put", id: "elsewhere", data: { note: "x" } })).ok, false);
+  await does("void_project", { op: "cards" });
+  assert.deepEqual([(await pier()).on, fleet.ships()[0].tool_calls], ["others", 1], "what was refused, or only read, moves nothing");
+  time += 30 * 60_000;
+  assert.equal((await pier()).on, "others", "it is still at work");
+  runs.terminals.t7 = "idle";
+  assert.equal((await pier()).on, null, "it rests: home");
+  assert.equal((await does("void_project", { op: "put", id: "others", data: { note: "All hang" } })).ok, true);
+  assert.equal((await pier()).on, "others", "a change just now, whatever its terminal says");
+  time += 2 * 60_000;
+  assert.equal((await pier()).on, null);
+  runs.terminals.t7 = "working";
+  Object.assign(cards.get("others").data, { state: "done", results: [{ text: "x", state: "checked" }] });
+  cards.delete("ropes");
+  assert.equal((await pier()).on, "lamps", "nobody works on a finished card");
+  assert.equal((await does("void_project", { op: "put", id: "lamps", data: { note: "x" } })).ok, true);
+  delete runs.terminals.t7;
+  assert.equal((await pier()).on, null, "its terminal is closed, also when it changed something just now");
+  // Called in the chat: its ship turns there until it has read it.
+  const told7 = news;
+  said.push({ id: "m1", at: new Date(time).toISOString(), from: "Ada", from_id: "ada", text: "@Pier lead, come here" });
+  fleet.heard({ from: "Ada", from_id: "ada", text: "@Pier lead, come here", owner: true });
+  assert.deepEqual([fleet.ships()[0].called, news > told7], [true, true]);
+  await does("void_project", { op: "cards" });
+  const heard7 = news;
+  await does("void_talk", { action: "read" });
+  assert.deepEqual([fleet.ships()[0].called, news > heard7], [false, true]);
+  assert.ok(!JSON.stringify(fleet.list()).includes("did"));
+  fleet.close();
+  }
   console.log("overseers: ok");
 } finally {
   await stop();

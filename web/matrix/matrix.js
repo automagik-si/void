@@ -526,7 +526,8 @@ function initShortcuts() {
 
 initControls();
 initShortcuts();
-connectMatrixSse();
+// Its first news says who is here and who looks, once. Every script that hears it has to be there before it comes.
+addEventListener("DOMContentLoaded", connectMatrixSse);
 
 // Reattach a live terminal after reload.
 const reopenHc = sessionStorage.getItem("void_reopen_hc");

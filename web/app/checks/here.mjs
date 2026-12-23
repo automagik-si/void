@@ -25,7 +25,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 780]])
   const rest = () => Bun.sleep(500), keep = (name) => (process.env.SHOTS ? shot(`${process.env.SHOTS}/here-${size}-${name}.png`) : null);
   const press = async (js) => { await click(...(await run(`(() => { const r = (${js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`))); await rest(); };
   const handle = () => run(`document.querySelector(".rm-handle").innerText.trim().split(/\\s*\\n\\s*/).filter(Boolean)`);
-  const who = () => run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.innerText.trim().split(/\\s*\\n\\s*/).slice(-2).join(": ") + (li.dataset.away ? " (away)" : ""))`);
+  const who = () => run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.firstElementChild.innerText.trim().split(/\\s*\\n\\s*/).slice(-2).join(": ") + (li.dataset.away ? " (away)" : ""))`);
   const row = (name) => `[...document.querySelectorAll(".rm-who button")].find((b) => b.innerText.includes(${JSON.stringify(name)}))`;
   const phone = size === "phone", words = (...all) => (phone ? [] : all); // there is room only for the sign and the number of new ones
   const label = () => run(`document.querySelector(".rm-handle").getAttribute("aria-label")`);
@@ -66,6 +66,34 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 780]])
     if (phone) same("on a phone it is large enough for a finger, and covers no button", await run(`(() => { const r = document.querySelector(".rm-handle").getBoundingClientRect(); return [r.height >= 44 && r.width >= 44, [...document.querySelectorAll(".topbar button, #authorship button")].filter((b) => b.checkVisibility({ visibilityProperty: true })).filter((b) => { const q = b.getBoundingClientRect(); return q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom; }).map((b) => b.innerText)]; })()`), [true, []]);
     await run(`document.querySelector("#btn-theme").click()`); await press(`document.querySelector(".rm-handle")`);
     await keep("night");
+  } finally { await close(); }
+}
+// ---- Coming: whoever loads the page sees who is here, however slowly its scripts come, and never themselves ----
+{
+  const view = { x: 100, y: 100, w: 1400 }, told = [];
+  let slow = 0;
+  const { open, push, me, chrome: { run }, close } = await openVoid({ others: [{ ...ben, x: 100, y: 100, pose: "look", view }], answer: async (url, req) => {
+    if (url.pathname === "/matrix/together.js") await Bun.sleep(slow);
+    if (url.pathname !== "/api/matrix/walk") return null;
+    told.push(await req.json());
+    return Response.json({ ok: true });
+  } });
+  Object.assign(me, { here: true, x: 5, y: 5, pose: "look", view });
+  const names = () => run(`[...document.querySelectorAll(".tg-name")].map((n) => n.textContent).join()`), wrong = [];
+  try {
+    for (let i = 0; i < 20; i++) {
+      slow = i % 2 ? 300 : 0;
+      await open();
+      told.length = 0;
+      const came = await names();
+      push({ type: "presence", actors: [me, { ...ben, x: 100, y: 100, pose: "look", view }] });
+      push({ type: "presence", actors: [me, { ...ben, here: false }] });
+      push({ type: "presence", actors: [me, { ...ben, x: 100, y: 100, pose: "look", view }] });
+      await Bun.sleep(300);
+      const later = await names();
+      if (came !== "Ben Stone" || later !== "Ben Stone" || !told.some((t) => t.view)) wrong.push([i, slow, came, later, told.length]);
+    }
+    same("20 times in a row, who comes sees who is here, says where they are, and never sees themselves", wrong, []);
   } finally { await close(); }
 }
 console.log(failed ? `here: ${failed} failed` : "here: all good");

@@ -15,13 +15,14 @@ function nowOf({ now, last_at }: Agent) {
   return `${now} ${last_at ? `Its last call was ${today ? "" : `on ${day(last_at)} `}at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "It has not called yet."}`;
 }
 
-/** It stands there as it is: grey when its terminal is gone, whatever it asked. `asks`: a card of its project has a question of its. A press opens its tab. */
+/** It stands there as it is: grey when its terminal is gone, whatever it asked. `asks`: a card of its project has a question of its.
+ * Called in the Void chat it turns to that side until it has read it. While it is at a card fleet.js draws it, and here is only its name. A press opens its tab. */
 export function LeadShip({ agent, asks }: { agent: Agent; asks: boolean }) {
   const pic = useRef<HTMLCanvasElement>(null), [flat, setFlat] = useState(false), color = agent.color ?? "#8a8f9e";
-  useEffect(() => { void window.VoidShips?.portrait(pic.current!, color).then((ok) => setFlat(!ok)); }, [color]);
+  useEffect(() => { void window.VoidShips?.portrait(pic.current!, color, agent.called).then((ok) => setFlat(!ok)); }, [color, agent.called]);
   const mood = asks && agent.mood !== "gone" ? "asks" : agent.mood, says = mood === "asks" ? "It waits for your answer." : nowOf(agent);
   return (
-    <button type="button" className="ld-ship" data-mood={mood} data-flat={flat || undefined} style={{ "--light": color } as React.CSSProperties} title={`${agent.title}: ${says}`} aria-label={`${agent.title}: ${says} Open it`}
+    <button type="button" className="ld-ship" data-id={agent.id} data-called={agent.called || undefined} data-mood={mood} data-flat={flat || undefined} style={{ "--light": color } as React.CSSProperties} title={`${agent.title}: ${says}`} aria-label={`${agent.title}: ${says} Open it`}
       onClick={() => dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { agent: agent.id, card: null } }))}>
       <canvas ref={pic} /><span>{agent.word || agent.title}</span>
     </button>

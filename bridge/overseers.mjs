@@ -10,6 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { callsIn } from "../web/app/src/called.ts";
 import { isDone } from "../web/app/src/queue.ts";
 import { colorFor } from "./crew.mjs";
 import { timed } from "./things.mjs";
@@ -18,6 +19,7 @@ const DAY = 86_400_000, INVITED = 15 * 60_000, DAYS = 14, MOST_DAYS = 30;
 const PREFIX = "void_ov_";
 const WAKES = 20; // reports and questions of one overseer in an hour: each one is a turn of the copilot
 const LOOK = 10_000; // ms between two looks at the terminals, while somebody has the page open
+const JUST = 120_000; // ms that a change to a card counts as what it does now, whatever its terminal says
 const WAIT = 600; // s that op wait takes at most
 const QUESTION = 400, SAYS = 2000;
 const TERMINAL = /^(?:[\w.-]+\/)?t(?=[a-z]*\d)[0-9a-z]+$/; // an `hc` address: t9w7, mac/t11s4
@@ -99,7 +101,7 @@ export function createOverseers({
   const invited = new Map(); // hash of a code -> { id, ends }. Only in memory: a restart ends every invitation.
   const woke = new Map(); // id -> when it woke the copilot
   const waiting = new Map(); // id -> what ends its op wait
-  let hc = null, asked = 0;
+  let hc = null, asked = 0, last = null; // what `hc` said, when, and how the ships stood then
 
   function save() {
     fs.mkdirSync(stateDir, { recursive: true });
@@ -140,18 +142,32 @@ export function createOverseers({
     if (terminal.includes("/") && far !== "connected") return { mood: "rests", word: "Not known", now: "Its computer does not answer." };
     return { mood: "gone", word: "Gone", now: "Its terminal is closed." };
   }
+  /**
+   * The card its ship flies to, or null: at home. Only what is known moves it: the card it changed last, while its terminal
+   * is at work or when that was just now, else the only one that names it and goes on now. Of several nobody knows which.
+   */
+  function worksOn(o) {
+    const { mood } = stands(o), open = (t) => t && !isDone(t.data), last = o.did && cardOf(o, o.did.card);
+    if (mood === "gone") return null;
+    if (open(last) && (mood === "works" || now() - Date.parse(o.did.at) < JUST)) return last.id;
+    const its = mood !== "works" ? [] : things.list("task").filter((t) => cardOf(o, t.id) && open(t) && t.data.state === "now" && [t.data.agent].flat().some((n) => (n?.id ?? n) === o.terminal));
+    return its.length === 1 ? its[0].id : null;
+  }
+  /** Somebody called it in the Void chat, and it has not read that yet. */
+  const isCalled = (o) => called(o).length > 0 || unread(o).some((e) => e.where === "chat");
   /** As the crew gives its agents to the page. `leads` says that it is an overseer, `hc` where its cards name it. */
   const ship = (o) => {
     const { mood, word, now: is } = stands(o), its = words.to(o);
-    return { id: o.id, title: o.name, color: o.color, leads: o.project, hc: o.terminal, ends_at: o.ends_at, joined: Boolean(o.token_sha256), mood, word, now: is, state: mood === "works" ? "working" : "quiet",
-      started_at: o.invited_at, ended_at: null, last_at: o.seen_at, news: `${its.length} ${o.read_to ?? ""}`, type: null, model: null, doing: "", tool_calls: 0, steps: [], preview_url: null, estimate: null, report: null };
+    return { id: o.id, title: o.name, color: o.color, leads: o.project, hc: o.terminal, ends_at: o.ends_at, joined: Boolean(o.token_sha256), mood, word, on: worksOn(o), called: isCalled(o), now: isCalled(o) ? `${is} It was called in the Void chat and has not read that yet.` : is, state: mood === "works" ? "working" : "quiet",
+      started_at: o.invited_at, ended_at: null, last_at: o.seen_at, news: `${its.length} ${o.read_to ?? ""}`, type: null, model: null, doing: "", tool_calls: o.did?.n ?? 0, steps: [], preview_url: null, estimate: null, report: null };
   };
   async function look() {
     if (!all().length || now() - asked < LOOK / 2) return;
     asked = now();
-    const before = JSON.stringify(all().map(stands));
+    const seen = () => JSON.stringify(all().map((o) => [stands(o), worksOn(o)])), before = last ?? seen();
     hc = await terminals();
-    if (JSON.stringify(all().map(stands)) !== before) onEvent();
+    last = seen();
+    if (last !== before) onEvent();
   }
   const looking = setInterval(() => { if (watched()) void look(); }, LOOK);
   looking.unref?.();
@@ -162,14 +178,14 @@ export function createOverseers({
   }
 
   // ---- The Void chat: who is called with @ hears it, and nobody else ----
-  const calls = (text, names) => names.some((n) => new RegExp(`(^|[^\\w@])@${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text));
   /** What others wrote to it in the chat since it read there last. The owner's words to it are in the record already. */
-  const called = (o) => room.read(50).filter((m) => m.at > (o.chat_at ?? o.invited_at) && m.from_id !== o.id && calls(m.text, [o.id, o.name]) && !words.to(o).some((e) => e.message === m.id));
+  const called = (o) => room.read(50).filter((m) => m.at > (o.chat_at ?? o.invited_at) && m.from_id !== o.id && named(m.text).includes(o) && !words.to(o).some((e) => e.message === m.id));
   /** Something was said to the room. True when the copilot was told, because it was called. */
   function heard({ from, from_id, text, owner }) {
-    const by = get(from_id);
-    for (const o of named(text)) if (o !== by) waiting.get(o.id)?.();
-    if (!(owner || by) || !calls(text, copilot()) || (by && !mayWake(by.id))) return false;
+    const by = get(from_id), who = named(text).filter((o) => o !== by);
+    for (const o of who) waiting.get(o.id)?.();
+    if (who.length) onEvent(); // their ships turn to the chat
+    if (!(owner || by) || !callsIn(text, [{ names: copilot() }]).length || (by && !mayWake(by.id))) return false;
     return note(`${line(from)}${by ? ` (overseer of ${by.project})` : ""} calls you in the Void chat: ${quoted(text)}. Answer there with void_talk({ thread: "room:void", text }), if it needs an answer.`);
   }
 
@@ -185,7 +201,7 @@ export function createOverseers({
     return entry;
   }
   /** Those that a text calls with @, by id or by name. */
-  const named = (text) => all().filter((o) => calls(text, [o.id, o.name]));
+  const named = (text) => callsIn(text, all().map((o) => ({ o, names: [o.id, o.name] }))).flatMap((c) => c.who.map((w) => w.o)).filter((o, i, its) => its.indexOf(o) === i);
   /** The owner's answer on a card, if what stands there is an overseer's question; otherwise null. */
   async function answered(human, thing, text) {
     const q = kept.questions.find((x) => x.card === thing.id && x.state === "with the owner" && x.text === thing.data?.ask?.text), o = q && get(q.by);
@@ -346,7 +362,9 @@ export function createOverseers({
     if (name === "void_talk") {
       if (a.action === "read") {
         const said = room.read(Math.min(50, Math.max(1, Number(a.limit) || 20)));
+        const was = called(o).length;
         if (said.length) { o.chat_at = said.at(-1).at; save(); }
+        if (was) onEvent();
         return { ok: true, words: said };
       }
       const text = typeof a.text === "string" ? a.text.trim() : "";
@@ -356,7 +374,9 @@ export function createOverseers({
     if (name !== "void_project" || !Object.hasOwn(OPS, a.op)) return fail(403, "not_for_overseers", "You have void_talk and void_project, and their operations. Ask the copilot for anything else.");
     const there = await things.sync();
     if (!there.ok) return there;
-    const out = await OPS[a.op](o, a, from), waits = unread(o).length, calling = called(o).length;
+    const out = await OPS[a.op](o, a, from);
+    if (out.ok && ["put", "result", "proof"].includes(a.op)) { o.did = { card: out.card?.id ?? a.id, at: new Date(now()).toISOString(), n: (o.did?.n ?? 0) + 1 }; save(); onEvent(); }
+    const waits = unread(o).length, calling = called(o).length;
     return { ...out, ...(waits && { owner_words_waiting: waits }), ...(calling && { called_in_chat: calling }) }; // it may have no other way to learn of them
   }
 
@@ -367,7 +387,7 @@ export function createOverseers({
     const mine = Buffer.from(hash(token), "hex");
     return all().find((o) => o.token_sha256 && crypto.timingSafeEqual(Buffer.from(o.token_sha256, "hex"), mine)) ?? null;
   }
-  const outward = ({ token_sha256, read_to, chat_at, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
+  const outward = ({ token_sha256, read_to, chat_at, did, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
 
   async function invite({ name, project, terminal, days = DAYS, address }) {
     const id = slug(name), of = line(project), old = kept.overseers.find((o) => o.id === id);

@@ -1,17 +1,17 @@
-/** What opens in the chat's field on @ (agents and people) and on # (the rooms): a list to choose from with the arrows or a press. */
+/** What opens at a field on @ (agents and people) and on # (the rooms): a list to choose from with the arrows or a press. */
 import { useEffect, useLayoutEffect, useState } from "react";
 import { asked, type Asked } from "./tabs";
 
-export type Choice = { key: string; name: string; note: string; color?: string | null; choose(rest: string): void };
+export type Choice = { key: string; name: string; note: string; color?: string | null; choose(rest: string, ask: Asked): void };
 
 /** `find` gives the choices for what is typed after the sign. */
-export function Picker({ input, find }: { input: HTMLInputElement | null; find: (ask: Asked) => Choice[] }) {
+export function Picker({ input, find, label = "Who to talk to" }: { input: HTMLInputElement | HTMLTextAreaElement | null; find: (ask: Asked) => Choice[]; label?: string }) {
   const [ask, setAsk] = useState<Asked | null>(null);
   const [at, setAt] = useState(0);
   const choices = ask ? find(ask) : [];
   const open = choices.length > 0;
   const chosen = Math.min(at, choices.length - 1);
-  const take = (c: Choice) => { setAsk(null); c.choose(ask!.rest); };
+  const take = (c: Choice) => { setAsk(null); c.choose(ask!.rest, ask!); };
 
   useEffect(() => {
     if (!input) return;
@@ -33,8 +33,8 @@ export function Picker({ input, find }: { input: HTMLInputElement | null; find: 
       e.preventDefault();
       e.stopPropagation();
     };
-    input.addEventListener("keydown", onKey);
-    return () => input.removeEventListener("keydown", onKey);
+    (input as HTMLElement).addEventListener("keydown", onKey);
+    return () => (input as HTMLElement).removeEventListener("keydown", onKey);
   });
   useLayoutEffect(() => {
     if (!input) return;
@@ -45,7 +45,7 @@ export function Picker({ input, find }: { input: HTMLInputElement | null; find: 
 
   if (!open) return null;
   return (
-    <ul id="un-picker" className="un-picker" role="listbox" aria-label={ask!.sign === "@" ? "Who to talk to" : "Rooms"}>
+    <ul id="un-picker" className="un-picker" role="listbox" aria-label={ask!.sign === "@" ? label : "Rooms"}>
       {choices.map((c, i) => (
         <li key={c.key} id={`un-choice-${i}`} role="option" aria-selected={i === chosen} style={{ "--who": c.color ?? undefined } as React.CSSProperties}
           onPointerMove={() => setAt(i)} onPointerDown={(e) => e.preventDefault() /* the field keeps the keyboard */} onClick={() => take(c)}>

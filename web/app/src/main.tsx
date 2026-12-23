@@ -60,7 +60,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidCopilot?: { forMe(): boolean; get(): { status?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string): Promise<boolean> }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidCopilot?: { forMe(): boolean; get(): { status?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string, aside?: boolean): Promise<boolean> }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -308,8 +308,12 @@ function Fleet({ cards, queue }: { cards: Stored[]; queue: Places | null }) {
   const [, again] = useState(0);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   useEffect(() => {
-    // An overseer stands beside the name of its project (project.tsx), and in the berth while that has no place.
-    window.VoidShips?.tell(assign(agents, placesOf(cards)).filter((a) => !(a.leads && queue?.projects?.some((p) => same(p.name, a.leads)))).map((a) => (a.leads ? { ...a, card: null } : a)));
+    // An overseer's home is beside the name of its project (project.tsx), and the berth while that has no place. Void says which card it works on.
+    window.VoidShips?.tell(assign(agents, placesOf(cards)).map((a) => {
+      if (!a.leads) return a;
+      const card = a.on ? cards.find((c) => thingIn(c)?.id === a.on) : undefined;
+      return { ...a, card: card?.id ?? null, asks: card ? (dataOf(card)?.ask as { from?: unknown } | undefined)?.from === a.title : false, home: queue?.projects?.some((p) => same(p.name, a.leads)) };
+    }));
   });
   return null;
 }

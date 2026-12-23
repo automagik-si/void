@@ -46,9 +46,9 @@ export function turnsOf<M extends { from: string }>(messages: M[], mine: (m: M) 
   return messages.filter((m) => { if (m.from === "human") on = mine(m); return on; });
 }
 
-/** What is typed after @ or # just before the cursor, and the words without it. */
-export type Asked = { sign: "@" | "#"; query: string; rest: string };
+/** What is typed after @ or # just before the cursor, where it stands, and the words without it. */
+export type Asked = { sign: "@" | "#"; query: string; rest: string; from: number; to: number };
 export function asked(words: string, at: number): Asked | null {
   const m = /(^|\s)([@#])([^@#\s][^@#\n]{0,40}|)$/.exec(words.slice(0, at));
-  return m && { sign: m[2] as Asked["sign"], query: m[3]!.trim().toLowerCase(), rest: `${words.slice(0, m.index)} ${words.slice(at)}`.replace(/\s+/g, " ").trim() };
+  return m && { sign: m[2] as Asked["sign"], query: m[3]!.trim().toLowerCase(), rest: `${words.slice(0, m.index)} ${words.slice(at)}`.replace(/\s+/g, " ").trim(), from: m.index + m[1]!.length, to: at };
 }

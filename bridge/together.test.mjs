@@ -86,8 +86,27 @@ assert.equal(isIn("human-ben"), true, "it woke up again");
 await a.close(); await c.close();
 console.log("5. a lid that was closed: ok");
 
+// Over a real connection, twenty times in a row: who opens a page is here, who closes it is gone, and a word that comes after brings nobody back.
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: (req) => createMatrixSseResponse(req, new URL(req.url).searchParams.get("client_id").startsWith("ada") ? ada : ben) });
+const line = async (client_id) => { const stop = new AbortController(), r = await fetch(`${server.url}?client_id=${client_id}`, { signal: stop.signal }); return { r, close: () => stop.abort() }; };
+const within = async (what, is) => { const began = Date.now(); while (!is()) { assert.ok(Date.now() - began < 500, what); await new Promise((r) => setTimeout(r, 2)); } };
+const stays = await line("ada-stays"), hears = open(ada, "ada-hears");
+await hears.take();
+for (let i = 0; i < 20; i++) {
+  const id = `ben-${i}`, page = await line(id), where = { client_id: id, x: i, y: 1, pose: "look", view: { x: 0, y: 0, w: 900 } };
+  await within(`${i}: here`, () => isIn("human-ben"));
+  assert.equal(walkAs(ben, where).ok, true);
+  page.close();
+  await within(`${i}: gone`, () => !isIn("human-ben"));
+  assert.equal(walkAs(ben, { ...where, x: -1 }).status, 409);
+  const told = await hears.take();
+  assert.deepEqual([told.map((e) => e.type), here(told.slice(0, 1)), here(told)], [["presence", "walk", "presence"], ["Ada", "Ben"], ["Ada"]], `${i}: and everybody hears each of it once`);
+}
+stays.close(); await hears.close(); server.stop(true);
+console.log("6. twenty comings and goings: ok");
+
 assert.equal(personColor("human-ben"), personColor("human-ben"));
 assert.notEqual(personColor("human-ben"), "#9CC5A1", "the owner's color is theirs alone");
 fs.rmSync(dir, { recursive: true, force: true });
-console.log("together.test.mjs: all 5 suites passed");
+console.log("together.test.mjs: all 6 suites passed");
 process.exit(0);

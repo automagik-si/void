@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 
 export type Actor = { id: string; name: string; kind: string; role?: string; color?: string | null; here?: boolean };
-export type Words = { id: string; room: string; thread: string; sender_id: string; sender_name: string; sender_kind?: string; text: string; ts: number; aside?: boolean; delivery?: string };
+export type Words = { id: string; room: string; thread: string; sender_id: string; sender_name: string; sender_kind?: string; text: string; ts: number; aside?: boolean; delivery?: string; away?: string[] }; // `away`: the people it calls who were not here since
 type Viewer = { id: string; role?: string };
 declare global { interface Window { VoidViewer?: () => Viewer | null } }
 
@@ -54,7 +54,7 @@ function heard(e: Event) {
   else if (d?.type === "message") set({ ...(d.actors && { actors: d.actors }), threads: add([d.message]) });
   else if (d?.type === "delivery") {
     const m = talk.threads.get(d.thread)?.find((w) => w.id === d.id);
-    if (m) set({ threads: add([{ ...m, delivery: d.delivery }]) });
+    if (m) set({ threads: add([{ ...m, delivery: d.delivery, away: d.away }]) });
   }
 }
 export function watchRooms() {

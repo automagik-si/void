@@ -84,6 +84,7 @@ import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createCrew } from "./crew.mjs";
+import { callsIn } from "../web/app/src/called.ts";
 import { createPreviews } from "./previews.mjs";
 import { createProofs } from "./proofs.mjs";
 import { createTabs } from "./tabs.mjs";
@@ -2057,6 +2058,15 @@ if (process.argv.includes("--stdio")) {
           for (const o of direct ? [direct] : thread === "room:void" ? overseers.named(text) : []) if (overseers.said(human, o, { where: direct ? "direct" : "chat", text, message: id })) setDelivery(id, "waiting");
           const told = thread === "room:void" && !["pending", "queued"].includes(out.message.delivery) && overseers.heard({ from: human.name, from_id: out.message.sender_id, text, owner: true });
           if (told && out.message.delivery !== "waiting") setDelivery(id, "delivered");
+          // One of the copilot's agents hears it as what is written in its tab: the copilot passes it on.
+          const crewed = thread === "room:void" && text.includes("@") ? (await crew.list()).map((agent) => ({ agent, names: [agent.id, agent.title] })) : [];
+          const called = new Set(callsIn(text, crewed).flatMap((c) => c.who.map((w) => w.agent)).filter((a) => !a.leads && !a.ended_at));
+          for (const agent of called) {
+            const receipt = (is) => { if (out.message.delivery !== "waiting") setDelivery(id, is); };
+            const passed = copilotManager.sendHumanMessage(text, { ...speaker(human), mcpOrigin: `http://127.0.0.1:${PORT}`, agent, sent: (ok) => receipt(ok ? "delivered" : "failed") });
+            if (!passed.ok) receipt("failed");
+          }
+          if (called.size) await crew.list(); // the panels hear that the words are on their way
         }
         return Response.json(human ? viewFor(human, canonicalActorId(human.id), out) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }

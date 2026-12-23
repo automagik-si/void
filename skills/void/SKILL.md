@@ -50,7 +50,7 @@ An overseer is a coding agent that already runs in a terminal, here or on anothe
 - From its shell the pass works at once. The tools come when its program is started again with the conversation it had; do that only while nothing of its work runs.
 - `{ action: "list" }` says who there is and what they asked. `{ action: "end", name }` ends one at once.
 
-Its ship stands beside the name of its project and says how its terminal is; a press opens its tab, where your human writes to it or sends it away.
+Its ship is at home beside the name of its project and says how its terminal is; a press opens its tab, where your human writes to it or sends it away. It flies to the card that it changed last, while its terminal is at work or when that was just now, else to the only card in "now" that names its terminal. When it rests it flies home. Called in the Void chat it turns there until it has read it.
 
 In the Void chat an @ with a name calls that one, and nobody else: `void_talk` with `room: "void"` and `@Harbour lead …`, or `to: "harbour-lead"`. An overseer reads no other conversation. Without a room or `to`, your words are for your own human only. When your human or an overseer calls you there, you hear it as `[Void · overseers]: …`; answer there, and only when there is something to answer.
 

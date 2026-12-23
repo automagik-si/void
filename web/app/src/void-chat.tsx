@@ -1,33 +1,54 @@
 /** The chat of this Void, for everybody in it: a panel at the side, behind a small handle that says how much is new. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useStick } from "./agent-chat";
+import { callsIn } from "./called";
 import type { Here } from "./here";
-import { PlainMarkdown } from "./markdown";
+import { PlainMarkdown, type Marks } from "./markdown";
+import { Picker } from "./picker";
 import { newSince, ROOM_THREAD, say, useRooms, type Words } from "./rooms";
 import { useSmall } from "./small";
 import { showRoom } from "./unit";
-import { WhoIsHere } from "./who";
+import { talk, WhoIsHere } from "./who";
 
 const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
 const when = (ms: number) => new Date(ms).toLocaleString([], { ...(today(ms) ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
 const SENT: Record<string, string> = { pending: "on its way", queued: "on its way", unconfirmed: "maybe not delivered", waiting: "waits until it is read", delivered: "delivered", timeout: "no answer yet", failed: "not delivered" };
 
-/** Who wrote, when, and the words. */
-export function RoomTalk({ words, quiet }: { words: Words[]; quiet: string }) {
+const Known = createContext<Here[]>([]);
+/** A name that is called with @, in its color. A press opens the talk with them. */
+function Called({ "data-who": key, children }: Parameters<Marks["Draw"]>[0]) {
+  const w = useContext(Known).find((k) => k.key === key), style = { "--who": w?.color } as React.CSSProperties;
+  return w?.aim ? <button type="button" className="rm-call" style={style} title={`Talk to ${w.name}`} onClick={() => talk(w.aim)}>{children}</button> : <b className="rm-call" style={style}>{children}</b>;
+}
+/** The words are still to be read by those it calls who are away: people as Void keeps it, an overseer while it has not read them. */
+const waitsFor = (m: Words, known: Here[]) => {
+  const called = callsIn(m.text, known).flatMap((c) => c.who);
+  return [...new Set(called.filter((w) => !w.here && (w.aim?.to === "person" ? m.away?.includes(w.aim.id) : w.leads ? m.delivery === "waiting" : w.aim?.to === "claude" && !m.delivery)).map((w) => w.name))];
+};
+const callsMe = (m: Words, known: Here[]) => { const me = window.VoidViewer?.()?.id; return callsIn(m.text, known).some((c) => c.who.some((w) => w.key === me)); };
+const receipt = (m: Words, known: Here[]) => { const names = waitsFor(m, known); return names.length ? `${new Intl.ListFormat("en").format(names)} ${names.length > 1 ? "read" : "reads"} it when back` : SENT[m.delivery ?? ""]; };
+
+/** Who wrote, when, and the words. `known`: whose names stand out where they are called. */
+export function RoomTalk({ words, quiet, known = [] }: { words: Words[]; quiet: string; known?: Here[] }) {
   const me = window.VoidViewer?.()?.id;
   const { actors } = useRooms();
+  const names = JSON.stringify(known.map(({ key, names }) => ({ key, names })));
+  const toMe = (m: Words) => m.sender_id !== me && callsMe(m, known);
+  const marks = useMemo((): Marks | undefined => { const all: { key: string; names: string[] }[] = JSON.parse(names); return all.length ? { find: (text) => callsIn(text, all).map(({ at, end, who }) => ({ at, end, key: who[0]!.key })), Draw: Called } : undefined; }, [names]);
   if (!words.length) return <p className="ac-quiet">{quiet}</p>;
   return (
+    <Known.Provider value={known}>
     <ol className="rm-words">
       {words.map((m) => (
-        <li key={m.id} data-mine={m.sender_id === me || undefined} style={{ "--who": actors.find((a) => a.id === m.sender_id)?.color } as React.CSSProperties}>
+        <li key={m.id} data-mine={m.sender_id === me || undefined} data-called={toMe(m) || undefined} style={{ "--who": actors.find((a) => a.id === m.sender_id)?.color } as React.CSSProperties}>
           <p className="rm-by"><b>{m.sender_id === me ? "You" : m.sender_name}</b> <time dateTime={new Date(m.ts).toISOString()}>{when(m.ts)}</time></p>
-          <div className="vc"><PlainMarkdown text={m.text} /></div>
-          {m.sender_id === me && SENT[m.delivery ?? ""] && <small>{SENT[m.delivery!]}</small>}
+          <div className="vc"><PlainMarkdown text={m.text} marks={marks} /></div>
+          {m.sender_id === me && receipt(m, known) && <small>{receipt(m, known)}</small>}
         </li>
       ))}
     </ol>
+    </Known.Provider>
   );
 }
 
@@ -47,36 +68,49 @@ function useRead(words: Words[], reading: boolean) {
 }
 
 const NAME = "Void chat";
-export function Drawer({ words, open, who }: { words: Words[]; open: boolean; who: Here[] }) {
+type Room = { words: Words[]; open: boolean; who: Here[]; calls: Here[]; known: Here[] };
+/** `who` is here, `calls` can be called, and `known` are all whose names mean somebody. */
+export function Drawer(room: Room) {
+  const { words, open, who, known } = room;
   const fresh = useRead(words, open), online = who.filter((w) => w.here).length, phone = Boolean(useSmall());
+  const me = window.VoidViewer?.()?.id, caller = fresh > 0 ? words.filter((m) => m.sender_id !== me).slice(-fresh).findLast((m) => callsMe(m, known)) : undefined;
   useLayoutEffect(() => { document.body.classList.toggle("room-open", open); return () => document.body.classList.remove("room-open"); }, [open]);
   return createPortal(
     <>
       <button type="button" className="rm-handle" aria-expanded={open} aria-controls="void-room" onClick={() => showRoom(!open)}
-        aria-label={open ? `Close the ${NAME}` : `Open the ${NAME}, ${online} here${fresh ? `, ${fresh} new` : ""}`}>
+        aria-label={open ? `Close the ${NAME}` : `Open the ${NAME}, ${online} here${fresh ? `, ${fresh} new` : ""}${caller ? `, ${caller.sender_name} called you` : ""}`}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           {open ? <path d="M9 5l7 7-7 7" /> : <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" />}
         </svg>
         {!open && !phone && <><b>{NAME}</b><small>{online} here</small></>}
         {!open && fresh > 0 && <em>{fresh > 99 ? "99+" : fresh}{!phone && " new"}</em>}
+        {!open && caller && <strong>{phone ? "@" : "called you"}</strong>}
       </button>
-      <Panel words={words} open={open} who={who} />
+      <Panel {...room} />
     </>, document.body);
 }
 
 const DRAFT = "void.draft:room";
 const kept = () => { try { return sessionStorage.getItem(DRAFT) ?? ""; } catch { return ""; } };
-function Panel({ words, open, who }: { words: Words[]; open: boolean; who: Here[] }) {
+function Panel({ words, open, who, calls, known }: Room) {
   const stick = useStick(words.filter((m) => m.sender_id === window.VoidViewer?.()?.id).length);
   const [text, setText] = useState(kept);
   const [failed, setFailed] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), [field, setField] = useState<HTMLInputElement | null>(null);
+  useLayoutEffect(() => setField(input.current));
   const before = useRef(open);
   useEffect(() => {
     if (open && !before.current && !matchMedia("(pointer: coarse)").matches) input.current?.focus({ preventScroll: true });
     before.current = open;
   }, [open]);
   useEffect(() => { try { sessionStorage.setItem(DRAFT, text); } catch { /* private window */ } }, [text]);
+  /** Puts a name in, in place of what stands from `from` to `to`, and the keyboard stays. */
+  function call(name: string, from: number, to: number) {
+    const before = `${text.slice(0, from)}${/\S$/.test(text.slice(0, from)) ? " " : ""}@${name} `;
+    flushSync(() => setText(before + text.slice(to).trimStart()));
+    input.current!.focus({ preventScroll: true });
+    input.current!.setSelectionRange(before.length, before.length);
+  }
   async function send(e: React.FormEvent) {
     e.preventDefault();
     const said = text.trim();
@@ -91,13 +125,14 @@ function Panel({ words, open, who }: { words: Words[]; open: boolean; who: Here[
   return (
     <aside id="void-room" className="rm" data-open={open || undefined} inert={!open} aria-label={NAME}>
       <header><h2>{NAME}</h2><small>Everybody in this Void reads what is written here.</small></header>
-      <WhoIsHere who={who} />
+      <WhoIsHere who={who} calls={calls} onCall={(w) => call(w.name, text.length, text.length)} />
       <div ref={stick.ref} onScroll={stick.onScroll} className="rm-log" role="log" tabIndex={0} aria-label={`What was said in the ${NAME}`}>
-        <RoomTalk words={words} quiet="Nothing said here yet." />
+        <RoomTalk words={words} quiet="Nothing said here yet." known={known} />
       </div>
       <form onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
         {failed && <p className="un-failed" role="alert">{failed}</p>}
         <input ref={input} value={text} onChange={(e) => { setText(e.target.value); setFailed(""); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
+        <Picker input={field} label="Who to call" find={({ sign, query }) => (sign === "@" ? calls.filter((w) => w.name.toLowerCase().includes(query)).map((w) => ({ key: w.key, name: w.name, note: [w.word, w.says].filter(Boolean).join(", "), color: w.color, choose: (_, { from, to }) => call(w.name, from, to) })) : [])} />
         <button type="submit" aria-label="Send" disabled={!text.trim()}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
         </button>

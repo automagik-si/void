@@ -17,7 +17,7 @@ import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
 import { TabTerminal } from "./tab-terminal";
-import { whoIsHere } from "./here";
+import { callable, whoIsHere, type Here } from "./here";
 import { Drawer, RoomTalk } from "./void-chat";
 
 // ---- Whom it is for ----
@@ -252,10 +252,10 @@ function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors
   const placed = assign(agents, cards).sort((a, b) => Number(Boolean(a.ended_at)) - Number(Boolean(b.ended_at)) || a.title.localeCompare(b.title));
   return [
     ...(at === keyOf(CLAUDE) ? [] : [pick(CLAUDE, { name: chat.name, color: chat.color })]),
-    ...placed.map((a) => {
+    ...placed.map((a): Choice => {
       const card = cards.find((c) => c.id === a.card);
       const one = pick({ to: "agent", id: a.id, title: a.title, ...(card && { card: { id: card.id, title: card.title } }) }, { name: a.title, color: a.color, note: a.leads ? `leads ${a.leads}` : ENDED[a.state] ?? "at work" });
-      return { ...one, choose: (rest: string) => { one.choose(rest); if (card) window.VoidField?.show({ card: card.id }); } };
+      return { ...one, choose: (rest, ask) => { one.choose(rest, ask); if (card) window.VoidField?.show({ card: card.id }); } };
     }),
     ...actors.filter((a) => !agents.some((g) => g.id === a.id) && a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent" })),
   ].filter((c) => c.name.toLowerCase().includes(query));
@@ -286,6 +286,9 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   const now = useMinute(agents.some((a) => a.leads));
   const here = whoIsHere({ me: window.VoidViewer?.()?.id, actors: rooms.actors, agents, now,
     copilot: chat.guest ? null : { name: chat.name, color: chat.color, connected: window.VoidCopilot?.get()?.status === "connected", busy: Boolean(chat.doing || chat.streaming), stuck: Boolean(chat.stuck) } });
+  const me = window.VoidViewer?.(), calls = callable({ here, actors: rooms.actors, me: me?.id, owner: me?.role === "owner" });
+  const ended = agents.filter((a) => !here.some((w) => w.key === `agent ${a.id}`)).map((a): Here => ({ key: `agent ${a.id}`, names: [a.title, a.id], name: a.title, color: a.color, word: "", says: "", here: true, aim: { to: "agent", id: a.id, title: a.title } }));
+  const known = [...here, ...calls.filter((w) => !here.includes(w)), ...ended];
   const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
 
   usePresses(find, agents);
@@ -337,7 +340,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
       <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
     </div>
-    <Drawer words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} who={here} />
+    <Drawer words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} who={here} calls={calls} known={known} />
     </>
   );
 }

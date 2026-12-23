@@ -1,5 +1,5 @@
 /**
- * Overseers in a real Chrome: a question on a card and the owner's answer, their ships at their project, and their tab: `bun web/app/checks/overseers.mjs`, after
+ * Overseers in a real Chrome: a question on a card and the owner's answer, their ships at their project, their flight to a card and back, and their tab: `bun web/app/checks/overseers.mjs`, after
  * `bun run build`. The rules are the real ones (bridge/overseers.mjs); the project and everybody in it are made up.
  * Without Chrome on this computer it says so and checks nothing. SHOTS=<folder> keeps pictures.
  */
@@ -19,11 +19,12 @@ if (!CHROME) { console.log("skipped: there is no Chrome here"); process.exit(0);
 let failed = 0, page;
 const check = (what, ok, seen) => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`); };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-overseers-page-")), human = { id: "ada", role: "owner", name: "Ada", kind: "human" };
-const tell = (e) => page?.push(e), heard = [], hc = { machines: {}, terminals: { t7: "blocked", t8: "working" } };
+const tell = (e) => page?.push(e), heard = [], hc = { machines: {}, terminals: { t7: "blocked", t8: "working" } }, said = [];
+let later = 0; // ms that the clock of the rules is ahead
 const canvas = createCanvas({ stateDir: dir, onEvent: tell, author: () => ({ id: "claude", name: "Claude" }) });
 const answers = createCardAnswers({ agents: async () => [], waiting: () => null, send: () => ({ ok: false }), show: (id, a) => things.setAnswer(id, a), overseer: (...a) => overseers.answered(...a) });
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: tell, canvas, onAnswer: answers.act });
-const overseers = createOverseers({ terminals: async () => structuredClone(hc), onEvent: () => tell({ type: "crew" }), stateDir: dir, things, here: "http://void", room: { read: () => [] }, tell: (t) => heard.push(t), words: createOwnerWords({ file: path.join(dir, "words.jsonl") }),
+const overseers = createOverseers({ now: () => Date.now() + later, terminals: async () => structuredClone(hc), onEvent: () => tell({ type: "crew" }), stateDir: dir, things, here: "http://void", room: { read: () => said }, tell: (t) => heard.push(t), words: createOwnerWords({ file: path.join(dir, "words.jsonl") }),
   onRead: ({ to, at, text, card }) => card && things.setAnswer(card.id, { to: overseers.get(to).name, at, text, state: "delivered" }) });
 await things.define({ kind: "task", actions: ["answer"] });
 await overseers.tool({ action: "invite", name: "Harbour night", project: "Harbour", terminal: "t8" }, true);
@@ -76,8 +77,41 @@ try {
   await until(async () => (await ships()).length === 2 && (await ships()).some((s) => s.mood === "works"), "two ships");
   const two = await ships();
   check("each overseer has a ship at its project, in its own colour, that says how its terminal is and when it called last", two[0].color !== two[1].color && two.some((s) => /Harbour lead: Its terminal waits for somebody.* Its last call was at \d/.test(s.name) && s.mood === "rests") && two.some((s) => /Harbour night: It is at work. It has not called yet/.test(s.name)), two);
-  check("and none of them is a second time in the berth", !(await run(`document.querySelectorAll(".fl-berth").length`)));
+  check("and none of them is a second time in the berth", !(await run(`[...document.querySelectorAll(".fl-berth")].filter((b) => b.getClientRects().length).length`)));
   await shot("ships");
+
+  // It changed its card just now, so it is there. Then it goes home, and out again with the next change.
+  await run(`window.flown = () => { const n = document.querySelector('.fl-ship[aria-label^="Harbour lead"]'), h = document.querySelector('.ld-ship[aria-label^="Harbour lead"]'), c = document.querySelector(${JSON.stringify(box)}).getBoundingClientRect(), r = n.getBoundingClientRect(), p = h.querySelector("canvas").getBoundingClientRect();
+    return { out: n.classList.contains("out"), flies: n.classList.contains("flies"), home: getComputedStyle(h.querySelector("canvas")).visibility === "visible", mark: getComputedStyle(h, "::before").display !== "none" && getComputedStyle(h, "::before").content !== "none", overCard: Math.abs(r.x + r.width / 2 - c.x - c.width / 2) < 4 && r.bottom < c.y + 60 && r.bottom > c.y - 120, fromHome: Math.round(Math.hypot(r.x + r.width / 2 - p.x - p.width / 2, r.y + r.height / 2 - p.y - p.height / 2)) }; };
+    window.way = []; (function each() { if (!document.querySelector('.ld-ship[aria-label^="Harbour lead"]')) return; way.push(flown()); requestAnimationFrame(each); })(); 0`); // every picture of the page, so that no flight is missed
+  const flown = () => run("flown()");
+  const news = async () => { await run(`fetch("/api/crew").then(() => 0)`); tell({ type: "crew" }); };
+  const flight = async (what, there) => { await until(async () => there(await flown()), what); return run("way.splice(0)"); };
+  await flight("it at its card", (f) => f.out && !f.flies);
+  const atCard = await flown();
+  check("the ship of the one that changed its card stands over that card, and its place at the project is empty", atCard.overCard && !atCard.home, atCard);
+  await shot("at-card");
+  await until(() => run("performance.now() > 4500"), "the page to be open for a while"); // just after that nobody flies: everybody is put where they are
+  later += 130_000;
+  await news();
+  const back = await flight("it at home", (f) => !f.out && !f.flies);
+  check("when it rests it flies home, to its picture at the project's name", back.some((f) => f.flies) && back.every((f) => f.home !== f.out) && (await flown()).home, back.slice(-3));
+  check("and it arrives there, not beside it", back.filter((f) => f.flies).at(-1)?.fromHome < 60, back.filter((f) => f.flies).slice(-2));
+  await Bun.sleep(1500);
+  check("at home it does not move", !(await flown()).out && !(await flown()).flies);
+  await project("put", { id: card.id, data: { note: "The jetty is next." } });
+  const there = await flight("it at its card again", (f) => f.out && !f.flies);
+  check("a change to its card brings it there again, by the same flight", there.some((f) => f.flies) && (await flown()).overCard && !(await flown()).home, there.at(-1));
+  // Called in the Void chat.
+  const calledNow = () => run(`Boolean(document.querySelector('.ld-ship[data-called][aria-label*="It was called in the Void chat"]') && document.querySelector('.fl-rig[data-called] .fl-ship[aria-label^="Harbour lead"]'))`);
+  said.push({ id: "m1", at: new Date(Date.now() + later).toISOString(), from: "Claude", from_id: "copilot-claude", text: "@Harbour lead, come here" });
+  overseers.heard({ from: "Claude", from_id: "copilot-claude", text: "@Harbour lead, come here" });
+  await until(calledNow, "the call");
+  await shot("called");
+  check("its mark is where it is, and not at the place it left", !(await flown()).mark);
+  await overseers.handleMcp(new Request("http://void/mcp", { method: "POST", body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_talk", arguments: { action: "read" } } }) }), me);
+  await until(async () => !(await calledNow()), "that it has read it");
+  check("called in the chat its ship says so, until it has read it", true);
   await run(`document.querySelector('.ld-ship[aria-label^="Harbour lead"]').click()`);
   await until(() => run(`Boolean(document.querySelector(".un-lead"))`), "its tab");
   const chat = () => run(`document.querySelector(".un-lead")?.innerText ?? ""`);
