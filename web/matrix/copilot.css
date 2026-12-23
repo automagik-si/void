@@ -432,8 +432,10 @@
 }
 
 /* The copilot's own terminal, in place of the chat */
-.cs-term { display: none; }
-body.chat-terminal #copilot-strip > :not(.cs-term, .cs-head) { display: none !important; }
+.cs-term, .cs-tab-term { display: none; }
+body.chat-terminal #copilot-strip > :not(.cs-term, .cs-head, .cs-tab-term) { display: none !important; }
+body.chat-terminal #copilot-strip[data-terminal="tab"] > .cs-term { display: none; }
+body.chat-terminal .cs-tab-term { display: contents; }
 body.chat-terminal .cs-term {
   position: relative;
   display: block;
@@ -445,6 +447,8 @@ body.chat-terminal .cs-term {
   box-shadow: var(--lift, 0 14px 40px rgba(0, 0, 0, 0.10));
 }
 .cs-term-mount { height: 100%; }
+.cs-term[data-watched] .cs-term-mount { height: calc(100% - 24px); }
+.cs-term-note { margin: 6px 0 0; color: #ebe6da; font: 500 12.5px/18px "DM Sans", sans-serif; opacity: 0.72; }
 .cs-term-back {
   position: absolute;
   top: 10px;

@@ -27,8 +27,8 @@ export function useFold(box: HTMLElement | null) {
   useEffect(() => {
     if (!box) return;
     let away = false; // the window was left: the field gets the keyboard back with it, and nobody asked for the chat
-    // Over a terminal the field writes to the copilot while the terminal stays out of sight: only the line brings that back.
-    const terminal = () => box.dataset.to === "claude" && Boolean(box.querySelector(".cs-term"));
+    // Over a terminal the field writes to whom the tab is for while the terminal stays out of sight: only the line brings that back.
+    const terminal = () => Boolean(box.dataset.terminal);
     const field = (e: Event) => (e.target as Element).id === "cs-input" && !terminal();
     /** Unless the same press opens it: one on a card brings the chat there, and that must not flicker. */
     const smallAfter = (ms: number) => { const before = opened; setTimeout(() => { if (!pressed.current && opened === before) make(true); }, ms); };

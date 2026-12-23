@@ -22,12 +22,13 @@ import { isRead, ROOM, stack, type Spot } from "./queue";
 import { thingOf, watchThings } from "./things";
 import { turnsOf } from "./tabs";
 import { Unit, useOpenTab } from "./unit";
+import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot. */
-type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
+type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
 /** `queue`: its number in the queue of work. `loose`: somebody took it out of there. */
 type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; loose?: boolean };
 type Placed = Box & { el: HTMLElement; title: string };
@@ -53,7 +54,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: { openTab(id: string): void }; openHcTerminal?(id: string, title: string): void; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);

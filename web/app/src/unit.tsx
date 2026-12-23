@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
-import { readAgents, useAgents, useLog } from "./agent-log";
+import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
 import type { Agent } from "./crew";
 import { OneLine, unfold, useFold } from "./fold";
 import { Picker, type Choice } from "./picker";
@@ -14,14 +14,15 @@ import { assign } from "./places";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
+import { TabTerminal } from "./tab-terminal";
 import { Drawer, RoomTalk } from "./void-chat";
 
 // ---- Whom it is for ----
-/** `seen`: for each tab, the last thing in it that was in front of the person. `room`: the panel of the Void chat is open. */
-type State = { tabs: Tabs; room: boolean | null; seen: Record<string, string>; failed: string };
+/** `seen`: for each tab, the last thing in it that was in front of the person. `terms`: the terminal that a tab shows in place of its words. `room`: the panel of the Void chat is open. */
+type State = { tabs: Tabs; terms: Record<string, string>; room: boolean | null; seen: Record<string, string>; failed: string };
 const KEPT = "void.tabs", DRAFT = "void.draft:";
 const saved = (): Partial<State> => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}"); } catch { return {}; } };
-const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, room: null, seen: {}, failed: "" };
+const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, terms: {}, room: null, seen: {}, failed: "" };
 let state: State = { ...FIRST, ...saved(), failed: "" };
 const watchers = new Set<() => void>();
 function set(next: Partial<State>) {
@@ -51,7 +52,8 @@ const guest = () => Boolean(window.VoidChatState?.guest);
 function turn(tabs: Tabs) {
   const before = state.tabs.at, input = field(), moved = tabs.at !== before;
   if (input && moved) keep(before, input.value);
-  set({ tabs, ...(moved && { failed: "" }) });
+  const terms = Object.fromEntries(Object.entries(state.terms).filter(([key]) => tabs.list.some((a) => keyOf(a) === key)));
+  set({ tabs, terms, ...(moved && { failed: "" }) });
   if (!moved) return;
   dispatchEvent(new Event("void-aim")); // dictation belongs to whom it was begun for
   if (input) { input.value = draftOf(tabs.at); input.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -64,6 +66,12 @@ export function go(aim: Aim, typing = true) {
   if (typing) toField();
 }
 export const home = () => go(CLAUDE);
+/** Puts a terminal in the place of a tab's words; without one the words are back. */
+function show(key: string, name?: string) {
+  const { [key]: _, ...terms } = state.terms;
+  set({ terms: name ? { ...terms, [key]: name } : terms });
+  dispatchEvent(new Event("void-terminal"));
+}
 function close(key: string) { turn(closeTab(state.tabs, key)); toField(); }
 export const showRoom = (room: boolean) => set({ room });
 
@@ -89,9 +97,16 @@ async function deliver(text: string) {
     if (here) set({ failed: why });
   }
 }
-declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; deliver: typeof deliver; draft(aim: Aim, words?: string): string } } }
+declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; terminal: () => string | undefined; watch(card: { id: string; title: string }, name: string): void; deliver: typeof deliver; draft(aim: Aim, words?: string): string } } }
 window.VoidUnit = {
   aim: () => openOf(state.tabs), atHome: () => state.tabs.at === keyOf(CLAUDE), go, home, deliver,
+  terminal: () => state.terms[state.tabs.at],
+  /** Opens the tab of who works on a card, with what they do in a terminal. */
+  watch(card, name) {
+    const aim = aimAt(card, { agent: name }, agentsNow());
+    go(aim, false);
+    show(keyOf(aim), name);
+  },
   /** What waits unsent for somebody; with `words` it is written there first. */
   draft(aim, words) {
     const key = keyOf(aim), here = key === state.tabs.at;
@@ -245,7 +260,7 @@ function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors
 
 /** Everything in the chat that changes with whom it is for. `claude` draws what was said with Claude, about a card or not. */
 export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card?: string) => React.ReactNode }) {
-  const { tabs, room, seen, failed } = useUnit();
+  const { tabs, terms, room, seen, failed } = useUnit(), terminal = chat.guest ? undefined : terms[tabs.at];
   const { agents } = useAgents();
   const rooms = useRooms();
   const box = chat.host.parentElement;
@@ -302,6 +317,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
       {createPortal(<>{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "everybody in this Void", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
+      {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
       {aim.to === "claude" ? claude(aim.card?.id)
         : aim.to === "agent" ? <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}

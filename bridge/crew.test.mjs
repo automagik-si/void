@@ -218,7 +218,9 @@ try {
   assert.deepEqual([next.reset, lines(next.entries), next.entries[0].n], [false, [["tool", "Bash", "Read the settings", true]], first.entries[2].n], "the same line, now with its end");
   assert.ok(!JSON.stringify([next, await log(), await its.list()]).match(/made-up-secret|cat secrets/), "neither the command nor what came back is in the stream");
   assert.deepEqual(await get(`t/log/${first.entries[2].n}`), { status: 200, ok: true, input: "cat secrets.env", output: "TOKEN=made-up-secret" });
-  for (const route of ["t/log", `t/log/${first.entries[2].n}`]) for (const role of ["member", null]) {
+  // Its terminal shows more: the command, and how what came back begins.
+  assert.deepEqual((await get("t/log?after=&printed")).entries[2], { ...next.entries[0], command: "cat secrets.env", out: ["TOKEN=made-up-secret"], more: 0 });
+  for (const route of ["t/log", "t/log?printed", `t/log/${first.entries[2].n}`]) for (const role of ["member", null]) {
     const no = await get(route, role);
     assert.deepEqual([no.status, no.ok, JSON.stringify(no).includes("made-up-secret")], [403, false, false], `${route} ${role}`);
   }
@@ -230,6 +232,8 @@ try {
   const read = (await log(next.at)).entries[0];
   assert.deepEqual([read.text, read.failed], ["page.tsx", false]);
   const big = (await get(`t/log/${read.n}`)).output;
+  const { out, more } = (await get(`t/log?after=${next.at}&printed`)).entries[0];
+  assert.deepEqual([out.map((l) => l.length), out[0].slice(0, 7), more], [[400, 7], "start y", 0], "each line that it prints is cut short");
   assert.ok(big.length < 8100 && big.startsWith("start ") && big.endsWith("(image)") && big.includes("… cut …"), "a long output keeps both ends");
 
   wrote_at(6, "which  colour?");

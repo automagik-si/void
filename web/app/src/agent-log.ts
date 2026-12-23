@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Agent } from "./crew";
 
-/** One line of an agent's transcript. `n` stays while its result comes in. */
-export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot" };
+/** One line of an agent's transcript. `n` stays while its result comes in. A terminal also has the `command`, how what came back begins (`out`), and how many lines `more` there are. */
+export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot"; command?: string; out?: string[]; more?: number };
 export type Log = { entries: Entry[]; waiting: { at: string; words: string }[]; note?: string };
 export const empty: Log = { entries: [], waiting: [] };
 
@@ -30,10 +30,11 @@ function subscribe(f: () => void) {
   if (watchers.size === 1) { addEventListener("void-sse-event", heard); void readAgents(); }
   return () => { watchers.delete(f); if (!watchers.size) removeEventListener("void-sse-event", heard); };
 }
+export const agentsNow = () => feed.agents;
 export const useAgents = () => useSyncExternalStore(subscribe, () => feed, () => feed);
 
 /** What moved in one agent's transcript, asked for again only when its `news` does. */
-export function useLog(id: string, news: string) {
+export function useLog(id: string, news: string, printed = false) {
   const [log, setLog] = useState<Log>(empty);
   const read = useRef({ id, at: 0, busy: false, again: false, entries: new Map<number, Entry>() });
   useEffect(() => {
@@ -44,7 +45,7 @@ export function useLog(id: string, news: string) {
       if (r.busy) { r.again = true; return; }
       r.busy = true;
       try {
-        const d = await (await fetch(`/api/crew/${id}/log?after=${r.at}`, { cache: "no-store" })).json();
+        const d = await (await fetch(`/api/crew/${id}/log?after=${r.at}${printed ? "&printed" : ""}`, { cache: "no-store" })).json();
         if (!d.ok) throw new Error(d.message);
         if (d.reset) r.entries.clear();
         for (const e of d.entries as Entry[]) r.entries.set(e.n, e);

@@ -169,7 +169,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   const ways = linksOf(links);
   // How an automatic card says its agent ended, unless the dashboard has it already as its last words.
   const last = now?.now ?? "", ended = Boolean(auto && now?.ended_at && typeof note === "string" && note.length > last.length && !(last && note.endsWith(last)));
-  const who = lead ?? workers.find((w) => isTerminal(w.name)), icon = who && (isTerminal(who.name) ? "Open its terminal" : "Watch what it does, like in a terminal");
+  const who = lead ?? workers.find((w) => isTerminal(w.name)), icon = who && (isTerminal(who.name) ? "Open its terminal" : "Watch it in a terminal");
   useEffect(() => (face ? undefined : drawnBare(thing)), [thing.id, thing.version, Boolean(face)]);
   // The title is a button for the keyboard; the rest of the ground does the same.
   const attached = (e: React.MouseEvent) => {
@@ -183,7 +183,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
     <div className="vt-card" onClick={attached}>
       <p className="vt-top">
         <b data-tone={tone}>{word}</b>{why && why !== word && <span className="vt-why">{why}</span>}
-        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={() => showWork(who.now?.id ?? who.name, nameOf(who))}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
+        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={(e) => showWork({ id: e.currentTarget.closest<HTMLElement>(".va")?.dataset.id ?? thing.id, title: name }, who.now?.id ?? who.name)}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
       </p>
       <h2><button type="button">{name}</button></h2>
       {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}

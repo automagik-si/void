@@ -20,6 +20,7 @@ const KEEP = 300; // entries of each agent a panel can show
 const HEARD = 20; // messages remembered, so that what the person wrote is found again
 const WORDS = 8000; // of each thing said or heard
 const INPUT = 4000, OUTPUT = 8000; // of a command and of what it gave back, read only on a press
+const PEEK = 3, WIDE = 400; // lines of it that its terminal prints, and how much of each
 const ACTS = 12, FILES = 12, TESTS = 8; // what a card can draw from
 // Claude Code puts its own words around a message that reaches an agent.
 const WRAP = /^The coordinator sent a message[^\n]*\n|\n\nAddress this before completing your current task\.\s*$/g;
@@ -147,7 +148,12 @@ const cut = (s, n) => {
   const all = String(s ?? "");
   return all.length > n ? `${Buffer.from(all.slice(0, n * 0.75))}\n… cut …\n${Buffer.from(all.slice(-n * 0.25))}` : all;
 };
-const outputOf = (content) => cut(typeof content === "string" ? content : (content || []).map((c) => c.text ?? `(${c.type})`).join("\n"), OUTPUT);
+const outputOf = (content) => (typeof content === "string" ? content : (content || []).map((c) => c.text ?? `(${c.type})`).join("\n"));
+/** How a result begins, as Claude Code prints it, and how many lines more there are. */
+function peekOf(output) {
+  const lines = output.trimEnd().split("\n");
+  return { out: lines.slice(0, PEEK).map((l) => l.slice(0, WIDE)), more: Math.max(0, lines.length - PEEK) };
+}
 const STATES = { pending: "todo", in_progress: "active", completed: "done" };
 
 /** The address in the last `Preview:` line: http on this computer, with a port of its own. Anything else is ignored. */
@@ -251,7 +257,8 @@ function take(a, record, ownPorts) {
     const call = a.pending.get(id);
     if (!call) return;
     a.pending.delete(id);
-    Object.assign(call.line, { output: outputOf(content), failed, v: ++a.seq });
+    const output = outputOf(content);
+    Object.assign(call.line, { output: cut(output, OUTPUT), printed: peekOf(output), failed, v: ++a.seq });
     if (failed) call.one.failed = true;
     else if (call.file) {
       const had = a.files.get(call.file) || { added: 0, removed: 0 };
@@ -354,9 +361,10 @@ async function readAdded(file, a, ownPorts) {
 
 /**
  * What moved in one agent's transcript since `after`, and what the person wrote that has not reached it yet.
- * What a command gave back is not here: that is read one line at a time, on a press.
+ * What a command was and gave back is not here: that is read one line at a time, on a press. `printed`: its terminal was opened,
+ * which shows how each begins.
  */
-function logOf(a, wrote, after) {
+function logOf(a, wrote, after, printed = false) {
   const yours = new Map(); // entry number -> the words as the person typed them
   const waiting = [];
   for (const { text, ts } of wrote) {
@@ -367,8 +375,8 @@ function logOf(a, wrote, after) {
     else if (a.heard.length < HEARD || Date.parse(ts) >= Date.parse(a.heard[0].at)) waiting.push({ at: ts, words: text.slice(0, WORDS) });
   }
   const reset = !(after > 0 && after <= a.seq);
-  const entries = a.log.filter((e) => reset || e.v > after).map(({ n, at, kind, tool, text, failed }) =>
-    ({ n, at, kind, tool, text: yours.get(n) ?? text, failed, ...(kind === "heard" && { from: yours.has(n) ? "you" : "copilot" }) }));
+  const entries = a.log.filter((e) => reset || e.v > after).map(({ n, at, kind, tool, text, failed, input, printed: begins }) =>
+    ({ n, at, kind, tool, text: yours.get(n) ?? text, failed, ...(printed && kind === "tool" && { ...(tool === "Bash" && { command: clip(input, WIDE) }), ...begins }), ...(kind === "heard" && { from: yours.has(n) ? "you" : "copilot" }) }));
   return { at: a.seq, reset, entries, waiting };
 }
 
@@ -559,7 +567,7 @@ export function createCrew({
     past,
     /** What the person wrote to this agent and has not reached it yet; null when nothing is known of the agent. */
     waiting(id) { const a = current?.records.get(id); return a ? logOf(a, wrote(id), a.seq).waiting : null; },
-    /** GET /api/crew, /api/crew/<id>/log?after= and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */
+    /** GET /api/crew, /api/crew/<id>/log?after=&printed and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
       const route = /^\/api\/crew(?:\/([\w-]+)\/log(?:\/(\d+))?)?$/.exec(url.pathname);
       if (!route || req.method !== "GET") return null;
@@ -573,7 +581,7 @@ export function createCrew({
       const line = a && entry ? a.log.find((e) => e.n === Number(entry) && e.kind === "tool") : null;
       if (!a || (entry && !line)) return Response.json({ ok: false, error: "not_found", message: "This is not kept any more." }, { status: 404, headers });
       if (line) return Response.json({ ok: true, input: line.input, output: line.output ?? null }, { headers });
-      return Response.json({ ok: true, ...logOf(a, wrote(id), Number(url.searchParams.get("after"))) }, { headers });
+      return Response.json({ ok: true, ...logOf(a, wrote(id), Number(url.searchParams.get("after")), url.searchParams.has("printed")) }, { headers });
     },
     close() {
       clearInterval(tick);

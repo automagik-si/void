@@ -6,26 +6,26 @@ import { openChrome } from "./chrome.mjs";
 const WEB = path.resolve(import.meta.dir, "../../matrix");
 const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 
-/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is its other end. */
-export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [] } = {}) {
+/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is the other end of it and of every other one; `to` says which were opened. */
+export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0 } = {}) {
   if (!fs.existsSync(path.join(WEB, "dist/chat.js"))) throw new Error("run `bun run build` in web/app first");
   const pages = new Set(), sent = [];
   const push = (e) => { for (const tell of [...pages]) tell(e); };
   const me = { id: "ada", name: "Ada", role: "owner", kind: "human", authenticated: true };
   const session = { id: "claude", name: "Claude", color: "#FF8754", status: "connected", messages, ...(terminal && { hc_id: "t1" }) };
-  const shell = { opened: 0, open: 0, typed: "", sizes: [], print: (text) => lines.forEach((ws) => ws.send(text)) }, lines = new Set();
+  const shell = { to: [], opened: 0, open: 0, typed: "", sizes: [], print: (text) => lines.forEach((ws) => ws.send(text)) }, lines = new Set();
   const plain = {
     "/api/copilot": () => ({ paired: session, activity: null, options: [], history: [] }),
     "/api/matrix/world": () => ({ actors: [me, ...others], rooms: [], threads: [], messages: [] }),
     "/api/canvas": () => ({ cards: [] }), "/api/things": () => ({ things: [], kinds: [], live: {} }), "/api/purposes": () => ({ purposes: [] }), "/api/crew": () => ({ agents: [] }),
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, websocket: {
-    open(ws) { shell.opened++; shell.open++; lines.add(ws); },
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, websocket: {
+    open(ws) { shell.to.push(ws.data); shell.opened++; shell.open++; lines.add(ws); },
     message(_, m) { if (m[0] === "{") shell.sizes.push(JSON.parse(m)); else shell.typed += m; },
     close(ws) { shell.open--; lines.delete(ws); },
   }, async fetch(req) {
     const url = new URL(req.url), p = url.pathname;
-    if (terminal && p === "/ws/hc/t1" && server.upgrade(req)) return;
+    if (terminal && p.startsWith("/ws/hc/") && server.upgrade(req, { data: p.slice(7) })) return;
     const own = await answer(url, req);
     if (own) return own;
     if (p === "/api/matrix/events") {
@@ -40,7 +40,7 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     if (p.startsWith("/api/")) return Response.json({ ok: true, ...plain[p]?.() });
     if (p === "/matrix/stage.js") return new Response("", { headers: { "Content-Type": "text/javascript" } }); // it needs a library from outside, and a page whose script fails loads itself again
     if (p.includes("..")) return new Response("no", { status: 404 });
-    const file = p === "/matrix" ? "index.html" : p.startsWith("/matrix/") ? p.slice(8) : p.startsWith("/ds/") ? p.slice(1) : null;
+    const file = p === "/matrix" ? "index.html" : p.startsWith("/matrix/") ? p.slice(7) : p.startsWith("/ds/") ? p.slice(1) : null;
     const full = file ? path.join(WEB, file) : p.startsWith("/vendor/xterm/") && path.join(WEB, "../../bridge/node_modules/@xterm", p.slice(14));
     return full && fs.existsSync(full) ? new Response(Bun.file(full)) : new Response("no", { status: 404 });
   } });
@@ -59,5 +59,5 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (await Promise.resolve(is()).catch(() => false)) return;
     throw new Error(`not in time: ${what}`);
   }
-  return { chrome, open, until, push, say, sent, session, me, shell, close: () => { chrome.close(); server.stop(true); } };
+  return { url: server.url, chrome, open, until, push, say, sent, session, me, shell, close: () => { chrome.close(); server.stop(true); } };
 }

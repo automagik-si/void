@@ -218,7 +218,7 @@ function Steps({ ship }: { ship: Ship }) {
 
 /** The panel's words and page. Everything an agent wrote goes in as text or markdown, never as HTML. */
 export function PeekView({ ship, onClose, controls, log = empty, work = false }: { ship: Ship; onClose: () => void; controls?: Ref<HTMLDivElement>; log?: Log; work?: boolean }) {
-  const [deep, setDeep] = useState(work); // the chat first; its terminal is one press away
+  const [deep, setDeep] = useState(work); // the chat first; what it does is one press away
   return (
     <div className={`cr-open${ship.url ? "" : " words"}${ship.purpose ? "" : " term"}`}>
       <aside data-state={ship.state}>
@@ -251,7 +251,7 @@ export function PeekView({ ship, onClose, controls, log = empty, work = false }:
   );
 }
 
-function Peek({ ship, onClose, work }: { ship: Ship; onClose: () => void; work?: boolean }) {
+function Peek({ ship, onClose }: { ship: Ship; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const log = useLog(ship.purpose ? "" : ship.id, ship.news);
@@ -267,7 +267,7 @@ function Peek({ ship, onClose, work }: { ship: Ship; onClose: () => void; work?:
         const terminal = document.getElementById("term-sheet");
         if (e.target === dialog.current || (terminal && !terminal.hidden)) close(); // beside the panel, or a terminal it opened
       }}>
-      <PeekView ship={ship} onClose={close} controls={controls} log={log} work={work} />
+      <PeekView ship={ship} onClose={close} controls={controls} log={log} />
     </dialog>,
     document.body);
 }
@@ -299,14 +299,14 @@ export function Crew({ title }: { title?: string }) {
 }
 
 /** The panel alone, for an agent that a face names by its id or its exact title, with or without a Crew card. */
-function Looked({ agent, work, onClose }: { agent: string; work: boolean; onClose: () => void }) {
+function Looked({ agent, onClose }: { agent: string; onClose: () => void }) {
   const { agents, note } = useAgents();
   const ship = crewOf(agents, []).find((s) => s.id === agent || s.name === agent);
   const last = useRef<Ship | null>(null);
   last.current = ship ?? last.current;
   const gone = !ship && !last.current && (agents.length > 0 || Boolean(note));
   useEffect(() => { if (gone) onClose(); }, [gone]);
-  return last.current ? <Peek ship={last.current} onClose={onClose} work={work} /> : null;
+  return last.current ? <Peek ship={last.current} onClose={onClose} /> : null;
 }
 let closeLooked: (() => void) | null = null;
 if (typeof document !== "undefined") addEventListener("void-look", (e) => {
@@ -314,6 +314,6 @@ if (typeof document !== "undefined") addEventListener("void-look", (e) => {
   const at = document.createElement("div"), root = createRoot(at);
   const close = () => { if (closeLooked !== close) return; closeLooked = null; setTimeout(() => root.unmount()); };
   closeLooked = close;
-  const { agent, work } = (e as CustomEvent).detail;
-  root.render(<Looked agent={String(agent)} work={Boolean(work)} onClose={close} />);
+  const { agent } = (e as CustomEvent).detail;
+  root.render(<Looked agent={String(agent)} onClose={close} />);
 });

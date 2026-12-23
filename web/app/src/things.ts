@@ -158,11 +158,10 @@ export function lookAt(name: string) {
   if (isTerminal(name)) window.VoidWorkbench?.openTab(name);
   else dispatchEvent(new CustomEvent("void-look", { detail: { agent: name } }));
 }
-/** What it does, as it does it: a terminal of this computer in its sheet (web/matrix/matrix.js), a subagent's panel in its terminal view. */
-export function showWork(name: string, title: string) {
-  if (!isTerminal(name)) dispatchEvent(new CustomEvent("void-look", { detail: { agent: name, work: true } }));
-  else if (name.includes("/")) lookAt(name);
-  else window.openHcTerminal?.(name, title);
+/** What it does, as it does it: its terminal, in the chat's place. One of another computer, or without a chat, opens as ever. */
+export function showWork(card: { id: string; title: string }, name: string) {
+  if (name.includes("/") || !window.VoidChatState || window.VoidChatState.guest) lookAt(name);
+  else window.VoidUnit?.watch(card, name);
 }
 
 const plain = ({ id, kind, version, status, data }: ThingData) => ({ id, kind, version, status, data });

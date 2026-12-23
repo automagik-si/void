@@ -241,6 +241,7 @@
         cursor: "#d9b45a",
         selectionBackground: "rgba(106, 210, 248, 0.28)",
       },
+      ...(!sess.id && { cursorBlink: false, cursorInactiveStyle: "none", disableStdin: true }),
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -248,6 +249,13 @@
 
     // Native Ctrl+Shift+C copy & Ctrl+Shift+V paste inside xterm (zero focus traps!)
     term.attachCustomKeyEventHandler((ev) => {
+      if (!sess.id && !(ev.ctrlKey && ev.shiftKey)) { // nobody reads what is typed: the keys move through it, and Tab leaves
+        const pages = { PageUp: -1, PageDown: 1 }[ev.key], lines = { ArrowUp: -1, ArrowDown: 1 }[ev.key];
+        if (ev.type !== "keydown" || !(pages || lines || ev.key === "Home" || ev.key === "End")) return false;
+        if (pages) term.scrollPages(pages); else if (lines) term.scrollLines(lines); else if (ev.key === "Home") term.scrollToTop(); else term.scrollToBottom();
+        ev.preventDefault();
+        return false;
+      }
       if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.code === "KeyC") {
         const sel = term.getSelection();
         if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
@@ -307,7 +315,7 @@
     sess.fit = fit;
     sess.ro = ro;
     sess.fitAndResize = fitAndResize;
-    connectWs();
+    if (sess.id) connectWs(); else fitAndResize();
   }
 
   function detachPty(sess) {
@@ -317,11 +325,22 @@
     try { sess.term?.dispose(); } catch {}
   }
 
+  const hold = (sess) => ({ focus: () => sess.term?.focus(), toEnd: () => sess.term?.scrollToBottom(), close: () => detachPty(sess) });
   /** A live terminal inside any element, such as the chat. */
   function mountTerminal(mountEl, hcId) {
     const sess = { id: hcId, mountEl };
     attachPty(sess);
-    return { focus: () => sess.term?.focus(), toEnd: () => sess.term?.scrollToBottom(), close: () => detachPty(sess) };
+    return hold(sess);
+  }
+
+  /** The same terminal with no program in it: the page prints on `term`, and nobody can type. */
+  function mountScreen(mountEl, label) {
+    const sess = { mountEl };
+    attachPty(sess);
+    sess.term.write("\x1b[?25l"); // no cursor
+    sess.term.textarea.readOnly = true;
+    sess.term.textarea.setAttribute("aria-label", label);
+    return { term: sess.term, ...hold(sess) };
   }
 
   // ---- Tabs and panes ----
@@ -470,7 +489,7 @@
     ensureUi();
     loadPurposes();
     loadTerminals();
-    window.VoidWorkbench = { mountTerminal, openTab, toggleWorkbench, running: list };
+    window.VoidWorkbench = { mountTerminal, mountScreen, openTab, toggleWorkbench, running: list };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

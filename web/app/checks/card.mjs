@@ -87,6 +87,9 @@ async function within(card, selector) {
 const inFace = async (card, selector) => (await chrome.frames(`document.body.innerText.includes(${JSON.stringify(titles[card])}) ? document.querySelector(${JSON.stringify(selector)})?.innerText : undefined`)).filter(Boolean)[0];
 const panel = () => js(`document.querySelector("dialog.cr-peek[open]")?.getAttribute("aria-label") ?? null`);
 const shut = async () => { await chrome.run(`document.querySelector("dialog.cr-peek[open]")?.close()`); await until(panel, (p) => !p); };
+/** What the terminal in the chat's place shows, once something stands in it. */
+const terminal = () => js(`[...document.querySelectorAll("#copilot-strip .cs-term")].find((e) => e.checkVisibility())?.querySelector(".xterm-rows")?.textContent.replace(/\\u00a0/g, " ").trim() || null`);
+const toChat = async () => { await chrome.run(`[...document.querySelectorAll(".cs-term-back")].find((e) => e.checkVisibility())?.click()`); await until(terminal, (t) => !t); };
 const place = (card) => js(`document.querySelector('.va[data-id="${card}"]').style.transform`);
 /** The canvas glides to where it was sent, and Chrome drops a press on a frame that moved half a second ago. */
 const still = () => { let was = ""; return until(async () => { await later(250); const now = JSON.stringify(await middle(door("mine"))), same = now === was; was = now; return same; }).then(() => later(1500)); };
@@ -161,20 +164,20 @@ try {
       const name = await until(talksTo, (v) => /door|way/.test(v ?? ""), 5000);
       await check(`a press on the title opens its tab on the chat, ${how}, and nothing else`, /door|way/.test(name ?? "") && (await panel()) === null, [name, await panel()]);
     } else {
-      const opened = await until(panel, Boolean, 5000);
-      await check(`a press on the line opens the agent, ${how}`, /Light the way/.test(opened), opened);
+      const opened = await until(terminal, Boolean, 5000);
+      await check(`a press on the icon opens what the agent does, ${how}`, /Looking\./.test(opened) && (await panel()) === null, [opened, await panel()]);
     }
     await check("and the card stays where it is", (await place("mine")) === before, [before, await place("mine")]);
     if (how === "moved and nearer") await shot("panel");
-    await shut();
+    await toChat();
   }
   await chrome.run(`document.querySelector(${JSON.stringify(door("mine"))}).focus()`);
   await chrome.key("Shift"); // from here on the browser shows the focus
   const ring = await js(`(() => { const b = document.querySelector(${JSON.stringify(door("mine"))}); return [document.activeElement === b, getComputedStyle(b).outlineStyle]; })()`);
   await check("the focus on the line can be seen", ring[0] && ring[1] === "solid", ring);
   await chrome.key("Enter", "Enter", "\r");
-  await check("and Enter opens the agent", /Light the way/.test(await until(panel, Boolean, 5000)), await panel());
-  await shut();
+  await check("and Enter opens it", /Looking\./.test(await until(terminal, Boolean, 5000)), await terminal());
+  await toChat();
 
   // ---- The face's own buttons ----
   const press = async (card, selector) => { await until(() => within(card, selector)); await still(); await chrome.click(...(await within(card, selector))); };
@@ -259,18 +262,19 @@ try {
   await view("thing_put", { id: "many", data: { results: [{ text: "It counts", state: "checked" }, { text: "It shows the sum", state: "checked" }, { text: "It says it aloud", state: "open" }, { text: "It rounds", state: "open" }] } });
   await check("the bar moves when a result does, and of many results only the next stand there", (await until(bar, (b) => /4 ready/.test(b))) === "2 of 4 ready,checked,checked,open,open" && /What you will get It says it aloud It rounds Show all 4/.test(await reads("many")), [await bar(), await reads("many")]);
   await chrome.click(...(await middle(door("many"))));
-  const deep = await until(() => js(`document.querySelector("dialog.cr-peek[open] .cr-deep")?.getAttribute("aria-pressed")`), Boolean, 5000);
-  await check("a subagent opens in the view that reads like a terminal", deep === "true" && (await js(`document.querySelector(${JSON.stringify(door("many"))}).title`)) === "Watch what it does, like in a terminal", deep);
-  await shut();
+  const work = await until(terminal, Boolean, 5000);
+  await check("a subagent opens in a terminal that shows what it does", /● It counts them now\./.test(work) && (await panel()) === null && (await js(`document.querySelector(${JSON.stringify(door("many"))}).title`)) === "Watch it in a terminal", work);
+  await toChat();
   await chrome.run(`window.VoidField.show({ card: "alone" })`);
   await still();
   await chrome.click(...(await middle(door("alone"))));
-  const sheet = await until(() => js(`(() => { const s = document.getElementById("term-sheet"); return s && !s.hidden && document.getElementById("term-title").textContent; })()`), Boolean, 5000);
-  await check("a terminal opens as itself", sheet === "builder · t01" && (await js(`document.querySelector(${JSON.stringify(door("alone"))}).title`)) === "Open its terminal", sheet);
+  const own = await until(() => js(`(() => { const t = [...document.querySelectorAll("#copilot-strip .cs-term")].find((e) => e.checkVisibility()); return t ? [Boolean(t.querySelector(".xterm")), Boolean(t.querySelector(".cs-term-note"))].join() : null; })()`), Boolean, 5000);
+  await check("a terminal opens as itself, in the same place", own === "true,false" && (await talksTo()) === "Nobody named" && (await js(`document.querySelector(${JSON.stringify(door("alone"))}).title`)) === "Open its terminal", [own, await talksTo()]);
   await shot("workbench");
   // ---- A page that is gone ----
   const paged = () => js(`(() => { const p = document.querySelector('.va[data-id="many"] .vt-page'); return p && getComputedStyle(p).visibility === "visible" ? p.offsetHeight : 0; })()`);
-  await chrome.run(`document.getElementById("btn-term-close").click(); window.VoidField.show({ card: "many" })`);
+  await toChat();
+  await chrome.run(`window.VoidField.show({ card: "many" })`);
   await still();
   await check("a page that answers has its room", (await until(paged, (h) => h > 100)) > 100, await paged());
   made.stop(true);
@@ -288,7 +292,7 @@ try {
   await view("proof", { id: "key", label: "The key", file: picture });
   const finished = await until(() => reads("key"), (t) => /happy/.test(t));
   await check("a finished task says what they have now, and asks", /^Done .*Somebody else The key The key is found\. Are you happy with it\? Yes Not yet$/.test(finished), finished);
-  await chrome.run(`document.getElementById("btn-term-close").click(); window.VoidField.show({ card: "key" })`);
+  await chrome.run(`window.VoidField.show({ card: "key" })`);
   await still();
   await shot("report");
   const written = async () => (await (await fetch(`${kernelUrl}/events?since=0`)).json()).events.filter((e) => e.payload?.object?.kind === "task").length, verdicts = async () => (await view("thing_get", { id: "key" })).data?.verdicts;

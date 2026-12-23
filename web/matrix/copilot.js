@@ -40,6 +40,8 @@
   chatEl.className = "cs-sky-chat";
   const headEl = document.createElement("div"); // the tabs (web/app/src/unit.tsx)
   headEl.className = "cs-head";
+  const termEl = document.createElement("div"); // the terminal of another tab (web/app/src/tab-terminal.tsx)
+  termEl.className = "cs-tab-term";
   const lineEl = document.createElement("div"); // all that is left of the conversation while the chat is small (web/app/src/fold.tsx)
   const asksEl = document.createElement("div"); // what waits for the person's yes: right above the line they type in
   asksEl.className = "cs-asks";
@@ -51,6 +53,7 @@
       host: chatEl,
       head: headEl,
       line: lineEl,
+      term: termEl,
       asks: asksEl,
       guest,
       name: session?.name || "Copilot",
@@ -937,19 +940,23 @@
     }, 60);
   }
 
-  // The terminal is in Claude's own tab.
-  window.addEventListener("void-aim", () => { syncTerminalView(); if (document.body.classList.contains("chat-terminal")) chatTerm.focus(); });
+  // This terminal is in Claude's own tab. Another tab can have one, too, which looks after itself.
+  const inTerminal = () => stripEl.dataset.terminal === "claude" && document.body.classList.contains("chat-terminal");
+  window.addEventListener("void-aim", () => { syncTerminalView(); if (inTerminal()) chatTerm.focus(); });
+  window.addEventListener("void-terminal", syncTerminalView);
   // A small chat keeps its terminal running out of sight. The press that opens it goes on there.
   window.addEventListener("void-chat-fold", (e) => {
     syncTerminalView();
-    if (e.detail.first || !document.body.classList.contains("chat-terminal")) return;
+    if (e.detail.first || !inTerminal()) return;
     chatTerm.toEnd();
     chatTerm.focus();
   });
 
   function syncTerminalView() {
     const hcId = terminalView && phase === "connected" && window.VoidWorkbench ? session?.hc_id : null;
-    document.body.classList.toggle("chat-terminal", Boolean(hcId) && !stripEl.classList.contains("small") && window.VoidUnit?.atHome() !== false);
+    const shown = window.VoidUnit?.atHome() !== false ? hcId && "claude" : phase === "connected" && !guest && window.VoidUnit.terminal() && "tab";
+    stripEl.dataset.terminal = shown || "";
+    document.body.classList.toggle("chat-terminal", Boolean(shown) && !stripEl.classList.contains("small"));
     if (chatTerm && (chatTerm.hcId !== hcId || !chatTerm.el.isConnected)) {
       chatTerm.close();
       chatTerm.el.remove();
@@ -965,7 +972,7 @@
   }
 
   function focusChatBar() {
-    if (document.body.classList.contains("chat-terminal")) { chatTerm?.focus(); return; }
+    if (document.body.classList.contains("chat-terminal")) { if (inTerminal()) chatTerm.focus(); return; }
     const inp = stripEl?.querySelector("#cs-input");
     if (!inp || document.activeElement === inp) return;
     stripEl.dataset.quiet = ""; // nobody pressed it: a small chat stays small
@@ -1008,9 +1015,9 @@
     const draft = stripEl.querySelector("#cs-input")?.value || "";
 
     // Only the line to write in is made again. A conversation that leaves the page for a moment comes back at its top.
-    const stay = [headEl, chatEl, lineEl, asksEl, chatTerm?.el];
+    const stay = [headEl, chatEl, lineEl, termEl, asksEl, chatTerm?.el];
     for (const el of [...stripEl.children]) if (!stay.includes(el)) el.remove();
-    if (chatEl.parentElement !== stripEl) stripEl.prepend(headEl, chatEl, lineEl);
+    if (chatEl.parentElement !== stripEl) stripEl.prepend(headEl, chatEl, lineEl, termEl);
     lineEl.insertAdjacentHTML("afterend", `
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
