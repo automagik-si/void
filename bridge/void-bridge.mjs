@@ -83,6 +83,7 @@ import { createTabs } from "./tabs.mjs";
 import { createEstimates, progressOf } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
+import { createAway } from "./away.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
@@ -162,6 +163,11 @@ const approvals = createApprovals({
     broadcastMatrixEvent(evt);
     if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). ${evt.outcome === "approved" ? "If you asked for it, go on with what waited for it." : "If you asked for it, do not ask again unless they want it."}`);
   },
+});
+// Void at its private address, for the owner's phone.
+const away = createAway({
+  origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, host: HOST, publicOrigin: PUBLIC_ORIGIN,
+  onEvent: (evt) => { broadcastMatrixEvent(evt, null); refreshHumanPresence(); },
 });
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
@@ -1741,7 +1747,9 @@ if (process.argv.includes("--stdio")) {
       const url = new URL(req.url);
       if (previews.owns(url.hostname)) return previews.pass(req, srv, url); // nothing of Void is at such a name
       const cookie = req.headers.get("cookie");
-      const human = getHumanByCookie(cookie);
+      const phone = away.person(req);
+      if (phone) url.protocol = "https:"; // as the phone sees it
+      const human = phone || getHumanByCookie(cookie);
       const origin = req.headers.get("origin");
       if (isForeignPage(origin, url, human) &&
           (!["GET", "HEAD"].includes(req.method) || url.pathname === "/mcp" || url.pathname.startsWith("/ws/"))) {
@@ -1826,7 +1834,7 @@ if (process.argv.includes("--stdio")) {
         if (!ready.ok) {
           return Response.json(ready, { status: ready.status || 503, headers: corsHeaders });
         }
-        if (srv.upgrade(req, { data: { kind: "live_voice", upstreamUrl: ready.wsUrl } })) return;
+        if (srv.upgrade(req, { data: { kind: "live_voice", upstreamUrl: ready.wsUrl, signedOut: human.disconnect?.signal } })) return;
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
@@ -2074,6 +2082,8 @@ if (process.argv.includes("--stdio")) {
       if (thingResp) return thingResp;
       const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });
       if (approvalResp) return approvalResp;
+      const phoneResp = away.handleHttp(req, url, { human, corsHeaders });
+      if (phoneResp) return phoneResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));
       if (serverResp) return serverResp;
       if (url.pathname === "/api/spaces" && req.method === "GET") {
@@ -2086,7 +2096,6 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/spaces/select" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
         const out = await spaceManager.selectSpace(body.slug, human?.id || OWNER_ID);
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
@@ -2125,7 +2134,6 @@ if (process.argv.includes("--stdio")) {
       }
       if ((url.pathname === "/api/copilot/launch" || url.pathname === "/api/copilot") && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
         const activeSpace = spaceManager.getActiveSpace();
         const out = await copilotManager.launch(body.id, {
           ownerId: human?.id || OWNER_ID,
@@ -2138,7 +2146,6 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/copilot/message" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
         let agent = null;
         if (body.agent != null) { // words for one of the crew
           agent = (await crew.list()).find((a) => a.id === body.agent);
@@ -2492,6 +2499,7 @@ if (process.argv.includes("--stdio")) {
         const upstream = new WebSocket(ws.data.upstreamUrl);
         ws.data._upstream = upstream;
         ws.data._queue = queue;
+        ws.data.signedOut?.addEventListener("abort", () => ws.close(), { once: true });
         upstream.onopen = () => {
           while (queue.length && upstream.readyState === WebSocket.OPEN) {
             upstream.send(queue.shift());
@@ -2540,7 +2548,7 @@ if (process.argv.includes("--stdio")) {
     hostname: HOST,
     port: PORT,
     idleTimeout: 0,
-    fetch: (req, srv) => handleHttpRequest(req, srv),
+    fetch: (req, srv) => away.admit(req, srv, handleHttpRequest),
     websocket: unifiedWebsocketHandlers,
   });
 
@@ -2552,7 +2560,7 @@ if (process.argv.includes("--stdio")) {
       tls: [TLS_CERT, WINDOW_CERT].filter((f) => fs.existsSync(f)).map((f) => ({
         cert: Bun.file(f), key: Bun.file(f.replace(/cert\.pem$/, "key.pem")), ...(f === WINDOW_CERT ? { serverName: "void.localhost" } : {}),
       })),
-      fetch: (req, srv) => handleHttpRequest(req, srv),
+      fetch: (req, srv) => away.admit(req, srv, handleHttpRequest),
       websocket: unifiedWebsocketHandlers,
     });
     console.error(`[void-bridge] HTTPS Matrix listening on https://${HOST}:${tlsServer.port}/matrix`);

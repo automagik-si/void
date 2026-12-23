@@ -1,0 +1,7 @@
+/* "Open on your phone", in the panel under the owner's picture (phone.js). */
+#phone { margin-top:14px; }
+#phone p { margin:10px 0 0; font-size:14px; }
+#phone .quiet-pill { width:100%; }
+/* A reader needs dark on light with a border, by day and by night. */
+#phone svg { display:block; width:100%; max-width:264px; margin:0 auto; border-radius:14px; background:#fff; }
+#phone p button { border:0; padding:0; background:none; color:var(--space-accent); font:inherit; text-decoration:underline; cursor:pointer; }
