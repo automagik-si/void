@@ -5,7 +5,10 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
+
+/// What the worlds started here ask for, by their port.
+static SECRETS: Mutex<Vec<(u16, String)>> = Mutex::new(Vec::new());
 
 /// Stopped with SIGKILL, also when a check fails: no chance to finish anything.
 struct Kernel(Child);
@@ -31,21 +34,64 @@ fn start(port: u16, dir: &Path, mode: &[&str]) -> Kernel {
         .any(|line| line.contains("online on"));
     assert!(ready, "the kernel must open its world again");
     std::thread::spawn(move || lines.for_each(drop));
+    let secret = std::fs::read_to_string(dir.join("void-kernel.token")).unwrap();
+    let mut all = SECRETS.lock().unwrap();
+    all.retain(|(at, _)| *at != port);
+    all.push((port, secret));
     Kernel(kernel)
 }
 
 /// The answer, or `None` when the kernel is gone before all of it arrived.
 fn ask(port: u16, method: &str, path: &str, body: &str) -> Option<Value> {
+    let secret = SECRETS.lock().unwrap().iter().find(|(at, _)| *at == port)?.1.clone();
+    let raw = say(port, method, path, &format!("Authorization: Bearer {secret}\r\n"), body)?;
+    serde_json::from_str(raw.split_once("\r\n\r\n")?.1).ok()
+}
+
+/// The whole answer, as it came.
+fn say(port: u16, method: &str, path: &str, headers: &str, body: &str) -> Option<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .ok()?;
     let mut raw = String::new();
     stream.read_to_string(&mut raw).ok()?;
-    serde_json::from_str(raw.split_once("\r\n\r\n")?.1).ok()
+    Some(raw)
+}
+
+#[test]
+fn nobody_gets_anything_without_the_secret() {
+    let dir = std::env::temp_dir().join(format!("void-kernel-closed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let kernel = start(port, &dir, &["--name", "Quiet place"]);
+    let note = json!({ "id": "n", "kind": "note", "actor_id": "owner", "data": {} }).to_string();
+    ask(port, "POST", "/objects", &note).unwrap();
+    let whole = ask(port, "GET", "/world", "").unwrap();
+    for headers in ["", "Origin: https://elsewhere.example\r\n", "Authorization: Bearer nothing\r\n"] {
+        for (method, path) in [
+            ("GET", "/node"), ("GET", "/world"), ("GET", "/events"), ("GET", "/history?kind=note"), ("GET", "/ontology"), ("GET", "/objects/n"),
+            ("GET", "/beings"), ("GET", "/messages"), ("GET", "/governance"), ("GET", "/peers"), ("GET", "/nowhere"), ("OPTIONS", "/objects"),
+            ("POST", "/objects"), ("POST", "/objects/remove"), ("POST", "/ontology/define"), ("POST", "/claim"), ("POST", "/fork"), ("POST", "/history/forget"),
+            ("POST", "/node/appearance"), ("POST", "/beings"), ("POST", "/beings/leave"), ("POST", "/messages"),
+            ("POST", "/governance/propose"), ("POST", "/governance/vote"), ("POST", "/peers/link"), ("POST", "/border/cross"), ("POST", "/border/depart"),
+        ] {
+            let raw = say(port, method, path, headers, &note).unwrap();
+            assert!(raw.starts_with("HTTP/1.1 401 "), "{method} {path} {headers}: {raw}");
+            assert!(!raw.to_lowercase().contains("access-control"), "{raw}");
+        }
+    }
+    // Whoever waits for it hears that it is there, and nothing of what is in it.
+    let health = say(port, "GET", "/health", "", "").unwrap();
+    assert!(health.starts_with("HTTP/1.1 200 ") && !health.contains("Quiet place") && !health.contains("objects"), "{health}");
+    assert_eq!(ask(port, "GET", "/health", "").unwrap()["node_name"], "Quiet place");
+    assert_eq!(ask(port, "GET", "/world", "").unwrap()["objects"], whole["objects"]);
+    assert_eq!(ask(port, "GET", "/world", "").unwrap()["events_count"], whole["events_count"]);
+    drop(kernel);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

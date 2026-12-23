@@ -79,18 +79,14 @@ export function loadLogins(file, isValidActor = () => true) {
   return logins;
 }
 
-export async function createPractice({ kernelUrl, kernelTokenFile = null, loginsFile, isValidActor }) {
+export async function createPractice({ kernelUrl, ask, loginsFile, isValidActor }) {
   const logins = loadLogins(loginsFile, isValidActor);
-  const kernelToken = kernelTokenFile ? fs.readFileSync(kernelTokenFile, "utf8").trim() : "";
 
   async function kernel(endpoint, payload) {
     try {
-      const res = await fetch(`${kernelUrl}${endpoint}`, {
+      const res = await ask(`${kernelUrl}${endpoint}`, {
         method: payload ? "POST" : "GET",
-        headers: {
-          "Content-Type": "application/json",
-          ...(kernelToken ? { Authorization: `Bearer ${kernelToken}` } : {}),
-        },
+        headers: { "Content-Type": "application/json" },
         ...(payload ? { body: JSON.stringify(payload) } : {}),
         signal: AbortSignal.timeout(5000),
       });
@@ -104,7 +100,7 @@ export async function createPractice({ kernelUrl, kernelTokenFile = null, logins
   async function assertPracticeWorld() {
     const node = await kernel("/node");
     if (node.mode !== "practice") {
-      throw new Error(`${kernelUrl} is not a practice world (${node.error || `mode ${node.mode}`})`);
+      throw new Error(`${kernelUrl} is not a practice world (${node.message || node.error || `mode ${node.mode}`})`);
     }
     return node;
   }

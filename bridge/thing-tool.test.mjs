@@ -9,6 +9,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createKernel } from "./kernel.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel");
@@ -158,7 +159,8 @@ try {
   await copilot("thing_put", { id: "plain", kind: "note", data: { title: "Plain" } });
 
   // Written by somebody else: it shows up on the open page by itself.
-  const write = (body) => fetch(`${kernelUrl}/objects`, { method: "POST", body: JSON.stringify({ actor_id: "owner", ...body }) });
+  const world = createKernel({ url: kernelUrl, tokenFile: path.join(dir, "kernel", "void-kernel.token") });
+  const write = (body) => world.fetch(`${kernelUrl}/objects`, { method: "POST", body: JSON.stringify({ actor_id: "owner", ...body }) });
   await write({ id: "late", kind: "note", data: { title: "Late" } });
   await until("what was written into the kernel", async () => screen.events.some((e) => e.changed.some((t) => t.id === "late")), 8000);
   await write({ id: "late", data: { title: "Later" } });

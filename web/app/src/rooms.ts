@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 
 export type Actor = { id: string; name: string; kind: string; role?: string; color?: string | null; here?: boolean; picture?: string };
 export type Words = { id: string; room: string; thread: string; sender_id: string; sender_name: string; sender_kind?: string; color?: string | null; text: string; ts: number; aside?: boolean; delivery?: string; away?: string[] }; // `away`: the people it calls who were not here since
-type Viewer = { id: string; role?: string };
+type Viewer = { id: string; role?: string; may?: string }; // `may`: of a visitor from another space
 declare global { interface Window { VoidViewer?: () => Viewer | null } }
 
 export const ROOM = "void";

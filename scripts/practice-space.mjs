@@ -114,7 +114,7 @@ const bridge = run("bridge", process.execPath, [path.join(root, "bridge/void-bri
   VOID_HOST: "127.0.0.1",
   VOID_PORT: opt.port,
   VOID_KERNEL_URL: kernelUrl,
-  ...(opt["kernel-token-file"] ? { VOID_KERNEL_TOKEN_FILE: path.resolve(opt["kernel-token-file"]) } : {}),
+  VOID_KERNEL_TOKEN_FILE: opt["kernel-token-file"] ? path.resolve(opt["kernel-token-file"]) : path.join(dir, "kernel", "void-kernel.token"),
   VOID_STATE_DIR: path.join(home, "state"),
   VOID_BEINGS_DIR: path.join(home, "beings"),
   // A person may think for a long time between two calls.

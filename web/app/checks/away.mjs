@@ -42,7 +42,7 @@ const later = (ms) => new Promise((go) => setTimeout(go, ms));
 const until = async (get, ok = Boolean, ms = 15_000) => { for (const stop = Date.now() + ms; ;) { const v = await Promise.resolve().then(get).catch(() => undefined); if (ok(v) || Date.now() > stop) return v; await later(100); } };
 let device = LOGIN; // whose device asks through the stand-in
 const outside = await serve({ name: NAME, to: port, who: () => device, dir }), AWAY = `https://${NAME}:${outside.port}`;
-running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" }));
+running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(state, "kernel")], { stdio: "ignore" }));
 await until(async () => (await fetch(`${kernelUrl}/health`)).ok);
 running.push(spawn(process.execPath, [path.join(root, "bridge/void-bridge.mjs")], {
   env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: path.join(dir, ".claude"), PATH: `${path.join(dir, ".local/bin")}:${process.env.PATH}`, HC_TERMINAL_SOCKET: path.join(dir, "no.sock"), VOID_STATE_DIR: state, VOID_BEINGS_DIR: path.join(dir, "beings"),

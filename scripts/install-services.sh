@@ -89,6 +89,7 @@ default() { [ -n "${val[$1]+x}" ] || { names+=("$1"); val[$1]=$2; }; }
 # Some of the bridge's pages ask for no login, so it listens to this computer only unless you say otherwise.
 default VOID_HOST 127.0.0.1
 default VOID_KERNEL_URL "http://127.0.0.1:$port"
+default VOID_KERNEL_TOKEN_FILE "${val[KERNEL_STATE_DIR]}/void-kernel.token" # the kernel makes it there
 default PATH "$(dirname "$bun"):$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # In a unit file % starts a specifier, and inside quotes \ and " must be escaped. The ":" before a command keeps $ as it is.

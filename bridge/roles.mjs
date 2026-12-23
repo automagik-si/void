@@ -9,6 +9,10 @@
 export const isOwner = (human) => human?.role === "owner";
 export const manages = (human) => isOwner(human) || human?.role === "admin";
 
+/** Somebody whose own space is elsewhere, in this one by a share (visits.mjs). `may` is what the share says. */
+export const isVisitor = (human) => human?.role === "visitor";
+export const mayEdit = (human) => isVisitor(human) && human.may === "edit";
+
 /** The roles an invitation to the private address can carry, and what the owner reads before they give one. */
 export const ROLES = { admin: "An admin can open the terminals of this computer and act there as you." };
 /** The roles an Automagik ID invitation can carry. None of them manages. */

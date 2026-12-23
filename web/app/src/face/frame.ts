@@ -25,7 +25,10 @@ const START_MS = 12_000, ANSWER_MS = 3000; // a busy computer takes long to star
 const GESTURE_MS = 1500;
 const INTERACTIVE = "button, input, textarea, select, label, summary, [draggable], [data-hold]";
 
-const page = window.top!, above = window.parent;
+const above = window.parent;
+/** The page this frame belongs to. Not the top window: on a visit that is the page of another space. The number in a frame's address says how many faces it stands in (`nested`). */
+let page = above;
+for (let n = Number(location.search.slice(1)); n > 0; n--) page = page.parent;
 const toPage = (m: object) => page.postMessage(m, { targetOrigin: "*", includeUserActivation: true } as WindowPostMessageOptions);
 
 const body = document.body;

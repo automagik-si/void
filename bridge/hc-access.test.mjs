@@ -137,13 +137,14 @@ try {
   assert.deepEqual(read(calls).split("\n").filter((l) => l && !/^(ls --json|attach t01)$/.test(l)), [], "nothing but listing and attaching");
 
   // A practice world has neither, whoever asks.
-  const kernel = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ mode: "practice" }) });
-  const logins = path.join(dir, "logins.json");
+  const kernel = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ mode: "practice" }, { headers: { "Void-Guarded": "1" } }) });
+  const logins = path.join(dir, "logins.json"), secret = path.join(dir, "secret");
+  fs.writeFileSync(secret, "s");
   const login = "practice-login-0000000000000000000001";
   fs.writeFileSync(logins, JSON.stringify({ [login]: "ada" }));
   fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ [sids.owner]: session("owner", "owner") }));
   try {
-    const practice = await bridge({ VOID_PRACTICE: "1", VOID_PRACTICE_LOGINS_FILE: logins, VOID_KERNEL_URL: kernel.url.origin });
+    const practice = await bridge({ VOID_PRACTICE: "1", VOID_PRACTICE_LOGINS_FILE: logins, VOID_KERNEL_URL: kernel.url.origin, VOID_KERNEL_TOKEN_FILE: secret });
     for (const headers of [as("owner"), { authorization: `Bearer ${login}` }, {}]) {
       for (const route of ["/api/hc/terminals", "/api/matrix/world", "/ws/hc/t01"]) {
         assert.equal((await fetch(practice + route, { headers })).status, 404, route);

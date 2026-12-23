@@ -16,6 +16,7 @@ use crate::WorldKernel;
 use crate::contract::{CapabilityGrant, CapabilityKind, VisibilityScope, WorldEvent, WorldObject};
 use crate::history::{Change, History, Question, add_point};
 use crate::ontology::{Violation, check_data, check_schema};
+use crate::secret;
 use crate::store::Store;
 use crate::federation::{
     BeingState, EntryPolicy, FederationState, GovernanceModel, LinkKind, NodeIdentity, PeerLink,
@@ -27,6 +28,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -70,7 +72,7 @@ pub struct NodeConfig {
     pub practice: bool,
     /// Where the world is saved. `None` keeps it in memory only.
     pub state_dir: Option<PathBuf>,
-    /// When set, every request except `GET /health` must carry it as a bearer token.
+    /// What every request must carry as a bearer token (`secret.rs`). `None` takes the one in `state_dir`, or makes it there.
     pub token: Option<String>,
 }
 
@@ -424,11 +426,15 @@ fn percent_decode(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// On every answer. A bridge gives nothing to a kernel that does not say it.
+const GUARDED: &str = "Void-Guarded: 1";
+
+/// No other website may read an answer: there is no `Access-Control-Allow-Origin`.
 fn send(stream: &mut TcpStream, reply: &Reply) {
     let Reply { status, reason, .. } = reply;
     let payload = reply.payload();
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n{GUARDED}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         payload.len(),
         payload
     );
@@ -451,20 +457,36 @@ fn parse_link_kind(raw: &str) -> LinkKind {
     }
 }
 
-/// Whether a request may pass, given its `Authorization` header. Compares in constant time.
-fn may_enter(token: Option<&str>, method: &str, path: &str, authorization: &str) -> bool {
-    let Some(token) = token else { return true };
-    if (method, path) == ("GET", "/health") {
-        return true;
+/// Who asks, by the `Authorization` header: the bridge of this world, somebody who shows nothing, or somebody who shows
+/// something wrong. Compares in constant time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Caller {
+    Ours,
+    Nobody,
+    Wrong,
+}
+
+fn caller(token: &str, authorization: &str) -> Caller {
+    if authorization.is_empty() {
+        return Caller::Nobody;
     }
     let given = authorization.strip_prefix("Bearer ").unwrap_or("").as_bytes();
-    given.len() == token.len() && given.iter().zip(token.as_bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
+    if given.len() == token.len() && given.iter().zip(token.as_bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0 {
+        Caller::Ours
+    } else {
+        Caller::Wrong
+    }
 }
+
+/// Said to whoever may not ask. A bridge from before this rule shows it as it is.
+const REFUSED: &str = "answers only a bridge that knows its secret. If this bridge is older than the kernel, update it and restart it";
 
 /// What every connection shares.
 struct Shared {
     state: Mutex<ServerState>,
-    token: Option<String>,
+    token: String,
+    /// Whether the log says already that somebody was refused.
+    noted: AtomicBool,
 }
 
 fn handle_client(mut stream: TcpStream, shared: Arc<Shared>) {
@@ -514,14 +536,20 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Shared>) {
         serde_json::json!({})
     };
 
-    if method == "OPTIONS" {
-        let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n");
+    let who = caller(&shared.token, &authorization);
+    if who == Caller::Nobody && (method, path) == ("GET", "/health") {
+        // For whoever waits for the world to be there. What is in it is not said.
+        let mut reply = Reply::default();
+        write_json(&mut reply, 200, "OK", &serde_json::json!({ "ok": true, "engine": "rust:void-kernel", "version": env!("CARGO_PKG_VERSION") }));
+        send(&mut stream, &reply);
         return;
     }
-
-    if !may_enter(shared.token.as_deref(), method, path, &authorization) {
+    if who != Caller::Ours {
+        if !shared.noted.swap(true, Ordering::Relaxed) {
+            eprintln!("void-kernel refused a request without its secret. This world {REFUSED}. Said once.");
+        }
         let mut reply = Reply::default();
-        write_json(&mut reply, 401, "Unauthorized", &serde_json::json!({ "ok": false, "error": "token_required" }));
+        write_json(&mut reply, 401, "Unauthorized", &serde_json::json!({ "ok": false, "error": "token_required", "path": "This world", "reason": REFUSED, "message": format!("This world {REFUSED}.") }));
         send(&mut stream, &reply);
         return;
     }
@@ -1307,11 +1335,19 @@ pub fn run_server(addr: &str, cfg: NodeConfig) -> std::io::Result<()> {
     let model = cfg.governance_model;
     let entry = cfg.entry_policy;
     // The world is loaded before the port opens, so an answer on /health means it is ready.
-    let token = cfg.token.clone();
+    let given = cfg.token.clone();
+    if given.is_none() && state_dir.is_none() {
+        return Err(std::io::Error::other("it needs a place for its secret: give --state-dir or --token-file"));
+    }
     let state = ServerState::open(cfg)?;
+    let token = match (given, &state_dir) {
+        (Some(token), _) => token,
+        (None, Some(dir)) => secret::of(dir)?, // the world is open, so no other kernel has this folder
+        (None, None) => unreachable!("refused above"),
+    };
     let mode = state.mode();
     let objects = state.kernel.objects.len();
-    let shared = Arc::new(Shared { state: Mutex::new(state), token });
+    let shared = Arc::new(Shared { state: Mutex::new(state), token, noted: AtomicBool::new(false) });
     let listener = TcpListener::bind(addr)?;
 
     log_line(
@@ -1984,13 +2020,17 @@ mod tests {
     }
 
     #[test]
-    fn a_token_guards_everything_but_health() {
-        let key = Some("secret");
-        assert!(may_enter(None, "POST", "/objects", ""));
-        assert!(may_enter(key, "GET", "/health", ""));
-        assert!(may_enter(key, "GET", "/world", "Bearer secret"));
-        for header in ["", "Bearer ", "Bearer secreT", "Bearer secret2", "secret"] {
-            assert!(!may_enter(key, "GET", "/world", header), "{header}");
+    fn only_the_whole_secret_opens() {
+        assert_eq!(caller("secret", "Bearer secret"), Caller::Ours);
+        assert_eq!(caller("secret", ""), Caller::Nobody);
+        for header in ["Bearer ", "Bearer secreT", "Bearer secret2", "secret", "bearer secret"] {
+            assert_eq!(caller("secret", header), Caller::Wrong, "{header}");
         }
+    }
+
+    #[test]
+    fn a_world_without_a_place_for_its_secret_does_not_start() {
+        let why = run_server("127.0.0.1:0", NodeConfig::default()).unwrap_err().to_string();
+        assert!(why.contains("--state-dir or --token-file"), "{why}");
     }
 }

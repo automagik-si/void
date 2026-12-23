@@ -55,6 +55,7 @@ function makeFakeStreamFactory() {
       currentConvId = conversation_id;
       callbacks.onInit({ copilot_id, conversation_id, tools: [] });
     },
+    emitTerminal(copilot_id, hc_id) { callbacks.onTerminal({ copilot_id, hc_id }); },
   };
   return made;
 }
@@ -73,6 +74,23 @@ try {
       return { ok: true, copilot: spec, ready: true, checks: [] };
     },
   });
+
+  // 0. A program can end before it was ever on board, such as Claude Code when a person answers "No, exit". The page learns it.
+  await mgr.launch("claude", { ownerId: "captain", ownerName: "Captain" });
+  fake.emitTerminal("claude", "t1");
+  assert.equal(mgr.getState().closed_at, undefined);
+  fake.emitTerminal("claude", null);
+  assert.deepEqual([mgr.getState().status, mgr.getState().hc_id], ["connecting", null]);
+  assert.ok(mgr.getState().closed_at && events.at(-1).session.closed_at);
+  const again = await mgr.launch("claude", { ownerId: "captain", ownerName: "Captain" });
+  assert.deepEqual([again.ok, again.session.closed_at, again.session.previous_session_id], [true, undefined, null]); // nothing to succeed
+  fake.emitTerminal("claude", "t2");
+  fake.emitInit("claude", "conv-0");
+  fake.emitTerminal("claude", null); // on board and closed later is no first round
+  assert.equal(mgr.getState().closed_at, undefined);
+  mgr.unpair();
+  fs.rmSync(path.join(stateDir, "copilot-history.json"), { force: true });
+  fake.starts.length = fake.turns.length = fake.detaches.length = events.length = 0;
 
   // 1. Launch Antigravity first time (no predecessor yet)
   const l1 = await mgr.launch("antigravity", { ownerId: "captain", ownerName: "Captain" });

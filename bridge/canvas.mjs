@@ -292,7 +292,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   const cardOf = (thing) => state.cards.find((c) => c.spec.elements[c.spec.root]?.type === "Thing" && c.spec.elements[c.spec.root].props?.id === thing);
   const placed = (c) => (c ? { id: c.id, x: c.x, y: c.y, w: c.w, ...(c.loose && { loose: true }), ...(c.queue !== undefined && { queue: c.queue }) } : null);
   /** Its card, named and moved as asked. With `make` it gets one when it has none, with `queue` at the end of the queue of that project, with `project` in the free room of its place. */
-  function stand(thing, { title, place, make, queue, project } = {}) {
+  function stand(thing, { title, place, make, queue, project, by = author() } = {}) {
     const card = cardOf(thing);
     if (!card && !make) return null;
     const id = card?.id ?? (find(thing) ? `thing:${thing}`.slice(0, 64) : thing);
@@ -308,7 +308,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     }
     if (place && card?.queue === undefined) patches.push({ op: "add", path: "/place", value: place });
     const was = state.current;
-    put(patches, author(), false, last);
+    put(patches, by, false, last);
     if (card && project && card.queue === undefined && card.project !== project) settle(() => { cardOf(thing).project = project; });
     state.current = was; // a reply that goes on drawing stays with its own card
     save();
@@ -354,10 +354,10 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     move: (card, { x, y, loose }) => change(card, { x, y, ...(loose && { loose }) }),
     line,
     hasSecret: () => state.cards.some(secret),
-    /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
+    /** A free spot for something of this size, near a card when one is named or in the middle of a box, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
       const taken = [...kept(), ...state.cards];
-      const by = near && find(near);
+      const by = near && (typeof near === "object" ? near : find(near));
       return freeSpot(taken, w, h, by || view);
     },
     /** The canvas_* operations of void_view. `trusted` is the owner's copilot. Null when it is not one of them. */

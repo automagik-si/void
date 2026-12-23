@@ -127,6 +127,14 @@ How the agent itself is doing (working, waiting, done, failed…) is its `status
 
 It needs `hc`, `bwrap` and Claude Code or Codex on Linux, and `mksquashfs` and `mkfs.ext4` for microVMs.
 
+## Two Spaces and a World
+
+```bash
+bun scripts/two-spaces.mjs --dir /tmp/two-spaces    # needs the kernel built, and the page: npm run web:build
+```
+
+Two blank spaces with a look of their own, and the small [world](./docs/WORLD.md) between them. It prints a link for each person; open either one and press the door on the canvas to visit the other. Ben may edit in Ada's space: **New note**, then **Write**. Ada may look in his. The owner shares and takes back in the profile. Stop it with SIGTERM or Ctrl+C.
+
 ## Start at Boot
 
 ```bash
@@ -139,6 +147,7 @@ Put that example in `~/.config/void/services.env`, `chmod 600` it, make it say w
 - `--dry-run` prints the units and does nothing else.
 - The bridge listens to this computer only, unless the file sets `VOID_HOST`.
 - After a change, run it again. It never restarts a running service: it prints the command.
+- Only the bridge can ask the kernel: they share a secret that the kernel makes in `KERNEL_STATE_DIR` at its first start. After an update that changes `kernel/`, build it and restart both, the kernel first.
 - While either one runs as a unit made with `systemd-run`, it changes nothing and prints the steps to change over.
 - For a start at boot, not at your login, lingering must be on: `loginctl enable-linger`. The script tells you when it is off.
 - For `scripts/land.sh` to restart the bridge: `git config void.service arca-void-mcp`.
@@ -169,6 +178,10 @@ Being in the network is not enough: every other login, every tagged device that 
 An **admin** manages this Void with you: canvas, cards, work, the copilot, its agents and the terminals of this computer. What they write and press carries their name, also for the copilot, and `people-log.jsonl` in the state folder says what they did. Yours alone stay Arca's approvals, your devices, what you say to one other person, live voice and inviting people. Somebody with a terminal can do what you can do on this computer: ending them does not undo what they did there.
 
 To turn it off: `tailscale serve --https=7777 off`, take the lines out, run the script again and restart the bridge.
+
+## A Space With an Address of Its Own
+
+A Void on a machine of its own can have a public https address, set as `VOID_PUBLIC_ORIGIN`. Whoever signs in first owns it and its computer, so it opens to nobody until the person of `VOID_OWNER_LOGIN`, a Tailscale login, has signed in from a device of theirs. Only `tailscale serve` may stand in front of it, and `VOID_HOST` must stay 127.0.0.1. The agents' ways in stay on the computer.
 
 ## Configuration (Environment Variables)
 

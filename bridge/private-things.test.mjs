@@ -128,7 +128,7 @@ try {
   nothing("the list of things", list);
   assert.equal((await get(`/api/things/face?hash=${boardFace}`, visitor)).code, undefined, "a private face");
   for (const [from, id, name] of [["work", "work", "x"], ["work", "t-agent", "x"], ["sign", "t-agent", "x"]]) {
-    assert.equal((await send("/api/things/act", visitor, { from, id, name })).error, "not_found", `${from} ${id}`);
+    assert.equal((await send("/api/things/act", visitor, { from, id, name })).error, "owner_only", `${from} ${id}`);
   }
   // The kernel, by every read the proxy gives.
   for (const route of ["world", "node", "events?since=0", "events?object=t-term", "events?last=50", "ontology", "objects/work", "objects/t-agent", "objects/t%2Dterm"]) {
@@ -138,17 +138,18 @@ try {
   }
   assert.equal((await get("/api/kernel/objects/sign", visitor)).object.data.title, "Still welcome");
   assert.equal((await get("/api/kernel/objects/t-agent", owner)).object.data.state, "now", "the owner reads it");
-  assert.equal((await send("/api/kernel/claim", visitor, { object_id: "t-agent", actor_id: "visitor", grant_ephemeral: true })).status, 404);
+  assert.equal((await send("/api/kernel/claim", visitor, { object_id: "t-agent", actor_id: "visitor", grant_ephemeral: true })).status, 403);
   assert.equal((await send("/api/kernel/objects", visitor, { id: "t-agent", data: {} })).status, 403);
   // The canvas: no card of a private thing, and nothing done to one.
   const cards = (await get("/api/canvas", visitor)).cards;
   assert.deepEqual(cards.map((c) => c.id), ["sign"]);
   assert.equal((await get("/api/canvas", owner)).cards.length, 3);
-  for (const route of ["remove", "move", "measure"]) assert.equal((await send(`/api/canvas/${route}`, visitor, { id: "work", x: 1, y: 1, h: 100 })).status, 404, route);
+  for (const route of ["remove", "move", "measure"]) assert.equal((await send(`/api/canvas/${route}`, visitor, { id: "work", x: 1, y: 1, h: 100 })).status, 403, route);
 
-  // Scripts: a visitor's and another agent's read none of it, write none of it and open no kind.
+  // Scripts: another agent's reads none of it, writes none of it and opens no kind. A visitor runs none.
   const code = `return [world.node(), world.upsertObject({ id: "t-agent", data: { title: "x" } }), world.upsertObject({ id: "new", kind: "task", data: { title: "x", state: "now" } }), world.defineType({ kind: "task", private: false }), world.defineType({ kind: "board" })];`;
-  for (const [who, out] of [["a visitor's script", await send("/api/world/scripts", visitor, { code })], ["another agent's script", await guest("void_script", { code })]]) {
+  assert.equal((await send("/api/world/scripts", visitor, { code })).status, 403);
+  for (const [who, out] of [["another agent's script", await guest("void_script", { code })]]) {
     assert.equal(out.ok, true, JSON.stringify(out));
     const [node, ...writes] = out.result;
     assert.ok(node.objects.some((o) => o.id === "sign"), who);
@@ -255,7 +256,7 @@ try {
   const says = { id: "t-agent", data: { title: "x", verdicts: [{ happy: true, at: new Date().toISOString() }] } }, happy = { id: "t-agent", name: "verdict", args: { happy: true } };
   assert.equal((await copilot("void_view", { op: "thing_put", params: says })).error, "not_yours_to_say");
   assert.equal((await copilot("void_script", { code: `return world.upsertObject(${JSON.stringify(says)});` })).result.error, "not_yours_to_say");
-  assert.equal((await send("/api/things/act", visitor, happy)).error, "not_found");
+  assert.equal((await send("/api/things/act", visitor, happy)).error, "owner_only");
   assert.equal((await send("/api/things/act", {}, happy)).ok, false, "nobody signed in");
   assert.equal((await send("/api/things/act", owner, { ...happy, from: "t-agent" })).error, "not_for_a_face");
   const answers = async () => (await get("/api/kernel/objects/t-agent", owner)).object.data.verdicts?.map((v) => [v.happy, v.words]);

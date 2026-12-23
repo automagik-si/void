@@ -38,6 +38,12 @@ A world that an earlier version kept in one file is carried over at its first st
 
 Without `--state-dir` nothing is kept after a stop, and only the newest 64 MiB of events are held.
 
+### Who may ask
+
+Every request shows the world's secret as `Authorization: Bearer`, reads too; anything else is answered with 401. The kernel makes the secret at its first start in `void-kernel.token` in its `--state-dir`, readable by its account only, or takes the one in `--token-file`; it does not start with neither. To change it, remove the file and restart the kernel. Without the secret, `GET /health` says only that a kernel is there. No answer has an `Access-Control-Allow-Origin`, so no website reads one.
+
+The bridge asks through `bridge/kernel.mjs` alone. It reads the secret from `VOID_KERNEL_TOKEN_FILE`, or from `kernel/void-kernel.token` in its own state folder. It gives nothing to a kernel from before this rule: update both, the kernel first. `/api/kernel/` passes on changes from the owner only. An admin reads everything there; the other roles read the world, its events, its kinds and single things, without what is private.
+
 ## 2. Compact World Model / JEPA Foresight (`world-model/`)
 
 - Reads projections of the exact same `DecisionRecord` history produced by `void-kernel`.

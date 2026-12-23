@@ -89,7 +89,12 @@ async function lookBack(f: Drawn, n: string, p: Past) {
 }
 const lookAgain = (about: (q: Past["q"]) => boolean) => { for (const f of frames.values()) for (const [n, p] of f.pasts) if (about(p.q)) void lookBack(f, n, p); };
 
+/** Somebody from another space looks at this page: Void does not ask what it drew. */
+const visiting = () => window.VoidViewer?.()?.role === "visitor";
+/** Whether who sits here may change what a face lets people change. */
+const edits = () => { const me = window.VoidViewer?.(); return me?.role === "owner" || me?.role === "admin" || (me?.role === "visitor" && me.may === "edit"); };
 async function post(action: string, body: object) {
+  if (action === "said" && visiting()) return { ok: true };
   try { return (await (await fetch(`/api/things/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as { ok: boolean; message?: string }; } catch { return { ok: false, message: "Void did not answer. Try again." }; }
 }
 /** The proofs of a thing that are pages, those that answer now (bridge/proofs.mjs). */
@@ -184,7 +189,7 @@ async function tell(f: Drawn) {
   const now = shows.length ? Object.fromEntries([t, ...world].filter((o) => live.has(o.id)).map((o) => [o.id, live.get(o.id)])) : live.get(t.id) ?? {};
   const message = {
     t: "show", trouble, vars: look((live.get(t.id) as { color?: unknown } | undefined)?.color ?? t.data.color),
-    state: { me: plain(t), world: world.map(plain), live: now, view: { day: document.documentElement.dataset.theme === "day", still: still.matches, open: f.open } },
+    state: { me: plain(t), world: world.map(plain), live: now, view: { day: document.documentElement.dataset.theme === "day", still: still.matches, open: f.open, edits: edits() } },
   };
   const told = face + JSON.stringify(message);
   if (told === f.told) return;
@@ -255,7 +260,7 @@ export function guard() {
   if (document.querySelector('meta[data-by="things"]')) return;
   const meta = document.createElement("meta");
   meta.httpEquiv = "Content-Security-Policy";
-  meta.content = `frame-src ${location.origin}${FRAME}`;
+  meta.content = `frame-src ${location.origin}${FRAME} ${location.origin}/visit/`; // and the edge around a visit (bridge/doors.mjs)
   meta.dataset.by = "things";
   document.head.append(meta);
 }

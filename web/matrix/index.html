@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
   <link rel="stylesheet" href="/matrix/update.css" />
   <link rel="stylesheet" href="/matrix/question.css" />
+  <link rel="stylesheet" href="/matrix/visit.css" />
   <link rel="stylesheet" href="/matrix/small.css" />
   <link rel="stylesheet" href="/matrix/phone-app.css" />
   <script src="/matrix/phone-app.js"></script>
@@ -93,6 +94,7 @@
       <dl id="profile-details" hidden></dl>
       <div id="profile-plugins" class="profile-plugins" hidden></div>
       <div id="app-install" hidden></div>
+      <div id="share" hidden></div>
       <button type="button" class="quiet-pill" id="btn-pair" style="margin-top:8px;width:100%">Invite / Pair</button>
       <form method="post" action="/auth/logout" id="logout" hidden>
         <button type="submit">Sign out</button>
@@ -130,12 +132,14 @@
   <script src="/matrix/matrix.js"></script>
   <script src="/matrix/phone.js"></script>
   <script src="/matrix/people.js"></script>
+  <script src="/matrix/share.js"></script>
   <script src="/matrix/workbench.js"></script>
   <script src="/matrix/copilot.js"></script>
   <script src="/matrix/purposes.js"></script>
   <script src="/matrix/cockpit.js"></script>
   <script src="/matrix/together.js"></script>
   <script src="/matrix/update.js"></script>
+  <script src="/matrix/visit.js"></script>
   <script src="/matrix/dock.js"></script>
   <script src="/matrix/fleet.js"></script>
   <script src="/matrix/command-palette.js"></script>

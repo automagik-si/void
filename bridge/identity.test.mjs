@@ -42,7 +42,7 @@ try {
     }
   };
 
-  async function login(token = {}, info = {}, opts = {}) {
+  async function login(token = {}, info = {}, opts = {}, mayClaim = true) {
     const {state,authUrl} = await auth.startOidcLogin(opts);
     const params = new URL(authUrl).searchParams;
     assert.equal(params.get("code_challenge_method"),"S256");
@@ -52,12 +52,13 @@ try {
     const iat = Math.floor(Date.now()/1000);
     claims = {iss:issuer, aud:"void", sub:subject, iat, exp:iat+120, nonce:params.get("nonce"), ...token};
     profile = {sub:claims.sub, name:"Test Operator", picture, email:"test@example.invalid", ...info};
-    return auth.finishOidcCallback({code:"test", state});
+    return auth.finishOidcCallback({code:"test", state, mayClaim});
   }
   for (const invalid of [{iss:"other"}, {aud:"other"}, {azp:"other"}, {sub:""}, {nonce:"other"}, {exp:0}]) {
     await assert.rejects(login(invalid));
   }
   await assert.rejects(login({}, {sub:"other"}), /profile mismatch/);
+  await assert.rejects(login({}, {}, {}, false), /owner unavailable/); // only where outside.mjs says so
   assert.equal(auth.getOwner(),null);
   assert.deepEqual(backend.listActors(),[]);
   const first = await login({}, {}, {returnTo:"https://other.invalid"});

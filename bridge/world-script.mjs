@@ -162,7 +162,9 @@ export function createScriptEngine({
     }));
   }
 
-  async function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000, trusted = false } = {}) {
+  async function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000, trusted = false, namesOthers = trusted } = {}) {
+    /** Who a change is by. Only the owner and their copilot may say it is by somebody else. */
+    const by = (named) => (namesOthers && named) || author;
     const src = String(code || "").trim();
     if (!src) return { ok: false, status: 400, error: "script code required" };
     if (src.length > 16_000) return { ok: false, status: 400, error: "script exceeds 16KB limit" };
@@ -231,7 +233,7 @@ export function createScriptEngine({
       },
       setAppearance: (patch = {}) => {
         guardOp("setAppearance", patch.lens || patch.theme_name || "tokens");
-        return setAppearance({ ...patch, actor_id: patch.actor_id || author });
+        return setAppearance({ ...patch, actor_id: by(patch.actor_id) });
       },
       postMessage: (spec = {}) => {
         guardOp("postMessage", spec.channel || "general");
@@ -244,15 +246,15 @@ export function createScriptEngine({
       },
       propose: (spec = {}) => {
         guardOp("propose", spec.title || "");
-        return proposeGovernance({ ...spec, proposer: spec.proposer || author });
+        return proposeGovernance({ ...spec, proposer: by(spec.proposer) }, trusted);
       },
       vote: (proposalId, approve = true) => {
         guardOp("vote", { proposalId, approve });
-        return voteGovernance({ proposal_id: proposalId, voter: author, approve: Boolean(approve) });
+        return voteGovernance({ proposal_id: proposalId, voter: author, approve: Boolean(approve) }, trusted);
       },
       linkPeer: (spec = {}) => {
         guardOp("linkPeer", spec.peer_id || "");
-        return linkPeerNode({ ...spec, actor_id: spec.actor_id || author });
+        return linkPeerNode({ ...spec, actor_id: by(spec.actor_id) }, trusted);
       },
       on: (opts = {}) => {
         reactive = true;

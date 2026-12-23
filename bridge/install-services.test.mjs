@@ -111,6 +111,7 @@ esac
   assert.equal(env.VOID_STATE_DIR, `${tmp}/void state`);
   assert.equal(env.VOID_HOST, "127.0.0.1");
   assert.equal(env.VOID_KERNEL_URL, "http://127.0.0.1:7801");
+  assert.equal(env.VOID_KERNEL_TOKEN_FILE, `${tmp}/kernel state/void-kernel.token`);
   assert.ok(env.PATH.startsWith(`${bin}:`));
   assert.deepEqual(Object.keys(env).filter((key) => key.startsWith("KERNEL_")), []);
   assert.ok(calls().includes("--user daemon-reload"));

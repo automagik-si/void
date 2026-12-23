@@ -74,6 +74,7 @@ export function createSpaceManager({
   stateDir,
   spacesDir = process.env.VOID_SPACES_DIR || path.join(HOME, ".void", "spaces"),
   kernelUrl = "http://127.0.0.1:7788",
+  ask = fetch, // how the world is asked (kernel.mjs)
   onEvent = () => {},
 }) {
   const activeFile = path.join(stateDir, "active_space.json");
@@ -115,7 +116,7 @@ export function createSpaceManager({
   async function syncSpaceToKernel(space, actorId = "owner") {
     if (!space) return;
     try {
-      await fetch(`${kernelUrl}/node/appearance`, {
+      await ask(`${kernelUrl}/node/appearance`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

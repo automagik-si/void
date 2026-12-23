@@ -458,6 +458,11 @@
   border: 8px solid #0d0e14;
 }
 
+#cs-first { width: 100%; box-sizing: border-box; }
+#cs-first-term { height: min(46vh, 420px); }
+#cs-first-term[hidden] { display: none; }
+#cs-first .cs-mini-btn { flex: none; }
+
 /* The copilot's own terminal, in place of the chat */
 .cs-term, .cs-tab-term { display: none; }
 body.chat-terminal #copilot-strip > :not(.cs-term, .cs-head, .cs-tab-term) { display: none !important; }

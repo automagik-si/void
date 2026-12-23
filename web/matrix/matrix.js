@@ -82,6 +82,7 @@ function loadViewer(viewer) {
     return;
   }
   state.viewer = viewer;
+  if (viewer.role === "visitor") document.body.dataset.visitor = viewer.may; // visit.css: what is not theirs is not shown
   let mode;
   try { mode = sessionStorage.getItem("matrix.operator:"+viewerKey()); } catch {}
   setOperator(viewer.authenticated && mode === "assisted" ? mode : "self");
@@ -394,7 +395,7 @@ function connectMatrixSse() {
     if (data.type === "signed_out") {
       es.close();
       line.es = null;
-      location.replace("/matrix");
+      location.replace(state.viewer?.role === "visitor" ? "/front" : "/matrix"); // a visit ends at the door
       return;
     }
     if (data.type === "presence") {

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createKernel } from "./kernel.mjs";
 import plugin, { createDays, createKeep } from "../plugins/history/plugin.mjs";
 import { createWork } from "../plugins/history/work.mjs";
 import { createWorld } from "../web/app/checks/world.mjs";
@@ -289,6 +290,7 @@ try {
   assert.ok(fs.existsSync(kernelBin), "build void-kernel first");
   const at = `127.0.0.1:${await freePort()}`, kernelUrl = `http://${at}`, T = Date.now();
   const kernelDir = path.join(home, "kernel");
+  const inside = createKernel({ url: kernelUrl, tokenFile: path.join(kernelDir, "void-kernel.token") }).fetch;
   const wake = async () => {
     const child = spawn(kernelBin, ["serve", "--bind", at, "--state-dir", kernelDir], { stdio: "ignore" });
     while (!(await fetch(`${kernelUrl}/health`).catch(() => null))) await Bun.sleep(20);
@@ -296,7 +298,7 @@ try {
   };
   let kernel = await wake();
   try {
-    const real = createThings({ kernelUrl }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
+    const real = createThings({ kernelUrl, fetch: inside }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
     await real.define({ kind: "task", schema: { type: "object" } });
     await real.put({ id: "t1", kind: "task", data: { title: "T", state: "now", agent: "d1", results: [{ text: "x", state: "open" }, { text: "y", state: "shown" }] } });
     const one = { id: "d1", title: "Zo\u00eb \u{1f6aa} \"quoted\"", type: null, state: "working", started_at: new Date(T - HOUR).toISOString(), last_at: new Date(T).toISOString(), ended_at: null, active_ms: 1234, tokens: 1, cost_usd: 8.3247, numbers: [{ label: "Rooms", value: "3 of 9" }, { label: "Doors", value: "2" }] };
@@ -305,7 +307,7 @@ try {
     await host.bring({ things: real, beat: 100, crew: { ...nobody, list: async () => { looked++; await Bun.sleep(10); return structuredClone(crowd); } } });
     const until = Date.now() + 7000; // longer than the pause between two writes
     while (Date.now() < until) await Bun.sleep(100);
-    const { events: kept } = await (await fetch(`${kernelUrl}/events?since=0`)).json();
+    const { events: kept } = await (await inside(`${kernelUrl}/events?since=0`)).json();
     assert.ok(looked > 20);
     assert.deepEqual(kept.filter((e) => e.payload.object?.kind === "run").map((e) => e.object_id).sort(), ["run-d1", "run-d1", "run-d2", "run-d2", "run-d3", "run-d3"], "a start and how it stands, once each");
     const { points: drawn } = await real.tool("history", { id: "run-d3", fields: ["state"] }, "the copilot");
@@ -319,7 +321,7 @@ try {
     const log = path.join(kernelDir, "void-kernel-log.jsonl");
     fs.writeFileSync(log, fs.readFileSync(log, "utf8").replace(/"occurred_at_ms":(\d+)/g, (_, ms) => `"occurred_at_ms":${ms - 10 * DAY}`));
     kernel = await wake();
-    const firstSeq = async () => (await (await fetch(`${kernelUrl}/events?last=1`)).json()).first_seq;
+    const firstSeq = async () => (await (await inside(`${kernelUrl}/events?last=1`)).json()).first_seq;
     assert.equal(await firstSeq(), 1);
     await real.tool("thing_put", { id: "settings", data: { history_days: 7 } }, "the copilot");
     for (let i = 0; i < 50 && (await firstSeq()) === 1; i++) await Bun.sleep(100);

@@ -3,7 +3,7 @@
  * rooms, and the direct conversations they are in themselves. The copilot, its agents and what they say stay with the owner.
  * An admin has the agents, too. What the owner and the copilot say to each other nobody else ever gets.
  */
-import { isOwner, manages } from "./roles.mjs";
+import { isOwner, isVisitor, manages } from "./roles.mjs";
 
 const OWNERS = /^(copilot_|crew$|approvals?$|question$|activity$|server_join$|voice_(audio|missing)$|actor_left$)/;
 const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose", "here", "view"];
@@ -32,7 +32,7 @@ export function forAdmin(evt, id) {
   if ((evt.type === "message" && !hears(evt.message)) || (evt.type === "delivery" && !isIn(evt.thread, id))) return null;
   const { active_conversation, ...rest } = evt; // who talks with whom
   const quiet = ({ speech, speech_at, ...actor }) => actor; // a person's last words, also those to one other person
-  if (rest.type === "things") rest.changed = rest.changed?.map((t) => ({ ...t, data: moneyless(t.data) }));
+  if (rest.type === "things") rest.changed = poor(rest.changed);
   if (rest.actors) rest.actors = rest.actors.map(quiet);
   if (rest.type === "actor") rest.actor = quiet(rest.actor);
   if (rest.messages) rest.messages = rest.messages.filter(hears);
@@ -48,10 +48,24 @@ export function moneyless(v) {
   return Object.fromEntries(Object.entries(v).filter(([k]) => !k.endsWith("_usd") && !(v.unit === "money" && FIGURES.has(k))).map(([k, x]) => [k, moneyless(x)]));
 }
 
+const poor = (things) => things?.map((t) => ({ ...t, data: moneyless(t.data) }));
+
 /** `evt` as `human` may have it. `others` is what it is for people who do not manage. */
 export function viewFor(human, id, evt, others = evt) {
-  return isOwner(human) ? evt : manages(human) ? forAdmin(evt, id) : forGuest(others, id);
+  return isOwner(human) ? evt : manages(human) ? forAdmin(evt, id) : isVisitor(human) ? forVisitor(forGuest(others, id)) : forGuest(others, id);
 }
+
+/** What the page of somebody from another space hears of: what stands here, who is here, and what is said to everybody. Nothing else, also of what comes to be later. */
+const VISITORS = new Set(["init", "presence", "actor", "message", "things", "canvas", "space_active"]), ROOM = "room:void";
+function forVisitor(evt) {
+  if (!evt || (evt.type && !VISITORS.has(evt.type)) || (evt.message && evt.message.thread !== ROOM)) return null;
+  if (evt.type === "space_active") return { type: evt.type, space: lookOf(evt.space), spaces: [] };
+  const { rooms, threads, ...rest } = evt;
+  if (rest.messages) rest.messages = rest.messages.filter((m) => m.thread === ROOM);
+  return { ...rest, ...(rooms && { rooms: Array.isArray(rooms) ? rooms.filter((r) => r.id === "void") : [] }), ...(threads && { threads: threads.filter((t) => t.id === ROOM) }) };
+}
+/** Of the look of this space only the look: not where it is on the computer. */
+export const lookOf = (space) => (space ? { name: space.name, tokens: space.tokens } : null);
 
 /** `evt` as `id` may have it; null: nothing. */
 export function forGuest(evt, id) {
@@ -61,6 +75,7 @@ export function forGuest(evt, id) {
   if (evt.type === "message" && !hears(evt.message)) return null;
   if (evt.type === "delivery" && !isIn(evt.thread, id)) return null;
   const { active_conversation, paired_agents, ...rest } = evt;
+  if (rest.type === "things") rest.changed = poor(rest.changed);
   if (rest.actors) rest.actors = rest.actors.filter(isPerson).map(person);
   if (rest.messages) rest.messages = rest.messages.filter(hears);
   if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id)).map(({ last, ...t }) => t);

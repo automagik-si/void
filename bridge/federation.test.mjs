@@ -2,17 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const KERNEL_BIN = [
-  "/var/lib/lemonade/arca-build/wt/53/65be2d41401ee6/release/void-kernel",
-  path.resolve(import.meta.dirname, "..", "kernel", "target", "release", "void-kernel"),
+  process.env.VOID_KERNEL_BIN || path.resolve(import.meta.dirname, "..", "kernel", "target", "release", "void-kernel"),
 ].find((p) => fs.existsSync(p));
+const Authorization = "Bearer the-secret-of-both";
 
 async function waitHealth(url) {
   for (let i = 0; i < 40; i++) {
     try {
-      const r = await fetch(`${url}/health`);
+      const r = await fetch(`${url}/health`, { headers: { Authorization } });
       if (r.ok) return r.json();
     } catch {}
     await new Promise((r) => setTimeout(r, 50));
@@ -23,7 +24,7 @@ async function waitHealth(url) {
 async function postJson(url, body) {
   const r = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization },
     body: JSON.stringify(body),
   });
   return { status: r.status, data: await r.json() };
@@ -39,13 +40,17 @@ test("two live Rust void-kernel World Nodes link, enforce TrustedPeersOnly borde
   const urlA = `http://127.0.0.1:${portA}`;
   const urlB = `http://127.0.0.1:${portB}`;
 
+  const secret = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "void-federation-")), "secret");
+  fs.writeFileSync(secret, Authorization.slice(7));
+  t.after(() => fs.rmSync(path.dirname(secret), { recursive: true, force: true }));
+
   const nodeA = spawn(KERNEL_BIN, [
     "serve", "--port", String(portA), "--node-id", "node-alpha", "--name", "Origin Alpha",
-    "--origin-x", "0", "--origin-y", "0", "--steward", "owner",
+    "--token-file", secret, "--origin-x", "0", "--origin-y", "0", "--steward", "owner",
   ], { stdio: "ignore" });
   const nodeB = spawn(KERNEL_BIN, [
     "serve", "--port", String(portB), "--node-id", "node-beta", "--name", "Frontier Beta",
-    "--origin-x", "1180", "--origin-y", "0", "--steward", "owner",
+    "--token-file", secret, "--origin-x", "1180", "--origin-y", "0", "--steward", "owner",
     "--entry-policy", "trusted_peers_only",
   ], { stdio: "ignore" });
 

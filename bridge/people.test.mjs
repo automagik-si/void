@@ -7,6 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createKernel } from "./kernel.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-people-")), now = new Date().toISOString(), state = path.join(dir, "state"), bin = path.join(dir, ".local/bin"), sent = path.join(dir, "sent"), typed = path.join(dir, "typed");
 const AWAY = "https://void.example.test:7443", HOST = "void.example.test:7443", LOGIN = "ada@example.test", BOB = "bob.stone@example.test", EVE = "eve@example.test";
@@ -64,7 +65,7 @@ const as = (login, cookie = "") => ({ ...passed, ...page, origin: AWAY, "tailsca
 const NO = "This is not open to you.\n";
 
 try {
-  running.push(Bun.spawn([process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel"), "serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdout: "ignore", stderr: "ignore" }));
+  running.push(Bun.spawn([process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel"), "serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(state, "kernel")], { stdout: "ignore", stderr: "ignore" }));
   await up(kernel);
   let proc = bridge();
   await up(here);
@@ -297,13 +298,14 @@ try {
 
   // ---- A press on a card ----
   await until(async () => (await json("/api/things", home)).kinds?.some((k) => k.kind === "task"), "the kinds");
-  const objects = async (one) => (await (await fetch(`${kernel}/objects/${one}`)).json()).object;
+  const inside = createKernel({ url: kernel, tokenFile: path.join(state, "kernel", "void-kernel.token") });
+  const objects = async (one) => (await (await inside.fetch(`${kernel}/objects/${one}`)).json()).object;
   for (const [one, args, who] of [["yes", { happy: true }, bob], ["no", { happy: false, words: "the button" }, bob], ["hers", { happy: true }, home]]) {
     const put = await tool("thing_put", { id: one, kind: "task", data: { title: `The ${one} one`, state: "done", agent: "t01", results: [{ text: "It is there", state: "checked" }] } });
     assert.ok(put.ok, JSON.stringify(put));
     // As finished as a task gets: the proof is Void's to write, so it is put into the world itself.
     const o = await objects(one);
-    await fetch(`${kernel}/objects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: one, kind: "task", data: { ...o.data, proof: [{ label: "a picture", image: "x.png" }] }, actor_id: "owner" }) });
+    await inside.fetch(`${kernel}/objects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: one, kind: "task", data: { ...o.data, proof: [{ label: "a picture", image: "x.png" }] }, actor_id: "owner" }) });
     const pressed = await until(async () => { const r = await json("/api/things/act", who, "POST", { id: one, name: "verdict", args }); return r.ok ? r : r.error === "not_now" ? null : assert.fail(JSON.stringify(r)); }, `the press on ${one}`);
     assert.ok(pressed.ok);
     const [{ by, happy }] = (await objects(one)).data.verdicts;

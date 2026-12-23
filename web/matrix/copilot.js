@@ -881,7 +881,8 @@
     const fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
     if (fit) term.loadAddon(fit);
     term.open(mountEl);
-    setTimeout(() => { fit?.fit(); term.focus(); }, 60);
+    try { fit?.fit(); } catch {} // the program is told this size when the line opens
+    setTimeout(() => term.focus(), 60);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/ws/hc/${encodeURIComponent(hcId)}?cols=${term.cols}&rows=${term.rows}`);
     ws.binaryType = "arraybuffer";
@@ -1023,8 +1024,40 @@
       body: JSON.stringify({ id: spec.id }),
     })).json().catch(() => ({}));
     if (!d.ok || !d.session) { renderSelect(); return; }
-    session = d.session;
+    // Its terminal can open before this answer comes, and then the page knows more than the answer.
+    if (session?.paired_at !== d.session.paired_at) session = d.session;
     renderSession(session);
+  }
+
+  /**
+   * A copilot that was never on board here can have questions of its own first, as a new Claude has. Only the person answers them,
+   * so the page shows the terminal, and when it has closed says why. What the program wrote last stays in sight.
+   */
+  function renderFirstRound(sess) {
+    let card = stripEl.querySelector("#cs-first");
+    if (card?.dataset.at !== sess.paired_at) {
+      disposeLoginTerm();
+      stripEl.innerHTML = `
+        <div class="cs-card" id="cs-first">
+          <div class="cs-card-head">
+            <span id="cs-first-say" role="status"></span>
+            <button type="button" class="cs-mini-btn primary" id="cs-first-again" hidden>Start again</button>
+          </div>
+          <div class="cs-login-term" id="cs-first-term" hidden></div>
+        </div>
+      `;
+      card = stripEl.querySelector("#cs-first");
+      card.dataset.at = sess.paired_at;
+      card.querySelector("#cs-first-again").onclick = () => launchChosen(sess);
+    }
+    const claude = sess.id === "claude", term = card.querySelector("#cs-first-term"), name = sess.name || "Your copilot";
+    card.querySelector("#cs-first-say").textContent = sess.hc_id
+      ? claude ? "Claude asks you four things in its terminal. For the last two, choose Yes." : `${name} may ask you something in its terminal first.`
+      : claude ? "Claude closed before it was on board. It does that when a question is answered with \u201cNo, exit\u201d." : `${name} closed before it was on board.`;
+    card.querySelector("#cs-first-again").hidden = Boolean(sess.hc_id);
+    if (!sess.hc_id) return;
+    term.hidden = false;
+    attachEmbeddedTerm(term, sess.hc_id);
   }
 
   function startConnectingPoll(sess) {
@@ -1248,6 +1281,11 @@
     setHangarState({ mode: connected ? "off" : "hero", selected: sess.id, hovered: null });
 
     if (!connected) {
+      if (!sess.previous_session_id && (sess.hc_id || sess.closed_at)) {
+        renderFirstRound(sess);
+        startConnectingPoll(sess);
+        return;
+      }
       stripEl.innerHTML = `
         <div id="cs-blocked-slot" hidden></div>
         <div class="cs-status-pill" style="--cs-dot:${esc(sess.color || "#24D7B2")}">

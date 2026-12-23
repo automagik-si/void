@@ -46,7 +46,7 @@ esac
 
 const running = [], end = () => { for (const child of running) child.kill("SIGKILL"); };
 process.once("exit", end);
-running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" }));
+running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(state, "kernel")], { stdio: "ignore" }));
 const later = (ms) => new Promise((go) => setTimeout(go, ms));
 const until = async (get, ok = Boolean, ms = 15_000) => { for (const stop = Date.now() + ms; ;) { const v = await Promise.resolve().then(get).catch(() => undefined); if (ok(v) || Date.now() > stop) return v; await later(100); } };
 await until(async () => (await fetch(`${kernelUrl}/health`)).ok);
@@ -295,7 +295,7 @@ try {
   await chrome.run(`window.VoidField.show({ card: "key" })`);
   await still();
   await shot("report");
-  const written = async () => (await (await fetch(`${kernelUrl}/events?since=0`)).json()).events.filter((e) => e.payload?.object?.kind === "task").length, verdicts = async () => (await view("thing_get", { id: "key" })).data?.verdicts;
+  const written = async () => (await (await fetch(`${kernelUrl}/events?since=0`, { headers: { Authorization: `Bearer ${fs.readFileSync(path.join(state, "kernel", "void-kernel.token"), "utf8")}` } })).json()).events.filter((e) => e.payload?.object?.kind === "task").length, verdicts = async () => (await view("thing_get", { id: "key" })).data?.verdicts;
   await check("nobody but the person may answer", (await view("thing_put", { id: "key", data: { verdicts: [{ happy: true, at: new Date().toISOString() }] } })).ok === false && !(await verdicts()));
   const before = told().length;
   await js(`[...document.querySelectorAll('.va[data-id="key"] .vt-happy button')].find((b) => b.innerText === "Not yet").click()`);

@@ -11,7 +11,7 @@
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
 import { moneyless } from "./guest-view.mjs";
-import { isOwner, manages } from "./roles.mjs";
+import { isOwner, isVisitor, manages } from "./roles.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
 import { settingOf } from "./settings.mjs";
@@ -37,12 +37,13 @@ export function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, onAnswer = null, proofs = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
   const troubles = new Map(); // thing id -> { face, why }: what a page said of the face it drew
   const actors = new Map(); // kind, or "kind action" -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
+  const forVisitors = new Set(); // the kinds visitors may act on too
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
   const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
@@ -86,7 +87,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     try {
       const r = await ask(`${kernelUrl}${path}`, { signal: AbortSignal.timeout(5000), ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
       const d = await r.json();
-      return r.ok && d.ok ? d : fail(r.status, d.error || "refused", d.reason ? `${d.path}: ${d.reason}` : d.error || "The world refused it.");
+      return r.ok && d.ok ? d : fail(r.status, d.error || "refused", d.message ?? (d.reason ? `${d.path}: ${d.reason}` : d.error || "The world refused it."));
     } catch { return fail(503, "void_kernel_offline", "Void's world does not answer."); }
   }
 
@@ -240,6 +241,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     const thing = things.get(id), maker = from === undefined ? null : things.get(from);
     if (!thing || maker === undefined) return fail(404, "not_found", "There is no such thing.");
     if (maker && thing !== maker && !showsOf(maker).includes(thing.kind)) return fail(403, "not_yours", "A face acts only on its own thing, or on what its thing shows.");
+    if (isVisitor(human) && !forVisitors.has(thing.kind)) return fail(403, "not_for_visitors", "Only people of this space do that.");
     if (!kinds.get(thing.kind)?.actions?.includes(name)) return fail(403, "no_such_action", `A ${thing.kind} has no action "${String(name).slice(0, 40)}".`);
     if (maker && agentMade(maker) && !AGENT_MAY.has(name)) return fail(403, "not_for_this_face", "A face its agent made can only answer.");
     if (maker && actors.has(`${thing.kind} ${name}`)) return fail(403, "not_for_a_face", "Only a button of the page does that.");
@@ -321,7 +323,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   }
 
   async function answer(t, out) {
-    if (!watched()) return { ...out, drawn: false, note: "No page is open, so nothing has drawn it yet." };
+    if (!draws()) return { ...out, drawn: false, note: "No page is open, so nothing has drawn it yet." };
     const face = t.data?.face || kinds.get(t.kind)?.face;
     const { why, ...drawn } = await drawing(t.id, face ? hashOf(face) : "", t.version);
     if (!why) return { ...out, ...drawn };
@@ -520,8 +522,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     placed: (id) => placed.has(id),
     shown: (kind) => shownBy(kind).length > 0,
     /** Gives it a card at the end of the queue, or at `at`. One that has a card is moved to `at`. */
-    stand(id, { title, project, at } = {}) {
-      if (!canvas.showing(id)) canvas.stand(id, { title, make: true, queue: at ? undefined : project });
+    stand(id, { title, project, at, w, by } = {}) {
+      if (!canvas.showing(id)) canvas.stand(id, { title, make: true, queue: at ? undefined : project, by, ...(w && { place: { ...at, w } }) });
       if (at) canvas.move(canvas.showing(id).id, at);
     },
     /** The queues: the cards of these things, front first, and which project each is of. */
@@ -557,7 +559,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     get: (id) => things.get(id) ?? null,
     kind: (name) => kinds.get(name) ?? null,
     trouble: (id) => troubles.get(id) ?? null,
-    onAct: (kind, run, name) => { actors.set(name ? `${kind} ${name}` : kind, run); },
+    onAct: (kind, run, name, { visitors = false } = {}) => { actors.set(name ? `${kind} ${name}` : kind, run); if (visitors) forVisitors.add(kind); },
     /** Words of the owner to whoever works on a thing, as when they answer on its card. */
     tell: async (thing, text, human) => onAnswer?.("answer", { text }, thing, human),
     /** The /api/things routes. The caller has already checked the login. */

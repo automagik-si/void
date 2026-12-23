@@ -308,7 +308,8 @@ export async function startOidcLogin({ inviteToken = null, pet = "human", return
   return { authUrl: authUrl.toString(), state };
 }
 
-export async function finishOidcCallback({ code, state }) {
+/** `mayClaim`: whether somebody who comes first becomes the owner (outside.mjs). */
+export async function finishOidcCallback({ code, state, mayClaim = false }) {
   const flow = pendingOidcFlows.get(state);
   pendingOidcFlows.delete(state);
   if (!code || !flow || Date.now() - flow.createdAt > 300_000) {
@@ -371,7 +372,7 @@ export async function finishOidcCallback({ code, state }) {
 
   // Re-read the winner of the atomic claim even when two first logins race.
   if (flow.inviteToken && !getOwner()) throw new Error("Owner sign-in required before invitations");
-  const owner = getOwner() || claimOwnerAtomic({sub:claims.sub, name, email}).owner;
+  const owner = getOwner() || (mayClaim ? claimOwnerAtomic({sub:claims.sub, name, email}).owner : null);
   if (!owner || owner.issuer !== OIDC_ISSUER) throw new Error("Void owner unavailable");
   const isOwner = owner.sub === claims.sub;
   let role = "owner";
@@ -403,9 +404,15 @@ const COLORS = ["#6AD2F8", "#C58BF2", "#F28BA8", "#E3CF6B", "#7FA8F5"];
 /** The color of somebody the owner invited, always the same one. Dark words are readable on it. */
 export const personColor = (id) => COLORS[crypto.createHash("sha256").update(id).digest()[0] % COLORS.length];
 
-function sessionId(cookieHeader) {
-  return cookieHeader?.match(/(?:^|;\s*)void_session=([A-Za-z0-9_-]+)(?:;|$)/)?.[1];
-}
+/* On an https address the cookies carry __Host-: a neighbour under the same domain cannot put one of their own in their place.
+   The plain name stays readable, for who is signed in since before, and for Void's own window. */
+const HTTPS = PUBLIC_ORIGIN.startsWith("https:"), FLAGS = `Path=/; HttpOnly; SameSite=Lax${HTTPS ? "; Secure" : ""}`, named = (name) => (HTTPS ? `__Host-${name}` : name);
+const cookieIn = (header, name) => new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]+)(?:;|$)`).exec(header || "")?.[1];
+export const setCookie = (name, value, age) => `${named(name)}=${value}; Max-Age=${age}; ${FLAGS}`;
+export const loginState = (header) => cookieIn(header, named("void_login"));
+export const sessionId = (header) => cookieIn(header, "__Host-void_session") ?? cookieIn(header, "void_session");
+/** Signs out under both names. */
+export const NO_SESSION = [...new Set(["void_session", named("void_session")])].map((name) => `${name}=; Max-Age=0; ${FLAGS}`);
 
 export function getHumanByCookie(cookieHeader) {
   const sid = sessionId(cookieHeader);
@@ -479,8 +486,26 @@ export function endInvitedSessions(which) {
   return over.length;
 }
 
+/* Visitors from other spaces (visits.mjs). They are in no file: when Void starts again, every visit is over. */
+const visits = new Map();
+/** The same visitor at every visit, and nobody else. */
+export const visitorId = (person) => "human-" + crypto.createHmac("sha256", HMAC_SECRET).update(JSON.stringify(["world", person])).digest("hex").slice(0, 24);
+export function startVisit(person) {
+  const sid = b64url(crypto.randomBytes(24));
+  visits.set(sid, { ...person, email: "", username: "", picture: "", pet: "human", kind: "human", role: "visitor", auth: "world", joinedAt: new Date().toISOString(), disconnect: new AbortController() });
+  return sid;
+}
+export const visitOf = (sid) => visits.get(sid) ?? null;
+export const visitors = () => [...visits.values()];
+/** Those `which(person)` means, with everything they have open. How many it were. */
+export function endVisits(which) {
+  const over = [...visits].filter(([, person]) => which(person));
+  for (const [sid, person] of over) { visits.delete(sid); person.disconnect.abort(); }
+  return over.length;
+}
+
 export function listAuthenticatedHumans() {
-  return Array.from(humanSessions.values());
+  return [...humanSessions.values(), ...visits.values()];
 }
 
 /* -------------------- Automagik ID Agent Identity Pairing (RFC 8628 + RFC 9728) -------------------- */

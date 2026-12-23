@@ -29,7 +29,9 @@ const shot = (name) => (process.env.SHOTS ? chrome.shot(path.join(process.env.SH
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-${failed}`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); };
 const size = (height) => send("Emulation.setDeviceMetricsOverride", { width: W, height, deviceScaleFactor: 3, mobile: true });
 const at = (sel) => js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.checkVisibility()), r = e?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, text: e.innerText } : null; })()`);
-const tap = async (sel) => { const r = await soon(() => at(sel)); if (!r) return r; await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: r.x + r.w / 2, y: r.y + Math.min(r.h / 2, 60) }] }); await Bun.sleep(40); await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await Bun.sleep(500); return r; };
+/** Where it stands once it rested for a quarter of a second: what comes moves what is there a tenth of a second later, and nobody's finger is that fast. */
+const still = async (sel) => { let was = "", since = 0; return soon(async () => { const r = await at(sel), now = JSON.stringify(r); if (now !== was) { was = now; since = Date.now(); } return r && Date.now() - since >= 250 ? r : null; }); };
+const tap = async (sel) => { const r = await still(sel); if (!r) return r; await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: r.x + r.w / 2, y: r.y + Math.min(r.h / 2, 60) }] }); await Bun.sleep(40); await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await Bun.sleep(500); return r; };
 const there = () => soon(() => js(`Boolean(document.body?.classList.contains("field-open") && document.querySelector(".va") && document.querySelector("#cs-input") && !document.querySelector("#app-start"))`));
 const load = async () => { await chrome.go("about:blank"); await Bun.sleep(200); await chrome.go(AT); return there(); };
 /** The browser's question, made up: the real one needs a phone. */

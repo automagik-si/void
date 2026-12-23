@@ -33,7 +33,7 @@ esac
 
 const running = [], end = () => { for (const child of running) child.kill("SIGKILL"); };
 process.once("exit", end);
-running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" }));
+running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(state, "kernel")], { stdio: "ignore" }));
 const later = (ms) => new Promise((go) => setTimeout(go, ms));
 const until = async (get, ok = Boolean, ms = 15_000) => { for (const stop = Date.now() + ms; ;) { const v = await Promise.resolve().then(get).catch(() => undefined); if (ok(v) || Date.now() > stop) return v; await later(50); } };
 await until(async () => (await fetch(`${kernelUrl}/health`)).ok);

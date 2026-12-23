@@ -8,6 +8,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createKernel } from "./kernel.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const script = path.join(root, "scripts/practice-space.mjs");
@@ -37,7 +38,8 @@ async function space(...extra) {
 }
 
 const kernelUrl = `http://127.0.0.1:${kernelPort}`;
-const api = async (p, body) => (await fetch(kernelUrl + p, body ? { method: "POST", body: JSON.stringify(body) } : {})).json();
+const world = createKernel({ url: kernelUrl, tokenFile: path.join(dir, "kernel", "void-kernel.token") });
+const api = async (p, body) => (await world.fetch(kernelUrl + p, body ? { method: "POST", body: JSON.stringify(body) } : {})).json();
 const events = async (since = 0) => (await api(`/events?since=${since}`)).events;
 
 /** A small MCP client that signs in the way DIR/mcp-<actor>.json says. */
@@ -127,9 +129,9 @@ try {
   await assert.rejects(fetch(`${kernelUrl}/health`), "the kernel must stop with the space");
 
   // The bridge will not stand in front of a live world.
-  const live = start(kernelBin, ["serve", "--port", String(otherPort)]);
+  const live = start(kernelBin, ["serve", "--port", String(otherPort), "--state-dir", path.join(tmp, "live")]);
   await new Promise((r) => live.stdout.once("data", r));
-  const refused = start(process.execPath, [script, "--dir", path.join(tmp, "two"), "--actor", "ada", "--port", String(port), "--kernel-url", `http://127.0.0.1:${otherPort}`]);
+  const refused = start(process.execPath, [script, "--dir", path.join(tmp, "two"), "--actor", "ada", "--port", String(port), "--kernel-url", `http://127.0.0.1:${otherPort}`, "--kernel-token-file", path.join(tmp, "live", "void-kernel.token")]);
   assert.equal(await Promise.race([refused.done, new Promise((r) => refused.stdout.once("data", () => r("started")))]), 1);
   assert.match(refused.err, /is not a practice world/);
 
@@ -140,7 +142,7 @@ try {
   fs.writeFileSync(tokenFile, "a-kernel-token\n");
   const guarded = start(kernelBin, ["serve", "--practice", "--port", String(kernelPort), "--token-file", tokenFile]);
   await new Promise((r) => guarded.stdout.once("data", r));
-  assert.equal((await api("/node")).error, "token_required");
+  assert.equal((await (await fetch(`${kernelUrl}/node`)).json()).error, "token_required");
   const inArca = await space("--kernel-url", kernelUrl, "--kernel-token-file", tokenFile);
   assert.equal((await (await client(inArca.info.clients.ada, "Ada")).tool("void_sense")).me, "ada");
   inArca.child.kill("SIGTERM");

@@ -1,0 +1,24 @@
+/* A door on the canvas, and the visit that fills the window when it is pressed (visit.js, web/app/src/door.tsx). */
+.vd { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 22px; width: 100%; padding: 20px 26px 20px 20px; border: 0; border-radius: 22px; background: var(--vc-panel, #fff); box-shadow: 0 0 0 1px var(--vc-line, #ddd), var(--lift, 0 8px 30px rgba(20, 16, 30, .12)); color: var(--space-ink, #1b1a22); font: 400 15px/1.45 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer; }
+.vd-way { position: relative; height: 148px; border-radius: 52px 52px 8px 8px; overflow: hidden; background: color-mix(in srgb, var(--door) 26%, var(--vc-panel, #fff)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--door) 70%, transparent); }
+.vd-way i { position: absolute; inset: 0; background: radial-gradient(80% 60% at 50% 100%, var(--door), transparent 74%); opacity: .75; transition: opacity .35s ease, transform .35s ease; transform-origin: 50% 100%; }
+.vd:hover .vd-way i, .vd:focus-visible .vd-way i { opacity: 1; transform: scale(1.35); }
+.vd:focus-visible { outline: 2px solid var(--door); outline-offset: 3px; }
+.vd-words { display: grid; gap: 6px; min-width: 0; } .vd-words b { font-size: 25px; font-weight: 600; line-height: 1.2; letter-spacing: -.015em; overflow-wrap: anywhere; } .vd-words span { color: var(--space-muted, #777); }
+.vd-words em { justify-self: start; margin-top: 8px; padding: 6px 18px; border-radius: 99px; background: var(--space-ink, #1b1a22); color: var(--ground, #fff); font-style: normal; font-weight: 600; }
+
+#visit { position: fixed; inset: 0; z-index: 100000; width: 100%; height: 100%; border: 0; background: #fffdfb; clip-path: inset(0); }
+#visit.coming, #visit.going { transition: clip-path .42s cubic-bezier(.2, .8, .2, 1), opacity .42s ease; }
+#visit.far { clip-path: inset(var(--t) var(--r) var(--b) var(--l) round 60px); opacity: 0; }
+@media (prefers-reduced-motion: reduce) { #visit.coming, #visit.going, .vd-way i { transition: none; } }
+
+/* In a visited space: what belongs to its own people is not shown to a visitor, whose way home is the edge around it. */
+body[data-visitor] :is(#authorship, #room-attention, .va-close, .top-actions > :not(#btn-theme)) { display: none; }
+body[data-visitor="see"] #void-room form { display: none; }
+#new-note { position: fixed; left: 50%; bottom: 26px; z-index: 63; transform: translateX(-50%); padding: 11px 24px; border: 0; border-radius: 99px; background: var(--space-ink, #1b1a22); color: var(--ground, #fff); font: 600 15px "DM Sans", system-ui, sans-serif; cursor: pointer; }
+#new-note:focus-visible { outline: 2px solid var(--space-accent, #136879); outline-offset: 3px; } #new-note:disabled { opacity: .5; }
+
+/* Who this space is shared with, in the profile (share.js). */
+#share { margin-top: 14px; font-size: 14px; } #share h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; } #share form { display: grid; gap: 10px; }
+#share label { display: grid; gap: 4px; } #share :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border-subtle, #8886); border-radius: 10px; background: none; color: inherit; font: inherit; }
+#share ul { margin: 10px 0 0; padding: 0; list-style: none; } #share li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; }

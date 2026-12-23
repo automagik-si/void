@@ -13,7 +13,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 import { viewFor } from "./guest-view.mjs";
-import { isOwner, manages } from "./roles.mjs";
+import { isOwner, isVisitor, manages } from "./roles.mjs";
 import { callsIn } from "../web/app/src/called.ts";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
@@ -153,7 +153,7 @@ export function syncPairedIdentitiesIntoActors() {
   for (const [id, h] of humans) {
     const actor = actors.get(id) || {
       id, kind:"human", pet:h.pet, color:h.color,
-      purpose: h.role === "admin" ? "Admin of this Void" : "Ship Captain · Alex Copilot", hc_id:null, paired:true,
+      purpose: h.role === "visitor" ? "Visiting from another space" : h.role === "admin" ? "Admin of this Void" : "Ship Captain · Alex Copilot", hc_id:null, paired:true,
       x:0, y:0, target_x:0, target_y:0, pose:"idle",
       speech:null, speech_at:0, room:"void",
     };
@@ -596,8 +596,8 @@ export function pairThreadId(a, b) {
 // The UI operator is a declaration for this message, never an identity or a permission.
 export function matrixViewer(human) {
   if (!human) return {authenticated:false};
-  const {id, name, email, username, picture, role, joinedAt} = human;
-  return {id:canonicalActorId(id), name, email, username, picture, role, joinedAt, authenticated:true};
+  const {id, name, email, username, picture, role, joinedAt, may} = human;
+  return {id:canonicalActorId(id), name, email, username, picture, role, joinedAt, authenticated:true, ...(role === "visitor" && {may})};
 }
 
 export function browserAttribution(body, human) {
@@ -639,6 +639,7 @@ export function postMatrixMessage({
   aside = null, // true: words of a copilot for its own person, which nobody said to the room
   not_typed_to = null, // an agent that hears of it in another way, so nothing is typed into its terminal
   overseer = false, // only overseers.mjs says so, for the one whose pass it checked
+  visitor = false, // somebody from another space: everybody reads their words, and they reach no agent
 } = {}) {
   const clean = String(text || "").trim();
   if (!clean) return { ok: false, status: 400, error: "empty message" };
@@ -725,7 +726,7 @@ export function postMatrixMessage({
   }
 
   // Detect @mention targets (e.g., "@antigravity", "@alex", "@claude", "@codex")
-  const mentionMatches = [...clean.matchAll(/@([a-zA-Z0-9_-]+)/g)].map((m) => canonicalActorId(m[1]));
+  const mentionMatches = visitor ? [] : [...clean.matchAll(/@([a-zA-Z0-9_-]+)/g)].map((m) => canonicalActorId(m[1]));
   // In an explicit DM thread, ALWAYS pin the DM partner even if the message body mentions another actor!
   let targetId = dmPartnerFromThread
     ? dmPartnerFromThread
@@ -797,6 +798,7 @@ export function postMatrixMessage({
     ts: Date.now(),
     ...(parentMsg ? { reply_to: parentMsg.id } : {}),
     ...(aside === null ? {} : { aside }),
+    ...(visitor && { visitor: true }),
     ...(away.length && { away }),
     ...(pingTargets.length > 0 ? { delivery: "pending", target_agent: pingTargets[0].id } : {}),
   };
@@ -1178,6 +1180,8 @@ export function subscribeMatrixEvents(fn) {
 
 /** Whether anybody has Void open. */
 export const isWatched = () => matrixSseClients.size > 0;
+/** Whether somebody of this Void does: a visitor's page is not asked what it drew, nor believed. */
+export const isAtHome = () => [...matrixSseClients].some((send) => !isVisitor(send.human));
 
 /** `others` is what pages of people who do not manage this Void get instead of `evt`, as each may have it; null: nothing. */
 export function broadcastMatrixEvent(evt, others = evt) {

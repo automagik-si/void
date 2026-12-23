@@ -43,7 +43,7 @@ const running = new Set();
 process.once("exit", () => { for (const child of running) child.kill("SIGKILL"); });
 const run = (...args) => { const child = spawn(...args); running.add(child); return child; };
 const stop = (child) => new Promise((done) => { running.delete(child); child.once("exit", done); child.kill(); setTimeout(() => child.kill("SIGKILL"), 5000).unref(); });
-run(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" });
+run(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(state, "kernel")], { stdio: "ignore" });
 await until(async () => (await fetch(`${kernelUrl}/health`)).ok);
 async function startVoid() {
   const child = run(process.execPath, [path.join(root, "bridge/void-bridge.mjs")], {

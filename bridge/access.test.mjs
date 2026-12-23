@@ -20,13 +20,14 @@ const kernel = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch(req) {
     const url = new URL(req.url);
-    return Response.json(url.pathname + url.search);
+    return Response.json(url.pathname + url.search, { headers: { "Void-Guarded": "1" } });
   },
 });
+fs.writeFileSync(path.join(dir, "secret"), "s");
 const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
   env: {
     ...process.env, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
-    VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernel.url.origin, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1",
+    VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernel.url.origin, VOID_KERNEL_TOKEN_FILE: path.join(dir, "secret"), VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1",
   },
   stdout: "ignore", stderr: "ignore",
 });

@@ -1,6 +1,7 @@
 /** "Draw thing X here." The one component Void has for what stands on the canvas: everything else is a face. */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAgents } from "./agent-log";
+import { Door } from "./door";
 import { FRAME_URL, hasFace, isWork, mount, thingOf, type ThingData, watchThings, workersOf } from "./things";
 import { WorkCard } from "./worker";
 
@@ -9,6 +10,7 @@ export function Thing({ id }: { id: string }) {
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   const thing = thingOf(id);
   if (!thing) return <p className="vt-none">There is nothing called {id} here.</p>;
+  if (thing.kind === "door") return <Door key={id} thing={thing} />;
   return workersOf(thing).length || isWork(thing) ? <Worked thing={thing} /> : <Frame key={id} thing={thing} />;
 }
 

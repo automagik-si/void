@@ -472,7 +472,7 @@ try {
       useEffect(() => { if (!there) say("left " + kept.current.width + "x" + kept.current.height); }, [there]);
       return <div>{there && <p><canvas onReady={(e) => { kept.current = (e.target as any).getContext("2d").canvas; set(false); }} /></p>}<b>{said}</b></div>;`));
     await open(gone);
-    t = await says("left");
+    t = await says(/left \d+x\d+/); // not the word alone: a frame that is not drawn yet gives its own program as its text
     await check("one that is taken away lets go of its pixels", t.includes("left 0x0"), t);
   });
 
