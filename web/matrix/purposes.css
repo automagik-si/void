@@ -17,6 +17,8 @@
 .pu[data-status="waiting"] { border: 2px solid #d68f12; padding: 11px 13px 13px; }
 .pu:focus-within { z-index: 2; }
 .pu.dragging { z-index: 3; }
+/* A crew card lists the purposes instead. */
+#void-field.crewed :is(.pu, .pf-arrow:not(.ship)) { display: none; }
 /* At work: on the left what it does, on the right what comes of it. Each side keeps an empty edge for its ship. */
 .pu[data-size="large"] { max-height: none; padding: 14px 18px 16px; gap: 8px; }
 .pu[data-size="large"][data-status="waiting"] { padding: 13px 17px 15px; }

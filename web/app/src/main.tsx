@@ -9,6 +9,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
+import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look } from "./protocol";
@@ -28,7 +29,7 @@ type Field = {
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[] }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -155,7 +156,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
   }, [writing, card.id, card.version, card.h]);
 
   return (
-    <article ref={el} className={`va vc${({ Card: " plain", FleetMap: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} aria-label={title}
+    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} aria-label={title}
       style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title="Drag to move. With the keyboard: arrow keys.">
         <span className="va-title">{title}</span>

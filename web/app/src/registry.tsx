@@ -3,6 +3,7 @@ import { shadcnComponents as ui } from "@json-render/shadcn";
 import { catalog } from "./catalog";
 import { Markdown } from "./markdown";
 import { plain } from "./plain";
+import { Crew } from "./crew";
 import { FleetMap, MachineDetail } from "./fleet";
 
 export async function reply(text: string) {
@@ -18,6 +19,7 @@ export const { registry, handlers } = defineRegistry(catalog, {
     ...plain,
     Image: ui.Image,
     Markdown: ({ props, loading }) => <Markdown text={props.content ?? ""} streaming={Boolean(loading)} />,
+    Crew: ({ props }) => <Crew title={props.title} />,
     FleetMap: ({ children }) => <FleetMap>{children}</FleetMap>,
     MachineDetail: () => <MachineDetail ask={reply} />,
   },

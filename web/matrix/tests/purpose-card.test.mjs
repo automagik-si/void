@@ -28,6 +28,7 @@ class Node {
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(type, handler) { this.handlers[type] = handler; }
   focus() {}
+  before(n) { const list = this.parentElement.children; n.remove(); list.splice(list.indexOf(this), 0, n); n.parentElement = this.parentElement; }
   get offsetWidth() { return this.classList.contains("pu") ? 640 : 0; }
   get offsetHeight() { return this.classList.contains("pu") ? 440 : 0; }
   getClientRects() { return [1]; }
@@ -92,7 +93,7 @@ test("a card at work shows its goal, agent, time, steps and files", async () => 
     files: [{path: "web/a.js", added: 12, removed: 3}, {path: "b.css", added: 4, removed: 0}], file_count: 2, at: "file", file: "b.css"}});
   assert.equal(part("pu-goal").textContent, "Make a sign-in page");
   assert.equal(part("pu-name").textContent, "Claude");
-  assert.equal(part("pu-time").textContent, "Done in about 15 min40 min left");
+  assert.equal(part("pu-time").textContent, "Done in about 15 min");
   assert.equal(part("pu-plan").children[0].textContent, "2 of 4 steps done");
   assert.deepEqual(part("pu-plan").children[1].children.map((li) => [li.dataset.state, li.lastChild.textContent]), [["done", "Read the code"], ["done", "Draw the form"], ["active", "Check the password"], ["todo", "Test it"]]);
   assert.equal(part("pu-made").children[0].textContent, "2 files changed");
@@ -179,4 +180,67 @@ test("the ship flies when its work is somewhere else, and only then", async () =
   await asks.send(at({}));
   await asks.send(at({}, {status: "waiting", question: "Red?"}));
   assert.equal(asks.window.VoidField.arrows()[0].moving, true);
+});
+
+test("a crew card lists the purposes, so their own cards and arrows are not shown while it is there", async () => {
+  const {send, body, window} = page();
+  await send(base);
+  const host = new Node("div"), drawn = new Node("article");
+  drawn.append(host);
+  window.VoidField.setCard("crew", {x: 100, y: 200, w: 560, h: 320, el: drawn});
+  const field = () => body.children.find((n) => n.tag === "section");
+  const crew = window.VoidPurposes.crew;
+  let told = 0;
+  crew.watch(() => told++);
+  const leave = crew.join(host);
+  assert.ok(field().classList.contains("crewed"));
+  assert.equal(window.VoidField.arrows().length, 0);
+  assert.equal(window.VoidField.cards().length, 1, "only the crew card counts for Show all and the radar");
+  assert.equal(crew.read()[0].status, "working");
+  const before = crew.read(), was = told;
+  await send({...base, status: "waiting", question: "Which one?"});
+  assert.notEqual(crew.read(), before);
+  assert.ok(told > was);
+  assert.equal(crew.read()[0].question, "Which one?");
+  leave();
+  assert.equal(field().classList.contains("crewed"), false);
+  assert.equal(window.VoidField.arrows().length, 1);
+});
+
+test("the crew panel borrows a purpose's own answer box and buttons, and gives them back", async () => {
+  const {send, part, window} = page();
+  await send({...base, status: "waiting", question: "Which one?"});
+  const order = () => part("pu").all().filter((n) => /pu-answer|pu-how|pf-row|pf-error/.test(n.className)).map((n) => n.className);
+  const was = order();
+  const into = new Node("div");
+  const back = window.VoidPurposes.crew.controls(base.id, into);
+  assert.deepEqual(into.children.map((n) => n.className), ["pu-answer", "pf-error", "pf-row"]);
+  assert.equal(into.children[0].hidden, false);
+  back();
+  assert.deepEqual(order(), was);
+  assert.equal(into.children.length, 0);
+});
+
+test("the time limit shows only when it is near, with its bar", async () => {
+  const {send, part, body} = page();
+  const ends = (min) => new Date(Date.now() + min * 60000).toISOString();
+  const bar = () => body.all().find((n) => n.classList.contains("pu-bar"));
+  await send({...base, ends_at: ends(90), work});
+  assert.equal(hiddenAt(bar()), true);
+  assert.equal(part("pu-time").textContent, "");
+  assert.equal(part("pu-time").hidden, true, "no empty row either");
+  await send({...base, ends_at: ends(4), work});
+  assert.equal(hiddenAt(bar()), false);
+  assert.equal(part("pu-time").textContent, "ends in 4 min");
+  assert.equal(part("pu-time").classList.contains("soon"), true);
+});
+
+test("the deck is a layer of its own only while the view moves, so words are drawn sharp once it rests", async () => {
+  const {part} = page();
+  const deck = part("pf-deck");
+  part("pf-viewport").handlers.wheel({deltaY: -500, clientX: 0, clientY: 0, preventDefault() {}});
+  assert.equal(deck.style.willChange, "transform");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(deck.style.willChange, "");
+  for (const file of ["cockpit.css", "purposes.css"]) assert.doesNotMatch(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), /\.pf-(deck|world)\b[^{}]*\{[^}]*will-change/, "a layer that is always one keeps its first scale");
 });

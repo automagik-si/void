@@ -74,6 +74,8 @@ import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
+import { createCrew } from "./crew.mjs";
+import { createEstimates } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
@@ -111,6 +113,17 @@ const copilotManager = createCopilotManager({
   kernelUrl: KERNEL_URL,
   onEvent: (evt) => broadcastMatrixEvent(evt),
   onSay: (text, session) => canvas.apply(text, { id: session.id, name: session.name, color: session.color }),
+});
+
+// The copilot's own subagents, as Claude Code writes them down, and how long such agents took before.
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude");
+const estimates = createEstimates({ projectsDir: path.join(CLAUDE_DIR, "projects"), cacheFile: path.join(STATE_DIR, "estimates.json") });
+const crew = createCrew({
+  session: () => { const s = copilotManager.getState(); return s?.id === "claude" ? s.conversation_id || null : null; },
+  claudeDir: CLAUDE_DIR,
+  estimates,
+  ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
+  onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 
 const serverWatch = createServerWatch();
@@ -1952,6 +1965,8 @@ if (process.argv.includes("--stdio")) {
         ownerName: OWNER_NAME,
       });
       if (pluginResp) return pluginResp;
+      const crewResp = await crew.handleHttp(req, url, { human, corsHeaders });
+      if (crewResp) return crewResp;
       const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders });
       if (purposeResp) return purposeResp;
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });

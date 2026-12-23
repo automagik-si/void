@@ -85,6 +85,10 @@ scripts/arca-approvals.sh      # once, on the computer Arca and Void run on; rea
 
 Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The fingerprint button uses the passkey you already have with Arca, right there on the card. Arca checks every answer, so no agent in Void can approve for you.
 
+### Crew: your copilot's agents
+
+Ask for a crew card. It shows your copilot's own subagents, read from what Claude Code already writes, and your purposes: one small ship each, with what it is at. A press opens a large panel with the page it builds, live, and its report. An agent shows a page by serving it on this computer and writing a line `Preview: http://127.0.0.1:<port>/`.
+
 ### Purposes: agents on the canvas
 
 **New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.

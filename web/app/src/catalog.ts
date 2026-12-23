@@ -29,6 +29,11 @@ export const previewCatalog = defineCatalog(schema, { components: plain, actions
 export const catalog = defineCatalog(schema, {
   components: {
     ...plain,
+    Crew: {
+      props: z.object({ title: z.string().optional() }),
+      description: "Your crew, live: your own subagents and the purposes, each as one small ship with what it is at and how far it is. A press on one opens a large panel with what it builds, live, and its report. It reads all of that itself, so give it no list. To show the page an agent builds, have it run its own small server and write a line `Preview: http://127.0.0.1:<port>/<path>`. Use it as the root of its own card.",
+      example: {},
+    },
     FleetMap: {
       props: z.object({}),
       slots: ["default"],

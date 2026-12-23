@@ -164,6 +164,17 @@
   const items = new Map(); // id -> { p, card, parts, lane, moved }
   const arrows = new Map(); // id -> arrow
   const drafts = new Map(); // purpose id -> the answer being typed
+  // A crew card (web/app/src/crew.tsx) lists every purpose itself: while one is on the canvas, their cards and arrows are not shown.
+  const crews = new Set(); // what stands in the crew cards
+  const crewWatchers = new Set();
+  let crewList = []; // what they read; a new array only when the purposes changed
+  let stale = false;
+  const crewId = () => [...cardsDrawn].find(([, c]) => [...crews].some((host) => c.el.contains(host)))?.[0];
+  function publish() {
+    stale = false;
+    crewList = [...items.values()].map((it) => it.p);
+    for (const tell of crewWatchers) tell();
+  }
   let cam = { x: 0, y: 0, z: 1 };
   let touched = false; // Once the person moves the view, it is theirs.
   let fitted = false;
@@ -345,7 +356,7 @@
     card.dataset.id = p.id;
     const parts = {
       head: el("header", "pu-head"), name: el("span", "pu-name"), status: el("span", "pu-status"), word: el("span"),
-      goal: el("p", "pu-goal"), time: el("div", "pu-time"), bar: el("i"), left: el("span"), doing: el("p", "pu-doing"),
+      goal: el("p", "pu-goal"), time: el("div", "pu-time"), track: el("div", "pu-bar"), bar: el("i"), left: el("span"), doing: el("p", "pu-doing"),
       question: el("p", "pu-question"), answer: el("form", "pu-answer"), input: el("input"),
       eta: el("span", "pu-eta"), work: el("div", "pu-work"), plan: el("section", "pu-plan"), count: el("h3"), steps: el("ol"),
       shows: el("div", "pu-shows"), frame: el("div", "pu-frame"), preview: el("div", "pu-preview"), empty: el("p", "pu-empty", "What it makes shows here once it draws it."),
@@ -357,10 +368,9 @@
     parts.head.title = "Drag to move. With the keyboard: arrow keys.";
     parts.status.append(el("i"), parts.word);
     parts.head.append(parts.name, parts.status);
-    const track = el("div", "pu-bar");
-    track.setAttribute("aria-hidden", "true");
-    track.append(parts.bar);
-    parts.time.append(parts.eta, track, parts.left);
+    parts.track.setAttribute("aria-hidden", "true");
+    parts.track.append(parts.bar);
+    parts.time.append(parts.eta, parts.track, parts.left);
     parts.plan.append(parts.count, parts.steps);
     parts.made.append(parts.total, parts.files);
     parts.frame.append(parts.preview, parts.empty, parts.look);
@@ -406,6 +416,7 @@
       announce.textContent = `${WORDS[p.status] || p.status}: ${p.goal}`;
     }
     it.p = p;
+    stale = true;
     draw(it);
   }
 
@@ -569,11 +580,15 @@
     if (!LIVE.has(p.status)) return;
     const left = Date.parse(p.ends_at) - Date.now();
     const total = Date.parse(p.ends_at) - Date.parse(p.started_at || p.created_at);
+    // The time limit is no estimate of when it is done: it shows only when it is about to cut the work off.
+    const soon = left <= 5 * 60000;
     parts.bar.style.transform = `scaleX(${clamp(num(left / total), 0, 1)})`;
-    parts.time.classList.toggle("soon", left <= 5 * 60000);
-    setText(parts.left, timeLeft(left));
+    parts.track.hidden = parts.left.hidden = !soon;
+    parts.time.classList.toggle("soon", soon);
+    setText(parts.left, soon ? timeLeft(left) : "");
     const guess = p.status === "waiting" ? null : eta(p.work, Date.now(), Date.parse(p.ends_at));
     parts.eta.hidden = !guess;
+    parts.time.hidden = !soon && !guess;
     setText(parts.eta, guess?.words || "");
     parts.eta.title = guess?.why || "";
     parts.eta.classList.toggle("late", Boolean(guess?.late));
@@ -588,6 +603,7 @@
     it.card.remove();
     items.delete(id);
     drafts.delete(id);
+    stale = true;
     if (readingId === id) read(null);
     if (focused) viewport.focus({ preventScroll: true });
   }
@@ -615,15 +631,17 @@
   const sizeOf = (p) => ({ w: num(p.w) || CARD.w, h: num(p.h) || CARD.h });
   /** Everything standing on the canvas, by its middle. */
   const cards = () => [
-    ...[...items.values()].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), ...sizeOf(it.p), color: color(it.p.agent?.color), agent: true }; }),
+    ...[...(crews.size ? [] : items.values())].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), ...sizeOf(it.p), color: color(it.p.agent?.color), agent: true }; }),
     ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h })),
   ];
   const changed = () => { for (const tell of watchers) tell(); };
   let keep = null;
   function applyCamera() {
+    // A layer of its own only while the view moves: Chrome and others draw such a layer once, at its first scale.
+    deck.style.willChange = "transform";
     world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
     clearTimeout(keep); // The next visit starts where this one ended.
-    keep = setTimeout(() => { try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
+    keep = setTimeout(() => { deck.style.willChange = ""; try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
     const far = cam.z < FAR;
     if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(false); }
     if (far) world.style.setProperty("--far-text", `${Math.min(46, 11.5 / cam.z)}px`);
@@ -731,6 +749,7 @@
   function reveal(id) {
     const it = items.get(id);
     if (!it) return;
+    if (crews.size) return show({ card: id });
     const at = it.moved || it.p;
     const x = num(at.x) * cam.z + cam.x, y = num(at.y) * cam.z + cam.y;
     if (x > 40 && x < size.w - 40 && y > 40 && y < size.h - 40) return;
@@ -1026,6 +1045,7 @@
     }
     document.body.classList.toggle("field-form", formOpen);
     field.classList.toggle("empty", !items.size && !cardsDrawn.size);
+    if (stale) publish();
     measure();
     if (!fitted) fitOnce();
     syncArrows();
@@ -1186,6 +1206,7 @@
 
   /** Takes the person to a card, or to a place: the ship goes there, the window follows, and the hand taps it. */
   function show({ card, x, y }) {
+    if (crews.size && items.has(card)) card = crewId(); // a purpose is in the crew card then
     const c = card && cardsDrawn.get(card);
     const it = card && items.get(card);
     if (card && !c && !it) return false;
@@ -1255,7 +1276,7 @@
     view: () => (size.w && size.h ? inWindow() : null),
     middle, cards, fly, show, deploy, build, tow, showAll,
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
-    arrows: () => [...arrows.values()].filter((a) => !a.gone).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
+    arrows: () => [...arrows.values()].filter((a) => !a.gone && (!crews.size || a.id === COPILOT)).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
     /** How the ship floats over its hand, for dock.js. */
     hand: () => ({ side: ship.side, reach: ship.reach, grip: ship.grip }),
     onChange(tell) { watchers.add(tell); return () => watchers.delete(tell); },
@@ -1289,6 +1310,26 @@
     boxes: () => [...items.values()].map(({ p }) => { const { w, h } = sizeOf(p); return { x: num(p.x) - w / 2, y: num(p.y) - h / 2, w, h }; }),
     // A reload would take away a goal or an answer half written.
     writing: () => Boolean((formOpen && goal.value.trim()) || [...drafts.values()].some((t) => t.trim())),
+    /** For web/app/src/crew.tsx. */
+    crew: {
+      read: () => crewList,
+      watch(tell) { crewWatchers.add(tell); return () => crewWatchers.delete(tell); },
+      /** `host` stands in a crew card. Returns how to leave. */
+      join(host) {
+        const hide = () => { field.classList.toggle("crewed", crews.size > 0); publish(); sync(); };
+        crews.add(host);
+        hide();
+        return () => { crews.delete(host); hide(); };
+      },
+      /** Puts a purpose's own answer box and buttons into `into`, with all they do. Returns how to give them back. */
+      controls(id, into) {
+        const it = items.get(id);
+        if (!it) return () => {};
+        const own = [it.parts.answer, it.parts.note, it.parts.buttons];
+        into.append(...own);
+        return () => { it.parts.how.before(own[0]); it.card.append(own[1], own[2]); };
+      },
+    },
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
