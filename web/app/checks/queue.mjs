@@ -301,6 +301,23 @@ try {
   const heir = (await names()).split(" ")[0];
   await check("the ship of the next card waits until that card moves", first(rides[heir], shipMoved) >= first(rides[heir], cardMoved) && rides[heir].at(-1).x > rides[heir].at(-1).card.x + 100, [first(rides[heir], shipMoved), first(rides[heir], cardMoved)]);
   await shot("ships-home");
+
+  // ---- The words say only what is known ----
+  const ids = ["garden", "bills", "rug", "gate"], shown = [{ text: "It opens", state: "shown" }];
+  agents = ids.map((id) => ({ id: `at-${id}`, title: `At ${id}`, state: "done", started_at: now, last_at: now, ended_at: now }));
+  for (const id of ids) await put(id, { agent: `At ${id}`, important: false, state: "now", results: shown });
+  push({ type: "crew" });
+  const said = () => js(`[...document.querySelectorAll(".va[data-form] .vt-card")].map((c) => ({ form: c.closest(".va").dataset.form, word: (c.querySelector(".vt-top b") ?? c.querySelector(".vt-why"))?.innerText, text: c.innerText }))`);
+  const all4 = (word) => (v) => v?.length === 4 && v.map((c) => c.form).sort().join() === "line,short,short,whole" && v.every((c) => c.word === (c.form === "whole" ? word[0] : word[1]));
+  let words = await until(said, all4(["Agent finished", "Not checked yet"]));
+  await check("an agent that ended with work nobody ticked: whole, short and one line say only that", all4(["Agent finished", "Not checked yet"])(words), words);
+  const whole = words?.find((c) => c.form === "whole")?.text ?? "";
+  await check("and so does its result, and no card says that somebody is checking", whole.includes("Ready, not checked yet") && !words.some((c) => /checking|being checked/i.test(c.text)), words);
+  await check("the big one says it once, beside how its agent stands", /^Agent finished\s+Not checked yet\s/.test(whole), whole);
+  await shot("not-checked");
+  for (const id of ids) await put(id, { agent: `At ${id}`, state: "you", results: shown });
+  words = await until(said, all4(["Waiting for you", "Waiting for you"]));
+  await check("one that waits for the person says so, whole, short and as one line", all4(["Waiting for you", "Waiting for you"])(words), words);
   const errors = chrome.errors.filter((e) => !/WebGL|jsdelivr/.test(e));
   await check("the page had no errors", !errors.length, errors);
 } finally {

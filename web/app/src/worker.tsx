@@ -19,7 +19,7 @@ export const Stand = createContext<{ form?: Form; open?: () => void; close?: () 
 type Result = { text: string; state: string; note?: string };
 type Spent = { ms?: number; cost_usd?: number | null };
 const isResult = (r: unknown): r is Result => Boolean(r && typeof (r as Result).text === "string" && (r as Result).text);
-const RESULT: Record<string, string> = { shown: "Ready, Claude is checking it", checked: "Checked" };
+const RESULT: Record<string, string> = { shown: "Ready, not checked yet", checked: "Checked" };
 
 const nameOf = (w: Worker) => w.as || w.now?.title || w.name;
 const open = (w: Worker) => lookAt(w.now?.id ?? w.name);
@@ -32,7 +32,7 @@ function stands(now: Worker["now"], results: Result[], { state, auto = false, un
   if (!now) return [unknown ? "" : auto ? "Not running any more" : "No agent on this"];
   if (now.state === "failed" || now.state === "stopped") return ["Stopped", "bad"];
   if (now.terminal && now.state === "done") return ["Resting"]; // it ended its turn, not its work
-  if (now.ended_at) return !auto && results.length ? ["Agent finished, Claude is checking", "wait"] : ["Finished", "good"];
+  if (now.ended_at) return !auto && results.length ? ["Agent finished", "wait"] : ["Finished", "good"];
   return now.state === "quiet" ? ["Quiet for a while"] : ["Working", "good"];
 }
 

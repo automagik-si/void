@@ -34,7 +34,7 @@ export type CrewHost = {
   controls(id: string, into: HTMLElement): () => void;
 };
 
-const WORDS: Record<string, string> = { idea: "Idea", starting: "Starting", working: "Working", quiet: "Quiet", waiting: "Needs your answer", checking: "Being checked", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
+const WORDS: Record<string, string> = { idea: "Idea", starting: "Starting", working: "Working", quiet: "Quiet", waiting: "Needs your answer", checking: "Not checked yet", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
 // Who needs the person comes first, then who is at work, then what waits to start; the ended are last.
 const RANK: Record<string, number> = { waiting: 0, starting: 1, working: 1, checking: 1, quiet: 1.5, idea: 2 };
 const rank = (state: string) => RANK[state] ?? 3;

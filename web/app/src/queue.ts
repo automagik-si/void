@@ -71,7 +71,7 @@ export function whyOf(data: Data): string {
   if (isDone(data)) return isFinished(data) ? "Done" : "No proof yet";
   if (waitsForYou(data)) return "Waiting for you";
   if (!data.important && notBegun(data)) return data.state === "next" ? "Next" : "Later";
-  const far = left === null ? "" : left === 0 ? "being checked" : left === 1 ? "one result left" : `${left} results left`;
+  const far = left === null ? "" : left === 0 ? "not checked yet" : left === 1 ? "one result left" : `${left} results left`;
   const words = data.important ? ["important", far.replace(/ results? /, " ")] : [far];
   return words.filter(Boolean).join(", ").replace(/^\w/, (c) => c.toUpperCase());
 }

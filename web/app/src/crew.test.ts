@@ -36,7 +36,7 @@ describe("the crew card", () => {
     expect(crewOf([agent("m", "working", { model: "claude-haiku-5-20260101" }), agent("n", "working", { model: "other/model-4" })], [], now).map((c) => c.model)).toEqual(["Haiku 5", "other/model-4"]);
     expect(crewOf([agent("b", "done")], [], now)[0]).toMatchObject({ time: "took 10 min", part: null, guess: "" });
     expect(crewOf([], [purpose("c", "working", { work: { steps: steps("done", "active") } })], now)[0]).toMatchObject({ on: "Step 2", count: "1 of 2 steps" });
-    expect(crewOf([], [purpose("d", "done", { stage: "checking", checks: { done: 2, total: 4, failed: 1 } })], now)[0]).toMatchObject({ word: "Being checked", on: "1 failed", count: "2 of 4 checks", part: 0.5 });
+    expect(crewOf([], [purpose("d", "done", { stage: "checking", checks: { done: 2, total: 4, failed: 1 } })], now)[0]).toMatchObject({ word: "Not checked yet", on: "1 failed", count: "2 of 4 checks", part: 0.5 });
   });
 
   test("agents wear the copilot's colours; a purpose has its own ship and colour", () => {

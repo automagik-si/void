@@ -223,7 +223,7 @@ try {
   await chrome.click(...(await middle('.va[data-id="many"] .lp-screen')));
   await check("and can be used there", (await until(() => pressed.length, Boolean, 6000)) > 0, pressed);
   const results = await js(`[...document.querySelectorAll('.va[data-id="many"] .vt-card li[data-state]')].map((li) => [li.querySelector("i").getAttribute("aria-label"), li.innerText.replace(/\\s+/g, " ").trim()].join(": "))`);
-  await check("what was promised says which of it is there", results.join("|") === "Checked: It counts Up to a thousand|Ready, Claude is checking it: It shows the sum Ready, Claude is checking it|Not yet: It says it aloud", results);
+  await check("what was promised says which of it is there", results.join("|") === "Checked: It counts Up to a thousand|Ready, not checked yet: It shows the sum Ready, not checked yet|Not yet: It says it aloud", results);
   const order = await js(`["Two at once", "It counts them now.", "2 of 3 ready", "What you will get"].map((t) => document.querySelector('.va[data-id="many"] .vt-card').innerText.indexOf(t))`);
   await check("first what it is, then what it does now, then how much is there", order.every((at, i) => at >= 0 && (!i || at > order[i - 1])), order);
   await check("the agent's own words and what it took stand there", /Now It counts them now\. Time so far .* Time left .* Cost so far/i.test(await reads("many")), await reads("many"));

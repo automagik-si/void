@@ -30,7 +30,7 @@ test.each([
 
 test.each([
   [task("", "cco"), "One result left"], [task("", "ooo"), "3 results left"], [task("", "ooo", { important: true }), "Important, 3 left"], [task("", "co", { important: true }), "Important, one left"],
-  [task("", "cs"), "Being checked"], [task("", "oo", { state: "you" }), "Waiting for you"], [task("", "cc", { proof }), "Done"], [task("", "cc"), "No proof yet"], [task("", "", { state: "done", proof: [{ label: "x" }] }), "No proof yet"], [task("", "", { auto: true, state: "done" }), "Done"], [task("", "", { auto: true }), ""], [task("", "o", { state: "next" }), "Next"], [task("", "", { important: true }), "Important"],
+  [task("", "cs"), "Not checked yet"], [task("", "cs", { important: true }), "Important, not checked yet"], [task("", "oo", { state: "you" }), "Waiting for you"], [task("", "cc", { proof }), "Done"], [task("", "cc"), "No proof yet"], [task("", "", { state: "done", proof: [{ label: "x" }] }), "No proof yet"], [task("", "", { auto: true, state: "done" }), "Done"], [task("", "", { auto: true }), ""], [task("", "o", { state: "next" }), "Next"], [task("", "", { important: true }), "Important"],
 ] as const)("why it stands there: %#", ({ data }, want) => expect(whyOf(data)).toBe(want));
 
 test("a report that was read is gone until there is a new one", () => {
