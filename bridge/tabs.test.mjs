@@ -241,7 +241,7 @@ try {
   const start = async (env = {}) => {
     const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
       env: { ...process.env, HOME: dir, VOID_STATE_DIR: state, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
-        VOID_HOST: "127.0.0.1", VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", ...env },
+        VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", ...env },
       stdout: "ignore", stderr: "ignore",
     });
     await until(async () => (await fetch(`${at}/health`).catch(() => null))?.ok, "the bridge did not start");

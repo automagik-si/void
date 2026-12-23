@@ -46,6 +46,7 @@ const childEnv = {
   VOID_PORT: String(testPort),
   VOID_HTTPS_PORT: "0",
   VOID_HOST: "127.0.0.1",
+  VOID_KERNEL_URL: "http://127.0.0.1:1", // no world
   VOID_EMPTY: "1",
   VOID_MCP_REQUIRE_AUTH: "1",
   ARCA_VOID_DISABLE_WATCH: "1",

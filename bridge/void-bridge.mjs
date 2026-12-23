@@ -99,6 +99,11 @@ const HTTPS_PORT = Number(process.env.VOID_HTTPS_PORT || process.env.ARCA_VOID_H
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(HOME, ".local/state/void");
 const OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
 const OWNER_NAME = (process.env.VOID_OWNER_NAME || "Owner").trim();
+// A Void with a folder of its own also names its world. Otherwise a test or a trial run would write to the real one.
+if (!process.env.VOID_KERNEL_URL && (process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR)) {
+  console.error("[void-bridge] VOID_STATE_DIR is set, so VOID_KERNEL_URL must say which world this Void belongs to.");
+  process.exit(1);
+}
 const KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
 
 // A practice bridge fails here, before it listens, unless the kernel says its world is practice.

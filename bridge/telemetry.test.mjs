@@ -24,6 +24,7 @@ const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "void-bridg
   env: {
     ...process.env, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"),
     VOID_HOST: "127.0.0.1", VOID_PORT: String(port),
+    VOID_KERNEL_URL: "http://127.0.0.1:1", // no world
     VOID_EMPTY: "1", VOID_MCP_REQUIRE_AUTH: "0", ARCA_VOID_DISABLE_WATCH: "1",
   },
   stdout: "ignore", stderr: "inherit",
