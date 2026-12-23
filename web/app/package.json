@@ -16,9 +16,11 @@
     "check:here": "bun checks/here.mjs",
     "check:call": "bun checks/call.mjs",
     "check:terminal": "bun checks/terminal.mjs",
+    "check:voice": "bun checks/voice.mjs",
     "check:watch": "bun checks/watch.mjs",
     "check:queue": "bun checks/queue.mjs",
-    "check:phone": "bun checks/phone.mjs"
+    "check:phone": "bun checks/phone.mjs",
+    "check:update": "bun checks/update.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

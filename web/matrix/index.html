@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <link rel="icon" href="data:,">
   <title>Void</title>
+  <!-- The picture of the page before stays until this one is drawn (update.js). The browser asks for both before anything else is loaded. -->
+  <style>@view-transition { navigation: auto; }</style>
+  <script>addEventListener("pagereveal", (e) => { window.__voidHeld = e.viewTransition; e.viewTransition?.ready.catch(() => {}); });</script>
   <link rel="stylesheet" href="/ds/fonts.css" />
   <link rel="stylesheet" href="/ds/tokens.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm/css/xterm.css" />
@@ -19,6 +23,7 @@
   <link rel="stylesheet" href="/matrix/phone.css" />
   <link rel="stylesheet" href="/matrix/people.css" />
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
+  <link rel="stylesheet" href="/matrix/update.css" />
   <link rel="stylesheet" href="/matrix/small.css" />
 </head>
 <body>
@@ -40,7 +45,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="wordmark">Void</span>
-      <span id="void-version" hidden></span>
+      <button type="button" id="void-version" popovertarget="void-news" hidden></button>
     </div>
 
     <div class="top-actions">
@@ -121,6 +126,7 @@
   <script src="/matrix/purposes.js"></script>
   <script src="/matrix/cockpit.js"></script>
   <script src="/matrix/together.js"></script>
+  <script src="/matrix/update.js"></script>
   <script src="/matrix/dock.js"></script>
   <script src="/matrix/fleet.js"></script>
   <script src="/matrix/command-palette.js"></script>

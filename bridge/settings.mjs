@@ -10,6 +10,7 @@ const CHOICES = {
   history_days: choice(null, 1, 36_500, "How many days Void remembers what happened. Nothing said: for ever. A smaller number deletes what is older, for good."),
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
+  projects: { type: "object", default: {}, description: "Projects that no card names, and folders that belong to a project under another name: { project: [folder names] }. Work in any other folder counts as Other." },
 };
 
 /** Chosen once and still written down somewhere: it does nothing, and nothing is refused because of it. */
@@ -17,7 +18,8 @@ const NO_LONGER = { finished_card_minutes: { description: "No longer used." } };
 
 /** What holds now, from the data of the thing `settings`. */
 export function settingOf(data, name) {
-  const { minimum, maximum, default: standard } = CHOICES[name], value = data?.[name];
+  const { type, minimum, maximum, default: standard } = CHOICES[name], value = data?.[name];
+  if (type === "object") return value && typeof value === "object" ? value : standard;
   return Number.isInteger(value) && value >= minimum && value <= maximum ? value : standard;
 }
 

@@ -3,8 +3,8 @@
  *
  * Modular, independently toggleable capabilities powered by Alexandria (`https://llm.automagik.si/v1`):
  * - `stt`   : Streaming voice typing (`alex-stt`, ~223ms, auto PT-BR/EN)
- * - `tts`   : Agent spoken voice (`alex-tts-voxcpm2`, native 48 kHz WAV)
- * - `voice` : Hands-free duplex voice conversation (`alex-stt` -> `alex-voice` -> `alex-tts-voxcpm2`)
+ * - `tts`   : Agent spoken voice (`alex-tts`, native 48 kHz WAV)
+ * - `voice` : Hands-free duplex voice conversation (`alex-stt` -> `alex-voice` -> `alex-tts`)
  */
 
 import crypto from "node:crypto";
@@ -16,7 +16,7 @@ import path from "node:path";
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const DEFAULT_BASE_URL = (process.env.ALEXANDRIA_BASE_URL || process.env.ALEX_BASE_URL || "https://llm.automagik.si/v1").replace(/\/+$/, "");
 const DEFAULT_STT_MODEL = process.env.VOID_STT_MODEL || "alex-stt";
-const DEFAULT_TTS_MODEL = process.env.VOID_TTS_MODEL || "alex-tts-voxcpm2";
+const DEFAULT_TTS_MODEL = process.env.VOID_TTS_MODEL || "alex-tts";
 const DEFAULT_VOICE_MODEL = process.env.VOID_VOICE_MODEL || "alex-voice";
 const ALEX_SERVE_PORT = Number(process.env.VOID_ALEX_VOICE_PORT || 7789);
 const VOICE_STATE_DIR = path.join(HOME, ".local", "state", "void");
@@ -250,11 +250,12 @@ export async function transcribeAudioBuffer(audioBytes, { contentType = "audio/w
 
   const t0 = performance.now();
   try {
+    // The service hears one request after the other, and goes on with one that was given up: others may be before this one.
     const res = await fetch(`${creds.baseUrl}/audio/transcriptions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${creds.key}` },
       body: form,
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(90_000),
     });
     const latency_ms = Math.round(performance.now() - t0);
     if (!res.ok) {
@@ -274,6 +275,9 @@ export async function transcribeAudioBuffer(audioBytes, { contentType = "audio/w
     return { ok: false, status: 502, error: err?.message || "alexandria_stt_unreachable" };
   }
 }
+
+/** The voice runs on a card that is paid by the hour. So nothing asks for it but a reply that is to be spoken. */
+const NO_VOICE = "The spoken reply does not come. The voice sleeps when nobody uses it and takes about four minutes to wake, so try again later. The words are in the chat.";
 
 export async function synthesizeSpeech(text, { voice = null } = {}) {
   const creds = readAlexandriaCredentials();
@@ -300,7 +304,7 @@ export async function synthesizeSpeech(text, { voice = null } = {}) {
     const latency_ms = Math.round(performance.now() - t0);
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
-      return { ok: false, status: res.status, error: `alexandria_tts_${res.status}`, detail: detail.slice(0, 180), latency_ms };
+      return { ok: false, status: res.status, error: `alexandria_tts_${res.status}`, message: NO_VOICE, detail: detail.slice(0, 180), latency_ms };
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
     const contentType = res.headers.get("content-type") || "audio/wav";
@@ -315,7 +319,7 @@ export async function synthesizeSpeech(text, { voice = null } = {}) {
       latency_ms,
     };
   } catch (err) {
-    return { ok: false, status: 502, error: err?.message || "alexandria_tts_unreachable" };
+    return { ok: false, status: 502, error: err?.message || "alexandria_tts_unreachable", message: NO_VOICE };
   }
 }
 
@@ -369,7 +373,7 @@ export async function voiceChatTurn(userText, { ownerName = "Captain", copilotNa
 export default {
   id: "alexandria-voice",
   name: "Alexandria Voice",
-  description: "Streaming voice typing (alex-stt), spoken replies (alex-tts-voxcpm2), and hands-free voice conversation (alex-voice).",
+  description: "Streaming voice typing (alex-stt), spoken replies (alex-tts), and hands-free voice conversation (alex-voice).",
   defaultEnabled: true,
   capabilities: { stt: true, tts: true, voice: true },
   capabilityLabels: {
@@ -427,7 +431,7 @@ export default {
       }
       const body = await req.json().catch(() => ({}));
       const out = await synthesizeSpeech(body.text || "", { voice: body.voice || null });
-      if (out.ok && body.broadcast !== false) {
+      if (out.ok && body.broadcast !== false && (!human || human.role === "owner")) {
         broadcast({
           type: "voice_audio",
           clip_id: out.clip_id,
@@ -446,6 +450,7 @@ export default {
         return Response.json({ ok: false, error: "plugin_disabled: alexandria-voice.voice" }, { status: 403, headers: corsHeaders });
       }
       if (interactive && !human) return loginRequired();
+      if (human && human.role !== "owner") return Response.json({ ok: false, error: "owner_only" }, { status: 403, headers: corsHeaders }); // it is their conversation with the copilot
       const ct = req.headers.get("content-type") || "audio/wav";
       const buf = new Uint8Array(await req.arrayBuffer());
       const stt = await transcribeAudioBuffer(buf, { contentType: ct });

@@ -3,7 +3,7 @@
  *
  * An invitation is a link that works once, for a day at most, and only for that login. Who comes in with it is a person of
  * their own: an id, a name, a role (roles.mjs) and an end date. A new link for the same login signs in another of their
- * devices. Tailscale says who somebody is, at every request. Kept in a file of the state folder; of a link only its hash.
+ * devices, and so does a code from a device they are in on (away.mjs), which gives them no day more. Tailscale says who somebody is, at every request. Kept in a file of the state folder; of a link only its hash.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -63,6 +63,18 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
       save(); // first: a link that could not be crossed out must not let anybody in
       const { id, name, role, color, until } = next;
       return { sid: startInvitedSession({ id, name, role, color, login: next.login, until }), until };
+    },
+    /** Another device of somebody who is in: as they are now, and until the same day. */
+    another(login) {
+      const p = known(login);
+      if (!p) return null;
+      const { id, name, role, color, until } = p;
+      return { sid: startInvitedSession({ id, name, role, color, login: p.login, until }), until };
+    },
+    /** How many other devices this person is in on; `end`: no more. */
+    others(sid, id, end = false) {
+      const its = (one, key) => one.id === id && key !== sid;
+      return end ? endInvitedSessions(its) : invitedSessions(its).filter((one) => one.expiresAt > now()).length;
     },
     /** Who has this session, if it is this login's and the owner did not end it. */
     person(sid, login) {

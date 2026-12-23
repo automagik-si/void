@@ -1,10 +1,11 @@
 /**
  * What the page of somebody who is not the owner hears about people and conversations: who is there, what is said in the
  * rooms, and the direct conversations they are in themselves. The copilot, its agents and what they say stay with the owner.
+ * An admin has the agents, too. What the owner and the copilot say to each other nobody else ever gets.
  */
 import { isOwner, manages } from "./roles.mjs";
 
-const OWNERS = /^(copilot_|crew$|approvals?$|activity$|server_join$|voice_audio$|actor_left$)/;
+const OWNERS = /^(copilot_|crew$|approvals?$|activity$|server_join$|voice_(audio|missing)$|actor_left$)/;
 const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose", "here", "view"];
 
 const isPerson = (actor) => actor?.kind === "human";
@@ -13,18 +14,28 @@ const isIn = (thread, id) => String(thread).startsWith("room:") || (/^dm:/.test(
 /** A copilot's words for its own person also reach the room. They are not said to the room, unless it chose the room itself. */
 export const isAside = (m) => m.aside ?? /^copilot-/.test(m.sender_id || "");
 
-const THEIRS = /^(approvals?|phone|people)$/; // Arca's cards, the owner's devices and who is invited
+// Arca's cards, devices, who is invited, and all that is said between the owner and the copilot, aloud, too
+const THEIRS = /^(approvals?|phone|people|voice_(audio|missing)|copilot_.*)$/;
+
+/**
+ * The copilot as an admin's page has it: whose it is and how it looks. Not a word of its conversation, nor what it does now
+ * or where it runs. `asks` is whom the admin writes to when they ask it something: a talk of those two (void-bridge.mjs).
+ */
+export const shipFor = (s) => (s?.id ? { id: s.id, profile: s.profile, name: `${s.name} (${s.owner_name ? `${s.owner_name.split(" ")[0]}’s` : "the owner’s"})`, color: s.color, status: "connected", owner_id: s.owner_id || "owner", messages: [], asks: `copilot-${s.id}` } : null);
 
 /** `evt` for an admin (roles.mjs): all but what is the owner's alone, and what others say to each other. */
 export function forAdmin(evt, id) {
+  if (evt?.type === "copilot_state") return { type: evt.type, session: shipFor(evt.session), guest: !evt.session };
+  if (evt?.type === "phone" && evt.of === id) return { type: "phone" }; // a device of their own
   if (!evt || THEIRS.test(evt.type)) return null;
-  if ((evt.type === "message" && !isIn(evt.message.thread, id)) || (evt.type === "delivery" && !isIn(evt.thread, id))) return null;
+  const hears = (m) => isIn(m.thread, id) && !isAside(m);
+  if ((evt.type === "message" && !hears(evt.message)) || (evt.type === "delivery" && !isIn(evt.thread, id))) return null;
   const { active_conversation, ...rest } = evt; // who talks with whom
   const quiet = ({ speech, speech_at, ...actor }) => actor; // a person's last words, also those to one other person
   if (rest.actors) rest.actors = rest.actors.map(quiet);
   if (rest.type === "actor") rest.actor = quiet(rest.actor);
-  if (rest.messages) rest.messages = rest.messages.filter((m) => isIn(m.thread, id));
-  if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id));
+  if (rest.messages) rest.messages = rest.messages.filter(hears);
+  if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id)).map(({ last, ...t }) => (last && hears(last) ? { ...t, last } : t));
   return rest;
 }
 

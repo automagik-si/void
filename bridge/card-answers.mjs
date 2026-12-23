@@ -1,6 +1,6 @@
 /**
- * The answer on a card, of the owner or an admin, goes to whoever works on it, by the way words in an agent's panel take: a turn of the
- * copilot, which passes them on. The card sees how far it got as `live.answer`: { text, at, state, by }; `by` is an admin's name.
+ * The owner's answer on a card goes to whoever works on it, by the way words in an agent's panel take: a turn of the copilot,
+ * which passes them on. An admin's goes to the copilot itself, which decides what comes of it. The card sees how far it got as `live.answer`: { text, at, state, by }; `by` is an admin's name.
  */
 import { isOwner, manages } from "./roles.mjs";
 
@@ -37,7 +37,7 @@ export function createCardAnswers({
       if (taken) { show(thing.id, { text: said, ...taken, state: "waiting" }); return { ok: true }; }
       const crew = await agents();
       const its = namesOf(thing.data?.agent).map((n) => crew.find((a) => a.id === n || a.title === n)).filter(Boolean);
-      const agent = its.find((a) => !a.ended_at) ?? its[0] ?? null;
+      const agent = isOwner(human) ? its.find((a) => !a.ended_at) ?? its[0] ?? null : null;
       const title = String(thing.data?.title ?? thing.id).replace(/\s+/g, " ").trim().slice(0, 120);
       const words = `Answer on the card “${title}”: ${said}`;
       const one = { to: agent?.id ?? null, words, answer: { text: said, at: new Date().toISOString(), state: "on its way", ...(!isOwner(human) && { by: human.name }) } };

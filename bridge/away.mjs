@@ -8,7 +8,8 @@
  * A third one is for the owner's devices that Tailscale names no person for, because they carry a tag:
  *   VOID_AWAY_DEVICES  their Tailscale addresses, IPv4 and IPv6, with commas between them
  *
- * People the owner invited (people.mjs) come in with their own login, as themselves, and with a session of their own kind.
+ * People the owner invited (people.mjs) come in with their own login, as themselves, and with a session of their own kind. On a
+ * device they are in on they make the code for their next one, as the owner does on the computer.
  *
  * Being in the network is not being allowed: Void has terminals, so whoever gets in owns this computer. Every request
  * that was passed on, whatever it asks for, needs all of this:
@@ -26,7 +27,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { endPhoneSession, phoneSession, phonesSignedIn, startPhoneSession } from "./auth.mjs";
 import { qr } from "./qr.mjs";
-import { isOwner, ROLES } from "./roles.mjs";
+import { isOwner, manages, ROLES } from "./roles.mjs";
 
 const CODE_MS = 120_000, DOOR = "/auth/phone", COOKIE = "__Host-void_phone", GATE = "/auth/invite", BADGE = "__Host-void_person", MONTH = 30 * 24 * 3600;
 /** For who types the code: letters and digits nobody mixes up, 40 bits, and few tries. */
@@ -72,18 +73,32 @@ const COME_IN = `(() => {
       const r = await fetch("${GATE}", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
       if (r.ok) return location.replace("/matrix");
       button.hidden = true;
-      say("This link is over. Ask for a new one: each works once, for a day.");
+      say("This link is over. Ask for a new one: an invitation works once, for a day, and a code of your own once, for two minutes.");
     } catch { button.disabled = false; say("Void does not answer. Try again."); }
   };
-  if (!code) return say("This device is not signed in. Open the link you were sent, or ask for a new one.");
+  if (!code) {
+    const form = document.querySelector("form"), field = document.querySelector("input");
+    form.hidden = false;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await fetch("${GATE}", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: field.value }) });
+        if (r.ok) return location.replace("/matrix");
+        field.value = "";
+        say("That code does not work. Look again, or make a new one: each works once, for two minutes.");
+      } catch { say("Void does not answer. Try again."); }
+    };
+    return say("This device is not signed in. Open the link you were sent. Or, where you are in already, press your picture, then Open on your phone or Mac, and scan the code or type it here.");
+  }
   button.hidden = false;
-  say("You are invited to this Void. The link works once, so open it in the browser you want to use.");
+  say("This opens Void on this device. The link works once, so open it in the browser you want to use.");
 })();`;
-const pageOf = (inside, script) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Void</title>
+const pageOf = (inside, script) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Void</title><link rel="icon" href="data:,">
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;text-align:center;color:#372d49;background:#fffdfb;font:18px/1.5 system-ui,sans-serif}main{padding:24px;max-width:340px}h1{font:500 52px Georgia,serif;margin:0 0 20px}input,button{font:inherit;padding:12px;border-radius:14px;border:1px solid #8886;box-sizing:border-box;width:100%;margin-top:10px;background:none;color:inherit}input{text-align:center;text-transform:uppercase;letter-spacing:3px}button{background:#136879;color:#fff;border:0}@media(prefers-color-scheme:dark){body{color:#f9f2ff;background:#16121f}}</style></head>
 <body><main><h1>Void</h1><p role="status">One moment…</p>${inside}</main><script>${script}</script></body></html>`;
-const cspOf = (script) => `default-src 'none'; script-src 'sha256-${crypto.createHash("sha256").update(script).digest("base64")}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-const [SIGN_IN, INVITED] = [['<form hidden><input aria-label="The code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" required><button>Sign in</button></form>', SCRIPT], ['<button hidden>Come in</button>', COME_IN]]
+const cspOf = (script) => `default-src 'none'; script-src 'sha256-${crypto.createHash("sha256").update(script).digest("base64")}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+const FORM = '<form hidden><input aria-label="The code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" required><button>Sign in</button></form>';
+const [SIGN_IN, INVITED] = [[FORM, SCRIPT], [`<button hidden>Come in</button>${FORM}`, COME_IN]]
   .map(([inside, script]) => () => new Response(pageOf(inside, script), { headers: { ...quiet, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": cspOf(script) } }));
 
 const quiet = { "Cache-Control": "no-store" };
@@ -112,7 +127,26 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   // left on. It would look like a program of this computer, which needs no sign-in. A Void behind the owner's own proxy stays as it was.
   const alone = wanted || !publicOrigin || LOOPBACK.includes(new URL(publicOrigin).hostname);
   const asking = new WeakMap(), noted = new Set();
-  let pending = null; // the one code that works: { code, short, owner, until, tries }
+  // The one code of each person that works: "" for the owner, else their login -> { code, short, of, until, tries }. `of`: the session it was made in.
+  const codes = new Map();
+  function makeCode(login, of) {
+    const made = { code: crypto.randomBytes(16).toString("base64url"), short: Array.from({ length: 8 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join(""), of, until: now() + CODE_MS, tries: 0 };
+    codes.set(login, made);
+    // Behind a #, so that it is in no log and no preview of the address can use it up.
+    const link = `${at.origin}${login ? GATE : DOOR}#${made.code}`;
+    return { ok: true, link, qr: qr(link), address: at.origin, short: made.short.replace(/^.{4}/, "$&-"), for_ms: CODE_MS };
+  }
+  /** Uses up the code of this login: who made it, or null. */
+  function useCode(login, code) {
+    const p = codes.get(login);
+    if (!p || typeof code !== "string" || p.until <= now() || p.of.disconnect?.signal.aborted) return null;
+    if (!same(code, p.code) && !same(code.toUpperCase().replace(/[\s-]/g, ""), p.short)) {
+      if (++p.tries >= TRIES) codes.delete(login);
+      return null;
+    }
+    codes.delete(login);
+    return p.of;
+  }
 
   const note = (why) => { if (!noted.has(why)) { noted.add(why); log(`[void-bridge] refused from away: ${why}. Said once.`); } };
   const urlOf = (req) => { try { return new URL(req.url); } catch { return null; } };
@@ -146,28 +180,37 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   }
   async function comeIn(req, login) {
     const { code } = await req.json().catch(() => ({})) || {};
-    const entered = people.enter(login, code);
+    // By an invitation, or as another device of somebody who is in.
+    const maker = useCode(login, code), entered = maker ? people.another(login) : people.enter(login, code);
     if (!entered) return json({ ok: false, error: "code_over" }, 403);
     const before = sidOf(req, BADGE);
     if (before) people.leave(before);
     onEvent({ type: "people" });
+    if (maker) { noteDown(maker, req, new URL(req.url)); onEvent({ type: "phone", of: maker.id }); }
     return json({ ok: true }, 200, cookieOf(entered.sid, Math.floor((entered.until - now()) / 1000), BADGE));
+  }
+
+  /** /api/phone, for an invited person where they are in: a code for a next device of their own, and signing out all but this one. */
+  function ownDevices(req, person, sid) {
+    if (!manages(person)) return json({ ok: false, error: "owner_only" }, 403);
+    if (req.method === "POST") return json(makeCode(person.login, person), 200);
+    if (req.method === "DELETE") {
+      codes.delete(person.login);
+      if (people.others(sid, person.id, true)) onEvent({ type: "people" });
+      onEvent({ type: "phone", of: person.id });
+    }
+    return json({ ok: true, on: true, signed_in: people.others(sid, person.id) }, 200);
   }
 
   const sidOf = (req, name = COOKIE) => new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]+)(?:;|$)`).exec(req.headers.get("cookie") || "")?.[1];
 
   async function signIn(req) {
     const { code } = await req.json().catch(() => ({})) || {};
-    const p = pending;
-    if (!p || typeof code !== "string" || p.until <= now() || p.owner.disconnect?.signal.aborted) return json({ ok: false, error: "code_over" }, 403);
-    if (!same(code, p.code) && !same(code.toUpperCase().replace(/[\s-]/g, ""), p.short)) {
-      if (++p.tries >= TRIES) pending = null;
-      return json({ ok: false, error: "code_over" }, 403);
-    }
-    pending = null;
+    const owner = useCode("", code);
+    if (!owner) return json({ ok: false, error: "code_over" }, 403);
     const before = sidOf(req);
     if (before) endPhoneSession(before); // the same device again
-    const sid = startPhoneSession(p.owner);
+    const sid = startPhoneSession(owner);
     onEvent({ type: "phone" });
     return json({ ok: true }, 200, cookieOf(sid, MONTH));
   }
@@ -200,10 +243,13 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       if (path === "/auth/logout" && req.method === "POST") {
         if (invited) people.leave(sid); else endPhoneSession(sid);
         onEvent({ type: invited ? "people" : "phone" });
+        if (invited) onEvent({ type: "phone", of: person.id });
         return new Response(null, { status: 303, headers: { ...quiet, Location: invited ? GATE : DOOR, ...cookieOf("", 0, badge) } });
       }
-      if (path !== "/auth/session" && CLOSED.test(path)) return json({ ok: false, error: "only_on_the_computer" }, 404);
+      if (!invited && path === "/api/phone" && req.method === "GET") return json({ ok: true, on: false }, 200); // the page asks: codes are made on the computer
+      if (path !== "/auth/session" && !(invited && path === "/api/phone") && CLOSED.test(path)) return json({ ok: false, error: "only_on_the_computer" }, 404);
       if (invited) noteDown(person, req, url);
+      if (invited && path === "/api/phone") return closeUp(ownDevices(req, person, sid), path);
       asking.set(req, person);
       const res = await next(req, srv);
       return res && closeUp(res, path); // nothing to answer once it is a WebSocket
@@ -241,13 +287,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       if (url.pathname !== "/api/phone") return null;
       if (!isOwner(human)) return json({ ok: false, error: "owner_only" }, 403, corsHeaders);
       if (!on) return json({ ok: true, on: false }, 200, corsHeaders);
-      if (req.method === "POST") {
-        pending = { code: crypto.randomBytes(16).toString("base64url"), short: Array.from({ length: 8 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join(""), owner: human, until: now() + CODE_MS, tries: 0 };
-        // Behind a #, so that it is in no log and no preview of the address can use it up.
-        const link = `${at.origin}${DOOR}#${pending.code}`;
-        return json({ ok: true, link, qr: qr(link), address: at.origin, short: pending.short.replace(/^.{4}/, "$&-"), for_ms: CODE_MS }, 200, corsHeaders);
-      }
-      if (req.method === "DELETE") { pending = null; endPhoneSession(); onEvent({ type: "phone" }); }
+      if (req.method === "POST") return json(makeCode("", human), 200, corsHeaders);
+      if (req.method === "DELETE") { codes.delete(""); endPhoneSession(); onEvent({ type: "phone" }); }
       return json({ ok: true, on: true, signed_in: phonesSignedIn() }, 200, corsHeaders);
     },
   };

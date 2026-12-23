@@ -3,7 +3,7 @@
  * nothing and asks them for nothing. In <claude config>/projects/<project>/<session>/subagents/ each has
  * agent-<id>.meta.json and a transcript agent-<id>.jsonl, which only grows: only what was added is read.
  */
-import { manages } from "./roles.mjs";
+import { isOwner, manages } from "./roles.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -170,7 +170,7 @@ export function previewOf(text, ownPorts = []) {
 }
 
 /** What one reply used, and what that costs at the API's list price: null when the price is not known. */
-function countOf({ model, usage: u }) {
+export function countOf({ model, usage: u }) {
   const written = u.output_tokens || 0, fresh = u.input_tokens || 0, stored = u.cache_creation_input_tokens || 0, reused = u.cache_read_input_tokens || 0;
   const short = u.cache_creation?.ephemeral_5m_input_tokens || 0, long = u.cache_creation?.ephemeral_1h_input_tokens || 0;
   let price = PRICES.models[String(model).replace(/-\d{8}$/, "")];
@@ -193,11 +193,28 @@ function spentBy(replies) {
   return { tokens, cost_usd: cost === null ? null : Math.round(cost * 1e4) / 1e4 };
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, preview_at: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
+/**
+ * Time at work, one record of a transcript after the other: `a.last_at`, `a.active` and `a.waits`. A silence counts for five
+ * minutes at most, and what comes between the end of a turn and the next one is waiting, not work. Answers { from, ms }, the
+ * piece this record adds, or null.
+ */
+export function workTime(a, { type, timestamp: at, message }) {
+  if (!at) return null;
+  const blocks = Array.isArray(message?.content) ? message.content : [];
+  const from = Date.parse(a.last_at), ms = a.last_at && !a.waits ? Math.min(Math.max(0, Date.parse(at) - from), GAP_CAP_MS) : 0;
+  a.active += ms;
+  if (!(at < a.last_at)) a.last_at = at; // records of one moment can stand in another order: time never goes back
+  if (type === "assistant") a.waits = ["end_turn", "stop_sequence"].includes(message?.stop_reason) || blocks.some((b) => b.name === "SubagentHandback");
+  else if (!blocks.some((b) => b.type === "tool_result")) a.waits = false; // the answer to a handback begins nothing
+  return ms ? { from, ms } : null;
+}
+
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, waits: false, folder: null, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, preview_at: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
   const { type, timestamp: at, message, attachment } = record;
+  if (a.started_at && (type === "assistant" || type === "user" || attachment?.type === "queued_command")) workTime(a, record);
   const goOn = () => { a.end = null; a.report = null; a.reopened = true; };
   // `v` moves when an entry is new or changes: a panel asks for what moved.
   const add = (entry) => {
@@ -212,15 +229,12 @@ function take(a, record, ownPorts) {
     const text = typeof sent === "string" ? sent : sent.map((b) => b.text || "").join("");
     const words = cut(text.replace(WRAP, ""), WORDS);
     a.heard = [...a.heard, { at, words, n: add({ kind: "heard", text: words }).n }].slice(-HEARD);
-    a.last_at = at || a.last_at;
     if (a.end) goOn(); // it was given more to do
     return;
   }
   if ((type !== "assistant" && type !== "user") || record.isMeta || !message) return;
-  a.started_at ||= at || null;
-  // As estimate.mjs counts it. Records of one moment can stand in another order: time never goes back.
-  if (at && a.last_at) a.active += Math.min(Math.max(0, Date.parse(at) - Date.parse(a.last_at)), GAP_CAP_MS);
-  if (at && !(at < a.last_at)) a.last_at = at;
+  if (!a.started_at && at) { a.started_at = at; workTime(a, record); }
+  a.folder ??= record.cwd ?? null;
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
   const said = (text) => { const url = previewOf(text, ownPorts); if (url) Object.assign(a, { preview_url: url, preview_at: at }); };
   const end = (state) => {
@@ -441,7 +455,7 @@ export function createCrew({
     const end = a.end || (meta.finished && !a.reopened ? { state: "done", at: last_at } : null);
     const state = end?.state || (silent(last_at) ? "quiet" : "working");
     const one = {
-      id, color: a.color, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
+      id, color: a.color, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null, folder: a.folder,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at, active_ms: a.active,
       doing: end ? "" : a.doing, now: a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
@@ -564,13 +578,14 @@ export function createCrew({
   }
 
   return {
+    root,
     list,
     watch,
     copilot,
     past,
     /** What the person wrote to this agent and has not reached it yet; null when nothing is known of the agent. */
     waiting(id) { const a = current?.records.get(id); return a ? logOf(a, wrote(id), a.seq).waiting : null; },
-    /** GET /api/crew, /api/crew/<id>/log?after=&printed and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */
+    /** GET /api/crew, /api/crew/<id>/log?after=&printed and /api/crew/<id>/log/<entry>, for who manages this Void. Watching starts when somebody first looks. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
       const route = /^\/api\/crew(?:\/([\w-]+)\/log(?:\/(\d+))?)?$/.exec(url.pathname);
       if (!route || req.method !== "GET") return null;
@@ -584,7 +599,10 @@ export function createCrew({
       const line = a && entry ? a.log.find((e) => e.n === Number(entry) && e.kind === "tool") : null;
       if (!a || (entry && !line)) return Response.json({ ok: false, error: "not_found", message: "This is not kept any more." }, { status: 404, headers });
       if (line) return Response.json({ ok: true, input: line.input, output: line.output ?? null }, { headers });
-      return Response.json({ ok: true, ...logOf(a, wrote(id), Number(url.searchParams.get("after")), url.searchParams.has("printed")) }, { headers });
+      const log = logOf(a, wrote(id), Number(url.searchParams.get("after")), url.searchParams.has("printed"));
+      // What an agent was told is the owner's and the copilot's: a brief repeats what the owner said.
+      if (!isOwner(human)) Object.assign(log, { entries: log.entries.map((e) => (e.kind === "heard" ? { n: e.n, at: e.at, kind: e.kind, from: "copilot", text: "" } : e)), waiting: [] });
+      return Response.json({ ok: true, ...log }, { headers });
     },
     close() {
       clearInterval(tick);

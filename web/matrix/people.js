@@ -78,6 +78,7 @@ window.VoidPeople = (() => {
 
   const quietly = () => void look().catch(() => {});
   addEventListener("matrix-viewer-ready", quietly);
+  quietly();
   addEventListener("void-sse-event", (e) => { if (e.detail?.type === "people") quietly(); });
   return {
     /** Whether invitations go by the private address: then it asks for whom. */

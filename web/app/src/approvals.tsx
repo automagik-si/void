@@ -34,14 +34,16 @@ export function Approvals({ place }: { place: HTMLElement }) {
   const challenge = useRef<{ id: string; bytes: ArrayBuffer } | null>(null);
 
   const load = useCallback(async () => {
+    if (window.VoidViewer?.()?.role !== "owner") return setList(EMPTY); // nobody else has any
     try { const d = await (await fetch("/api/approvals", { cache: "no-store" })).json(); setList(d.ok ? d : EMPTY); } catch { /* the next event asks again */ }
   }, []);
   useEffect(() => {
     void load();
     const onEvent = (e: Event) => { const t = (e as CustomEvent).detail?.type; if (t === "init" || t === "approvals" || t === "approval") void load(); };
     addEventListener("void-sse-event", onEvent);
+    addEventListener("matrix-viewer-ready", load);
     const fresh = setInterval(load, 60_000); // a statement may be signed for some minutes only
-    return () => { removeEventListener("void-sse-event", onEvent); clearInterval(fresh); };
+    return () => { removeEventListener("void-sse-event", onEvent); removeEventListener("matrix-viewer-ready", load); clearInterval(fresh); };
   }, [load]);
 
   const card = list.cards[0];

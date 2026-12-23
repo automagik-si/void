@@ -64,6 +64,11 @@ assert.equal((await live("two")).answer.state, "delivered");
 await things.put({ id: "two", data: { ...things.get("two").data, note: "blue" } });
 assert.deepEqual(await live("two"), { doing: "Mixing" });
 
+// An admin's goes to the copilot, not to the agent.
+await say("two", { text: "red" }, { id: "human-c", name: "Cy", role: "admin" });
+assert.deepEqual([sent[1].by, sent[1].to, (await live("two")).answer.by], ["Cy", null, "Cy"]);
+sent.splice(1);
+
 // An ended agent still gets it; where no subagent works it is the copilot's, whose terminal may refuse it.
 await say("over", { text: "again" });
 await say("none", { text: "go" });

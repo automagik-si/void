@@ -131,9 +131,11 @@ try {
   for (const route of ["/matrix/matrix.js", "/ds/fonts.css", "/api/hc/terminals", "/api/copilot", "/api/version"]) assert.equal((await send(route, phone)).status, 200, route);
   assert.equal((await (await send("/chat", writes, "POST", { text: "from the phone" })).json()).message.sender_id, "owner");
   // The agents' ways in and every other sign-in stay on the computer.
-  for (const route of ["/mcp", "/mcp/", "/api/agent/mint-claim", "/api/agent/claim", "/auth/agent/pair", "/auth/agent/pair/poll", "/auth/oidc/start", "/auth/oidc/callback", "/auth/window", "/signin", "/join/x", "/.well-known/oauth-protected-resource", "/api/mcp/join-config", "/api/phone"]) {
+  for (const route of ["/mcp", "/mcp/", "/api/agent/mint-claim", "/api/agent/claim", "/auth/agent/pair", "/auth/agent/pair/poll", "/auth/oidc/start", "/auth/oidc/callback", "/auth/window", "/signin", "/join/x", "/.well-known/oauth-protected-resource", "/api/mcp/join-config"]) {
     for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, writes, method)).status, 404, `closed to the phone: ${method} ${route}`);
   }
+  assert.deepEqual(await (await send("/api/phone", phone)).json(), { ok: true, on: false }, "the page asks, and is told that codes are not made there");
+  for (const method of ["POST", "DELETE", "PUT"]) assert.equal((await send("/api/phone", writes, method)).status, 404, `closed to the phone: ${method} /api/phone`);
   assert.equal((await (await send("/api/approvals/approve", { ...writes, "content-type": "application/json" }, "POST", {})).json()).error, "other_window", "an approval from the phone");
 
   // ---- Another website, or a neighbour's page: the browser sends the phone's cookie along ----

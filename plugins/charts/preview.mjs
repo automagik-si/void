@@ -1,7 +1,8 @@
 /**
- * The charts, drawn by the real engine, to look at while their face is written: `bun plugins/charts/preview.mjs`, after
- * `bun run build` in web/app. A change of charts.tsx shows at once. It says its address. `?set=` is one of the names in
- * SETS, `?w=1000` the width, `?z=0.5` how near, `?night`, `?days=30`. REAL=<file> gives a list of real runs' points.
+ * The report and the charts, drawn by the real engine, to look at while their faces are written: `bun plugins/charts/preview.mjs`,
+ * after `bun run build` in web/app. A change of a face shows at once. It says its address. `?thing=` is `report` (usual),
+ * `all-charts` or one chart, `?set=` one of the names in SETS, `?w=1000` the width, `?z=0.5` how near, `?night`, `?days=30`,
+ * `?other=Harbour` a project that stands as "Other". REAL=<file> gives a list of real points: { id, kind, at, data }.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -11,7 +12,7 @@ import { createWorld } from "../../web/app/checks/world.mjs";
 import past from "../history/plugin.mjs";
 import plugin from "./plugin.mjs";
 
-const HERE = import.meta.dir, APP = path.join(HERE, "../../web/app"), FACE = path.join(HERE, "charts.tsx");
+const HERE = import.meta.dir, APP = path.join(HERE, "../../web/app");
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, iso = (t) => new Date(t).toISOString();
 
 // ---- Made-up work ----
@@ -37,6 +38,24 @@ function month(days, now = Date.now(), seed = 7) {
   }
   return out;
 }
+/** What the days of these runs come to, by made-up projects, as plugins/history/work.mjs would write them, and some proof. */
+const PROJECTS = ["Harbour", "Library", "Garden", "Letters", "Orchard", "Bakery", "Workshop"];
+function around(points) {
+  const days = new Map(), next = dice(11), key = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const lasts = [...new Map(points.map((p) => [p.id, p])).values()], named = new Map(lasts.map(({ id, data }) => [id, data.who === "copilot" ? "Orchestration" : (JOBS.indexOf(data.title) + 1) % 8 ? PROJECTS[Math.floor(JOBS.indexOf(data.title) ** 1.5) % 7] ?? "Harbour" : "Other"]));
+  for (const { id, data } of lasts) {
+    const start = Date.parse(data.started_at), name = named.get(id), length = data.active_ms;
+    for (let t = start; t < start + length; t += MIN) {
+      const day = key(t), d = days.get(day) ?? days.set(day, { day, busy: new Set(), its: new Map() }).get(day), minute = new Date(t).getHours() * 60 + new Date(t).getMinutes(), tone = PROJECTS.indexOf(name);
+      const p = d.its.get(name) ?? d.its.set(name, { name, ...(tone >= 0 && { tone }), active_ms: 0, cost_usd: 0, runs: 0, slots: Array(48).fill(0), ...(name === "Harbour" && { landed: 2 + Math.floor(next() * 14) }) }).get(name);
+      d.busy.add(minute); p.slots[Math.floor(minute / 30)]++; p.active_ms += MIN; p.cost_usd += (data.cost_usd * MIN) / length;
+      if (t === start) p.runs++;
+    }
+  }
+  const work = [...days.values()].map(({ day, busy, its }) => ({ id: `work-${day}`, kind: "work", at: Math.min(Date.now(), new Date(`${day}T23:59:59`).getTime()), data: { day, clock_ms: busy.size * MIN, projects: [...its.values()].map((p) => ({ ...p, cost_usd: Math.round(p.cost_usd * 100) / 100 })) } }));
+  const cards = PROJECTS.slice(0, 2).flatMap((project, n) => [[-40 * DAY, 2], [-3 * HOUR, 9 - n * 5]].map(([back, ready]) => ({ id: `card-${n}`, kind: "task", at: Date.now() + back, data: { title: project, project, results: Array.from({ length: 12 }, (_, i) => ({ text: "It works", state: i < ready ? "checked" : "open" })) } })));
+  return [...points.map((p) => ({ ...p, data: { ...p.data, project: named.get(p.id) } })), ...work, ...cards].sort((a, b) => a.at - b.at);
+}
 const now = Date.now();
 const going = (minutes = 42) => run("run-live", { title: "Fix the sign-in", start: Date.now() - minutes * MIN, length: minutes * MIN, cost: minutes * 0.12, over: false });
 const SETS = {
@@ -49,6 +68,11 @@ const SETS = {
     const all = SETS.month(), last = [...new Set(all.map((p) => p.id))].filter((id) => id !== "run-live").slice(-6), its = last.map((id) => all.filter((p) => p.id === id));
     return [...all.filter((p) => !last.includes(p.id)), ...its.map((one) => one[0]), ...Array.from({ length: 300 }, (_, n) => its.flatMap((one) => [one[0], one.at(-1)].map((p) => ({ ...p, at: now - (300 - n) * 1000 })))).flat()];
   },
+  /** The same month, where the last jobs had a third too much written down at first. */
+  right: () => {
+    const all = SETS.month(), last = [...new Set(all.map((p) => p.id))].filter((id) => id !== "run-live").slice(-6);
+    return all.flatMap((p) => (last.includes(p.id) && p.data.ended_at ? [{ ...p, data: { ...p.data, cost_usd: p.data.cost_usd * 1.33, active_ms: p.data.active_ms * 1.33 } }, p] : [p]));
+  },
 };
 if (!SETS.real) delete SETS.real;
 const usual = SETS.real ? "real" : "month";
@@ -59,19 +83,21 @@ if (!built.success) throw new AggregateError(built.logs);
 const script = (await built.outputs[0].text()).replaceAll("/api/things", `${base}/api/things`).replaceAll("/matrix/dist/face.html", `${base}/face.html`);
 
 const rooms = new Map(); // set -> its own small world
-async function room(name, days) {
+async function room(name, days, other) {
   const listeners = new Set(), world = createWorld();
   const things = createThings({ kernelUrl: "http://world", fetch: world, onEvent: (e) => listeners.forEach((f) => f(e)) });
-  const face = async () => { for (const [kind, k] of Object.entries(plugin.kinds)) { const out = await things.define({ kind, ...k, face: fs.readFileSync(FACE, "utf8") }); if (!out.ok) console.error(out.message); } };
+  const face = async () => { for (const [kind, k] of Object.entries(plugin.kinds)) { const out = await things.define({ kind, ...k, face: fs.readFileSync(path.join(HERE, k.face), "utf8") }); if (!out.ok) console.error(out.message); } };
   await face();
   for (const [kind, { face: _, ...k }] of Object.entries(past.kinds)) await things.define({ kind, ...k });
-  for (const { id, at, data } of SETS[name]()) await world("http://world/objects", { body: JSON.stringify({ id, kind: "run", data: { ...data, as_of: at } }) });
+  await things.define({ kind: "task", label: "Task", schema: {} });
+  const all = SETS[name]();
+  for (const { id, at, data, kind = "run" } of name === "real" ? all : around(all)) await world("http://world/objects", { body: JSON.stringify({ id, kind, data: { ...data, as_of: at } }) });
   for (const kind of Object.keys(plugin.kinds)) things.onAct(kind, (name, args, thing) => things.change(thing.id, plugin.act({ name, args })));
-  for (const t of plugin.things) await things.put({ ...t, data: { ...t.data, ...(days && t.kind === "charts" && { days }) } });
+  for (const t of plugin.things) await things.put({ ...t, data: { ...t.data, ...(days && t.kind !== "chart" && { days }), ...(other && t.kind === "report" && { as_other: [other] }) } });
   return { things, listeners, face, still: name !== "day" };
 }
-const get = (from) => { const set = from.get("set"), name = Object.hasOwn(SETS, set) ? set : usual, days = Number(from.get("days")) || 0, key = `${name} ${days}`; if (!rooms.has(key)) rooms.set(key, room(name, days)); return rooms.get(key); };
-fs.watch(HERE, (_, file) => { if (file === "charts.tsx") for (const r of rooms.values()) void r.then((x) => x.face()).catch(() => {}); });
+const get = (from) => { const set = from.get("set"), name = Object.hasOwn(SETS, set) ? set : usual, days = Number(from.get("days")) || 0, other = from.get("other"), key = `${name} ${days} ${other}`; if (!rooms.has(key)) rooms.set(key, room(name, days, other)); return rooms.get(key); };
+fs.watch(HERE, (_, file) => { if (file?.endsWith(".tsx")) for (const r of rooms.values()) void r.then((x) => x.face()).catch(() => {}); });
 
 // A job at work costs a little more every now and then, as it would.
 setInterval(async () => {
@@ -97,7 +123,7 @@ const server = Bun.serve({
         nav { display: flex; gap: 20px; justify-content: center; align-items: center; font: 15px "DM Sans", system-ui, sans-serif; color: var(--space-muted); padding: 18px } nav a { color: var(--space-ink) }
         </style><body><nav>${made ? "<b>These numbers are made up, to try the look.</b>" : "These are the real numbers so far."}
         ${SETS.real ? `<a href="${to(made ? { set: null } : { set: "month" })}">${made ? "Show the real numbers" : "Show a made-up full month"}</a>` : ""}<a href="${to({ night: night ? null : "1" })}">${night ? "Day" : "Night"}</a><a href="${to({ z: z === 1 ? "0.5" : null })}">${z === 1 ? "From further away" : "Nearer"}</a></nav>
-        <div id="canvas"><div id="charts" data-thing="${q.get("thing") ?? "all-charts"}"></div></div><script type="module" src="${base}/page.js"></script>`, { headers: { "Content-Type": "text/html" } });
+        <div id="canvas"><div id="charts" data-thing="${q.get("thing") ?? "report"}"></div></div><script type="module" src="${base}/page.js"></script>`, { headers: { "Content-Type": "text/html" } });
     }
     if (url.pathname === `${base}/page.js`) return new Response(script, { headers: { "Content-Type": "text/javascript" } });
     if (url.pathname === `${base}/face.html`) return new Response(Bun.file(path.join(APP, "../matrix/dist/face.html")), { headers: { "Content-Security-Policy": "sandbox allow-scripts" } });

@@ -51,6 +51,8 @@ function write(words: string) {
 addEventListener("input", (e) => { if (e.target === field()) { keep(state.tabs.at, field()!.value); if (state.failed) set({ failed: "" }); } });
 
 const guest = () => Boolean(window.VoidChatState?.guest);
+/** Whom an admin asks in Claude's place: the owner's copilot, in a talk of their own. The agents they only watch. */
+const talk = () => window.VoidChatState?.talk;
 /** Changes the tabs. Half-written words stay with those they are for, also when their tab closes. */
 function turn(tabs: Tabs) {
   const before = state.tabs.at, input = field(), moved = tabs.at !== before;
@@ -80,6 +82,11 @@ export const showRoom = (room: boolean) => set({ room });
 
 async function post(aim: Aim, text: string) {
   if (aim.to === "person") return say(threadWith(aim.id), text);
+  const asked = talk();
+  if (asked) {
+    if (aim.to === "agent") throw new Error("Only the owner writes to it.");
+    return say(threadWith(asked), text);
+  }
   const whom = aim.to === "agent" ? { agent: aim.id } : { card: aim.card?.id };
   const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom }) });
   const d = await r.json();
@@ -154,7 +161,9 @@ function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
     const press = (id: string | null | undefined, named?: string | null) => {
       const { agents, find } = now.current, card = id ? find(id) : null, one = card ? undefined : agents.find((a) => a.id === named);
       if (guest() || !(card || one)) return false;
-      go(card ? aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents) : { to: "agent", id: one!.id, title: one!.title });
+      const aim: Aim = card ? aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents) : { to: "agent", id: one!.id, title: one!.title };
+      if (talk() && aim.to === "claude") return false; // their talk has no part for each card
+      go(aim);
       return true;
     };
     const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY, behind: Boolean((e.target as Element).closest('.va:is([data-form="short"], [data-form="line"])')) }; };
@@ -233,6 +242,10 @@ type Chat = NonNullable<Window["VoidChatState"]>;
 /** Claude's own tab has the answers that no card's tab has. That words were passed on to an agent is no answer. */
 function shownOf(aim: Aim, tabs: Tabs, chat: Chat, agents: Agent[], threads: Map<string, Words[]>): Omit<Shown, "sign"> {
   const key = keyOf(aim);
+  if (aim.to === "claude" && chat.talk) {
+    const last = threads.get(threadWith(chat.talk))?.findLast((m) => m.sender_id === chat.talk);
+    return { aim, key, name: chat.name, dot: chat.color, mark: last?.id ?? "", doing: "", line: last?.text ?? "" };
+  }
   if (aim.to === "claude") {
     const cards = tabs.list.flatMap((a) => (a.to === "claude" && a.card ? [a.card.id] : [])), { card } = aim;
     const last = turnsOf(chat.messages, (m) => (card ? m.about?.id === card.id : !m.to && !cards.includes(m.about?.id ?? "")), !card).findLast((m) => m.from === "copilot");
@@ -276,13 +289,13 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   const box = chat.host.parentElement;
   const { small, inside } = useFold(box);
   const aim = openOf(tabs), person = aim.to === "person" ? aim.id : null;
-  const all = allOf(tabs).filter((a) => !chat.guest || a.to === "person").map((a): Shown => {
+  const all = allOf(tabs).filter((a) => (chat.guest ? a.to === "person" : !(chat.talk && a.to === "claude" && a.card))).map((a): Shown => {
     const shown = shownOf(a, tabs, chat, agents, rooms.threads), known = seen[shown.key];
     const state = a.to === "agent" && agents.find((g) => g.id === a.id)?.state;
     return { ...shown, sign: known !== undefined && known !== shown.mark ? "new" : state === "done" || state === "failed" ? state : undefined };
   });
   const open = all.find((t) => t.key === tabs.at);
-  const about = aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
+  const about = !chat.talk && aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
   const now = useMinute(agents.some((a) => a.leads));
   const here = whoIsHere({ me: window.VoidViewer?.()?.id, actors: rooms.actors, agents, now,
     copilot: chat.guest ? null : { name: chat.name, color: chat.color, connected: window.VoidCopilot?.get()?.status === "connected", busy: Boolean(chat.doing || chat.streaming), stuck: Boolean(chat.stuck) } });
@@ -301,7 +314,8 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
     history.replaceState(history.state, "", url);
     if (who.id !== me) go({ to: "person", id: who.id, title: who.name });
   }, [rooms.actors]);
-  useEffect(() => { if (person) void readThread(threadWith(person)); }, [person]);
+  const other = person ?? (aim.to === "claude" ? chat.talk : undefined);
+  useEffect(() => { if (other) void readThread(threadWith(other)); }, [other]);
   useEffect(() => {
     const onPoof = (e: Event) => turn(withoutCard(state.tabs, (e as CustomEvent).detail.card, (key) => Boolean(key === state.tabs.at ? field()?.value : draftOf(key))));
     addEventListener("void-poof", onPoof);
@@ -317,7 +331,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   // The field is built again now and then (copilot.js): it says whom it is for, and has their words, each time.
   useLayoutEffect(() => {
     if (!box) return;
-    box.dataset.to = chat.guest && aim.to !== "person" ? "nobody" : about ? "card" : aim.to;
+    box.dataset.to = chat.guest && aim.to !== "person" ? "nobody" : about ? "card" : chat.talk && aim.to === "agent" ? "watched" : aim.to;
     if (open?.color) box.style.setProperty("--who", open.color); else box.style.removeProperty("--who");
     chat.host.setAttribute("role", "tabpanel");
     const input = field();
@@ -334,9 +348,10 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
-      {aim.to === "claude" ? claude(aim.card?.id)
+      {aim.to === "claude" && chat.talk ? <RoomTalk words={rooms.threads.get(threadWith(chat.talk)) ?? []} quiet="Ask it something. It answers here, apart from what it talks about with its owner." />
+        : aim.to === "claude" ? claude(aim.card?.id)
         : aim.to === "agent" && lead ? <LeadWords key={aim.id} agent={lead} />
-        : aim.to === "agent" ? <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />
+        : aim.to === "agent" ? <><AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />{chat.talk && <p className="ac-quiet">Only the owner writes to it. You can ask {chat.name}.</p>}</>
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
       <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
     </div>

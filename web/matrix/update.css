@@ -1,0 +1,59 @@
+/* The version at the top, and how a new one arrives (update.js). */
+#void-version {
+  --uv-a: #0f8fb3; --uv-b: #14a37f; --uv-c: #7a63d8;
+  appearance: none; display: inline-flex; align-items: center; min-height: 28px; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8px; background: none;
+  color: var(--space-muted); font: 500 11px/18px "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: pre; cursor: pointer; transition: color .5s ease;
+}
+:root:not([data-theme="day"]) #void-version { --uv-a: #6ad2f8; --uv-b: #33d6a8; --uv-c: #b9a6ff; }
+#void-version:is(:hover, [data-is="new"], [data-is="waits"]) { color: var(--space-accent); }
+:is(#void-version, .uv-line):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 1px; }
+#void-version::after { content: attr(data-word); margin-left: 10px; font: 500 13px/18px "DM Sans", system-ui, sans-serif; }
+#void-version:not([data-word])::after, #void-version[data-word=""]::after { content: none; }
+#void-version:is([data-is="updating"], [data-is="lost"]) { animation: uvBreathe 2.6s ease-in-out infinite; }
+@keyframes uvBreathe { 50% { opacity: .42; } }
+.uv-sign { position: relative; display: inline-grid; height: 18px; overflow: clip; overflow-clip-margin: 2px; }
+.uv-sign i { grid-area: 1 / 1; font-style: normal; }
+/* The tag says that a new version waits: one sign for it is enough. */
+body:has(#void-version[data-is="waits"]) #hmr-badge { display: none; }
+
+/* From the old page to the new one: the picture of the old stays until the new is drawn under it, and then goes. By itself after 3 s at the latest. */
+::view-transition { pointer-events: none; }
+::view-transition-group(root) { animation: none; }
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; mix-blend-mode: normal; animation: uvHold 3s linear both; }
+:root.uv-drawn::view-transition-old(root) { animation: uvGone .24s ease both; }
+@keyframes uvHold { 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes uvGone { from { opacity: 1; } to { opacity: 0; } }
+
+.uv-light { position: absolute; inset: 0; pointer-events: none; }
+
+.uv-said { min-width: 0; }
+.uv-said:has([hidden]) { position: absolute; } /* takes no room in the bar */
+.uv-line {
+  appearance: none; display: block; max-width: min(620px, 46vw); min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--space-ink); font: 500 14px/1.35 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer;
+}
+
+#void-news {
+  position: fixed; inset: var(--top, 60px) auto auto var(--left, 20px); box-sizing: border-box; width: min(420px, 100vw - 28px); max-height: calc(100dvh - var(--top, 60px) - 20px); margin: 0; padding: 18px 20px 14px; overflow-y: auto;
+  border: 0; border-radius: 20px; background: var(--vc-panel); color: var(--space-ink); box-shadow: 0 0 0 1px var(--vc-line), var(--lift); font: 400 15px/1.4 "DM Sans", system-ui, sans-serif;
+}
+#void-news h2 { margin: 0 0 8px; font: 600 15px/1.3 "DM Sans", system-ui, sans-serif; }
+#void-news ol { margin: 0; padding: 0; list-style: none; }
+#void-news li { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; padding: 10px 0; }
+#void-news li + li { border-top: 1px solid var(--vc-line); }
+#void-news p { grid-area: 1 / 1 / 2 / 3; margin: 0; overflow-wrap: anywhere; }
+#void-news :is(b, time) { color: var(--space-muted); font: 500 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; }
+#void-news [data-new] b { color: var(--space-accent); }
+
+/* A phone: as in small.css. The line stands under the bar, where it has room. */
+@media (max-width: 780px), (max-height: 500px) and (pointer: coarse) {
+  #void-version { min-width: 44px; min-height: 44px; }
+  .uv-said { position: absolute; }
+  .uv-line {
+    position: fixed; z-index: 1; top: calc(58px + env(safe-area-inset-top, 0px)); left: 14px; right: 14px; max-width: none; width: fit-content; min-height: 44px; padding: 10px 16px; border-radius: 16px;
+    background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), var(--lift); font-size: 15px; white-space: normal;
+  }
+  #void-news { left: 14px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { #void-version { animation: none !important; transition: none; } }

@@ -9,6 +9,10 @@ import { createThings } from "./things.mjs";
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-plugins-test-"));
 const pluginsDir = path.resolve(import.meta.dir, "..", "plugins");
 const events = [];
+// The voice that speaks is asleep.
+const asked = [], asleep = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { asked.push([new URL(req.url).pathname, (await req.json()).model]); return new Response("starting", { status: 503 }); } });
+Object.assign(process.env, { ALEXANDRIA_BASE_URL: asleep.url.origin, ALEX_API_KEY: "made-up" });
+delete process.env.VOID_TTS_MODEL;
 
 try {
   const host = await createPluginHost({
@@ -23,6 +27,12 @@ try {
   assert.ok(v, "alexandria-voice plugin must be discovered");
   assert.equal(v.enabled, true);
   assert.deepEqual(v.capabilities, { stt: true, tts: true, voice: true });
+
+  // Nothing wakes the voice but a reply that is to be spoken, once; and it says in words that it does not come
+  assert.deepEqual(asked, []);
+  const silent = await host.get("alexandria-voice").synthesizeSpeech("Good morning.");
+  assert.deepEqual([silent.ok, asked], [false, [["/audio/speech", "alex-tts"]]]);
+  assert.match(silent.message, /takes about four minutes to wake.+The words are in the chat/);
 
   // 2. Toggle single capability (`tts`) OFF -> persisted + blocks /api/voice/speak with 403
   const offTts = host.toggle({ id: "alexandria-voice", capability: "tts", value: false });
@@ -57,6 +67,7 @@ try {
 
   console.log("ALL VOID MODULAR PLUGIN TESTS PASSED (3/3)");
 } finally {
+  asleep.stop(true);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 

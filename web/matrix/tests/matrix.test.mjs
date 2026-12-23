@@ -101,17 +101,18 @@ test("an agent's orders go to the one chat, and see only conversations with some
 });
 
 test("theme toggles and a new version waits for the current draft", async () => {
-  const { get, ids, root, stream, version, reloads } = page();
+  const { get, ids, root, stream, events, version, reloads } = page();
   get("btn-theme").handlers.click();
   assert.equal(get("btn-theme").textContent, "Day");
   get("btn-theme").handlers.click();
   assert.equal(root["data-theme"], "day");
   await stream.onopen();
-  assert.equal(get("void-version").textContent, "v1");
+  assert.deepEqual([events.at(-1).type, plain(events.at(-1).detail)], ["void-version", { version: "1", commit: "first", waits: false }]);
   ids.set("cs-input", { value: "Still writing" });
   version.commit = "second";
   await stream.onopen();
   assert.equal(reloads(), 0);
+  assert.equal(events.at(-1).detail.waits, true, "the page can say that a new version waits");
   get("cs-input").value = "";
   await stream.onopen();
   assert.equal(reloads(), 1);
@@ -155,6 +156,7 @@ test("only the visible copilot picker schedules the onboarding renderer", () => 
   env.requestAnimationFrame = fn => { callbacks.set(++id, fn); return id; };
   env.cancelAnimationFrame = key => callbacks.delete(key);
   env.VoidFleet = { setHangar() {}, draw() { draws++; } };
+  env.navigator = {};
   env.addEventListener = (type, fn) => { if (type === "void-sse-event") receive = fn; };
   Object.assign(env.document, {
     readyState: "loading", addEventListener() {}, querySelector: () => null,

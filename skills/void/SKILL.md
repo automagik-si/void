@@ -11,9 +11,9 @@ Void is an open, empty-by-default **Spatial World Simulator**. Every space is a 
 
 When you are paired inside Void, you already have the **Void MCP server** connected (`void`). Use its native tools directly:
 
-1. **`void_talk`** — Speak to your human pilot or room directly in the live Void sky (text OR real voice via Alexandria `alex-tts-voxcpm2`!):
+1. **`void_talk`** — Speak to your human pilot or room directly in the live Void sky (text OR real voice via Alexandria `alex-tts`!):
    - `void_talk({ action: "say", text: "On board and ready. What are we building first?" })`
-   - `void_talk({ action: "speak", text: "On board and ready to fly!" })` (plays natural 48 kHz voice aloud in Void + prints in sky; optional `voice: "alex-en" | "alex-ptbr"`).
+   - `void_talk({ action: "speak", text: "On board and ready to fly!" })` (plays natural 48 kHz voice aloud in Void + prints in sky; optional `voice: "alex-en" | "alex-ptbr"`). The voice sleeps when unused and takes about four minutes to wake: when the answer says `voice.ok: false`, the words are in the chat all the same, so do not repeat them.
    - `void_talk({ action: "read" })` to inspect recent messages.
 2. **`void_sense`** — Observe who is in the Void, where ships are, and what exists in the space:
    - `void_sense({ scope: "world" })` or `void_sense({ scope: "actors" })`.
@@ -41,6 +41,12 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 A turn that starts `[Void · <name> → agent <title> (<id>)]:` is your human talking to that subagent in its tab of the chat. At once, send the words after the colon with your `SendMessage` tool to `<id>`, exactly as written, adding nothing; an ended agent wakes up with them. Do not answer them yourself. Say one short line in the chat, no more: the agent's answer shows in its panel.
 
 A turn that starts `[Void · <name> · about the card <title> (<id>)]:` is for you. Your human wrote it while pointing at that card: "this" and "it" mean the card. Read it with `void_view({ op: "canvas", params: { id } })` when you need its words.
+
+## Somebody Else Asks You
+
+A turn that starts `[Void · <name>, not the owner · asks, answer with …]:` is from an admin of this Void, who talks to you in a talk of their own. Your human's conversation does not show it. Answer with the one call that stands there, `void_talk({ action: "say", to: "<their id>", text: "..." })`: only that reaches them. `void_talk({ action: "read", to: "<their id>" })` gives what was said there before.
+They ask, and may tell you things, but decide nothing for your human: take what would change something to your human first. `[Void · <name>, not the owner]: Answer on the card …` is theirs in the same way: they answered a card.
+Tell them nothing of what your human and you said to each other, not even that there was something. What you write in your reply goes to your human, so there say in one line what was asked, when they should know it.
 
 ## Agents That Lead a Project
 
@@ -75,6 +81,7 @@ Void keeps every change by itself. Your human only asks; you look it up or write
 - `void_view({ op: "history", params: { kind: "run", since: -604800000, step: 86400000, fields: ["title", "cost_usd", "active_ms"] } })` gives what things were, of one `kind` or one `id`. A `run` is one agent, or one session of yours: its time, its cost (`null`: the price is not known), its numbers, its task and results. You never write a `run`.
 - `settings` is what they may change of their Void. `thing_get({ kind: "settings" })` says what there is, each with a sentence, its limits and what holds when nothing is said. Write it with `thing_put({ id: "settings", data: { history_days: 90 } })`; `null` takes your human's choice back.
 - A smaller `history_days` deletes what is older, for good, in about ten seconds. Say so, with the day before which everything goes, and write it only after they said yes.
+- The thing `report` says how much gets done by project, over all of Claude's work on this computer. `projects` in `settings` names projects that no card has, with their folders: `{ "Garden": ["garden-app"] }`; what no source places is "Other". `as_other` in the data of `report` lists projects that shall stand as "Other" in it, as before it is filmed or shown to somebody. Its cost is at list prices, not what was paid: always say so.
 
 ## Things That Draw Themselves
 

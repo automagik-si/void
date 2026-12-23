@@ -138,19 +138,17 @@ await check("and the copilot's is at the portrait of whom it belongs to", await 
 // ---- Who said what, and whose view the copilot moves ----
 const write_ = async (page, text) => { await page.run(`window.VoidUnit.home(); document.getElementById("cs-input").focus()`); await page.type(text); await page.key("Enter", "Enter", "\r"); };
 await write_(ben, "Where is the plan?");
-const words = (page) => page.js(`[...document.querySelectorAll(".vc-line.human")].map((n) => [n.querySelector(".vc-who")?.textContent ?? "me", n.textContent.replace(n.querySelector(".vc-who")?.textContent ?? "", "")])`);
-await check("what the other one writes to the copilot has their name", JSON.stringify(await until(() => words(ada), (w) => w.length)) === '[["Ben","Where is the plan?"]]', await words(ada));
-await check("one's own words have none", JSON.stringify(await until(() => words(ben), (w) => w.length)) === '[["me","Where is the plan?"]]', await words(ben));
-await check("the name has their color", (await ada.js(`getComputedStyle(document.querySelector(".vc-who"), "::before").backgroundColor`)) === "rgb(197, 139, 242)", await ada.js(`getComputedStyle(document.querySelector(".vc-who"), "::before").backgroundColor`));
+const talk = (page) => page.js(`[...document.querySelectorAll("#cs-sky-chat .rm-words .vc")].map((n) => n.textContent.trim())`);
+await check("what the other one asks the copilot stands in a talk of their own", JSON.stringify(await until(() => talk(ben), (w) => w?.length)) === '["Where is the plan?"]', await talk(ben));
+await later(600);
+await check("and the owner's page has nothing of it", !(await ada.js(`document.body.textContent`)).includes("Where is the plan?"));
 await shots("chat");
 await later(4200); // nobody has moved their view for a while
-const hers = await eye(ada);
-await ben.run(`window.flew = false; (function look() { if (Number(getComputedStyle(document.getElementById("ship-body")).opacity) > 0) window.flew = true; else requestAnimationFrame(look); })()`);
+const wasAt = await eye(ben);
 await copilot("canvas_show", { x: 5000, y: 5000 });
-await check("what the copilot shows, it shows to who asked", near(await until(() => eye(ben), (m) => near(m, { x: 5000, y: 5000 }, 300)), { x: 5000, y: 5000 }, 300), await eye(ben));
-await check("its ship flies out to it on both pages, and one's own ship stays docked", (await until(() => ben.js("window.flew"))) && !(await ben.js(`document.querySelector(".dk-own").hidden`)));
+await check("what the copilot shows, it shows to whom it belongs to", near(await until(() => eye(ada), (m) => near(m, { x: 5000, y: 5000 }, 300)), { x: 5000, y: 5000 }, 300), await eye(ada));
 await later(900);
-await check("and moves nobody else's view", near(await eye(ada), hers, 1), [await eye(ada), hers]);
+await check("and moves nobody else's view, whose own ship stays docked", near(await eye(ben), wasAt, 1) && !(await ben.js(`document.querySelector(".dk-own").hidden`)), [await eye(ben), wasAt]);
 
 // ---- Going ----
 const shut = Date.now();

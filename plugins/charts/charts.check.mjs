@@ -15,7 +15,7 @@ const until = async (get, ok, ms = 20_000) => { for (const end = Date.now() + ms
 let failed = 0;
 const check = (what, ok, seen) => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); };
 const text = () => inside(`document.querySelector("main")?.innerText ?? ""`);
-const open = async (q) => { await chrome.go("about:blank"); await chrome.go(`${base}?${q}`); await until(() => inside(`Boolean(document.querySelector("main:not(.loading)"))`), Boolean, 30_000); return text(); };
+const open = async (q) => { await chrome.go("about:blank"); await chrome.go(`${base}?thing=all-charts&${q}`); await until(() => inside(`Boolean(document.querySelector("main:not(.loading)"))`), Boolean, 30_000); return text(); };
 const figures = async () => JSON.parse(await inside(`JSON.stringify([...document.querySelectorAll(".figure")].map((e) => Number(e.innerText.replace(/[^\\d.]/g, ""))))`));
 const count = (css) => inside(`document.querySelectorAll(${JSON.stringify(css)}).length`);
 const at = async (js) => inside(`(() => { const r = (${js}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
@@ -38,8 +38,9 @@ try {
   check("its columns stand only where there is something", wide === true, wide);
 
   const all = async (set) => { await open(`set=${set}&days=7`); const own = await figures(); await press(`document.querySelector(".as")`, () => count("table"), (n) => n === 3); return JSON.stringify([own, await inside(`[...document.querySelectorAll("table")].slice(1).map((e) => e.innerText).join()`)]); };
-  const [once, again] = [await all("month"), await all("again")];
+  const [once, again, right] = [await all("month"), await all("again"), await all("right")];
   check("a job that was written down again and again counts once, in its own time", once.length > 500 && once === again, [once.slice(0, 400), again.slice(0, 400)]);
+  check("a figure that was too large and put right counts as it is now", once === right, [once.slice(0, 400), right.slice(0, 400)]);
 
   t = await open("set=month&days=30");
   check("a month: thirty days stand under each other", (await count("svg text.date")) === 30, await count("svg text.date"));
@@ -52,7 +53,7 @@ try {
   await until(() => count("svg text.date"), (n) => n === 7);
   check("the switch moves every figure and chart together", (await count("svg text.date")) === 7 && (await pressed()) === "7 days" && week[0] < month[0], week);
   await chrome.go("about:blank");
-  await chrome.go(`${base}?set=month&days=30`);
+  await chrome.go(`${base}?thing=all-charts&set=month&days=30`);
   check("and it is remembered when the page opens again", (await until(pressed, (v) => v === "7 days")) === "7 days", await pressed());
 
   const [cx, cy] = await point(`document.querySelectorAll(".plot")[1].querySelectorAll(".beam")[2]`);

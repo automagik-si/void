@@ -463,7 +463,7 @@ export const canonicalLogin = (login) => (typeof login === "string" && /^[\x21-\
 export const personId = (login) => "human-" + crypto.createHmac("sha256", HMAC_SECRET).update(JSON.stringify(["tailscale", login])).digest("hex").slice(0, 24);
 
 const invited = () => [...humanSessions].filter(([key]) => key.startsWith(INVITED));
-export const invitedSessions = () => invited().map(([, person]) => person);
+export const invitedSessions = (which = () => true) => invited().filter(([key, person]) => which(person, key.slice(INVITED.length))).map(([, person]) => person);
 export const invitedSession = (sid) => humanSessions.get(INVITED + sid) || null;
 export function startInvitedSession({ id, name, role, color, login, until }) {
   const sid = b64url(crypto.randomBytes(24));

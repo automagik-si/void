@@ -628,6 +628,7 @@ export function postMatrixMessage({
   move_to = null,
   reply_timeout_ms = DEFAULT_REPLY_TIMEOUT_MS,
   aside = null, // true: words of a copilot for its own person, which nobody said to the room
+  not_typed_to = null, // an agent that hears of it in another way, so nothing is typed into its terminal
   overseer = false, // only overseers.mjs says so, for the one whose pass it checked
 } = {}) {
   const clean = String(text || "").trim();
@@ -757,7 +758,7 @@ export function postMatrixMessage({
   }
 
   // Nothing is typed into an overseer's terminal: a dialog there would take the words for its answer. They wait (overseers.mjs).
-  for (const a of pingTargets.splice(0)) if (!isOverseer(a.id)) pingTargets.push(a);
+  for (const a of pingTargets.splice(0)) if (!isOverseer(a.id) && a.id !== not_typed_to) pingTargets.push(a);
 
   if (!assisted) {
     fromActor.speech = clean.slice(0, 140);
@@ -1309,13 +1310,13 @@ if (process.env.ARCA_VOID_DISABLE_WATCH !== "1") {
 /* -------------------- Live `hc` Terminal Registry & WebSocket PTY Bridge -------------------- */
 
 /** The running terminals in `hc ls` rows, as [{ id, label }] and nothing else about them. */
-export function runningHcTerminals(data) {
+export function runningHcTerminals(data, but = []) {
   const rows = data?.terminals ?? data;
   const out = [];
   for (const t of Array.isArray(rows) ? rows : []) {
     const id = String(t?.address || t?.id || "");
     // An id is handed to `hc attach`, so it must never read as an option.
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._\/-]*$/.test(id) || (t.state && t.state !== "live")) continue;
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._\/-]*$/.test(id) || (t.state && t.state !== "live") || [t.address, t.id, t.name].some((n) => but.includes(n))) continue;
     const label = [t.label, t.labels?.purpose, t.name, t.agent].find((v) => typeof v === "string" && v.trim());
     out.push({ id, label: label ? label.replace(/\s+/g, " ").trim() : id, folder: path.basename(String(t.cwd || "")) });
   }
@@ -1355,11 +1356,11 @@ export function readHcNow() {
   });
 }
 
-/** The same, asked of `hc` now. Null when `hc` does not answer, which is not the same as nothing running. */
-export function readRunningHcTerminals() {
+/** The same, asked of `hc` now, without those called one of `but`. Null when `hc` does not answer, which is not the same as nothing running. */
+export function readRunningHcTerminals(but = []) {
   return new Promise((resolve) => {
     execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500 }, (err, stdout) => {
-      try { resolve(err ? null : runningHcTerminals(JSON.parse(stdout))); } catch { resolve(null); }
+      try { resolve(err ? null : runningHcTerminals(JSON.parse(stdout), but)); } catch { resolve(null); }
     });
   });
 }
@@ -1459,8 +1460,6 @@ export const ptyWebsocketHandlers = {
   message(ws, msg) {
     const proc = ws.data?.proc;
     if (!proc?.terminal) return;
-    // Who only watches can still make it fit their screen.
-    if (ws.data.watches && !(typeof msg === "string" && msg.startsWith('{"type":"resize"'))) return;
     if (typeof msg === "string" && msg.startsWith('{"type":"resize"')) {
       try {
         const j = JSON.parse(msg);
@@ -1470,7 +1469,7 @@ export const ptyWebsocketHandlers = {
         }
       } catch {}
     }
-    if (!ws.data.watches) proc.terminal.write(msg);
+    proc.terminal.write(msg);
   },
   close(ws) {
     const proc = ws.data?.proc;

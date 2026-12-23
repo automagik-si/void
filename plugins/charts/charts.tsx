@@ -65,13 +65,14 @@ function itemsOf(c: Chart, points: { id: string; at: number; data: any }[], who:
     const from = at(read(data, c.from)), to = at(read(data, c.to)), over = !Number.isNaN(to);
     const start = Number.isNaN(from) ? all[0]!.at : from, end = over ? to : s.now;
     const gains: Item["gains"] = [];
+    const most = amount(read(data, c.field)); // more than it came to in the end was put right later
     let had = 0, then = start, unknown = false;
     for (const p of all) {
       const v = amount(read(p.data, c.field)), t = Math.max(then, Math.min(p.at, end)); // written down after its end: it was so at its end
       if ((unknown = Number.isNaN(v))) continue;
       // The last point of each step is known, so what changed since an earlier step changed in this one.
       const own = s.since + Math.floor((t - s.since) / s.step) * s.step, rough = !had && then < own;
-      if (v < had) continue; // it counts up: less is its beginning, written down again
+      if (v < had || v > most) continue; // it counts up: less is its beginning, written down again
       if (v > had) gains.push({ a: rough ? then : Math.max(then, own), b: t, v: v - had, rough });
       had = v; then = t;
     }

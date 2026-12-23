@@ -7,8 +7,11 @@ import { Crew } from "./crew";
 import { LivePage } from "./live-page";
 import { FleetMap, MachineDetail } from "./fleet";
 import { Thing } from "./thing";
+import { say, threadWith } from "./rooms";
 
 export async function reply(text: string) {
+  const talk = window.VoidChatState?.talk;
+  if (talk) return void (await say(threadWith(talk), text));
   await fetch("/api/copilot/message", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

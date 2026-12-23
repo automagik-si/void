@@ -392,6 +392,7 @@ body.chat-open #copilot-strip:is([data-to="agent"], [data-to="person"]) .cs-send
 body.chat-open #copilot-strip:is([data-to="agent"], [data-to="person"]) #cs-input::placeholder { color: var(--space-muted); }
 body.chat-open #copilot-strip:not([data-to="claude"], [data-to="card"]) :is(.cs-live-slot, #cs-voice-btn) { display: none; }
 body.chat-open #copilot-strip[data-to="nobody"] { display: none; }
+body.chat-open #copilot-strip[data-to="watched"] #cs-form { display: none; }
 .un-tabs { display: flex; gap: 3px; padding: 8px 14px 0; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .un-tabs + .un-failed { margin-top: 8px; }
 body.chat-open #copilot-strip.small .un-tabs { display: none; }

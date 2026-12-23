@@ -30,8 +30,9 @@ import { Stand } from "./worker";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
- * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot. */
-type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
+ * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot; an
+ * admin asks it something in a `talk` of their own. */
+type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean; talk?: string } | null;
 /** `queue`: its number in the queue of work. `loose`: somebody took it out of there. */
 type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; project?: string; loose?: boolean };
 type Placed = Box & { el: HTMLElement; title: string };

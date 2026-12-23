@@ -24,7 +24,7 @@ const [port, kernelPort] = [await freePort(), await freePort()], here = `http://
 const LOGIN = "ada@example.test", MAC = "100.64.0.77", NAME = "void.example.test";
 const [sid, guestSid] = ["a".repeat(32), "b".repeat(32)], person = { name: "Ada", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 3_600_000 };
 write(path.join(state, "human_sessions.json"), JSON.stringify({ [sid]: { ...person, id: "ada", role: "owner" }, [guestSid]: { ...person, id: "human-bob", name: "Bob", role: "collaborator" } }));
-write(path.join(state, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", status: "connected", messages: [], conversation_id: "s1" }));
+write(path.join(state, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", status: "connected", messages: [], conversation_id: "s1", owner_name: "Ada" }));
 write(path.join(dir, ".local/bin/hc"), `#!/bin/sh
 case $1 in
   ls) echo '{"terminals":[{"address":"t01","name":"builder","state":"live","status":"working","cwd":"/made/up"}]}' ;;
@@ -55,7 +55,8 @@ await until(async () => (await fetch(`${here}/health`)).ok);
 async function copilot() {
   const post = (body, more) => fetch(`${here}/mcp?actor=copilot-claude&role=copilot`, { method: "POST", headers: { "Content-Type": "application/json", ...more }, body: JSON.stringify(body) });
   const id = (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "check" } } })).headers.get("mcp-session-id");
-  return async (op, params) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "void_view", arguments: { op, params } } }, { "Mcp-Session-Id": id })).json()).result.structuredContent;
+  const call = async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, { "Mcp-Session-Id": id })).json()).result.structuredContent;
+  return Object.assign((op, params) => call("void_view", { op, params }), { talk: (args) => call("void_talk", args) });
 }
 
 let failed = 0;
@@ -65,6 +66,8 @@ const shot = async (chrome, name) => { if (process.env.SHOTS) await chrome.shot(
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(phone, `fail-${failed}-phone`); await shot(computer, `fail-${failed}-computer`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); };
 const js = (chrome, code) => chrome.run(`JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
 const press = async (chrome, selector) => { const at = await until(() => js(chrome, `(() => { const r = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.checkVisibility())?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`)); if (at) await chrome.click(...at); return at; };
+/** What the page on the phone asked for and did not get. */
+const refused = () => js(phone, `performance.getEntriesByType("resource").filter((r) => r.responseStatus >= 400).map((r) => r.responseStatus + " " + new URL(r.name).pathname)`);
 const words = (chrome) => js(chrome, `document.querySelector("#phone")?.innerText.replace(/\\s+/g, " ").trim() ?? null`);
 const plain = (chrome) => js(chrome, `document.body?.innerText.replace(/\\s+/g, " ").trim() ?? null`);
 const ready = (chrome) => until(() => js(chrome, `Boolean(window.VoidViewer?.()?.id && document.querySelector("#cs-input"))`), Boolean, 30_000);
@@ -139,6 +142,7 @@ try {
   const asked = await js(phone, `[...new Set(performance.getEntriesByType("resource").map((r) => new URL(r.name).origin))]`);
   await check("nothing on the page is looked for on the phone itself", asked.length > 0 && asked.every((o) => o === AWAY || (o.startsWith("https://") && !/localhost|127\.0\.0\.1/.test(o))), asked);
   await check("nor does a script fail", phone.errors.length === 0, phone.errors);
+  await check("nor does the page ask for what is not open to it", (await refused()).length === 0, await refused());
 
   // ---- The computer signs it out ----
   await press(computer, "#phone p button");
@@ -197,18 +201,49 @@ try {
   await phone.run(`document.querySelector("#cs-input").focus()`);
   await phone.type("Hello from Bob");
   await phone.key("Enter", "Enter", "\r");
-  await check("the copilot hears his name", /\[Void · Bob\]: Hello from Bob/.test(await until(() => read(sent), (t) => /from Bob/.test(t))), read(sent).slice(-300));
-  const lines = (chrome) => js(chrome, `[...document.querySelectorAll(".vc-line.human")].map((e) => [e.querySelector(".vc-who")?.textContent, e.lastChild.textContent].filter(Boolean).join(": "))`);
-  await check("the owner's page shows it as his", (await until(() => lines(computer), (l) => l?.some((t) => t === "Bob: Hello from Bob"))).includes("Bob: Hello from Bob"), await lines(computer));
-  const own = await until(() => lines(phone), (l) => l?.includes("Hello from Bob"));
-  await fetch(`${here}/api/copilot/message`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `void_session=${sid}` }, body: JSON.stringify({ text: "Hello from Ada" }) });
-  await check("and his shows it as his own, and the owner's as hers", own.includes("Hello from Bob") && (await until(() => lines(phone), (l) => l?.includes("Ada: Hello from Ada"))).includes("Ada: Hello from Ada"), [own, await lines(phone)]);
+  await check("the copilot hears his name, and that he only asks", /\[Void · Bob, not the owner · asks, [^\]]+\]: Hello from Bob/.test(await until(() => read(sent), (t) => /from Bob/.test(t))), read(sent).slice(-300));
+  const lines = (chrome, of) => js(chrome, `[...document.querySelectorAll(${JSON.stringify(of)})].map((e) => e.textContent)`);
+  const id = await js(phone, `window.VoidViewer().id`), chat = (chrome) => js(chrome, `document.querySelector("#cs-sky-chat").textContent`);
+  await view.talk({ action: "say", to: id, text: "Welcome, Bob." });
+  await fetch(`${here}/api/copilot/message`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `void_session=${sid}` }, body: JSON.stringify({ text: "Only for Claude" }) });
+  await view.talk({ action: "say", text: "Only for Ada" });
+  await check("the owner's page has the owner's conversation, and nothing of his", /Only for Claude.*Only for Ada/.test(await until(() => chat(computer), (t) => /Only for Ada/.test(t ?? ""))) && !/Bob/.test(await chat(computer)), await chat(computer));
+  const his = await until(() => lines(phone, "#cs-sky-chat .rm-words .vc"), (l) => l?.length > 1);
+  await check("his has his question and its answer, and nothing of the owner's", JSON.stringify(his.map((t) => t.trim())) === '["Hello from Bob","Welcome, Bob."]' && !/Only for/.test(await js(phone, `document.body.textContent + JSON.stringify([window.VoidCopilot.get(), window.VoidChatState.messages])`)), [his, await chat(phone)]);
+  await check("it says whose ship it is", (await js(phone, `document.querySelector("#cs-input").placeholder`)) === "Talk to Claude (Ada’s)…" && (await js(phone, `document.querySelector(".tg[data-copilot] .tg-name")?.textContent ?? "not here"`)) !== "Bob", await js(phone, `document.querySelector("#cs-input").placeholder`));
+  await shot(phone, "bob-asks");
+
+  // ---- His next device, by himself ----
+  await phone.run(`document.querySelector("#profile-panel").showPopover()`);
+  await check("he finds the same as the owner under his picture", (await until(() => words(phone), (t) => t)) === "Open on your phone or Mac", await words(phone));
+  await press(phone, "#phone button");
+  const his2 = await until(() => js(phone, `[...document.querySelectorAll("#phone b")].map((b) => b.textContent)`), (b) => b?.length === 2);
+  await check("with a picture for the camera and a code to type", (await js(phone, `Boolean(document.querySelector("#phone svg"))`)) && his2[0] === AWAY && /^\w{4}-\w{4}$/.test(his2[1]), his2);
+  await shot(phone, "bob-code");
+  const tablet = await openChrome({ width: 820, height: 900, args });
+  try {
+    await tablet.go(`${AWAY}/matrix`);
+    await check("his other device says how", /press your picture, then Open on your phone or Mac/.test(await until(() => plain(tablet), (t) => /signed in/.test(t ?? ""))), await plain(tablet));
+    await shot(tablet, "bob-other");
+    await press(tablet, "input");
+    await tablet.type(his2[1].toLowerCase());
+    await tablet.key("Enter", "Enter", "\r");
+    await check("he is in there, as himself", (await ready(tablet)) && JSON.stringify(await js(tablet, `[window.VoidViewer().name, window.VoidViewer().role]`)) === '["Bob","admin"]', await plain(tablet));
+    await check("and sees his talk there", /Welcome, Bob\./.test(await until(() => chat(tablet), (t) => /Welcome/.test(t ?? ""))), await chat(tablet));
+    await tablet.run(`document.querySelector("#phone").replaceChildren(); document.head.append(Object.assign(document.createElement("script"), { src: "/matrix/phone.js" }))`);
+    await check("the offer is there also when its script comes late", /^Open on your phone or Mac/.test(await until(() => words(tablet), Boolean, 5000)), await words(tablet));
+    await check("the first one says so", (await until(() => words(phone), (t) => /other device/.test(t ?? ""))) === "Open on your phone or Mac You are in on one other device. Sign it out", await words(phone));
+    await press(phone, "#phone p button");
+    await check("and signs it out", /This device is not signed in/.test(await until(() => plain(tablet), (t) => /not signed in/.test(t ?? ""))), await plain(tablet));
+  } finally { await tablet.close(); }
+  await phone.run(`document.querySelector("#profile-panel").hidePopover()`);
   await until(() => js(phone, `Boolean(document.querySelector('.va[data-id="bag"] .vt-term'))`));
   await phone.run(`document.querySelector('.va[data-id="bag"] .vt-term').click()`);
   await check("a terminal opens for him", /This is terminal t01/.test(await until(screen, (t) => /terminal t01/.test(t ?? ""))), await screen());
-  await check("no invitations and no devices on his page", await js(phone, `document.querySelector("#btn-pair").hidden && document.querySelector("#phone").hidden && document.querySelector("#people").hidden`));
-  const failures = phone.errors.filter((e) => !/40[13]/.test(JSON.stringify(e)));
+  await check("no invitations on his page", await js(phone, `document.querySelector("#btn-pair").hidden && document.querySelector("#people").hidden`));
+  const failures = phone.errors;
   await check("no script fails there", failures.length === 0, failures);
+  await check("nor does his page ask for what is not open to him", (await refused()).length === 0, await refused());
   await shot(phone, "bob");
   const row = () => js(computer, `document.querySelector("#people ul")?.innerText.replace(/\\s+/g, " ").trim()`);
   await check("the owner sees that he is in", /^Bob · admin · in, on one device, until .+ End$/.test(await until(row, (t) => /in, on/.test(t ?? ""))), await row());

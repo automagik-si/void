@@ -71,7 +71,7 @@ try {
   clock += 10_000;
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
-    id: "aaa", color: colorFor("aaa", []), title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5), active_ms: 5000,
+    id: "aaa", color: colorFor("aaa", []), title: "Build aaa", type: "builder", folder: null, model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5), active_ms: 5000,
     doing: "Run the tests", tool_calls: 3, now: "", now_at: null, numbers: [], steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", preview_at: stamp(1), checks: { run: 0, failed: 0, last_failed: false }, news: "6 ", estimate: "about a minute", report: null, files: [], tests: [],
     recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });

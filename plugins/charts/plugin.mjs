@@ -1,5 +1,8 @@
 /**
- * Charts of what Void remembers of its work. The thing `all-charts` stands them together under one switch, and every thing
+ * How much gets done. The thing `report` says it at a glance, by project, from the `work` of each day; `as_other` in its data
+ * names the projects that shall stand in it as "Other", as when it is filmed or shown to somebody.
+ *
+ * Charts of what Void remembers of its single jobs: the thing `all-charts` stands them together under one switch, and every thing
  * of kind `chart` is one of them: its data says what it shows, so another chart is only data. Both kinds are private.
  */
 const text = { type: "string" };
@@ -9,6 +12,13 @@ export default {
   name: "Charts",
   description: "How much gets done, how long it takes and what it costs.",
   kinds: {
+    report: {
+      label: "Report",
+      private: true,
+      face: "report.tsx",
+      actions: ["days"],
+      schema: { type: "object", required: ["shows"], properties: { title: text, shows: { type: "array" }, days: { enum: [1, 7, 30] }, as_other: { type: "array", items: text, description: "Projects that stand as Other." } } },
+    },
     charts: {
       label: "Charts",
       private: true,
@@ -34,7 +44,8 @@ export default {
     },
   },
   things: [
-    { id: "all-charts", kind: "charts", data: { title: "How much gets done", shows: ["chart", "run"], days: 7, who: { field: "who", names: { agent: "Your agents", copilot: "Your copilot" } } } },
+    { id: "report", kind: "report", data: { title: "How much gets done", shows: ["work", "task", "run"], days: 1 } },
+    { id: "all-charts", kind: "charts", data: { title: "Job by job", shows: ["chart", "run"], days: 7, who: { field: "who", names: { agent: "Your agents", copilot: "Your copilot" } } } },
     ...[
       { id: "chart-done", title: "Jobs finished", as: "number", add: "count", where: { who: "agent", state: "done" }, note: "by your agents" },
       { id: "chart-worked", title: "Work done", as: "number", field: "active_ms", unit: "time", note: "added up over everybody" },

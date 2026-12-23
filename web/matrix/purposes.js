@@ -182,6 +182,8 @@
   let touched = false; // Once the person moves the view, it is theirs.
   addEventListener("void-chat-fold", (e) => { if (!e.detail.first) touched = true; }); // they made the chat smaller or larger: that must not move what they look at
   let fitted = false;
+  let back = null; // where the view was when the page loaded itself again (update.js): it stays there, on a phone, too
+  try { back = JSON.parse(sessionStorage.getItem("void.canvas.back")); sessionStorage.removeItem("void.canvas.back"); } catch {}
   let size = { w: 0, h: 0 };
   let formOpen = false;
   let readingId = null, readingPicture = false;
@@ -807,6 +809,7 @@
   function fitOnce() {
     if (touched || !size.w || !size.h) return;
     fitted = true;
+    if (back) { touched = true; cam = centred(back.x, back.y, clampZoom(back.z)); applyCamera(); return; }
     const front = small.matches && frontCard();
     if (front) { cam = framing([framed(front)]); applyCamera(); return; }
     let saved = null;
@@ -1482,6 +1485,7 @@
       if (card) cardsDrawn.set(id, card); else cardsDrawn.delete(id);
       sync();
       if (small.matches && !touched) fitOnce(); // until somebody moves it, the card in front is what one sees
+      else offFront();
     },
     drag: dragBy,
     /** dock.js: `launch()` flies the ship out and then calls `out(point)`; `click()` is the hand; `rest()`: no more jobs. */

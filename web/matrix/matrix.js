@@ -313,25 +313,25 @@ const writing = () => Boolean($("cs-input")?.value.trim() || document.querySelec
 
 function reloadPage() {
   if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
-  location.reload();
+  if (!window.VoidUpdate?.leave()) location.reload();
 }
+let looking = 0;
+function reloadWhenQuiet() { looking ||= setInterval(() => { if (!writing()) reloadPage(); }, 1500); }
 
 let loadedAs = null;
 let servedBy = Number(document.documentElement.dataset.started) || null; // which start of the server gave this page
-// Shows the version. When a change landed since this page was loaded, loads the new page as soon as nobody is writing.
+// Asks for the version, which update.js shows. When a change landed since this page was loaded, loads the new page as soon as nobody is writing.
 async function showVersion() {
   try {
     const now = await (await fetch("/api/version")).json();
     if (!now.version) return;
-    const label = $("void-version");
-    label.textContent = `v${now.version}`;
-    label.title = now.change ? `${now.change}\n${new Date(now.landed_at).toLocaleString()} · ${now.commit}` : "";
-    label.hidden = false;
     loadedAs ??= now.commit;
     // A page that was opened just before a restart may hold files from before and after it.
     servedBy ??= now.started_at;
     if (now.commit !== loadedAs || now.started_at !== servedBy) state.pendingHmrReload = true;
-    if (state.pendingHmrReload && !writing()) reloadPage();
+    if (state.pendingHmrReload && !writing()) return reloadPage();
+    if (state.pendingHmrReload) reloadWhenQuiet();
+    window.dispatchEvent(new CustomEvent("void-version", { detail: { ...now, waits: now.commit !== loadedAs } }));
   } catch {} // The next look comes in a minute.
 }
 setInterval(() => { if (!document.hidden) showVersion(); }, 60_000);
@@ -342,6 +342,7 @@ function connectMatrixSse() {
   es.onopen = showVersion; // Also after a landing restarted the server.
   es.onerror = () => {
     applyActivity([]);
+    window.dispatchEvent(new CustomEvent("void-away"));
     if (es.readyState === EventSource.CLOSED) {
       fetch("/auth/session").then(r => {
         if (r.status === 401 || r.status === 403) location.replace("/matrix");
@@ -394,6 +395,8 @@ function connectMatrixSse() {
           badge.textContent = "UPDATE ↻";
           badge.classList.add("pending");
           badge.title = "Matrix update waiting — auto-applies after you send, or click now (your draft is safely saved!)";
+          showVersion();
+          reloadWhenQuiet();
         } else {
           badge.textContent = "HMR ↻";
           reloadPage();
@@ -406,10 +409,12 @@ function connectMatrixSse() {
 function initControls() {
   $("btn-theme")?.addEventListener("click", () => {
     state.theme = state.theme === "night" ? "day" : "night";
+    sessionStorage.setItem("void.theme", state.theme);
     if (state.theme === "day") document.documentElement.setAttribute("data-theme", "day");
     else document.documentElement.removeAttribute("data-theme");
     $("btn-theme").textContent = state.theme === "night" ? "Day" : "Night";
   });
+  if (sessionStorage.getItem("void.theme") === "night") $("btn-theme")?.click(); // a page that loads itself again stays as it was
 
   // Clickable deferred HMR pill
   $("hmr-badge").addEventListener("click", () => {

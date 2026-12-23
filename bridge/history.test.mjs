@@ -1,11 +1,12 @@
 /** What Void remembers of the work: plugins/history, from made-up transcripts to the record of the world. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import plugin, { createKeep } from "../plugins/history/plugin.mjs";
+import plugin, { createDays, createKeep } from "../plugins/history/plugin.mjs";
+import { createWork } from "../plugins/history/work.mjs";
 import { createWorld } from "../web/app/checks/world.mjs";
 import { createCrew } from "./crew.mjs";
 import { createPluginHost } from "./plugins.mjs";
@@ -65,10 +66,10 @@ try {
   // ---- The past: a true first point and a true last one, and nothing invented between ----
   let [first, last, ...more] = await points("run-a1");
   assert.deepEqual(more, []);
-  assert.deepEqual(first, { title: "Paint the rooms", who: "agent", type: "builder", state: "working", started_at: stamp(-39 * HOUR), active_ms: 0, cost_usd: 0, as_of: T0 - 39 * HOUR });
+  assert.deepEqual(first, { title: "Paint the rooms", who: "agent", type: "builder", project: "Other", state: "working", started_at: stamp(-39 * HOUR), active_ms: 0, cost_usd: 0, as_of: T0 - 39 * HOUR });
   assert.ok(last.cost_usd > 0);
   assert.deepEqual({ ...last, cost_usd: 0 }, {
-    title: "Paint the rooms", who: "agent", type: "builder", state: "done", started_at: stamp(-39 * HOUR), ended_at: stamp(-38 * HOUR), as_of: T0 - 38 * HOUR,
+    title: "Paint the rooms", who: "agent", type: "builder", project: "Other", state: "done", started_at: stamp(-39 * HOUR), ended_at: stamp(-38 * HOUR), as_of: T0 - 38 * HOUR,
     active_ms: 6.5 * 60_000, cost_usd: 0, numbers: { Rooms: "3 of 9" },
   });
   last = (await points("run-a2")).at(-1);
@@ -203,6 +204,85 @@ try {
   const nobody = { copilot: async () => null, async *past() {} }, again = createKeep({ now: () => clock });
   for (let i = 0; i < 100; i++, clock += 100) await again({ things: it, crew: nobody, agents: [busy] });
   assert.equal((await (await strange("http://world/events?object=run-c1")).json()).events.length, 3, "a start, its state, and one more in ten seconds");
+
+  // ---- What every project took, from the records of all of them ----
+  {
+    const root = path.join(home, "all", "projects"), repos = path.join(home, "repos"), file = path.join(home, "work.json"), ledgers = path.join(home, "ledgers");
+    const noon = new Date(clock).setHours(12, 0, 0, 0), day = (n) => { const d = new Date(noon + n * DAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=a", "-c", "user.email=a@example.invalid", ...args], { stdio: "pipe", env: { ...process.env, GIT_COMMITTER_DATE: new Date(noon).toISOString() } });
+    for (const name of ["red-barn", "mill-app"]) { fs.mkdirSync(path.join(repos, name), { recursive: true }); git(path.join(repos, name), "init", "-q"); }
+    fs.mkdirSync(path.join(ledgers, "red-barn.git"), { recursive: true });
+    git(path.join(ledgers, "red-barn.git"), "init", "-q", "--bare");
+    for (let i = 0, before = []; i < 3; i++) {
+      const [ledger, put] = [path.join(ledgers, "red-barn.git"), (...args) => String(git(path.join(ledgers, "red-barn.git"), ...args)).trim()];
+      const receipt = put("commit-tree", put("hash-object", "-t", "tree", "-w", "/dev/null"), ...before, "-m", `n${i}`);
+      git(ledger, "update-ref", "refs/arca/ledger", receipt);
+      before = ["-p", receipt];
+    }
+    git(path.join(repos, "red-barn"), "commit", "-q", "--allow-empty", "-m", "a");
+    git(path.join(repos, "red-barn"), "worktree", "add", "-q", path.join(home, "elsewhere"));
+    const rec = (at, id, tokens, more = {}) => ({ type: "assistant", timestamp: new Date(at).toISOString(), message: { id, model: "claude-opus-5-6", usage: { input_tokens: 0, output_tokens: tokens }, content: [{ type: "text", text: "SECRETWORDS" }], ...more } });
+    const asks = (at) => ({ type: "user", timestamp: new Date(at).toISOString(), message: { content: "SECRETWORDS" } });
+    const write = (name, cwd, records) => { const f = path.join(root, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, records.map((r) => `${JSON.stringify({ ...r, cwd })}\n`).join("")); fs.utimesSync(f, noon / 1000, noon / 1000); };
+    const M = 60_000, end = { stop_reason: "end_turn" };
+    write("a/lead.jsonl", path.join(repos, "red-barn"), [asks(noon), rec(noon + 2 * M, "x1", 50_000), rec(noon + 2 * M, "x1", 100_000, end), asks(noon + 6 * M), rec(noon + 9 * M, "x2", 100_000, end)]);
+    write("a/lead/subagents/agent-h1.jsonl", path.join(home, "elsewhere"), [asks(noon + M), rec(noon + 31 * M, "x3", 50_000)]);
+    write("b/other.jsonl", path.join(repos, "mill-app", "src"), [asks(noon - DAY), rec(noon - DAY + 4 * M, "x4", 50_000, end)]);
+    write("c/gone.jsonl", path.join(home, "gone"), [asks(noon), rec(noon + M, "x5", 50_000, end)]);
+    write("d/known.jsonl", path.join(home, "gone"), [asks(noon), rec(noon + M, "x6", 50_000, end)]);
+    clock = noon + HOUR;
+    let work = createWork({ file, ledgers, now: () => clock, rest: 0 });
+    const its = createThings({ kernelUrl: "http://world", fetch: createWorld(() => clock), now: () => clock });
+    for (const kind of ["run", "work"]) await its.define({ kind, ...plugin.kinds[kind] });
+    await its.define({ kind: "settings" });
+    await its.define({ kind: "task", schema: { type: "object" } });
+    await its.put({ id: "t", kind: "task", data: { title: "T", project: "Red Barn" } });
+    await its.put({ id: "run-known", kind: "run", data: { title: "K", who: "agent", state: "working", started_at: stamp(0), project: "Red Barn" } });
+    const days = () => createDays({ work: () => work, now: () => clock })({ things: its, crew: { root } });
+    const of = (n, name) => its.get(`work-${day(n)}`)?.data.projects.find((p) => p.name === name);
+    await days();
+    const barn = of(0, "Red Barn");
+    assert.equal(barn.active_ms, (2 + 3 + 5 + 1) * M, "a silence counts five minutes, waiting for an answer none; a worktree and a run Void knows are its own");
+    assert.deepEqual([barn.cost_usd, barn.runs, barn.landed], [6, 3, 3], "a reply that is written twice is paid once");
+    assert.equal(barn.slots.reduce((a, b) => a + b), 11);
+    assert.equal(barn.slots[24], 11);
+    assert.equal(of(0, "Other").active_ms, M, "what no source places");
+    assert.equal(of(-1, "Other").active_ms, 4 * M, "a repository no project is named after");
+    assert.equal(its.get(`work-${day(0)}`).data.clock_ms, 9 * M, "who works side by side shares the clock");
+    assert.ok(![fs.readFileSync(file, "utf8"), JSON.stringify(its.list("work"))].some((t) => t.includes("SECRETWORDS")), "no words, also not on the disk");
+    const colour = barn.tone;
+
+    // Its name is said, and more is written: only what is new is read, also after a restart.
+    await its.put({ id: "settings", kind: "settings", data: { projects: { Flour: ["mill-app"] } } });
+    fs.renameSync(path.join(repos, "mill-app"), path.join(repos, "moved"));
+    fs.writeFileSync(path.join(root, "a/lead.jsonl"), fs.readFileSync(path.join(root, "a/lead.jsonl"), "utf8").replaceAll('"output_tokens":100000', '"output_tokens":999999'));
+    write("a/lead.jsonl", path.join(repos, "red-barn"), [asks(noon + 20 * M), rec(noon + 21 * M, "x7", 50_000, end)]);
+    work = createWork({ file, ledgers, now: () => clock, rest: 0 });
+    await its.remove("t");
+    await days();
+    assert.equal(of(0, "Red Barn").cost_usd, 7);
+    assert.equal(of(0, "Red Barn").active_ms, 12 * M);
+    assert.equal(of(0, "Red Barn").tone, colour);
+    assert.deepEqual([of(-1, "Other"), of(-1, "Flour").active_ms], [undefined, 4 * M]);
+    const { points: written } = await its.tool("history", { kind: "work" }, "the copilot"), n = written.length;
+    assert.ok(written.every((p) => p.at <= clock));
+    await days();
+    assert.equal((await its.tool("history", { kind: "work" }, "the copilot")).points.length, n, "the same again is not written");
+    assert.ok(its.isPrivate("work"));
+
+    // ---- A run from before Void knew projects, with the waiting in its time: one more point puts it right ----
+    const old = { title: "Paint", who: "agent", state: "done", started_at: new Date(noon).toISOString(), ended_at: new Date(noon + 9 * M).toISOString(), active_ms: 9 * M, cost_usd: 1, as_of: noon + 9 * M };
+    await its.put({ id: "run-p1", kind: "run", data: old });
+    const now = { id: "p1", title: "Paint", type: null, folder: path.join(repos, "red-barn"), state: "done", started_at: old.started_at, ended_at: old.ended_at, active_ms: 5 * M, cost_usd: 1, tokens: {} };
+    let asked = 0;
+    const keep = createKeep({ now: () => clock, work: () => work }), look = async () => (await keep({ things: its, crew: { copilot: async () => null, async *past(skip) { if (!(await skip("p1", noon + 9 * M))) { asked++; yield now; } } }, agents: [] })).reading;
+    await look();
+    const p1 = async () => (await its.tool("history", { id: "run-p1" }, "the copilot")).points.map((p) => [p.at - noon, p.data.active_ms, p.data.project]);
+    assert.deepEqual(await p1(), [[9 * M, 9 * M, undefined], [9 * M, 5 * M, "Red Barn"]]);
+    clock += 2 * HOUR;
+    await look();
+    assert.equal(asked, 1, "once");
+  }
 
   // ---- The real kernel, and the plugin where it lives: what is written once stays as it is ----
   const kernelBin = process.env.VOID_KERNEL_BIN || path.join(import.meta.dirname, "../kernel/target/release/void-kernel");

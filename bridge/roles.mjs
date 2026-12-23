@@ -1,9 +1,10 @@
 /**
  * What a person may do in this Void, asked in one place.
  *
- * The owner is one person. An admin manages everything with them: canvas, cards, work, the copilot, its agents and the
- * terminals. `isOwner` is for what is about the owner and not about managing: their Arca approvals, their own page, what
- * they say to one other person, their devices, who is invited, and speaking as them. Everybody else gets what is open to all.
+ * The owner is one person. An admin manages everything with them: canvas, cards, work, its agents and the terminals.
+ * `isOwner` is for what is about the owner and not about managing: their Arca approvals, their own page, what they say to
+ * the copilot or to one other person, their devices, who is invited, and speaking as them. An admin asks the copilot in a
+ * talk of their own. Everybody else gets what is open to all.
  */
 export const isOwner = (human) => human?.role === "owner";
 export const manages = (human) => isOwner(human) || human?.role === "admin";

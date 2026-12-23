@@ -77,7 +77,7 @@ import {
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
-import { isAside, viewFor } from "./guest-view.mjs";
+import { isAside, shipFor, viewFor } from "./guest-view.mjs";
 import { isOwner as ownsVoid, manages } from "./roles.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
@@ -183,8 +183,6 @@ const away = createAway({
   origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   onEvent: (evt) => { broadcastMatrixEvent(evt, null); refreshHumanPresence(); },
 });
-/** The owner's name as they signed in, or as the settings say it. */
-const ownerNameNow = () => listAuthenticatedHumans().find(ownsVoid)?.name || OWNER_NAME;
 setInterval(() => away.tick(), 15_000).unref();
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
@@ -210,12 +208,11 @@ const purposeManager = createPurposeManager({
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
-/** Who speaks to the copilot. An admin speaks as themselves. */
-const speaker = (human) => ({ ownerName: human?.name || OWNER_NAME, authorId: human?.id ?? null, asOwner: !human || ownsVoid(human) });
 const cardAnswers = createCardAnswers({
   agents: () => crew.list(),
   waiting: (id) => crew.waiting(id),
-  send: (words, { human, agent, sent }) => copilotManager.sendHumanMessage(words, { ...speaker(human), agent, sent }),
+  send: (words, { human, agent, sent }) => (ownsVoid(human) ? copilotManager.sendHumanMessage(words, { ownerName: human.name || OWNER_NAME, authorId: human.id, agent, sent })
+    : copilotManager.hear(words, { name: human.name, sent })),
   show: (id, answer) => things.setAnswer(id, answer),
   overseer: (human, thing, words) => overseers.answered(human, thing, words),
 });
@@ -261,6 +258,8 @@ showOverseers();
 // Whoever an agent calls with @ in the Void chat hears it. The owner's words come by where their sign-in is known (/api/matrix/say).
 subscribeMatrixEvents(({ type, message: m }) => { if (type === "message" && m.thread === "room:void" && !isAside(m)) overseers.heard({ from: m.sender_name, from_id: m.sender_id, text: m.text }); });
 setOverseers((id) => Boolean(overseers.get(id)));
+/** Where somebody and the copilot of this Void talk to each other, and nobody else. */
+const askingThread = (id) => { const s = copilotManager.getState(); return s && resolveDmThread(id, shipFor(s).asks); };
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   const copilot = copilotManager.getState();
@@ -937,7 +936,7 @@ const TOOLS = [
   {
     name: "void_talk",
     description:
-      "Send, speak aloud (via Alexandria alex-tts-voxcpm2), or read Void messages and unsent drafts. Use action='speak' (or speak=true) to synthesize voice aloud in Void.",
+      "Send, speak aloud (via Alexandria alex-tts), or read Void messages and unsent drafts. Use action='speak' (or speak=true) to synthesize voice aloud in Void.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1290,6 +1289,13 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           return { ok: false, error: "human_address_reserved" };
         }
         const activeCopilot = copilotManager.getState();
+        // Its answer to somebody else, who asked it something, goes into their talk and not into its own person's conversation.
+        const asker = ownCopilot(actor, meta) && [args.to, ...(/^dm:/.test(args.thread ?? "") ? args.thread.slice(3).split(":") : [])].filter(Boolean).map(canonicalActorId).find((id) => isHumanAddress(id) && id !== canonicalActorId(OWNER_ID));
+        if (asker) {
+          if (!getActor(asker)) return { ok: false, error: "nobody_there", message: "Nobody with this id is in this Void." };
+          const { ok, message, error } = postMatrixMessage({ room: "void", thread: askingThread(asker), sender_id: shipFor(activeCopilot).asks, sender_name: activeCopilot.name, sender_kind: "agent", text: args.text || "", aside: false });
+          return ok ? { ok, message, note: `Only ${getActor(asker).name} got this.` } : { ok, error };
+        }
         const toItsPerson = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, canonId));
         if (toItsPerson) {
           copilotManager.recordCopilotSay(args.text || "", canonId, { fromMcp: true });
@@ -1311,7 +1317,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
                 text: String(args.text || "").trim(),
                 latency_ms: voiceOut.latency_ms,
               });
-            }
+            } else if (voiceOut.message) broadcastMatrixEvent({ type: "voice_missing", message: voiceOut.message });
           }
         }
         const hasExplicitSender = !actor.authenticated && Boolean(args.sender_id);
@@ -1871,9 +1877,10 @@ if (process.argv.includes("--stdio")) {
       // A terminal is a shell on this computer: only who manages this Void may list or open one.
       const isOwner = ownsVoid(human), isManager = manages(human); // roles.mjs says what each is for
       const ownerOnly = () => Response.json({ok:false,error:"owner_only"}, {status:403});
+      const itsTerminals = () => { const s = copilotManager.getState(); return [s?.hc_id, s?.term_name].filter(Boolean); };
       if (url.pathname === "/api/hc/terminals" && req.method === "GET") {
         if (!isManager) return ownerOnly();
-        const terminals = await readRunningHcTerminals();
+        const terminals = await readRunningHcTerminals(isOwner ? [] : itsTerminals());
         return Response.json(terminals ? {ok:true, terminals} : {ok:false, error:"hc_unavailable"},
           {status: terminals ? 200 : 503, headers:{"Cache-Control":"no-store"}});
       }
@@ -1882,11 +1889,11 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname.startsWith("/ws/hc/")) {
         if (!isManager) return ownerOnly();
         const hcId = decodeURIComponent(url.pathname.slice("/ws/hc/".length));
-        // What is typed in the copilot's own terminal reads as the owner's words. An admin writes to it in the chat, by name.
-        const its = isOwner ? null : copilotManager.getState(), watches = Boolean(its && [its.hc_id, its.term_name].includes(hcId));
+        // The copilot's own terminal shows its conversation with the owner, and `hc` knows it by several names. So an admin opens only what is in their list.
+        if (!isOwner && !(await readRunningHcTerminals(itsTerminals()))?.some((t) => t.id === hcId)) return ownerOnly();
         const cols = Number(url.searchParams.get("cols") || 100);
         const rows = Number(url.searchParams.get("rows") || 32);
-        if (srv.upgrade(req, { data: { hcId, cols, rows, watches, signedOut: human.disconnect?.signal } })) return;
+        if (srv.upgrade(req, { data: { hcId, cols, rows, signedOut: human.disconnect?.signal } })) return;
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
@@ -2040,6 +2047,8 @@ if (process.argv.includes("--stdio")) {
         const attribution = agentReply ? {} : browserAttribution(body, human);
         if (attribution.error) return Response.json({ok:false, error:attribution.error}, {status:attribution.status, headers:corsHeaders});
         const sender = human || agentReply;
+        const manager = isManager && !isOwner, ship = manager ? shipFor(copilotManager.getState()) : null;
+        if (manager && String(body.text ?? "").length > 4000) return Response.json({ ok: false, error: "too_long", message: "At most 4000 letters." }, { status: 400, headers: corsHeaders });
         const out = postMatrixMessage({
           ...attribution,
           room: body.room || "void",
@@ -2051,7 +2060,15 @@ if (process.argv.includes("--stdio")) {
           text: body.text || "",
           move_to: body.move_to || null,
           ...(body.reply_timeout_ms != null ? { reply_timeout_ms: body.reply_timeout_ms } : {}),
+          not_typed_to: ship?.asks ?? null,
         });
+        // An admin asks the copilot: it hears who asks and where the answer goes.
+        if (out.ok && ship && out.message.thread === askingThread(human.id)) {
+          const { id, text } = out.message;
+          setDelivery(id, "pending");
+          const { ok } = copilotManager.hear(text, { name: human.name, about: ` · asks, answer with void_talk({ action: "say", to: "${canonicalActorId(human.id)}", text })`, sent: (there) => setDelivery(id, there ? "delivered" : "failed") });
+          if (!ok) setDelivery(id, "failed");
+        }
         // The owner's own words to an overseer: into the record, where they wait for it.
         if (out.ok && isOwner && attribution.operator_mode === "self") {
           const { id, thread, text } = out.message, direct = thread.startsWith("dm:") && overseers.get(thread.split(":").find((x) => overseers.get(x)));
@@ -2063,7 +2080,7 @@ if (process.argv.includes("--stdio")) {
           const called = new Set(callsIn(text, crewed).flatMap((c) => c.who.map((w) => w.agent)).filter((a) => !a.leads && !a.ended_at));
           for (const agent of called) {
             const receipt = (is) => { if (out.message.delivery !== "waiting") setDelivery(id, is); };
-            const passed = copilotManager.sendHumanMessage(text, { ...speaker(human), mcpOrigin: `http://127.0.0.1:${PORT}`, agent, sent: (ok) => receipt(ok ? "delivered" : "failed") });
+            const passed = copilotManager.sendHumanMessage(text, { ownerName: human.name || OWNER_NAME, authorId: human.id, mcpOrigin: `http://127.0.0.1:${PORT}`, agent, sent: (ok) => receipt(ok ? "delivered" : "failed") });
             if (!passed.ok) receipt("failed");
           }
           if (called.size) await crew.list(); // the panels hear that the words are on their way
@@ -2202,10 +2219,11 @@ if (process.argv.includes("--stdio")) {
         const out = await spaceManager.selectSpace(body.slug, human?.id || OWNER_ID);
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
-      // The copilot, its agents and their words are for who manages this Void. Somebody else hears only that there is nothing here for them.
-      if (/^\/api\/copilot(\/|$)/.test(url.pathname) && !isManager) {
+      // The copilot and what is said with it are the owner's. An admin learns whose it is and how to ask it, anybody else only that there is nothing here for them.
+      if (/^\/api\/copilot(\/|$)/.test(url.pathname) && !isOwner) {
         if (url.pathname !== "/api/copilot" || req.method !== "GET") return ownerOnly();
-        return Response.json({ ok: true, guest: true, paired: null, activity: null, options: [], history: [] }, { headers: corsHeaders });
+        const paired = isManager ? shipFor(copilotManager.getState()) : null;
+        return Response.json({ ok: true, guest: !paired, paired, activity: null, options: [], history: [] }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot" && req.method === "GET") {
         return Response.json({
@@ -2217,7 +2235,7 @@ if (process.argv.includes("--stdio")) {
         }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot/stats" && req.method === "GET") {
-        return Response.json({ ok: true, stats: copilotManager.getStats({ mine: isManager }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+        return Response.json({ ok: true, stats: copilotManager.getStats({ mine: true }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/api/copilot/cancel" && req.method === "POST") {
         return Response.json(copilotManager.cancelTurn(), { headers: corsHeaders });
@@ -2239,9 +2257,8 @@ if (process.argv.includes("--stdio")) {
         const body = await req.json().catch(() => ({}));
         const activeSpace = spaceManager.getActiveSpace();
         const out = await copilotManager.launch(body.id, {
-          // It is the owner's copilot, whoever starts it.
-          ownerId: isOwner ? human.id : OWNER_ID,
-          ownerName: isOwner ? human.name : ownerNameNow(),
+          ownerId: human.id,
+          ownerName: human.name,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           spaceSlug: activeSpace?.slug || "ship",
           spaceCwd: activeSpace?.folder || REPO_ROOT,
@@ -2263,7 +2280,8 @@ if (process.argv.includes("--stdio")) {
         const card = body.card == null ? null : canvas.list().find((c) => c.id === body.card);
         if (card === undefined) return Response.json({ ok: false, error: "no_such_card", message: "This card is not on the canvas any more." }, { status: 404, headers: corsHeaders });
         const out = copilotManager.sendHumanMessage(body.text, {
-          ...speaker(human),
+          ownerName: human.name || OWNER_NAME,
+          authorId: human.id,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           agent,
           card,
@@ -2680,6 +2698,13 @@ if (process.argv.includes("--stdio")) {
     });
     console.error(`[void-bridge] HTTPS Matrix listening on https://${HOST}:${tlsServer.port}/matrix`);
   }
+
+  // A landing stops this server to start the new one. The pages hear it first, so that they can say what the silence is.
+  process.once("SIGTERM", async () => {
+    const next = await currentVersion(REPO_ROOT).catch(() => null);
+    if (next && next.version !== STARTED_AS) { broadcastMatrixEvent({ type: "updating" }); await Bun.sleep(30); }
+    process.kill(process.pid, "SIGTERM");
+  });
 
   // The copilot kept running while the bridge was away. It needs /mcp, so this comes last.
   if (!PRACTICE) copilotManager.resume();

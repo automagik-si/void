@@ -85,7 +85,7 @@
   // ---- The numbers ----
   let stats = null, asked = 0;
   async function refresh(force = false) {
-    if (dock.hidden || document.hidden || (!force && Date.now() - asked < 4000)) return;
+    if (dock.hidden || document.hidden || !mine() || session()?.asks || (!force && Date.now() - asked < 4000)) return;
     asked = Date.now();
     try {
       const d = await (await fetch("/api/copilot/stats", { cache: "no-store" })).json();

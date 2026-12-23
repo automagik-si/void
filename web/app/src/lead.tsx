@@ -30,9 +30,10 @@ export function LeadShip({ agent, asks }: { agent: Agent; asks: boolean }) {
 }
 
 export function LeadWords({ agent }: { agent: Agent }) {
-  const log = useLog(agent.id, agent.news ?? ""), [asks, setAsks] = useState(false), [wrong, setWrong] = useState("");
+  const owner = window.VoidViewer?.()?.role === "owner";
+  const log = useLog(owner ? agent.id : "", agent.news ?? ""), [asks, setAsks] = useState(false), [wrong, setWrong] = useState("");
   const state = <p className="ac-quiet">Leads {agent.leads}. {nowOf(agent)} {agent.joined ? `It may keep its cards here until ${day(agent.ends_at)}.` : "It has not joined yet: what the owner writes waits until it does."}</p>;
-  if (window.VoidViewer?.()?.role !== "owner") return <div className="ac un-talk un-lead">{state}<p className="ac-quiet">Only the owner writes to it here.</p></div>;
+  if (!owner) return <div className="ac un-talk un-lead">{state}<p className="ac-quiet">Only the owner writes to it here.</p></div>;
   async function end() {
     setWrong("");
     const d = await fetch("/api/overseers/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: agent.id }) }).then((r) => r.json()).catch(() => null);

@@ -1,6 +1,7 @@
 /**
- * "Open on your phone or Mac", for the owner at their computer: a code a phone's camera reads and a person can type. It
- * signs one device in, within two minutes (bridge/away.mjs). Nothing is shown to guests, on such a device, or while Void has no address for it.
+ * "Open on your phone or Mac", for the owner at their computer, and for an admin on any device they are in on: a code a
+ * phone's camera reads and a person can type. It signs one device of theirs in, within two minutes (bridge/away.mjs).
+ * Nothing is shown to guests, on the owner's own such devices, or while Void has no address for it.
  */
 (() => {
   const box = document.getElementById("phone"), panel = document.getElementById("profile-panel");
@@ -15,12 +16,13 @@
 
   async function show() {
     const mine = ++turn;
-    if (window.VoidViewer?.()?.role !== "owner") return put();
+    const admin = window.VoidViewer?.()?.role === "admin";
+    if (!admin && window.VoidViewer?.()?.role !== "owner") return put();
     const now = await ask("GET");
     if (mine !== turn) return;
     if (!now.on) return put();
     if (!now.signed_in) return put(offer());
-    const one = now.signed_in === 1, line = el("p", one ? "One device is signed in. " : `${now.signed_in} devices are signed in. `);
+    const one = now.signed_in === 1, line = el("p", admin ? (one ? "You are in on one other device. " : `You are in on ${now.signed_in} other devices. `) : one ? "One device is signed in. " : `${now.signed_in} devices are signed in. `);
     line.append(button(one ? "Sign it out" : "Sign them all out", () => ask("DELETE").then(show, failed)));
     put(offer(), line);
   }
@@ -39,11 +41,13 @@
     const hand = el("p", "On a computer, open ");
     hand.append(el("b", made.address), " and type ", el("b", made.short), ".");
     put(svg, el("p", "Point your phone's camera at this."), hand, el("p", "It works once, for two minutes, and only on your own devices with Tailscale on."));
+    box.scrollIntoView({ block: "nearest" }); // on a phone the panel is longer than the screen
     over = setTimeout(() => put(offer("Make a new code"), el("p", "The code is over.")), made.for_ms);
   }
 
   const look = () => void show().catch(() => {});
   addEventListener("matrix-viewer-ready", look);
+  look(); // over a slow line this comes after who looks is known
   addEventListener("void-sse-event", (e) => { if (e.detail?.type === "phone") look(); });
   // A code is on the screen only while somebody looks at it.
   panel.addEventListener("toggle", (e) => { if (e.newState === "closed" && box.querySelector("svg")) look(); });
