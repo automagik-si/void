@@ -164,9 +164,9 @@ const approvals = createApprovals({
     if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). ${evt.outcome === "approved" ? "If you asked for it, go on with what waited for it." : "If you asked for it, do not ask again unless they want it."}`);
   },
 });
-// Void at its private address, for the owner's phone.
+// Void at its private address, for the owner's own devices.
 const away = createAway({
-  origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, host: HOST, publicOrigin: PUBLIC_ORIGIN,
+  origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   onEvent: (evt) => { broadcastMatrixEvent(evt, null); refreshHumanPresence(); },
 });
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address

@@ -426,27 +426,25 @@ export function endHumanSession(cookieHeader) {
   return removed;
 }
 
-/* The owner's phone, signed in by a code from this computer (away.mjs). One at a time. The dot keeps its key out of
-   reach of `void_session`: what the phone holds opens nothing on this computer, and the other way round. */
+/* The owner's phone and other devices, each signed in by a code of its own from this computer (away.mjs). The dot keeps its key out of
+   reach of `void_session`: what a device holds opens nothing on this computer, and the other way round. */
 const PHONE = "phone.";
 
-export function phoneSession(sid = null) {
-  for (const [key, person] of humanSessions) {
-    if (key.startsWith(PHONE) && person.role === "owner" && person.expiresAt > Date.now() && (sid === null || key === PHONE + sid)) return person;
-  }
-  return null;
-}
+const phones = () => [...humanSessions].filter(([key, person]) => key.startsWith(PHONE) && person.role === "owner" && person.expiresAt > Date.now());
+
+export const phoneSession = (sid) => phones().find(([key]) => key === PHONE + sid)?.[1] || null;
+export const phonesSignedIn = () => phones().length;
 
 export function startPhoneSession(owner) {
-  endPhoneSession();
   const sid = b64url(crypto.randomBytes(24));
   humanSessions.set(PHONE + sid, { ...owner, joinedAt: new Date().toISOString(), expiresAt: Date.now() + HUMAN_SESSION_TTL_MS, disconnect: new AbortController() });
   saveHumanSessions();
   return sid;
 }
 
-export function endPhoneSession() {
-  for (const [key, person] of [...humanSessions]) if (key.startsWith(PHONE)) { person.disconnect.abort(); humanSessions.delete(key); }
+/** One device, or all of them. */
+export function endPhoneSession(sid = null) {
+  for (const [key, person] of [...humanSessions]) if (sid === null ? key.startsWith(PHONE) : key === PHONE + sid) { person.disconnect.abort(); humanSessions.delete(key); }
   saveHumanSessions();
 }
 

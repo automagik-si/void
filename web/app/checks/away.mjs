@@ -21,7 +21,7 @@ const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursi
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const [port, kernelPort] = [await freePort(), await freePort()], here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelPort}`;
-const LOGIN = "ada@example.test", NAME = "void.example.test";
+const LOGIN = "ada@example.test", MAC = "100.64.0.77", NAME = "void.example.test";
 const [sid, guestSid] = ["a".repeat(32), "b".repeat(32)], person = { name: "Ada", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 3_600_000 };
 write(path.join(state, "human_sessions.json"), JSON.stringify({ [sid]: { ...person, id: "ada", role: "owner" }, [guestSid]: { ...person, id: "human-bob", name: "Bob", role: "collaborator" } }));
 write(path.join(state, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", status: "connected", messages: [], conversation_id: "s1" }));
@@ -46,7 +46,7 @@ running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--
 await until(async () => (await fetch(`${kernelUrl}/health`)).ok);
 running.push(spawn(process.execPath, [path.join(root, "bridge/void-bridge.mjs")], {
   env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: path.join(dir, ".claude"), PATH: `${path.join(dir, ".local/bin")}:${process.env.PATH}`, HC_TERMINAL_SOCKET: path.join(dir, "no.sock"), VOID_STATE_DIR: state, VOID_BEINGS_DIR: path.join(dir, "beings"),
-    VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernelUrl, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_MCP_REQUIRE_AUTH: "0", VOID_AWAY_ORIGIN: AWAY, VOID_AWAY_LOGIN: LOGIN },
+    VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernelUrl, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_MCP_REQUIRE_AUTH: "0", VOID_AWAY_ORIGIN: AWAY, VOID_AWAY_LOGIN: LOGIN, VOID_AWAY_DEVICES: MAC },
   stdio: ["ignore", "ignore", process.env.LOUD ? "inherit" : "ignore"],
 }));
 await until(async () => (await fetch(`${here}/health`)).ok);
@@ -79,7 +79,7 @@ try {
 
   // ---- Before anybody signed in ----
   await phone.go(`${AWAY}/matrix`);
-  await check("the phone, not signed in, says how it is done", /On your computer, open Void, press your picture, then Open on your phone/.test(await until(() => plain(phone), (t) => /signed in/.test(t ?? ""))), await plain(phone));
+  await check("the phone, not signed in, says how it is done", /On the computer Void runs on, press your picture, then Open on your phone or Mac/.test(await until(() => plain(phone), (t) => /signed in/.test(t ?? ""))), await plain(phone));
 
   // ---- The computer shows the code ----
   await computer.send("Network.setCookie", { name: "void_session", value: guestSid, url: here });
@@ -98,7 +98,7 @@ try {
   // The picture moves to its place while the page builds itself: aim again until the panel is open.
   const open = () => js(computer, `document.querySelector("#profile-panel").matches(":popover-open")`);
   await until(async () => { await later(1000); if (await open()) return true; await press(computer, "#inspect-author"); await later(500); return open(); }, Boolean, 40_000);
-  await check("the owner finds it under their picture", (await until(() => words(computer))) === "Open on your phone", await words(computer));
+  await check("the owner finds it under their picture", (await until(() => words(computer))) === "Open on your phone or Mac", await words(computer));
   await later(800); // the panel has come to rest
   await press(computer, "#phone button");
   const picture = await until(drawn), { link } = await js(computer, "window.gave");
@@ -113,7 +113,7 @@ try {
   await phone.go("about:blank");
   await phone.go(link);
   await check("the owner's phone is signed in and shows Void", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, [await js(phone, "location.href"), await plain(phone)]);
-  await check("the computer says so", (await until(() => words(computer), (t) => /signed in/.test(t ?? ""))) === "Your phone is signed in. Sign it out", await words(computer));
+  await check("the computer says so", (await until(() => words(computer), (t) => /signed in/.test(t ?? ""))) === "Open on your phone or Mac One device is signed in. Sign it out", await words(computer));
   await shot(computer, "signed-in");
   const { result: { cookies } } = await phone.send("Network.getCookies", { urls: [AWAY] }), kept = cookies[0] ?? {};
   await check("it holds one cookie, for this address alone and out of reach of scripts", cookies.length === 1 && kept.name === "__Host-void_phone" && kept.secure && kept.httpOnly && kept.domain === NAME && (await js(phone, "document.cookie")) === "", cookies.map(({ value, ...c }) => c));
@@ -142,11 +142,30 @@ try {
 
   // ---- The computer signs it out ----
   await press(computer, "#phone p button");
-  await check("signed out from the computer, the phone shows nothing of Void any more", /This phone is not signed in/.test(await until(() => plain(phone), (t) => /not signed in/.test(t ?? ""))), await plain(phone));
-  await check("and the computer offers it again", (await until(() => words(computer), (t) => t === "Open on your phone")) === "Open on your phone", await words(computer));
+  await check("signed out from the computer, the phone shows nothing of Void any more", /This device is not signed in/.test(await until(() => plain(phone), (t) => /not signed in/.test(t ?? ""))), await plain(phone));
+  await check("and the computer offers it again", (await until(() => words(computer), (t) => t === "Open on your phone or Mac")) === "Open on your phone or Mac", await words(computer));
   await phone.go("about:blank");
   await phone.go(link);
   await check("the old code is over", /This code is over/.test(await until(() => plain(phone), (t) => /over/.test(t ?? ""))), await plain(phone));
+
+  // ---- A Mac without a camera: the code is typed ----
+  device = { address: "100.64.0.78" };
+  await phone.go(`${AWAY}/matrix?other`);
+  await check("a device without a person, not on the list, sees nothing", (await until(() => plain(phone), (t) => /not open/.test(t ?? ""))) === "This is not open to you.", await plain(phone));
+  device = { address: MAC };
+  await phone.go(`${AWAY}/matrix?mac`);
+  await until(() => js(phone, `document.querySelector("form")?.hidden === false`));
+  await press(computer, "#phone button");
+  const short = await until(() => js(computer, `[...document.querySelectorAll("#phone b")].map((b) => b.textContent)`), (b) => b?.length === 2);
+  await check("the computer shows the address and a code to type", short[0] === AWAY && /^\w{4}-\w{4}$/.test(short[1]), short);
+  await press(phone, "input");
+  await phone.type("AAAA-AAAA");
+  await phone.key("Enter", "Enter", "\r");
+  await check("a wrong one is told so", /does not work/.test(await until(() => plain(phone), (t) => /does not work/.test(t ?? ""))), await plain(phone));
+  await press(phone, "input");
+  await phone.type(short[1].toLowerCase());
+  await phone.key("Enter", "Enter", "\r");
+  await check("the right one opens Void there, too", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, await plain(phone));
 } catch (e) {
   failed++;
   console.log(`FAIL ${e.stack}`);

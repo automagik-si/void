@@ -1,6 +1,6 @@
 /**
- * "Open on your phone", for the owner at their computer: a code the phone's camera reads. It signs the phone in once,
- * within two minutes (bridge/away.mjs). Nothing is shown to guests, on the phone itself, or while Void has no address for it.
+ * "Open on your phone or Mac", for the owner at their computer: a code a phone's camera reads and a person can type. It
+ * signs one device in, within two minutes (bridge/away.mjs). Nothing is shown to guests, on such a device, or while Void has no address for it.
  */
 (() => {
   const box = document.getElementById("phone"), panel = document.getElementById("profile-panel");
@@ -11,7 +11,7 @@
   const ask = async (method) => (await fetch("/api/phone", { method, cache: "no-store" })).json();
   const put = (...parts) => { clearTimeout(over); box.replaceChildren(...parts); box.hidden = !parts.length; };
   const failed = () => put(offer(), el("p", "Void does not answer. Try again."));
-  const offer = (text = "Open on your phone") => button(text, () => code().catch(failed), { className: "quiet-pill" });
+  const offer = (text = "Open on your phone or Mac") => button(text, () => code().catch(failed), { className: "quiet-pill" });
 
   async function show() {
     const mine = ++turn;
@@ -20,9 +20,9 @@
     if (mine !== turn) return;
     if (!now.on) return put();
     if (!now.signed_in) return put(offer());
-    const line = el("p", "Your phone is signed in. ");
-    line.append(button("Sign it out", () => ask("DELETE").then(show, failed)));
-    put(line);
+    const one = now.signed_in === 1, line = el("p", one ? "One device is signed in. " : `${now.signed_in} devices are signed in. `);
+    line.append(button(one ? "Sign it out" : "Sign them all out", () => ask("DELETE").then(show, failed)));
+    put(offer(), line);
   }
 
   async function code() {
@@ -36,7 +36,9 @@
     svg.setAttribute("aria-label", "The code for your phone");
     path.setAttribute("d", made.qr.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join(""));
     svg.append(path);
-    put(svg, el("p", "Point your phone's camera at this. It works once, for two minutes, and only on your own phone with Tailscale on."));
+    const hand = el("p", "On a computer, open ");
+    hand.append(el("b", made.address), " and type ", el("b", made.short), ".");
+    put(svg, el("p", "Point your phone's camera at this."), hand, el("p", "It works once, for two minutes, and only on your own devices with Tailscale on."));
     over = setTimeout(() => put(offer("Make a new code"), el("p", "The code is over.")), made.for_ms);
   }
 

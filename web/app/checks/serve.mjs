@@ -1,6 +1,6 @@
 /**
  * A stand-in for `tailscale serve`: https on a port of this computer, passed on to Void as Tailscale passes it on. It
- * takes away the headers only it may write, writes its own, and leaves the caller's Host. `who()` names whose device asks.
+ * takes away the headers only it may write, writes its own, and leaves the caller's Host. `who()` says whose device asks: a login, or `{ address }` for one that carries a tag and so names nobody.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -25,8 +25,8 @@ export async function serve({ name, to, who, dir }) {
       from.pause();
       const [first, ...lines] = head.subarray(0, end).toString("latin1").split("\r\n"), named = (l) => l.slice(0, l.indexOf(":")).toLowerCase().replaceAll("_", "-");
       const kept = lines.filter((l) => !/^(tailscale-|x-forwarded-|forwarded$)/.test(named(l))), upgrade = kept.some((l) => named(l) === "upgrade");
-      const login = who(), host = kept.find((l) => named(l) === "host")?.slice(5).trim();
-      const more = [`X-Forwarded-Host: ${host}`, "X-Forwarded-Proto: https", "X-Forwarded-For: 100.64.0.9", ...(login ? [`Tailscale-User-Login: ${login}`, "Tailscale-Headers-Info: https://tailscale.com/s/serve-headers"] : [])];
+      const device = who(), login = typeof device === "string" && device, host = kept.find((l) => named(l) === "host")?.slice(5).trim();
+      const more = [`X-Forwarded-Host: ${host}`, "X-Forwarded-Proto: https", `X-Forwarded-For: ${device.address ?? "100.64.0.9"}`, ...(login ? [`Tailscale-User-Login: ${login}`, "Tailscale-Headers-Info: https://tailscale.com/s/serve-headers"] : [])];
       // One request for each connection, so that no later one slips by unread.
       const out = [first, ...(upgrade ? kept : [...kept.filter((l) => named(l) !== "connection"), "Connection: close"]), ...more];
       const back = net.connect(to, "127.0.0.1", () => { back.write(`${out.join("\r\n")}\r\n\r\n`, "latin1"); back.write(head.subarray(end + 4)); from.pipe(back); back.pipe(from); });

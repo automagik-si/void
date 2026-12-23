@@ -1,5 +1,5 @@
 /**
- * Void at its private address: only the owner's phone gets in. The real bridge, asked as `tailscale serve` asks it.
+ * Void at its private address: only the owner's own devices get in. The real bridge, asked as `tailscale serve` asks it.
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-away-")), state = path.join(dir, "state"), bin = path.join(dir, ".local/bin");
-const AWAY = "https://void.example.test:7443", HOST = "void.example.test:7443", LOGIN = "ada@example.test";
+const AWAY = "https://void.example.test:7443", HOST = "void.example.test:7443", LOGIN = "ada@example.test", MAC = "100.64.0.77", MAC6 = "fd7a:115c:a1e0::4d:77";
 const [owner, guest] = ["owner", "guest"].map((id, i) => ({ sid: `awaytest0000000000000000000000${i}`, id }));
 const person = (id) => ({ id, name: id, role: id === "owner" ? "owner" : "collaborator", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 });
 fs.mkdirSync(state, { recursive: true });
@@ -23,7 +23,7 @@ async function bridge(env) {
   const port = await free(), here = `http://127.0.0.1:${port}`;
   const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
     env: { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}`, VOID_STATE_DIR: state, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_PUBLIC_ORIGIN: "",
-      VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_AWAY_ORIGIN: "", VOID_AWAY_LOGIN: "", ...env },
+      VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_AWAY_ORIGIN: "", VOID_AWAY_LOGIN: "", VOID_AWAY_DEVICES: "", ...env },
     stdout: "ignore", stderr: "ignore",
   });
   running.push(proc);
@@ -44,7 +44,7 @@ const ROUTES = ["/", "/matrix", "/signin", "/health", "/auth/phone", "/auth/oidc
   "/mcp", "/api/agent/claim", "/api/matrix/world", "/api/matrix/events", "/ws/hc/t01", "/ws/tab", "/no-such-thing"];
 
 try {
-  const { here, proc } = await bridge({ VOID_AWAY_ORIGIN: AWAY, VOID_AWAY_LOGIN: LOGIN });
+  const { here, proc } = await bridge({ VOID_AWAY_ORIGIN: AWAY, VOID_AWAY_LOGIN: LOGIN, VOID_AWAY_DEVICES: `${MAC}, ${MAC6}` });
   const send = (route, headers = {}, method = "GET", body) => fetch(here + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual" });
   const atHome = (p, more) => ({ cookie: `void_session=${p.sid}`, origin: here, ...more });
   const refused = async (who, headers) => {
@@ -57,7 +57,7 @@ try {
   // ---- A code, made at the computer ----
   const code = async () => { const r = await (await send("/api/phone", atHome(owner), "POST")).json(); assert.ok(r.link.startsWith(`${AWAY}/auth/phone#`), JSON.stringify(r)); return r.link.split("#")[1]; };
   const use = (value, headers = { ...mine, ...page, origin: AWAY }) => send("/auth/phone", headers, "POST", { code: value });
-  assert.deepEqual(await (await send("/api/phone", atHome(owner))).json(), { ok: true, on: true, signed_in: false });
+  assert.deepEqual(await (await send("/api/phone", atHome(owner))).json(), { ok: true, on: true, signed_in: 0 });
   for (const method of ["GET", "POST", "DELETE"]) {
     assert.equal((await send("/api/phone", atHome(guest), method)).status, 403, `a guest: ${method}`);
     assert.equal((await send("/api/phone", {}, method)).status, 401, `nobody: ${method}`);
@@ -80,11 +80,21 @@ try {
   const sid = /=([^;]+)/.exec(cookie)[1], phone = { ...mine, ...page, cookie: `__Host-void_phone=${sid}` }, writes = { ...phone, origin: AWAY };
   const kept = JSON.parse(fs.readFileSync(path.join(state, "human_sessions.json"), "utf8"))[`phone.${sid}`];
   assert.ok(Math.abs(kept.expiresAt - Date.now() - 30 * 86_400_000) < 60_000, "for 30 days");
-  assert.equal((await (await send("/api/phone", atHome(owner))).json()).signed_in, true);
+  assert.equal((await (await send("/api/phone", atHome(owner))).json()).signed_in, 1);
 
   // ---- Everybody else gets one refusal, whatever they ask for, also with the phone's own cookie ----
   const stolen = { cookie: phone.cookie, ...page, origin: AWAY };
   await refused("a device without a person", { ...passed, ...stolen });
+  // The owner's devices without a person get in by their address alone, exactly as Tailscale writes it.
+  for (const from of ["100.64.0.7", "100.64.0.770", "100.64.0.78", `${MAC}, 100.64.0.9`, `100.64.0.9, ${MAC}`, "fd7a:115c:a1e0::4d:78", "fd7a:115c:a1e0::4d:7", "127.0.0.1", ""]) await refused(`a device from ${from || "nowhere"}`, { ...passed, ...stolen, "x-forwarded-for": from });
+  for (const from of [MAC, MAC6]) {
+    const there = { ...passed, ...stolen, "x-forwarded-for": from };
+    await refused("the owner's address, somebody else's login", { ...there, "tailscale-user-login": "bob@example.test" });
+    await refused("the owner's address, an empty login", { ...there, "tailscale-user-login": "" });
+    await refused("the owner's address from the open internet", { ...there, "tailscale-funnel-request": "?1" });
+    await refused("the owner's address without https", { ...there, "x-forwarded-proto": "http" });
+    await refused("the owner's address, another Host", { ...there, host: here.slice(7) });
+  }
   await refused("somebody else", { ...mine, ...stolen, "tailscale-user-login": "bob@example.test" });
   await refused("two logins at once", { ...mine, ...stolen, "tailscale-user-login": `bob@example.test, ${LOGIN}` });
   await refused("nearly the owner", { ...mine, ...stolen, "tailscale-user-login": `${LOGIN}.evil.test` });
@@ -107,7 +117,7 @@ try {
   for (const route of ["/", "/matrix", "/auth/phone"]) {
     const r = await send(route, { ...mine, ...opened });
     assert.equal(r.status, 200);
-    assert.match(await r.text(), /On your computer, open Void/, `${route} says how to sign in`);
+    assert.match(await r.text(), /On the computer Void runs on, press your picture/, `${route} says how to sign in`);
     assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   }
   assert.equal((await send("/matrix/dist/face.html", { ...mine, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })).status, fs.existsSync(path.join(import.meta.dirname, "../web/matrix/dist/face.html")) ? 200 : 401, "a face inside a face");
@@ -157,21 +167,55 @@ try {
   const listening = (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; heard += new TextDecoder().decode(value); } })();
   await until(() => heard.includes('"viewer":{"id":"owner"'), "the phone's events");
   assert.equal(stream.headers.get("access-control-allow-origin"), null);
-  assert.equal((await (await send("/api/phone", atHome(owner), "DELETE")).json()).signed_in, false);
+  assert.equal((await (await send("/api/phone", atHome(owner), "DELETE")).json()).signed_in, 0);
   await until(() => terminal.closed, "the terminal goes with the sign-in");
   await listening;
   assert.match(heard, /signed_out/);
   assert.equal((await send("/auth/session", phone)).status, 401);
   assert.equal((await send("/auth/session", atHome(owner))).status, 204, "the computer stays signed in");
 
-  // ---- One phone at a time, it can sign out itself, and a code dies with the sign-in it was made from ----
-  const enter = async () => ({ ...phone, cookie: (await use(await code())).headers.get("set-cookie").split(";")[0] });
-  const old = await enter(), next = await enter();
-  assert.deepEqual([(await send("/auth/session", old)).status, (await send("/auth/session", next)).status], [401, 204]);
+  // ---- Two devices, each with a code and a sign-in of its own; one has no person and types the code ----
+  const cookieFrom = (r) => r.headers.get("set-cookie").split(";")[0], signedIn = async (device) => (await send("/auth/session", device)).status;
+  const mac = { ...passed, "x-forwarded-for": MAC, ...page }, typing = { ...mac, origin: AWAY };
+  assert.equal((await send("/matrix", { ...mac, ...opened })).status, 200, "the Mac, not signed in, is told how");
+  assert.deepEqual([(await send("/api/version", mac)).status, (await send("/mcp", typing, "POST", {})).status], [401, 401], "its address alone opens nothing");
+  const make = async () => (await send("/api/phone", atHome(owner), "POST")).json();
+  const old = { ...phone, cookie: cookieFrom(await use(await code())) };
+  const shown = await make();
+  assert.match(shown.short, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  assert.equal(shown.address, AWAY);
+  assert.equal((await use(shown.short, { ...typing, "x-forwarded-for": "100.64.0.78" })).status, 403, "the right code on a device that is not on the list");
+  assert.equal((await use(shown.short, { ...typing, origin: "https://other.example.test" })).status, 403, "typed on another website");
+  const byHand = await use(` ${shown.short.toLowerCase().replace("-", " ")} `, typing);
+  assert.equal(byHand.status, 200, "the code, typed as people type");
+  assert.equal((await use(shown.link.split("#")[1], typing)).status, 403, "the scanned form of a code that was typed");
+  let next = { ...mac, cookie: cookieFrom(byHand) };
+  assert.deepEqual([await signedIn(old), await signedIn(next), (await (await send("/api/phone", atHome(owner))).json()).signed_in], [204, 204, 2]);
+  const macTerminal = line({ ...without(next, ...Object.keys(page)), origin: AWAY });
+  await until(() => macTerminal.text.includes("attached t01"), "the Mac's terminal");
+  // The same device again gets a new sign-in in place of its own.
+  const again = { ...next, cookie: cookieFrom(await use(await code(), { ...next, origin: AWAY })) };
+  assert.deepEqual([await signedIn(old), await signedIn(next), await signedIn(again)], [204, 401, 204]);
+  next = again;
+  await until(() => macTerminal.closed, "the terminal of the sign-in before");
+  // Few tries.
+  for (const [wrong, status] of [[4, 200], [5, 403]]) {
+    const { short } = await make();
+    for (let i = 0; i < wrong; i++) assert.equal((await use(i ? "AAAA-AAAA" : "\u00e9".repeat(8), typing)).status, 403);
+    const r = await use(short, { ...next, origin: AWAY });
+    assert.equal(r.status, status, `after ${wrong} wrong ones`);
+    if (r.ok) next = { ...next, cookie: cookieFrom(r) };
+  }
+
+  // ---- A device signs itself out alone, the computer signs out all, and a code dies with the sign-in it was made from ----
   const out = await send("/auth/logout", { ...next, origin: AWAY }, "POST");
   assert.deepEqual([out.status, out.headers.get("location")], [303, "/auth/phone"]);
   assert.match(out.headers.get("set-cookie"), /^__Host-void_phone=; Max-Age=0; /);
-  assert.equal((await send("/auth/session", next)).status, 401);
+  assert.deepEqual([await signedIn(next), await signedIn(old)], [401, 204]);
+  const both = [old, { ...mac, cookie: cookieFrom(await use(await code(), typing)) }];
+  assert.deepEqual(await Promise.all(both.map(signedIn)), [204, 204]);
+  assert.equal((await (await send("/api/phone", atHome(owner), "DELETE")).json()).signed_in, 0);
+  assert.deepEqual(await Promise.all(both.map(signedIn)), [401, 401]);
   const last = await code();
   await send("/auth/logout", atHome(owner), "POST");
   assert.equal((await use(last)).status, 403, "the computer signed out");
@@ -193,7 +237,8 @@ try {
   const at = async (settings, headers) => (await createAway({ log() {}, ...settings }).admit(new Request("http://x/health", { headers }), null, inside)).status;
   const door = (settings, more = {}) => createAway({ log() {}, ...good, ...settings }).admit(new Request(`http://${HOST}/auth/phone`, { headers: { ...without(mine, "host"), ...opened, ...more } }), null, inside).then((r) => r.status);
   assert.equal(await door({}), 200);
-  for (const bad of [{ login: "" }, { login: " " }, { login: "ada and bob" }, { host: "0.0.0.0" }, { host: "" }, { origin: "http://void.example.test:7443" }, { origin: `${AWAY}/void` }, { origin: "https://127.0.0.1:7443" }, { origin: "void" }]) assert.equal(await door(bad), 403, JSON.stringify(bad));
+  assert.equal(await door({ devices: ` ${MAC} , ${MAC6},` }), 200);
+  for (const bad of [...["macbook", "100.64.0", "100.64.0.0/10", "192.168.1.5", "127.0.0.1", "100.128.0.1", "::1", "fd7a:115c:a1e1::1", "*", `${MAC} ${MAC6}`, `${MAC},x`].map((devices) => ({ devices })), { login: "" }, { login: " " }, { login: "ada and bob" }, { host: "0.0.0.0" }, { host: "" }, { origin: "http://void.example.test:7443" }, { origin: `${AWAY}/void` }, { origin: "https://127.0.0.1:7443" }, { origin: "void" }]) assert.equal(await door(bad), 403, JSON.stringify(bad));
   assert.equal(await at({ publicOrigin: "https://void.example.org" }, passed), 200, "a Void behind the owner's own proxy stays as it was");
   assert.equal(await at({ ...good, publicOrigin: "https://void.example.org" }, passed), 403);
   let clock = 0;
