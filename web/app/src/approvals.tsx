@@ -6,11 +6,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fromB64url, proofOf, challengeOf, split, type Waiting } from "./approval";
 
-type List = { ready: boolean; origin?: string; passkeys?: string[]; cards: Waiting[] };
+type List = { ready: boolean; origin?: string; rp?: string; page?: string; passkeys?: string[]; cards: Waiting[] };
 type Busy = "" | "passkey" | "applying" | "declining";
 const EMPTY: List = { ready: false, cards: [] };
 const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const NO_KEY = "No passkey was used. If you closed the window, try again.";
+const NO_KEY = "No passkey was used. If you closed it, try again.";
+const NOT_LISTED = "Your Arca does not take your passkey from this window yet. Run scripts/arca-approvals.sh and restart Arca.";
 
 const Fingerprint = () => (
   <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -64,20 +65,15 @@ export function Approvals({ place }: { place: HTMLElement }) {
     setSaid(null);
     try { await what(); } catch (e) {
       const err = e as Error;
-      setSaid({ text: err.name === "NotAllowedError" ? NO_KEY : err.message, bad: true });
+      setSaid({ text: err.name === "NotAllowedError" ? NO_KEY : err.name === "SecurityError" ? NOT_LISTED : err.message, bad: true });
     } finally { setBusy(""); void load(); }
   };
-  /** Arca's own page, in a small window over this one: the passkey the owner has belongs to it. The card here follows by itself. */
-  const onArca = () => {
-    const w = 480, h = 760;
-    const at = `popup,width=${w},height=${h},left=${Math.round(screenX + (outerWidth - w) / 2)},top=${Math.round(screenY + (outerHeight - h) / 2)}`;
-    if (!open(card!.page!, "void-arca", at)) setSaid({ text: "Your browser did not open Arca's window. Allow it and press again.", bad: true });
-  };
+  /** The passkey the owner already has in Arca, asked for right here: Arca's host lists this window's address for the browser. */
   const approve = () => run(async () => {
     const ready = challenge.current?.id === card!.id ? challenge.current.bytes : await challengeOf(card!.statement);
     setBusy("passkey");
     const got = (await navigator.credentials.get({
-      publicKey: { challenge: ready, rpId: location.hostname, userVerification: "required", timeout: 120_000, allowCredentials: list.passkeys!.map((id) => ({ type: "public-key" as const, id: fromB64url(id) })) },
+      publicKey: { challenge: ready, rpId: list.rp, userVerification: "required", timeout: 120_000, allowCredentials: list.passkeys!.map((id) => ({ type: "public-key" as const, id: fromB64url(id) })) },
     })) as PublicKeyCredential | null;
     if (!got) throw new Error(NO_KEY);
     setBusy("applying");
@@ -103,11 +99,13 @@ export function Approvals({ place }: { place: HTMLElement }) {
           <dl>{long.map((d) => <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}{card.undo && <div><dt>To undo</dt><dd>{card.undo}</dd></div>}</dl>
         </details>
       )}
+      {here && !hasKey && !card.onArca && <p>Your Arca has no passkey yet. Add one on <a href={`${list.page}/auth/passkeys`} target="_blank" rel="noreferrer">its own page</a>.</p>}
       {said && <p className={said.bad ? "bad" : ""} role="status">{said.text}</p>}
       <footer>
         {!here
           ? <a className="yes" href={`${list.origin}/matrix`}>Open Void's own window to approve</a>
-          : <button type="button" className="yes" disabled={busy !== "" || card.running || (!hasKey && !card.page)} onClick={() => (hasKey ? void approve() : onArca())}><Fingerprint />{busy === "passkey" ? "Waiting for your fingerprint…" : busy === "applying" || card.running ? "Arca is doing it…" : "Approve"}</button>}
+          : card.onArca ? <a className="yes" href={card.onArca} target="_blank" rel="noreferrer">Approve this one on Arca's page</a>
+          : <button type="button" className="yes" disabled={busy !== "" || card.running || !hasKey} onClick={() => void approve()}><Fingerprint />{busy === "passkey" ? "Waiting for your fingerprint…" : busy === "applying" || card.running ? "Arca is doing it…" : "Approve"}</button>}
         {here && <button type="button" disabled={busy !== "" || card.running} onClick={() => void decline()}>Decline</button>}
       </footer>
     </section>, place);

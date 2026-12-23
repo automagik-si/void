@@ -85,7 +85,7 @@ When something in your [Arca](https://github.com/automagik-si/arca) waits for yo
 scripts/arca-approvals.sh      # once, on the computer Arca and Void run on; read its first lines for what it changes
 ```
 
-Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The passkey you already use with Arca belongs to Arca's page, so the fingerprint button opens that page in a small window over Void. Arca checks every answer, so no agent in Void can approve for you.
+Void's window then lives at `https://void.localhost:7743`, an address that exists only on your computer. The fingerprint button uses the passkey you already have with Arca, right there on the card. Arca checks every answer, so no agent in Void can approve for you.
 
 ### Purposes: agents on the canvas
 

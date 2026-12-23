@@ -6,9 +6,9 @@
  * their browser and checked by Arca's own verifier, so neither Void nor an agent in it can approve anything.
  *
  * `scripts/arca-approvals.sh` sets it up and writes approvals.json in the state folder:
- *   { "origin": "https://void.localhost:7743",           the address the passkey belongs to
- *     "passkeys": "/…/void-owner-passkeys",              the owner's passkeys Arca accepts from that address; none yet: Arca's own page
- *     "page": "https://…",                               Arca's own approval page, for when Void's address has no passkey
+ *   { "origin": "https://void.localhost:7743",           this window's address, which Arca lists in `approval.pages`
+ *     "page": "https://…",                               Arca's own approval page: the owner's passkeys belong to its host
+ *     "passkeys": "/…/owner-passkeys",                   Arca's list of them; only the ids are read
  *     "nodes": [{ "name", "socket", "tokenFile" }] }     the token may list, relay and decline, and nothing else
  */
 import crypto from "node:crypto";
@@ -20,6 +20,8 @@ const EVERY_MS = 3000, STATEMENT_MS = 15 * 60_000, FRESH_MS = 10 * 60_000, RUN_M
 const PROOF = ["alg", "authenticatorData", "clientDataJSON", "credentialId", "kind", "signature", "v"];
 const B64URL = /^[A-Za-z0-9_-]+$/, HEX64 = /^[0-9a-f]{64}$/;
 const b64 = (text) => Buffer.from(text).toString("base64");
+/** What Arca takes on its own page alone (`approved_from_pages` in Arca): Void shows it and links there. */
+const ARCA_ONLY = new Set(["github_link", "os_update_apply"]);
 const words = (v) => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** The exact bytes Arca's verifier expects: these keys, in this order. */
@@ -36,7 +38,7 @@ export function cardOf(node, row) {
     return {
       id: row.id, node, kind: "action", host: row.host, action: row.action, summary: String(row.summary || row.action),
       details: (row.details || []).map((d) => ({ label: words(d.label), value: words(d.value) })),
-      uses: row.uses || "", undo: row.undo || "", expires: row.expiresAt, created: row.createdAt, bind: { host: row.host, action: row.action, target: row.id, digest: row.argsDigest },
+      uses: row.uses || "", undo: row.undo || "", expires: row.expiresAt, onArca: ARCA_ONLY.has(row.action) ? `/ap/${row.id}?createdAt=${row.createdAt}` : "", bind: { host: row.host, action: row.action, target: row.id, digest: row.argsDigest },
     };
   }
   if (HEX64.test(row.plan || "") && row.statement) {
@@ -44,7 +46,7 @@ export function cardOf(node, row) {
     return {
       id: row.plan, node, kind: "delete", host: s.host, action: "delete", summary: `Delete ${row.entry}`,
       details: (row.objects || []).map((o) => ({ label: words(o.kind), value: [o.project, o.name].filter(Boolean).join(" / ") })),
-      uses: "", undo: "This cannot be undone.", expires: row.expiresAt, created: row.createdAt, bind: { host: s.host, action: "delete", target: `plan-${row.plan}`, digest: row.paramsDigest },
+      uses: "", undo: "This cannot be undone.", expires: row.expiresAt, onArca: "", bind: { host: s.host, action: "delete", target: `plan-${row.plan}`, digest: row.paramsDigest },
     };
   }
   return null;
@@ -55,7 +57,7 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
   const readConfig = () => {
     try {
       const c = JSON.parse(fs.readFileSync(file, "utf8"));
-      return new URL(c.origin).protocol === "https:" && path.isAbsolute(c.passkeys) && Array.isArray(c.nodes) ? c : null;
+      return new URL(c.origin).protocol === "https:" && new URL(c.page).protocol === "https:" && path.isAbsolute(c.passkeys) && Array.isArray(c.nodes) ? c : null;
     } catch { return null; }
   };
   let cards = [], reach = [], seen = "", readAt = 0, reading = null;
@@ -83,11 +85,11 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
   }
   const refresh = () => (reading ||= read().catch((e) => console.error(`[approvals] ${e.message}`)).finally(() => { reading = null; }));
 
-  /** The passkeys of this page, from the file Arca trusts. Only their ids leave the server. */
+  /** The passkeys the owner already has in Arca. Only their ids leave the server. */
   const passkeys = (config) => {
     try {
-      const rp = new URL(config.origin).hostname;
-      return fs.readFileSync(config.passkeys, "utf8").split("\n").filter((l) => l.includes(` rp="${rp}" origin="${config.origin}" `)).map((l) => / cred="([^"]+)"/.exec(l)?.[1]).filter(Boolean);
+      const rp = new URL(config.page).hostname;
+      return fs.readFileSync(config.passkeys, "utf8").split("\n").filter((l) => l.includes(` rp="${rp}" origin="${new URL(config.page).origin}" `)).map((l) => / cred="([^"]+)"/.exec(l)?.[1]).filter(Boolean);
     } catch { return []; }
   };
   const statementFor = (card) => {
@@ -103,8 +105,8 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
     if (!config) return { ok: true, ready: false, cards: [] };
     if (now() - readAt > EVERY_MS * 2) await refresh();
     return {
-      ok: true, ready: true, origin: config.origin, passkeys: passkeys(config), machines: reach,
-      cards: cards.map(({ bind, created, ...c }) => ({ ...c, page: config.page && c.kind === "action" ? `${config.page}/ap/${c.id}?createdAt=${created}` : config.page ? `${config.page}/ap` : null, statement: statementFor({ ...c, bind }), running: running.has(c.id) })),
+      ok: true, ready: true, origin: config.origin, rp: new URL(config.page).hostname, page: config.page, passkeys: passkeys(config), machines: reach,
+      cards: cards.map(({ bind, ...c }) => ({ ...c, onArca: c.onArca && config.page + c.onArca, statement: statementFor({ ...c, bind }), running: running.has(c.id) })),
     };
   }
 

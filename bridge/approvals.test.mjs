@@ -6,7 +6,7 @@ import path from "node:path";
 import { cardOf, createApprovals, statementOf } from "./approvals.mjs";
 
 const HEX = "ab".repeat(32);
-const row = { kind: "action", id: "act-0123456789ab", action: "service_create", summary: "Create web", details: [{ label: "Name", value: "web" }], args: { name: "web" }, argsDigest: HEX, host: "node-a", createdAt: 7, expiresAt: Date.now() + 600_000, undo: "Remove it" };
+const row = { kind: "action", id: "act-0123456789ab", action: "service_create", summary: "Create web", details: [{ label: "Name", value: "web" }], args: { name: "web" }, argsDigest: HEX, host: "node-a", expiresAt: Date.now() + 600_000, undo: "Remove it" };
 const at = Date.parse("2026-01-02T03:04:05.678Z");
 
 // The statement is byte for byte what Arca's verifier reads.
@@ -14,6 +14,7 @@ assert.equal(statementOf({ host: "node-a", action: "service_create", target: row
   `{"action":"service_create","expiresAt":"2026-01-02T03:19:05.678Z","host":"node-a","issuedAt":"2026-01-02T03:04:05.678Z","nonce":"${"0".repeat(32)}","paramsDigest":"${HEX}","target":"${row.id}"}`);
 const del = cardOf("local", { plan: HEX, entry: "web", expiresAt: 1, objects: [{ kind: "instance", project: "p", name: "web" }], paramsDigest: HEX, statement: JSON.stringify({ host: "node-a" }) });
 assert.deepEqual([del.kind, del.bind.target, del.details[0].value], ["delete", `plan-${HEX}`, "p / web"]);
+assert.deepEqual([cardOf("local", row).onArca, cardOf("local", { ...row, action: "github_link", createdAt: 7 }).onArca], ["", `/ap/${row.id}?createdAt=7`], "what only Arca's own page may approve is linked there");
 assert.equal(cardOf("local", { kind: "action", id: "x" }), null, "a row that cannot be bound is not shown as answerable");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-approvals-"));
@@ -45,15 +46,14 @@ try {
   let l = await ask(a);
   assert.equal(l.cards.length, 1);
   assert.equal(l.cards[0].bind, undefined);
-  assert.deepEqual(l.passkeys, []);
+  assert.deepEqual([l.passkeys, l.rp], [[], "arca.example.com"]);
   assert.equal((await ask(a)).cards[0].statement, l.cards[0].statement, "what is being signed does not change under the person");
 
-  assert.equal(l.cards[0].page, `https://arca.example.com/ap/${row.id}?createdAt=7`, "without a passkey here, Arca's own page answers this very card");
   assert.equal((await ask(a, "decline", { id: "act-none" })).error, "gone");
   const id = crypto.randomBytes(16).toString("base64url");
-  fs.writeFileSync(keys, ["https://arca.example.com", origin].map((o, i) => `owner namespaces="arca-kernel-approve" rp="${new URL(o).hostname}" origin="${o}" alg="ES256" cred="${i ? id : "other"}" key="k"\n`).join(""), { mode: 0o600 });
+  fs.writeFileSync(keys, ["https://arca.example.com", origin].map((o, i) => `owner namespaces="arca-kernel-approve" rp="${new URL(o).hostname}" origin="${o}" alg="ES256" cred="${i ? "other" : id}" key="k"\n`).join(""), { mode: 0o600 });
   l = await ask(a);
-  assert.deepEqual(l.passkeys, [id], "only the passkeys of this address");
+  assert.deepEqual(l.passkeys, [id], "the passkeys the owner has in Arca, and no others");
 
   // An approval carries the statement that was shown and the passkey's answer, in the order Arca wants, and nothing else.
   assert.equal((await ask(a, "approve", { id: row.id })).error, "bad_proof");
