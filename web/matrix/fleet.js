@@ -21,7 +21,7 @@ const HANGAR_LAYOUT = [
 
 // Shared state driven by copilot.js: { mode: "select" | "hero" | "off", hovered: id|null, selected: id|null, working: boolean }
 const hangar = {
-  mode: window.__voidHangarWanted?.mode || "select",
+  mode: window.__voidHangarWanted?.mode || "off", // only the page knows whether there is a ship to choose
   hovered: window.__voidHangarWanted?.hovered || null,
   selected: window.__voidHangarWanted?.selected || null,
   working: Boolean(window.__voidHangarWanted?.working),

@@ -1582,7 +1582,7 @@ function initControls() {
     state.theme = state.theme === "night" ? "day" : "night";
     if (state.theme === "day") document.documentElement.setAttribute("data-theme", "day");
     else document.documentElement.removeAttribute("data-theme");
-    $("btn-theme").textContent = state.theme === "night" ? "Luz" : "Noite";
+    $("btn-theme").textContent = state.theme === "night" ? "Day" : "Night";
   });
 
   for (const btn of document.querySelectorAll(".room-pill")) {

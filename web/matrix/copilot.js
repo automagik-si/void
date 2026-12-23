@@ -513,6 +513,7 @@
   function setHangarState(patch) {
     window.__voidHangarWanted = { ...(window.__voidHangarWanted || {}), ...patch };
     window.VoidFleet?.setHangar(patch);
+    document.body.classList.toggle("hangar-open", window.__voidHangarWanted.mode !== "off");
   }
 
   function applySpaceTheme(space, spaces = []) {

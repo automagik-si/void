@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="/matrix/cockpit.css" />
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
 </head>
-<body>
+<body class="cruise-up">
   <script>
     // A page opened while Void restarts can miss a script, and then looks fine but is not. It loads itself again.
     addEventListener("error", (e) => {
@@ -39,7 +39,7 @@
     </div>
 
     <div class="top-actions">
-      <button class="quiet-pill" id="btn-theme" title="Toggle light / dark">Noite</button>
+      <button class="quiet-pill" id="btn-theme" title="Toggle light / dark">Night</button>
       <span class="hmr-badge" id="hmr-badge" title="Live reload" hidden>LIVE</span>
     </div>
   </header>
@@ -88,7 +88,7 @@
   <aside id="authorship" aria-label="Profile">
     <button id="inspect-author" popovertarget="profile-panel" aria-label="Automagik ID Profile">
       <span id="author-pet" aria-hidden="true"></span>
-      <span><strong id="author-label">Sign in</strong><small id="author-account">Automagik ID</small></span>
+      <span><strong id="author-label"></strong><small id="author-account">Automagik ID</small></span>
     </button>
     <section id="profile-panel" popover aria-label="Profile">
       <header>

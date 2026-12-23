@@ -46,8 +46,8 @@
 .vc :is(h1, h2, h3, h4) { font-family: inherit; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
 .vc p { color: inherit; }
 
-/* With a conversation open there is the canvas (cockpit.css) and the words; nothing drifts behind them. */
-body.chat-open :is(#dust, #fleet) { display: none; }
+/* Ships fly and dust drifts only while there is a ship to choose, never behind the canvas or while the page loads. */
+body:not(.hangar-open) :is(#dust, #fleet) { display: none; }
 body.chat-open .cs-sky-chat {
   flex: 0 1 auto; min-height: 0; display: block; overflow-y: auto; scrollbar-width: thin;
   mask-image: linear-gradient(to bottom, transparent, #000 16px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
