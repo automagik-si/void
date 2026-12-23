@@ -160,6 +160,25 @@ try {
   const board = await copilot("void_view", { op: "thing_get", params: { kind: "task" } });
   assert.equal(board.things.find((t) => t.id === "t-agent").live.agents[0].id, "a1");
   assert.ok(Array.isArray(board.shown_by[0].live.stale));
+  // What things were: the owner's faces see it for their own thing and what it shows, a visitor nothing private in any way.
+  await copilot("void_view", { op: "thing_put", params: { id: "window", kind: "note", data: { title: "Window", shows: ["task", "note"] } } });
+  const past = (q, who) => get(`/api/things/history?${q}`, who);
+  const its = (d) => d.points.map((p) => p.data.title);
+  assert.deepEqual(its(await past("from=work&id=t-term&fields=title", owner)), [`Other ${SECRET}`, `Other ${SECRET}`, `Back ${SECRET}`], "also from before it was taken away");
+  assert.ok((await past("from=work&kind=task", owner)).points.length >= 5);
+  assert.deepEqual((await past("from=t-agent&id=t-agent&since=-600000&step=60000000&fields=note", owner)).points.map((p) => p.data), [{ note: SECRET }]);
+  for (const q of ["from=work&kind=board", "from=work&kind=run", "from=t-agent&kind=task", "from=t-agent&id=t-term", "from=sign&id=work"]) assert.equal((await past(q, owner)).error, "not_yours", q);
+  for (const q of ["from=work", "from=work&kind=task&id=t-term", "from=work&kind=task&since=soon", "from=work&kind=task&step=-1", "from=work&kind=task&fields=a%26b"]) assert.equal((await past(q, owner)).error, "bad_question", q);
+  assert.deepEqual(its(await past("from=window&kind=note", visitor)), ["Welcome", "Still welcome", "Window"]);
+  for (const q of ["from=work&kind=task", "from=work&id=work", "from=t-agent&id=t-agent", "from=window&kind=task", "from=window&id=t-agent", "from=window&id=t-term", "from=window&id=work", "from=sign&id=t-agent"]) {
+    const answer = await past(q, visitor);
+    nothing(q, answer);
+    assert.ok(!answer.points?.length, q);
+  }
+  for (const q of ["kind=task", "object=t-agent", "kind=note,task"]) assert.equal((await fetch(`${here}/api/kernel/history?${q}`, { headers: visitor })).status, 403, q);
+  assert.equal((await guest("void_view", { op: "history", params: { kind: "task" } })).ok, false, "another agent");
+  const told = await copilot("void_view", { op: "history", params: { id: "t-agent", since: "2020-01-01", fields: ["note"] } });
+  assert.deepEqual([told.points.map((p) => p.data), told.more], [[{}, { note: SECRET }], false]);
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);
   assert.equal((await get("/api/plugins", owner)).plugins.find((p) => p.id === "work-board").enabled, true);

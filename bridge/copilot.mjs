@@ -311,6 +311,14 @@ export function createCopilotManager({
     }
   }
 
+  /** Every session this Void still knows of, the oldest first: [{ id, ended_at }], ended_at null for the one that runs. */
+  function sessions(copilotId) {
+    const cur = readState();
+    const own = cur?.id === copilotId ? cur.conversation_id : null;
+    const before = (readHistory().by_copilot[copilotId] ?? []).filter((r) => r.session_id && r.session_id !== own);
+    return [...before.map((r) => ({ id: r.session_id, ended_at: r.ejected_at })), ...(own ? [{ id: own, ended_at: null }] : [])];
+  }
+
   function writeHistory(hist) {
     try {
       fs.mkdirSync(stateDir, { recursive: true });
@@ -781,6 +789,7 @@ export function createCopilotManager({
     catalog: COPILOT_CATALOG,
     getState: readState,
     getHistory,
+    sessions,
     getLatestPredecessor,
     getActivity: () => stream.getActivity(),
     getStats: (opts) => stats.read(readState(), opts),

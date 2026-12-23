@@ -37,7 +37,7 @@ try {
     const canvas = createCanvas({ stateDir: dir, now: () => iso(clock), hidden: (id) => things.hidden(id), onEvent: (_, others) => others && theirs.push(others) });
     things = createThings({ kernelUrl: "http://world", fetch: world, canvas, onEvent: (_, others) => others && theirs.push(others) });
     const host = await createPluginHost({ pluginsDir: path.resolve(import.meta.dir, "..", "plugins"), stateDir: dir });
-    await host.bring({ things, crew: { list: async () => structuredClone(crew) }, now: () => clock });
+    await host.bring({ things, crew: { list: async () => structuredClone(crew), copilot: async () => null, async *past() {} }, now: () => clock });
     const pass = async () => { await host.refresh(); await host.refresh(); };
     return { things, canvas, pass };
   };

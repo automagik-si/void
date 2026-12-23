@@ -633,7 +633,7 @@
   /** Everything standing on the canvas, by its middle. */
   const cards = () => [
     ...[...(crews.size ? [] : items.values())].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), ...sizeOf(it.p), color: color(it.p.agent?.color), agent: true }; }),
-    ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h })),
+    ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h, color: c.el?.style?.getPropertyValue?.("--agent"), agent: Boolean(c.el?.dataset?.agent) })),
   ];
   const changed = () => { for (const tell of watchers) tell(); };
   let keep = null;

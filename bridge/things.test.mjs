@@ -47,7 +47,7 @@ for (const [text, words] of [
   [`export default () => import("void");`, /the word "import"/],
   [`export default () => im\\u0070ort("void");`, /letters/],
   [`export default () => \\u{69}mport("void");`, /letters/],
-  [`import Thing from "void";\nexport default () => null;`, /useThing, Thing, act/],
+  [`import Thing from "void";\nexport default () => null;`, /useThing, useHistory, Thing, act/],
   ["x".repeat(MAX_FACE + 1), /At most/],
 ]) assert.match((await compileFace(text)).error ?? "compiled", words, text.slice(0, 80));
 

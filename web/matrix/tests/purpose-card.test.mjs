@@ -206,6 +206,9 @@ test("a crew card lists the purposes, so their own cards and arrows are not show
   assert.notEqual(crew.read(), before);
   assert.ok(told > was);
   assert.equal(crew.read()[0].question, "Which one?");
+  drawn.dataset.agent = "a1";
+  drawn.style.setProperty("--agent", "#35AEEF");
+  assert.deepEqual([window.VoidField.cards()[0].agent, window.VoidField.cards()[0].color], [true, "#35AEEF"], "a card that an agent holds has its colour in the radar");
   leave();
   assert.equal(field().classList.contains("crewed"), false);
   assert.equal(window.VoidField.arrows().length, 1);

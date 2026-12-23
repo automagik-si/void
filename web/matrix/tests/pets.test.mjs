@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { T, RoundedBoxGeometry, mergeGeometries, describe } from "./pet-stub.mjs";
-import { PETS, petOf } from "../pets.js";
+import { PETS, claudeIn, petOf } from "../pets.js";
 
 /** ships.js as the page runs it, with the stand-in instead of three.js. */
 const source = readFileSync(new URL("../ships.js", import.meta.url), "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "");
@@ -41,4 +41,13 @@ test("Alex, Antigravity and Codex have pets of their own, in their colours", () 
     assert.notDeepEqual(PETS[key].pieces[0], PETS.claude.pieces[0], id);
   }
   assert.equal(petOf("somebody else"), PETS.human);
+});
+
+test("an agent's Claude has another colour and nothing else that is different", () => {
+  const blue = claudeIn("#35AEEF"), shape = (pet) => pet.pieces.map((p) => [p.name, p.at, p.blocks.map(([, ...block]) => block)]);
+  const tints = (pet) => new Set(pet.pieces.flatMap((p) => p.blocks.map(([tint]) => tint)));
+  assert.deepEqual(shape(blue), shape(PETS.claude));
+  assert.ok(tints(blue).has("#35AEEF") && !tints(blue).has("#D97757") && tints(PETS.claude).has("#D97757"), "the clay stays the copilot's");
+  assert.equal(claudeIn("#35AEEF"), blue);
+  assert.equal(petOf(blue), blue);
 });

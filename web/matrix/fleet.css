@@ -1,5 +1,5 @@
 /* The fleet (fleet.js): a berth for each subagent over the copilot's dock, and the ships at their cards. */
-#ship-fleet { position: fixed; z-index: 63; left: 12px; bottom: 216px; display: none; flex-flow: column-reverse wrap; gap: 4px; max-height: calc(100vh - 300px); pointer-events: none; }
+#ship-fleet { position: fixed; z-index: 63; left: 12px; bottom: 216px; display: none; flex-flow: column-reverse wrap; gap: 10px; max-height: calc(100vh - 300px); pointer-events: none; }
 body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
 
@@ -10,28 +10,49 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-berth::before { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 22px; background: linear-gradient(to top, color-mix(in srgb, var(--light) 42%, transparent), transparent); clip-path: polygon(14% 100%, 86% 100%, 100% 0, 0 0); opacity: 0; transition: opacity .3s ease; }
 .fl-berth.empty::before { opacity: 1; }
 .fl-berth .fl-pic { left: 4px; top: 0; width: 39px; height: 39px; }
-.fl-berth .fl-star { left: 23px; top: 12px; scale: .8; }
-.fl-berth.empty :is(.fl-pic, .fl-star) { visibility: hidden; }
+.fl-berth.empty .fl-pic { visibility: hidden; }
 
 .fl-ship { position: absolute; left: -27px; top: -27px; width: 54px; height: 54px; padding: 0; border: 0; border-radius: 18px; background: none; cursor: pointer; visibility: hidden; }
 .fl-ship.out { visibility: visible; pointer-events: auto; will-change: transform; }
 .fl-ship.flies { pointer-events: none; }
 .fl-pic { position: absolute; left: 0; top: 0; width: 54px; height: 54px; filter: drop-shadow(0 3px 3px #23102022); }
 :is(.fl-berth, .fl-ship):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
-.flat .fl-pic { background: radial-gradient(circle, #d97757 0 34%, transparent 36%); }
+.flat .fl-pic { background: radial-gradient(circle, var(--light) 0 34%, transparent 36%); }
 
-/* The one light of its own colour: bright at work, low while it thinks, out when it failed. */
-.fl-star { position: absolute; left: 27px; top: 15.5px; width: 0; height: 0; opacity: .3; transition: opacity .5s ease; }
-.fl-star::before { content: ""; position: absolute; inset: -13px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--light) 75%, transparent), transparent 68%); }
-[data-mood="works"] > .fl-star { opacity: 1; }
-[data-mood="asks"] > .fl-star { opacity: 1; --light: #e59a12; }
-[data-mood="dark"] > .fl-star { opacity: 0; }
-[data-mood="dark"] > .fl-pic { filter: grayscale(.85) brightness(.55); }
+[data-mood="stopped"] .fl-pic { filter: grayscale(.85) brightness(.55); } :root:not([data-theme="day"]) [data-mood="stopped"] .fl-pic { filter: grayscale(.9) brightness(.95); }
 
-/* From its star to the edge of its card. */
-.fl-beam { position: absolute; left: 27px; top: 2px; width: 30px; height: 92px; opacity: 0; transform-origin: 0 14px; }
-.fl-beam::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--light) 80%, transparent), color-mix(in srgb, var(--light) 26%, transparent)); clip-path: polygon(0 13px, 100% 0, 100% 100%, 0 15px); }
-.fl-beam::after { content: ""; position: absolute; right: -2px; top: 0; bottom: 0; width: 3px; border-radius: 3px; background: var(--light); box-shadow: 0 0 10px var(--light); }
+/* The ray it holds its card in. Its zero is under the ship. */
+.fl-rig { position: absolute; inset: 0; }
+.fl-ray, .fl-light { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.fl-light { opacity: 0; }
+.fl-ray canvas, .fl-way { position: absolute; top: 0; }
+.fl-ray { transition: opacity .6s ease; } [data-mood="thinks"] .fl-ray { opacity: .6; }
+.sways[data-mood="works"] .fl-lines { animation: flBreathe 2.6s ease-in-out infinite alternate; }
+@keyframes flBreathe { from { opacity: 1; } to { opacity: .45; } }
+.fl-pulse { position: absolute; left: 0; right: 0; top: 0; height: 50%; opacity: 0; background: linear-gradient(transparent, color-mix(in srgb, var(--light) 45%, #ffffff99) 80%, transparent); }
+
+/* The card in it: a breath of the colour in its paper and its lines. Its shadow on the ground says that it floats. */
+.va[data-agent] { --line: var(--vc-line); --card-paper: color-mix(in srgb, var(--agent) 10%, var(--vc-panel)); }
+:root[data-theme="day"] .va[data-agent] { --card-paper: color-mix(in srgb, var(--agent) 6%, var(--vc-panel)); }
+.va[data-agent] > .va-body { --vc-line: color-mix(in srgb, var(--agent) 32%, var(--line)); }
+.fl-shade { position: absolute; left: 0; top: 0; border-radius: 18px; box-shadow: 0 44px 30px -10px #23102038, 0 34px 16px -14px #2310202e; pointer-events: none; }
+:root:not([data-theme="day"]) .fl-shade { box-shadow: 0 44px 30px -10px #000c, 0 34px 16px -14px #0009; }
+
+/* Not at work: a mark everybody knows. Beside a ship at a card, the word for it. */
+.fl-mark { position: absolute; right: -1px; top: -7px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px 10px 10px 3px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line); color: var(--space-ink); font: 700 13px/20px "DM Sans", system-ui, sans-serif; text-align: center; }
+[data-mood="works"] .fl-mark, .fl-berth.empty > .fl-mark { display: none; }
+[data-mood="thinks"] .fl-mark::before { content: "\2022\2022\2022"; font-size: 9px; letter-spacing: 1px; vertical-align: 1px; }
+[data-mood="asks"] .fl-mark { min-width: 28px; height: 28px; border-radius: 14px 14px 14px 4px; background: #f5a81c; box-shadow: none; color: #2b1a00; font-size: 19px; line-height: 28px; }
+[data-mood="asks"] .fl-mark::before { content: "?"; }
+[data-mood="stopped"] .fl-mark { background: #c9283e; box-shadow: none; color: #fff; }
+[data-mood="stopped"] .fl-mark::before { content: "!"; }
+[data-mood="done"] .fl-mark::before { content: "\2713"; }
+.fl-ship > .fl-mark { right: auto; left: 40px; top: auto; bottom: 34px; scale: var(--up, 1); transform-origin: 0 100%; }
+.fl-ship.tight > .fl-mark { right: auto; left: -19px; top: 15px; transform-origin: 100% 50%; } /* a card is close above: the mark stands beside it */
+[data-mood="asks"] > .fl-ship.tight > .fl-mark { left: -27px; top: 11px; }
+.fl-word { position: absolute; left: 56px; top: 22px; scale: var(--up, 1); transform-origin: 0 0; color: var(--space-muted); font: 500 11.5px/14px "DM Sans", system-ui, sans-serif; white-space: nowrap; }
+[data-mood="asks"] .fl-word { color: var(--space-ink); font-weight: 700; }
+.fl-ship.flies > :is(.fl-word, .fl-mark), .fl-layer.far .fl-word { display: none; }
 
 .fl-tip { position: fixed; z-index: 80; max-width: 340px; padding: 8px 12px; border-radius: 12px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), 0 10px 26px -12px #0006; color: var(--space-muted); font: 400 13px/1.35 "DM Sans", system-ui, sans-serif; pointer-events: none; }
 .fl-tip[hidden] { display: none; }
@@ -41,4 +62,4 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 @media (max-width: 780px) {
   #ship-fleet { left: 6px; bottom: calc(var(--chat-covers, 90px) + 140px); }
 }
-@media (prefers-reduced-motion: reduce) { .fl-berth::before, .fl-berth::after, .fl-star { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fl-berth::before, .fl-berth::after, .fl-ray { transition: none; } }

@@ -25,7 +25,7 @@ function declare(clause, from, line) {
   const name = (n) => (NAME.test(n) ? n : wrong(line, `"${n.slice(0, 40)}" is not a name.`));
   for (const part of braces[1].split(",").map((s) => s.trim()).filter(Boolean)) {
     const all = /^\*\s+as\s+(\S+)$/.exec(part);
-    if (!all && from === "void") wrong(line, 'import { useThing, Thing, act } from "void".');
+    if (!all && from === "void") wrong(line, 'import { useThing, useHistory, Thing, act } from "void".');
     out.push(all ? `${name(all[1])}=__from("${from}")` : `${name(part)}=__from("${from}").default`);
   }
   const some = (braces[2] ?? "").split(",").map((s) => s.trim()).filter((s) => s && !/^type\s/.test(s)).map((s) => {

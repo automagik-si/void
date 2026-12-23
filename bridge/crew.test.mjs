@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createCrew, previewOf } from "./crew.mjs";
+import { COLORS, colorFor, createCrew, previewOf } from "./crew.mjs";
 
 // ---- The preview address ----
 const own = [7001, 7002];
@@ -12,6 +12,14 @@ for (const bad of ["https://127.0.0.1:5173/", "http://127.0.0.1/", "http://10.0.
   assert.equal(previewOf(`Preview: ${bad}`, own), null, bad);
 }
 assert.equal(previewOf("I would write Preview: http://127.0.0.1:5173/ there", own), null, "only a line of its own");
+
+// ---- Its colour ----
+const worn = [];
+for (let i = 0; i < COLORS.length; i++) worn.push(colorFor("agent", worn));
+assert.equal(new Set(worn).size, COLORS.length, "nobody has the colour of another one");
+assert.equal(colorFor("agent", []), worn[0], "the same one again");
+assert.ok(COLORS.includes(colorFor("one too many", worn)));
+assert.ok(!COLORS.some((c) => /^#d97757$/i.test(c)), "the clay is the copilot's");
 
 // ---- A made-up session ----
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-"));
@@ -42,7 +50,7 @@ try {
   clock += 10_000;
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
-    id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
+    id: "aaa", color: colorFor("aaa", []), title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5), active_ms: 5000,
     doing: "Run the tests", tool_calls: 3, now: "", now_at: null, numbers: [], steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, news: "6 ", estimate: "about a minute", report: null, files: [], tests: [],
     recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });
@@ -58,6 +66,7 @@ try {
   assert.equal((await crew.list())[0].tool_calls, 3);
   fs.appendFileSync(file, `${whole.slice(30)}\n`);
   assert.equal((await crew.list())[0].doing, "Reads page.tsx");
+  const painted = (await crew.list())[0].color;
   const fd = fs.openSync(file, "r+");
   fs.writeSync(fd, "#".repeat(40), 0); // what was read before is not read again
   fs.closeSync(fd);
@@ -81,6 +90,8 @@ try {
   meta("ccc", { finished: true });
   line("ccc", { ...says(11, [{ type: "text", text: "API Error: limit" }], { stop_reason: "stop_sequence", model: "<synthetic>" }), isApiErrorMessage: true });
   const by = Object.fromEntries((await crew.list()).map((x) => [x.id, x]));
+  assert.equal(by.aaa.color, painted, "it keeps its colour as others come");
+  assert.equal(new Set(Object.values(by).map((x) => x.color)).size, 3);
   assert.deepEqual([by.bbb.state, by.bbb.report, by.ccc.state, by.ccc.model], ["done", "Here is the answer.", "failed", null]);
 
   // Many ended ones: only the last few are listed, and the older files are not even opened.

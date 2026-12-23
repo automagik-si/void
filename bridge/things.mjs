@@ -8,11 +8,13 @@
  *   live   what is happening now (`setLive`). It goes to the page and is never written to the world.
  *          `live.answer` is the owner's last answer on its card (card-answers.mjs), until the card is written again.
  *   world  what others write there is read from its record of changes, while a page is open.
+ *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
 import { compileFace, hashOf } from "./face-compile.mjs";
 
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 const MAX_KEPT = 300; // compiled faces
+const MAX_TOLD = 300; // points of the past in one answer to a copilot
 /** What a face made by an agent may do, whatever its kind declares: answer the question of its own thing. */
 const AGENT_MAY = new Set(["answer"]);
 /** A kind's face that somebody other than the owner gave counts as one an agent made. */
@@ -233,6 +235,39 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return run ? run(name, given, thing, human) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
+  /** Milliseconds or a date as text; less than zero is that long ago. */
+  function moment(v) {
+    const ms = typeof v === "string" && Number.isNaN(Number(v)) ? Date.parse(v) : Number(v);
+    return ms < 0 ? Math.max(0, Date.now() + ms) : ms;
+  }
+  /** What things were: { points: [{ id, at, data }], from, more }, see kernel/src/history.rs. Only of the kinds in `among`, if given. */
+  async function history({ kind, id, since, until, step, fields } = {}, among = null) {
+    if ((kind == null) === (id == null) || ![kind ?? id].every(named)) return fail(400, "bad_question", "Ask for the history of one kind or of one id.");
+    if (among && (kind != null ? !among.includes(kind) : !among.length)) return fail(403, "not_yours", "A face sees the history of its own thing, and of the kinds in its `shows`.");
+    const q = new URLSearchParams(), kindsAsked = kind != null ? [kind] : among;
+    if (kindsAsked) q.set("kind", kindsAsked.join());
+    if (id != null) q.set("object", id);
+    for (const [name, value] of [["since", since], ["until", until], ["step", step]]) if (value != null) {
+      const ms = Math.round(name === "step" ? Number(value) : moment(value));
+      if (!(ms >= 0)) return fail(400, "bad_question", `${name} is a time in milliseconds${name === "step" ? "" : ", or a date"}.`);
+      q.set(name, ms);
+    }
+    if (fields != null) {
+      if (!Array.isArray(fields) || !fields.length || fields.length > 40 || !fields.every(named)) return fail(400, "bad_question", "fields is a list of names in the data.");
+      q.set("fields", fields.join());
+    }
+    const d = await kernel(`/history?${q}`);
+    return d.ok ? { ok: true, points: d.points, from: d.from, more: d.more } : d;
+  }
+  /** The same for a face: `from` is the thing it draws, `sees` says which kinds whoever looks at it may see. */
+  async function pastFor({ from, ...q }, sees) {
+    const there = await load();
+    if (!there.ok) return there;
+    const maker = things.get(from);
+    if (!maker) return fail(404, "not_found", "There is no such thing.");
+    return history(q, (q.id === from ? [maker.kind] : showsOf(maker)).filter(sees));
+  }
+
   // ---- For a copilot (void_view) ----
 
   /** What a page says of a face it drew, or could not draw. */
@@ -388,6 +423,14 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       return { ok: true, removed: id };
     },
 
+    /** The question a face asks with useHistory. Its answer keeps the newest points. */
+    async history(q) {
+      const d = await history(q);
+      if (!d.ok) return d;
+      const points = d.points.slice(-MAX_TOLD);
+      return { ...d, points, more: d.more || points.length < d.points.length };
+    },
+
     async kind_define({ kind, label, schema, actions, face }, by) {
       if (!named(kind)) return badName("kind");
       const bad = await unreadable(face);
@@ -417,8 +460,15 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     remove: (id) => drop(id, "owner", "self"),
   };
 
+  /** Its data as the world last had it, also when it is gone from there. Undefined when nothing is known of it. */
+  async function last(id) {
+    const d = await kernel(`/events?object=${encodeURIComponent(id)}&last=2`);
+    if (!d.ok) throw new Error(d.message);
+    return d.events.findLast((e) => e.payload?.object)?.payload.object.data;
+  }
+
   return {
-    cards, load, put, define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
+    cards, load, last, put, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
     keepPrivate: (kind) => { declared.add(kind); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
     /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */
@@ -435,7 +485,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     onAct: (kind, run) => { actors.set(kind, run); },
     /** The /api/things routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
-      const route = /^\/api\/things(?:\/(face|act|said))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
+      const route = /^\/api\/things(?:\/(face|act|said|history))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
       if (!route || req.method !== (route === "act" || route === "said" ? "POST" : "GET")) return null;
       let out;
       const owner = human?.role === "owner";
@@ -449,6 +499,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const theirs = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);
         // As data, never as a script: nothing in Void may run it by its address.
         out = { ok: true, ...((theirs && (await code(hash))) || { error: "This face is not here any more." }) };
+      } else if (route === "history") {
+        const { fields, ...q } = Object.fromEntries(url.searchParams);
+        await load();
+        const secret = !owner && [things.get(q.from)?.kind, q.kind].some((kind) => isPrivate(kind));
+        out = secret ? fail(404, "not_found", "There is no such thing.") : await pastFor({ ...q, fields: fields?.split(",") }, sees);
       } else {
         const body = (await req.json().catch(() => null)) || {};
         const there = await load();

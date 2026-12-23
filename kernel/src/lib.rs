@@ -11,6 +11,7 @@
 pub mod contract;
 pub mod federation;
 pub mod fork;
+pub mod history;
 pub mod ontology;
 pub mod prng;
 pub mod server;

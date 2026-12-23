@@ -130,6 +130,7 @@ const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude");
 const estimates = createEstimates({ projectsDir: path.join(CLAUDE_DIR, "projects"), cacheFile: path.join(STATE_DIR, "estimates.json") });
 const crew = createCrew({
   session: () => { const s = copilotManager.getState(); return s?.id === "claude" ? s.conversation_id || null : null; },
+  sessions: () => copilotManager.sessions("claude"),
   claudeDir: CLAUDE_DIR,
   estimates,
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
@@ -874,18 +875,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'history' says what things were over time, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "result", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1987,6 +1988,7 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname.startsWith("/api/kernel/")) {
         const sub = url.pathname.slice("/api/kernel".length);
         if (!isOwner && req.method !== "GET" && /^\/(objects|ontology)/.test(sub)) return ownerOnly();
+        if (!isOwner && sub.startsWith("/history")) return ownerOnly(); // its points do not say what is private: /api/things/history does
         const query = req.method === "GET" ? url.search : "";
         try {
           const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };

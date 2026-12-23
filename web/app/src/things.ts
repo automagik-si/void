@@ -15,11 +15,16 @@ type Drawn = {
   open: boolean; told: string; face: string | null; // what it was given last
   bad: Map<string, string>; good: string; // faces that failed here and why, and the last one that worked
   said: string; // which face and version Void last heard of as drawn
+  pasts: Map<string, Past>; // what it asked about the past
   acts: number[]; at: number; asked: number; // when it was last given something, and pings it has not answered
 };
 
+/** `late`: something changed while its answer was on the way, or just after. */
+type Past = { q: Record<string, unknown>; asking: boolean; late: boolean };
+
 const FRAME = "/matrix/dist/face.html";
 const TERMINAL = /^(?:[\w.-]+\/)?t(?=[a-z]*\d)[0-9a-z]+$/; // an `hc` address: t9w7, mac/t11s4
+const MAX_PASTS = 8, PAST_MS = 3000; // questions about the past in one face, and the least time between two answers to one
 const MAX_DEPTH = 3, MAX_INSIDE = 120; // things in one card, however they are nested
 const things = new Map<string, ThingData>(), kinds = new Map<string, Kind>(), live = new Map<string, unknown>();
 const frames = new Map<Window, Drawn>();
@@ -42,9 +47,29 @@ async function load() {
     for (const [id, now] of Object.entries(d.live ?? {})) live.set(id, now);
     ready = true;
     changed();
+    lookAgain(() => true);
   } catch { /* the next connection reads it */ }
 }
 const changed = () => { watchers.forEach((f) => f()); frames.forEach((f) => { offerAll(f); void tell(f); }); };
+
+/** Asks what things were, again when that changes. The face gets the answer as Void gives it: Void decides what it may see. */
+async function lookBack(f: Drawn, n: string, p: Past) {
+  if (p.asking) { p.late = true; return; }
+  p.asking = true;
+  p.late = false;
+  const q = new URLSearchParams();
+  for (const name of ["kind", "id", "since", "until", "step", "fields"]) if (p.q[name] != null) q.set(name, String(p.q[name]));
+  q.set("from", f.id);
+  let answer: object;
+  try {
+    const d = await (await fetch(`/api/things/history?${q}`, { cache: "no-store" })).json();
+    answer = d.ok ? { points: d.points, from: d.from, more: d.more } : { error: d.message ?? "That cannot be answered." };
+  } catch { answer = { error: "Void did not answer." }; }
+  const still = () => frames.get(f.win) === f && f.pasts.get(n) === p;
+  if (still()) f.win.postMessage({ t: "past", n, answer }, "*");
+  setTimeout(() => { p.asking = false; if (p.late && still()) void lookBack(f, n, p); }, PAST_MS);
+}
+const lookAgain = (about: (q: Past["q"]) => boolean) => { for (const f of frames.values()) for (const [n, p] of f.pasts) if (about(p.q)) void lookBack(f, n, p); };
 
 async function post(action: string, body: object) {
   try { return (await (await fetch(`/api/things/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as { ok: boolean; message?: string }; } catch { return { ok: false, message: "Void did not answer. Try again." }; }
@@ -168,11 +193,12 @@ function greet(win: Window, token: string) {
     f = frame(win, null, place.id, above, token);
   }
   for (const token of [...f.inside.keys()]) drop(f, token); // it starts again
+  f.pasts.clear();
   Object.assign(f, { told: "", face: null, asked: 0 });
   void tell(f);
 }
 function frame(win: Window, el: HTMLIFrameElement | null, id: string, above: Drawn | null, token = "") {
-  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", said: "", acts: [], at: 0, asked: 0 };
+  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", said: "", pasts: new Map(), acts: [], at: 0, asked: 0 };
   frames.set(win, f);
   return f;
 }
@@ -221,6 +247,13 @@ addEventListener("message", (e: MessageEvent & { userActivation?: UserActivation
     drop(f, String(m.token));
     const card = cardOf(f);
     if (card.full) { card.full = false; for (const g of [...frames.values()]) if (cardOf(g) === card) offerAll(g); } // there is room again
+  }
+  else if (m.t === "past" && typeof m.n === "string") {
+    if (!m.q || typeof m.q !== "object") return void f.pasts.delete(m.n);
+    if (f.pasts.size >= MAX_PASTS) return f.win.postMessage({ t: "past", n: m.n, answer: { error: `A face asks at most ${MAX_PASTS} questions about the past.` } }, "*");
+    const p = { q: m.q, asking: false, late: false };
+    f.pasts.set(m.n, p);
+    void lookBack(f, m.n, p);
   }
   else if (m.t === "good" && typeof m.face === "string") {
     if (m.face) f.good = m.face;
@@ -324,6 +357,7 @@ addEventListener("void-sse-event", (e) => {
   for (const k of (d.kinds ?? []) as Kind[]) kinds.set(k.kind, k);
   for (const [id, now] of Object.entries(d.live ?? {})) if (now) live.set(id, now); else live.delete(id);
   changed();
+  lookAgain((q) => (d.changed as ThingData[]).some((t) => (q.id != null ? t.id === q.id : t.kind === q.kind)));
 });
 new MutationObserver(changed).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 still.addEventListener("change", changed);

@@ -13,6 +13,7 @@
 use crate::WorldKernel;
 use crate::contract::{CapabilityGrant, WorldEvent};
 use crate::federation::{FederationState, GovernanceConstitution, PeerLink, VisitorRecord};
+use crate::history::{Change, History, Question, add_point, writes};
 use crate::server::OntologyType;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 const FORMAT: u32 = 2;
@@ -75,7 +77,9 @@ struct LineHead {
 #[derive(Deserialize)]
 struct EventHead {
     seq: u64,
+    kind: String,
     object_id: Option<String>,
+    occurred_at_ms: u64,
 }
 
 pub struct Store {
@@ -88,6 +92,8 @@ pub struct Store {
     ends: Vec<u64>,
     /// The events about each object, oldest first.
     by_object: HashMap<String, Vec<u64>>,
+    /// When the objects of each kind changed.
+    history: History,
     /// How many of the kernel's grants are on disk.
     grants_saved: usize,
     /// How long the log was when the world was last written, and how big the world was.
@@ -114,6 +120,7 @@ impl Store {
             reader: None,
             ends: Vec::new(),
             by_object: HashMap::new(),
+            history: History::default(),
             grants_saved: 0,
             snapshot_at: 0,
             snapshot_size: 0,
@@ -181,7 +188,9 @@ impl Store {
                     Ok(l) => (
                         Ok(EventHead {
                             seq: l.event.seq,
+                            kind: l.event.kind.clone(),
                             object_id: l.event.object_id.clone(),
+                            occurred_at_ms: l.event.occurred_at_ms,
                         }),
                         Some(l),
                     ),
@@ -209,12 +218,14 @@ impl Store {
                     format!("event {} is where event {seq} should be", head.seq),
                 ));
             }
+            let id = head.object_id.as_deref().filter(|_| writes(&head.kind));
+            let written = id.and_then(|id| Change::in_line(&line, id, head.occurred_at_ms));
             if let Some(change) = change {
                 saved
                     .replay(change)
                     .map_err(|why| unreadable(&self.log, format!("event {seq}: {why}")))?;
             }
-            self.index(head.object_id, end);
+            self.index(head.object_id, written, end);
         }
         if (self.ends.len() as u64) < in_world {
             let why = format!(
@@ -340,6 +351,27 @@ impl Store {
         Ok((found, more))
     }
 
+    /// See [`History::find`]. The points come as the inside of a JSON list.
+    pub fn history(
+        &self,
+        q: &Question,
+        there: impl Fn(&str) -> bool,
+    ) -> io::Result<(Vec<u8>, Option<u64>, bool)> {
+        let log = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| unreadable(&self.log, "it is not open"))?;
+        let (found, from, more) = self.history.find(q, there);
+        let (mut points, mut line) = (Vec::new(), Vec::new());
+        for one in &found {
+            let start = self.line_start(one.seq);
+            line.resize((self.ends[one.seq as usize - 1] - start) as usize, 0);
+            log.read_exact_at(&mut line, start)?;
+            add_point(&mut points, one, &line, q.fields.as_ref())?;
+        }
+        Ok((points, from, more))
+    }
+
     fn log_len(&self) -> u64 {
         self.ends.last().copied().unwrap_or(0)
     }
@@ -352,8 +384,11 @@ impl Store {
         }
     }
 
-    fn index(&mut self, object_id: Option<String>, end: u64) {
+    fn index(&mut self, object_id: Option<String>, change: Option<Change>, end: u64) {
         self.ends.push(end);
+        if let Some(change) = change {
+            self.history.add(self.ends.len() as u64, change);
+        }
         if let Some(id) = object_id {
             self.by_object
                 .entry(id)
@@ -366,7 +401,8 @@ impl Store {
     fn saved(&mut self, kernel: &mut WorldKernel, ends: Vec<u64>) {
         kernel.events_before = kernel.head_seq();
         for (event, end) in kernel.events.drain(..).zip(ends) {
-            self.index(event.object_id, end);
+            let change = Change::of(&event);
+            self.index(event.object_id, change, end);
         }
         self.grants_saved = kernel.capabilities.len();
     }

@@ -71,6 +71,37 @@ function useThing(): State {
   React.useLayoutEffect(() => { const f = () => again((n) => n + 1); watching.add(f); return () => { watching.delete(f); }; }, []);
   return state!;
 }
+
+type Question = { kind?: string; id?: string; since?: number | string; until?: number | string; step?: number; fields?: string[] };
+type Past = { points: { id: string; at: number; data: Record<string, unknown> }[]; from: number | null; loading: boolean; more: boolean; error?: string };
+const UNKNOWN: Past = { points: [], from: null, loading: true, more: false };
+const pasts = new Map<string, { n: number; now: Past; watching: Set<() => void> }>();
+let questions = 0;
+/** A start like `Date.now() - …` is another number at every drawing: within one minute it is the same question. */
+const minute = (v: unknown) => (typeof v === "number" ? Math.round(v / 60_000) : v);
+/** What things were over time. While a new question waits for its answer, the points of the one before stay. */
+function useHistory(q: Question = {}): Past {
+  const key = JSON.stringify([q.kind, q.id, minute(q.since), minute(q.until), q.step, q.fields]);
+  const [, again] = React.useState(0);
+  const before = React.useRef(UNKNOWN);
+  React.useLayoutEffect(() => {
+    const f = () => again((n) => n + 1);
+    let one = pasts.get(key);
+    if (!one) {
+      pasts.set(key, (one = { n: ++questions, now: UNKNOWN, watching: new Set() }));
+      send({ t: "past", n: one.n, q: JSON.parse(JSON.stringify(q)) });
+    }
+    const { n, watching } = one;
+    watching.add(f);
+    return () => {
+      watching.delete(f);
+      if (!watching.size) { pasts.delete(key); send({ t: "past", n }); }
+    };
+  }, [key]);
+  const now = pasts.get(key)?.now ?? UNKNOWN;
+  if (!now.loading) before.current = now;
+  return now.loading && before.current !== UNKNOWN ? { ...before.current, loading: true } : now;
+}
 const act = (name: string, args: Record<string, unknown> = {}) => send({ t: "act", name: String(name), args });
 const Thing = ({ id, ...more }: { id: string }) => React.createElement("void-thing", { ...more, thing: id } as object);
 
@@ -109,13 +140,19 @@ hear("message", ({ data: m }: MessageEvent) => {
   else if (m.t === "state") {
     state = m.state;
     if (drawn) watching.forEach((f) => f()); else draw();
+  } else if (m.t === "past") {
+    for (const one of pasts.values()) if (one.n === m.n) {
+      const { error, ...is } = one.now;
+      one.now = { ...is, ...m.answer, loading: false };
+      one.watching.forEach((f) => f());
+    }
   } else if (m.t === "event") {
     happened(m.type, m.id, m.said);
     flush();
   }
 });
 
-const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, act, Thing } };
+const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, useHistory, act, Thing } };
 (globalThis as Record<string, unknown>).__void = {
   /** The compiled face, or nothing for one that has none. bridge/face-compile.mjs writes what is called here. */
   run(code?: (from: (name: string) => unknown, face: object, h: unknown, F: unknown) => void) {

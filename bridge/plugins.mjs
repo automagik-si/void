@@ -5,8 +5,9 @@
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
- *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now }, and
- *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs).
+ *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now },
+ *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs), and
+ *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history), at its own pace.
  */
 
 import fs from "node:fs";
@@ -146,12 +147,12 @@ export async function createPluginHost({
    * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks.
    */
   async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
-    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards);
+    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep);
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
     const given = new Map(); // plugin id -> ids it gave something live
-    const watching = new Set();
+    const watching = new Set(), keeping = new Set();
     let rows = null, readAt = -Infinity, done = true;
 
     async function define(plugin, kind, { face: file, ...spec }) {
@@ -220,7 +221,7 @@ export async function createPluginHost({
     }
 
     async function tell(ask) {
-      const live = bringing.filter((p) => p.live || p.cards);
+      const live = bringing.filter((p) => p.live || p.cards || p.keep);
       if (!live.length) return;
       const on = live.filter((p) => isEnabled(p.id));
       if (on.length && (ask || watched()) && Date.now() - readAt >= every) {
@@ -240,15 +241,20 @@ export async function createPluginHost({
         for (const id of before) if (!after.has(id)) things.setLive(id, null);
         given.set(plugin.id, after);
       }
+      // It may read for long, and the cards do not wait for it.
+      if (crew) for (const plugin of on) if (plugin.keep && !keeping.has(plugin.id)) {
+        keeping.add(plugin.id);
+        void plugin.keep({ things, crew, agents }).catch((err) => console.error(`[void-plugins] ${plugin.id}: ${err.message}`)).finally(() => keeping.delete(plugin.id));
+      }
     }
     let telling = Promise.resolve();
     const refresh = (ask = false) => (telling = telling.then(() => tell(ask)).catch((err) => console.error(`[void-plugins] ${err.message}`)));
 
     host = { setup, refresh };
     things.watch({ changed: () => void refresh(), reading: () => refresh(true) });
-    if (bringing.some((p) => p.live || p.cards)) crew?.watch?.();
+    if (bringing.some((p) => p.live || p.cards || p.keep)) crew?.watch?.();
     // A card leaves when its time is up, also with no page open and nothing happening.
-    if (bringing.some((p) => p.cards)) setInterval(() => void refresh(), beat).unref?.();
+    if (bringing.some((p) => p.cards || p.keep)) setInterval(() => void refresh(), beat).unref?.();
     setInterval(() => { if (watched()) void refresh(); }, Math.min(every, 2000)).unref?.(); // a page that opens soon has it all
     const again = setInterval(() => { if (done) clearInterval(again); else void setup().then(() => refresh()); }, retry);
     again.unref?.();

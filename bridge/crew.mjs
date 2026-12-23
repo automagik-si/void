@@ -23,6 +23,15 @@ const INPUT = 4000, OUTPUT = 8000; // of a command and of what it gave back, rea
 const ACTS = 12, FILES = 12, TESTS = 8; // what a card can draw from
 // Claude Code puts its own words around a message that reaches an agent.
 const WRAP = /^The coordinator sent a message[^\n]*\n|\n\nAddress this before completing your current task\.\s*$/g;
+// What each agent's ship is painted in, and its card a breath of. Measured to be told apart from each other and from the
+// copilot's own clay, by day and by night; amber and red are left out, because there they mean something.
+export const COLORS = ["#35AEEF", "#E9C62F", "#A03BA6", "#58B23E", "#F27DBB", "#4F58DC", "#86E3C0", "#0F9488", "#B7A0F8", "#8F8A1F"];
+/** One that nobody in `taken` has, the same one for the same agent as far as that goes. */
+export function colorFor(id, taken) {
+  const from = [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0) % COLORS.length;
+  const mine = [...COLORS.slice(from), ...COLORS.slice(0, from)];
+  return mine.find((c) => !taken.includes(c)) ?? mine[0];
+}
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 /** Goes with the owner's words to an agent (copilot.mjs), and is not shown back to them. */
 export const SHORT = "(Answer in one to three plain sentences, in their language: they read this in a small chat and do not code.)";
@@ -202,8 +211,9 @@ function take(a, record, ownPorts) {
   }
   if ((type !== "assistant" && type !== "user") || record.isMeta || !message) return;
   a.started_at ||= at || null;
-  if (at && a.last_at) a.active += Math.min(Math.max(0, Date.parse(at) - Date.parse(a.last_at)), GAP_CAP_MS); // as estimate.mjs counts it
-  a.last_at = at || a.last_at;
+  // As estimate.mjs counts it. Records of one moment can stand in another order: time never goes back.
+  if (at && a.last_at) a.active += Math.min(Math.max(0, Date.parse(at) - Date.parse(a.last_at)), GAP_CAP_MS);
+  if (at && !(at < a.last_at)) a.last_at = at;
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
   const said = (text) => { a.preview_url = previewOf(text, ownPorts) || a.preview_url; };
   const end = (state) => {
@@ -364,6 +374,7 @@ function logOf(a, wrote, after) {
 
 export function createCrew({
   session, // () => the id of the copilot's Claude Code session, or null
+  sessions = () => [], // every session the copilot has had: [{ id, ended_at }], ended_at null for the one that runs
   claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
   ownPorts = [], // Void's own: never shown as a preview
   estimates = null, // bridge/estimate.mjs, when there is one
@@ -374,6 +385,7 @@ export function createCrew({
 }) {
   const root = path.join(claudeDir, "projects");
   let current = null; // { id, dir, watcher, records: Map(file name -> record) }
+  let mine = null; // { id, file, record }: the copilot's own transcript
   let agents = [];
   let told = "[]";
   let running = null, pending = null, tick = null, looking = null, readAt = -Infinity, learnedAt = -Infinity;
@@ -386,8 +398,7 @@ export function createCrew({
     return null;
   }
 
-  /** The agents worth listing: those still open in the last day, and the last few that ended. Older ones are never opened. */
-  async function pick(dir) {
+  async function agentsIn(dir) {
     const all = [];
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
       const id = /^agent-([\w-]+)\.meta\.json$/.exec(name)?.[1];
@@ -399,7 +410,12 @@ export function createCrew({
         all.push({ id, file, meta, at: written.mtimeMs });
       } catch {} // half written: the next change brings it
     }
-    all.sort((a, b) => b.at - a.at);
+    return all;
+  }
+
+  /** The agents worth listing: those still open in the last day, and the last few that ended. Older ones are never opened. */
+  async function pick(dir) {
+    const all = (await agentsIn(dir)).sort((a, b) => b.at - a.at);
     return [...all.filter((a) => !a.meta.finished && now() - a.at < DAY), ...all.filter((a) => a.meta.finished).slice(0, RECENT)];
   }
 
@@ -409,8 +425,8 @@ export function createCrew({
     const end = a.end || (meta.finished && !a.reopened ? { state: "done", at: last_at } : null);
     const state = end?.state || (now() - Date.parse(last_at) > QUIET ? "quiet" : "working");
     const one = {
-      id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
-      model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
+      id, color: a.color, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
+      model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at, active_ms: a.active,
       doing: end ? "" : a.doing, now: a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
       preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
@@ -419,6 +435,55 @@ export function createCrew({
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active, ...(!one.steps.length && progress(one)) }) ?? null; } catch {}
     }
     return one;
+  }
+
+  async function transcriptOf(id) {
+    for (const project of await fs.promises.readdir(root).catch(() => [])) {
+      const file = path.join(root, project, `${id}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
+    return null;
+  }
+  /** A session of the copilot's, in the fields it shares with an agent. Its turns end all the time: only the session's end is one. */
+  function sessionView(id, a, ended_at = null) {
+    const state = ended_at ? "done" : now() - Date.parse(a.last_at) > QUIET ? "quiet" : "working";
+    return { id, who: "copilot", title: "Copilot", type: null, state, started_at: a.started_at, ended_at, last_at: a.last_at, active_ms: a.active, numbers: [...a.numbers.values()], ...spentBy(a.replies) };
+  }
+
+  let asking = null;
+  /** The copilot itself, as it is now. Null while it has said nothing. */
+  const copilot = () => (asking ??= readOwn().finally(() => { asking = null; }));
+  async function readOwn() {
+    const id = session() || null;
+    if (mine?.id !== id) mine = { id, file: null, record: blank() };
+    const { record } = mine;
+    if (!id || !(mine.file ??= await transcriptOf(id))) return null;
+    await readAdded(mine.file, record, ownPorts);
+    return record.started_at ? sessionView(id, record) : null;
+  }
+
+  /**
+   * Everybody who is over, as far as Claude Code still has it: all sessions of the copilot and all agents in them, one at a
+   * time. `skip(id, written)` leaves out who is known already. Who never said that it ended, ended with its last word.
+   */
+  async function* past(skip = async () => false) {
+    for (const { id, ended_at } of sessions()) {
+      const file = await transcriptOf(id), dir = await folder(id);
+      if (file && ended_at && !(await skip(id, (await fs.promises.stat(file)).mtimeMs))) {
+        const a = blank();
+        await readAdded(file, a, ownPorts);
+        if (a.started_at) yield sessionView(id, a, ended_at);
+      }
+      for (const { id: agent, file, meta, at } of dir ? await agentsIn(dir) : []) {
+        if (await skip(agent, at)) continue;
+        const a = blank();
+        try { await readAdded(file, a, ownPorts); } catch { continue; } // it left no transcript
+        if (!a.started_at) continue;
+        const one = view(agent, meta, a, at);
+        if (one.ended_at) yield one;
+        else if (ended_at || now() - Date.parse(one.last_at) > DAY) yield { ...one, state: "failed", ended_at: one.last_at };
+      }
+    }
   }
 
   async function read() {
@@ -432,10 +497,11 @@ export function createCrew({
       here.dir = await folder(id);
       if (here.dir) try { here.watcher = fs.watch(here.dir, poke); here.watcher.on("error", () => {}); } catch {} // the tick still reads
     }
-    const next = [];
-    for (const { id: agent, file, meta, at } of here.dir ? await pick(here.dir) : []) {
+    const next = [], picked = here.dir ? await pick(here.dir) : [];
+    const worn = () => picked.map((p) => here.records.get(p.id)?.color); // by those listed: one that left gives its colour back
+    for (const { id: agent, file, meta, at } of picked) {
       let a = here.records.get(agent);
-      if (!a) here.records.set(agent, (a = blank()));
+      if (!a) here.records.set(agent, (a = { ...blank(), color: colorFor(agent, worn()) }));
       try { await readAdded(file, a, ownPorts); } catch (err) { if (err.code !== "ENOENT") console.error(`[crew] ${err.message}`); }
       next.push(view(agent, meta, a, at));
     }
@@ -476,6 +542,8 @@ export function createCrew({
   return {
     list,
     watch,
+    copilot,
+    past,
     /** What the person wrote to this agent and has not reached it yet; null when nothing is known of the agent. */
     waiting(id) { const a = current?.records.get(id); return a ? logOf(a, wrote(id), a.seq).waiting : null; },
     /** GET /api/crew, /api/crew/<id>/log?after= and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */

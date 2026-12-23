@@ -1,33 +1,35 @@
 /**
- * The fleet: every subagent of the copilot is a small ship. Its berth is at the left, over the copilot's dock. An agent
- * that is given a card flies there once, stands at the card's left edge for the whole job, and flies home once, when it
- * ended: so whoever looks at a place sees who works there. Everything that moves here was caused by something the agent
- * really did (GET /api/crew); between two acts nothing is drawn.
+ * The fleet: every subagent of the copilot is a small Claude in a colour of its own (`color`, from the bridge). Its berth
+ * is at the left, over the copilot's dock. An agent that is given a card flies there once and holds it, in a ray of light,
+ * for the whole job; when the job ended it sets the card down and flies home. So whoever looks at a place sees who works
+ * there. A held card floats a little, by the compositor alone. Everything else that moves was caused by something the
+ * agent really did (GET /api/crew).
  * web/app/src/main.tsx says who is there and on which card. purposes.js owns the canvas they fly over.
  */
 (() => {
-  // ---- Pure: who shows, what they did, and the way from here to there. ----
-  // Told apart from each other by day and by night. Amber and red are kept for what they mean.
-  const LIGHTS = ["#3e7bfa", "#12a594", "#8e5cf7", "#e0479e", "#3da35d", "#0ea5c6", "#b846d9", "#7a9a12", "#5b5bd6", "#c2577a", "#4b86a8", "#6d8c6f"];
+  // ---- Pure: who shows, what they did, where they stand, and the way from here to there. ----
   const STAYS = 5 * 60_000; // an ended agent keeps its berth for a while
 
-  /** The same light for the same agent, also after a reload, unless another one has it already. */
-  function lightOf(id, taken = []) {
-    let n = 0;
-    for (const c of String(id)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-    const from = n % LIGHTS.length;
-    for (let i = 0; i < LIGHTS.length; i++) { const light = LIGHTS[(from + i) % LIGHTS.length]; if (!taken.includes(light)) return light; }
-    return LIGHTS[from];
-  }
-
   const FELL = new Set(["failed", "stopped"]);
-  const moodOf = (a) => (FELL.has(a.state) ? "dark" : a.ended_at || a.state === "done" ? "done" : a.asks ? "asks" : a.state === "working" ? "works" : "rests");
+  const THINKS = 15_000; // ms without a sign of an act: it thinks
+  /** Whether something it began is still going on. */
+  const isAt = (a) => { const last = a.recent?.at(-1); return Boolean(last) && last.kind !== "say" && !(a.last_at > last.at); };
+  /**
+   * How it stands, in five kinds that need no explaining: works, thinks, asks, stopped, done. `idle` is how many ms ago it
+   * last did anything.
+   */
+  function moodOf(a, idle = 0) {
+    if (FELL.has(a.state)) return "stopped";
+    if (a.ended_at || a.state === "done") return "done";
+    if (a.asks) return "asks";
+    return a.state === "working" && (idle < THINKS || isAt(a)) ? "works" : "thinks";
+  }
   /** The card it stands at, or null: at its berth. One that failed stays where it failed. */
   const placeOf = (a) => (moodOf(a) === "done" ? null : a.card || null);
   /** How long it still belongs to the fleet, in ms. */
   function staysFor(a, now) {
     const mood = moodOf(a);
-    return (mood !== "done" && mood !== "dark") || (mood === "dark" && a.card) ? Infinity : (Date.parse(a.ended_at || a.last_at) || 0) + STAYS - now;
+    return (mood !== "done" && mood !== "stopped") || (mood === "stopped" && a.card) ? Infinity : (Date.parse(a.ended_at || a.last_at) || 0) + STAYS - now;
   }
 
   /** What it did since `seen`. At the first look (null) nothing is new: what is over is not played again. */
@@ -38,10 +40,32 @@
     return { seen: last, acts: recent ? recent.filter((r) => r.n > seen) : [{ n: last, kind: "other", what: a.doing || "" }] };
   }
 
+  const WORDS = { works: "Working", thinks: "Thinking", asks: "Needs you", stopped: "Stopped", done: "Finished" };
   const DOES = { read: "It is reading.", write: "It is building.", run: "It is trying something out.", check: "It is checking its work." };
-  const IS = { works: "It is at work.", rests: "It is thinking, or waiting for something.", asks: "It waits for your answer.", done: "It is done.", dark: "It stopped before it was done." };
-  /** What it does now, for anybody: never a command, a file or a tool. */
-  const saysOf = (a) => (moodOf(a) === "works" && DOES[a.recent?.at(-1)?.kind]) || IS[moodOf(a)];
+  const IS = { works: "It is at work.", thinks: "It is thinking.", asks: "It waits for your answer.", stopped: "It stopped before it was done.", done: "It is finished." };
+  /** The same in one sentence, for who points at it: never a command, a file or a tool. */
+  const saysOf = (a, mood = moodOf(a)) => (mood === "works" && DOES[a.recent?.at(-1)?.kind]) || IS[mood];
+
+  const SIDE = 54; // px of a ship at a card of full size
+  const FEET = 15, STAR = 24; // px from its middle to its feet, and to the top of its star
+  const LIFT = 7, SWAY = 5; // px of the card: how far off the ground it is held, and how much farther it floats
+  /** As large as the card is shown, but however far the view is, never too small to be recognised and pressed. */
+  const sizeAt = (z) => Math.max(0.74, Math.min(1.2, z));
+  /** How long the ray is on the screen, from the ship's feet to the card. `room`: px of the canvas up to a card above it. */
+  const rayAt = (z, room = Infinity) => Math.min(Math.max(28, 58 * z), Math.max(8, room * z - (FEET + STAR) * sizeAt(z)));
+  /**
+   * Where it stands on the screen: over the middle of its card, as high as its ray is long, or on the card's edge when it
+   * holds it no more. Several stand side by side, clear of each other's word. `head`: how far below the card's top its paper
+   * is. `others`: the cards around it, by their middles (VoidField.cards). Where one is close above, the ray is short, so that the ship covers nothing of it.
+   */
+  function standsAt(card, cam, { head = 0, holds = true, i = 0, of = 1, others = [] } = {}) {
+    const k = sizeAt(cam.z), apart = Math.max((card.w * cam.z) / (of + 1), SIDE * k + 58);
+    const top = card.y + head, room = Math.min(...others.filter((o) => Math.abs(o.x - card.x - card.w / 2) < (o.w + card.w) / 2 && o.y + o.h / 2 <= top).map((o) => top - o.y - o.h / 2));
+    const ray = holds ? rayAt(cam.z, room) : 0;
+    return { x: (card.x + card.w / 2) * cam.z + cam.x + (i - (of - 1) / 2) * apart, y: top * cam.z + cam.y - FEET * k - ray, k, ray, tight: rayAt(cam.z, room) < rayAt(cam.z) };
+  }
+  /** Whether a held card floats now. It rests under the pointer and while something in it has the focus: there it is used. */
+  const floats = ({ moods, seen, used, still }) => moods.some((m) => m === "works" || m === "thinks") && seen && !used && !still;
 
   const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
   const secondsFor = (from, to) => Math.max(0.7, Math.min(1.5, 0.6 + Math.hypot(to.x - from.x, to.y - from.y) / 1600));
@@ -55,18 +79,17 @@
       burns: t > 0 && t < 0.94,
     };
   }
-  window.VoidShipsCore = { LIGHTS, STAYS, lightOf, moodOf, placeOf, staysFor, actsSince, saysOf, secondsFor, onTheWay };
+  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, LIFT, SWAY, sizeAt, rayAt, standsAt, floats, secondsFor, onTheWay };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
   const F = window.VoidField;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const SIDE = 54; // px of a ship on a card of full size
   const HOME = 0.72; // its size at the berth
-  const DOWN = 46; // how far below the card's top edge it stands: at the name of who works there
-  const ROW = 46; // between two ships at one card
+  const WORDS_FROM = 0.35; // farther than this, a card is smaller than the word over it
   const TURNS = [-0.95, -0.62, -0.3, 0, 0.3, 0.62, 0.95], AHEAD = 3, CELL = 144;
   const el = (tag, cls, parent) => { const n = document.createElement(tag); if (cls) n.className = cls; if (tag === "button") n.type = "button"; parent?.append(n); return n; };
+  const EASE = "cubic-bezier(.3,0,.2,1)";
 
   const berths = el("nav");
   berths.id = "ship-fleet";
@@ -91,7 +114,7 @@
   }
   async function dress(s) {
     const made = await studio;
-    try { s.sheet = made.poses("claude", s.light, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
+    try { s.sheet = made.poses(s.color, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
     s.shown = "";
     show(s, AHEAD, 0);
     s.rest.getContext("2d").drawImage(s.sheet, AHEAD * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
@@ -105,18 +128,18 @@
   }
 
   function build(a) {
-    const light = lightOf(a.id, [...ships.values()].map((s) => s.light));
-    const berth = el("button", "fl-berth", berths), node = el("button", "fl-ship", layer);
-    for (const n of [berth, node]) n.style.setProperty("--light", light);
-    const s = { id: a.id, a, light, berth, node, rest: picture(berth), beam: el("i", "fl-beam", node), pic: picture(node), seen: null, spot: null, trip: null, at: null, sheet: null, shown: "" };
-    el("i", "fl-star", berth);
-    el("i", "fl-star", node);
+    const color = /^#[0-9a-f]{6}$/i.test(a.color ?? "") ? a.color : "#8a8f9e";
+    const berth = el("button", "fl-berth", berths), rig = el("div", "fl-rig", layer), ray = drawing(rig), node = el("button", "fl-ship", rig);
+    for (const n of [berth, rig]) n.style.setProperty("--light", color);
+    const s = { id: a.id, a, color, berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
+    for (const n of [berth, node]) el("i", "fl-mark", n);
+    s.word = el("span", "fl-word", node);
     const look = () => dispatchEvent(new CustomEvent("void-look", { detail: { agent: s.id } }));
     node.onclick = look;
-    berth.onclick = () => (s.spot ? F.visit(s.spot, SIDE + 12) : look());
+    berth.onclick = () => (s.spot ? F.visit(s.spot) : look());
     for (const n of [berth, node]) {
-      n.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") point(s, n); });
-      n.addEventListener("pointerleave", hush);
+      n.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") point(s, n); touched(); });
+      n.addEventListener("pointerleave", () => { hush(); touched(); });
       n.addEventListener("focus", () => { if (n.matches(":focus-visible")) point(s, n); });
       n.addEventListener("blur", hush);
     }
@@ -126,8 +149,9 @@
   }
   function scrap(s) {
     if (told?.s === s) hush();
+    letGo(s, true);
     s.berth.remove();
-    s.node.remove();
+    s.rig.remove();
     ships.delete(s.id);
   }
 
@@ -136,7 +160,7 @@
   function point(s, n) {
     told = { s, n };
     tip.firstChild.textContent = s.a.title;
-    tip.lastChild.textContent = saysOf(s.a);
+    tip.lastChild.textContent = saysOf(s.a, s.mood);
     tip.hidden = false;
     const r = n.getBoundingClientRect(), home = n === s.berth; // beside the berth; over the card's upper edge, not on its words
     tip.style.left = `${Math.max(8, Math.min(home ? r.right + 8 : r.left, innerWidth - tip.offsetWidth - 8))}px`;
@@ -146,29 +170,41 @@
 
   // ---- Where they are ----
   const homeOf = (s) => { const r = s.berth.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, k: HOME }; };
-  /** Left of its card, outside of it, at the same size as the card but never too small to be read and pressed. */
+  // The title line of a bare card shows nothing until it is pointed at: the ray may cross it.
+  const headOf = (c) => (c.el?.classList.contains("bare") && c.el.querySelector(".va-head")?.offsetHeight) || 0;
   function spotOf(s, cam) {
     const c = s.spot && F.card(s.spot);
     if (!c) return s.spot && s.at ? s.at : homeOf(s);
-    const k = Math.max(0.56, Math.min(1.2, cam.z));
-    let row = 0;
-    for (const o of ships.values()) { if (o === s) break; if (o.spot === s.spot) row++; }
-    return { x: c.x * cam.z + cam.x - (SIDE / 2 + 2) * k, y: c.y * cam.z + cam.y + Math.max(SIDE * 0.4 * k, DOWN * cam.z) + row * ROW * k, k };
+    const all = [...ships.values()].filter((o) => o.spot === s.spot);
+    return standsAt(c, cam, { head: headOf(c), holds: s.mood !== "stopped", i: all.indexOf(s), of: all.length, others: F.cards() });
   }
   function put(s, p) {
     s.at = p;
     s.node.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) scale(${p.k.toFixed(3)}) rotate(${((p.lean || 0) * 0.3).toFixed(3)}rad)`;
   }
-  function settle(s) { // arrived, or there from the start
+  /** Arrived, or there from the start. */
+  function settle(s, quick) {
     s.trip = null;
     show(s, AHEAD, 0);
     s.node.classList.remove("flies");
     s.node.classList.toggle("out", Boolean(s.spot));
     s.berth.classList.toggle("empty", Boolean(s.spot));
+    if (s.spot) stand(s, F.camera(), quick);
   }
+  function stand(s, cam, quick) {
+    put(s, spotOf(s, cam));
+    s.node.classList.toggle("tight", s.at.tight);
+    if (s.mood !== "stopped") hold(s, quick);
+    if (s.ray.on) aim(s, cam);
+  }
+  let grown = "";
   function paint() {
-    const cam = F.camera();
-    for (const s of ships.values()) if (!s.trip && s.spot) put(s, spotOf(s, cam));
+    const cam = F.camera(), up = String(Math.max(1, 1 / sizeAt(cam.z)));
+    if (up !== grown) layer.style.setProperty("--up", (grown = up)); // mark and word stay as large on the screen as they are near
+    layer.classList.toggle("far", cam.z < WORDS_FROM);
+    for (const s of ships.values()) if (s.spot && !s.trip && !s.leaves) stand(s, cam, true);
+    for (const lift of lifts.values()) follow(lift, cam);
+    tint();
     if (told && !told.s.trip) point(told.s, told.n);
   }
   function fly(now) {
@@ -177,35 +213,231 @@
     frame = 0;
     for (const s of ships.values()) {
       if (!s.trip) continue;
-      const { trip } = s, to = spotOf(s, cam);
+      const { trip } = s;
       trip.t += dt / trip.seconds;
-      if (trip.t >= 1) { settle(s); if (s.spot) put(s, spotOf(s, cam)); trip.done?.(); continue; }
-      const p = onTheWay(trip.from, to, trip.t);
+      if (trip.t >= 1) { settle(s); continue; }
+      const p = onTheWay(trip.from, spotOf(s, cam), trip.t);
       put(s, p);
       show(s, Math.round(AHEAD + Math.max(-1, Math.min(1, p.lean * 1.3)) * AHEAD), p.burns ? 1 : 0);
     }
     if ([...ships.values()].some((s) => s.trip)) frame = requestAnimationFrame(fly); else last = 0;
   }
   const watched = () => !document.hidden && !still.matches && F.field.classList.contains("open");
-  /** Sends it to a card, or home. */
-  function send(s, spot, jump) {
+  /** Sends it to a card, or home. What it holds is set down first. */
+  function send(s, spot, quick) {
+    if (s.leaves) { s.leaves.spot = spot; return; }
     if (s.spot === spot) return;
+    if (!letGo(s, quick) || quick) { go(s, spot, quick); return; }
+    s.leaves = { spot };
+    setTimeout(() => { const to = s.leaves.spot; s.leaves = null; if (ships.get(s.id) === s) go(s, to, !watched()); }, SETS_DOWN);
+  }
+  function go(s, spot, quick) {
     const from = s.trip || s.spot ? s.at : homeOf(s);
     s.spot = spot;
-    if (jump || !watched() || !from) { settle(s); if (spot) put(s, spotOf(s, F.camera())); return; }
+    if (quick || !from) { settle(s, true); return; }
     s.berth.classList.add("empty");
     s.node.classList.add("out", "flies");
+    fliesFrom(s, from);
+  }
+  function fliesFrom(s, from) {
     s.trip = { from: { ...from }, t: 0, seconds: secondsFor(from, spotOf(s, F.camera())) };
     frame ||= requestAnimationFrame(fly);
   }
 
-  // ---- What they do ----
-  /** Light goes from the ship to its card, once. Several acts at once are one stronger light. */
-  function shine(s, acts) {
-    if (!watched() || s.trip) return;
-    s.beam.getAnimations().forEach((a) => a.cancel());
-    const strong = Math.min(1, 0.6 + acts.length * 0.12);
-    s.beam.animate([{ opacity: 0, transform: "scaleX(.1)" }, { opacity: strong, transform: "none", offset: 0.22 }, { opacity: strong, transform: "none", offset: 0.6 }, { opacity: 0, transform: "none" }], { duration: 1100, easing: "cubic-bezier(.2,.7,.3,1)" });
+  // ---- What they hold: a ray opens from the ship to the card, and the card floats in it. ----
+  const SETS_DOWN = 520, RISES = 700, SWAYS = 3600; // ms; a sway goes one way
+  const lifts = new Map(); // card id -> { by: the ships that hold it, el, shade, moves, ... }
+  function hold(s, quick) {
+    if (s.ray.on || !F.card(s.spot)?.el) return;
+    quick ||= !watched();
+    s.ray.on = true;
+    s.ray.light.animate([{ opacity: 0, scale: "0.12 0" }, { opacity: 1, scale: "1 1" }], { duration: quick ? 0 : 480, fill: "forwards", easing: "cubic-bezier(.2,.8,.2,1)" });
+    const lift = lifts.get(s.spot) ?? { id: s.spot, by: new Set(), el: null, shade: el("i", "fl-shade"), moves: [], goes: false, used: false, risen: quick };
+    lift.by.add(s);
+    if (lifts.has(s.spot)) return;
+    lifts.set(s.spot, lift);
+    F.world.prepend(lift.shade); // on the ground, under every card
+    lift.shade.animate([{ opacity: 0 }, { opacity: 1 }], { duration: quick ? 0 : RISES });
+    follow(lift, F.camera());
+    if (quick) return;
+    lift.el.animate([{ translate: "0px 0px" }, { translate: `0px ${-LIFT}px` }], { duration: RISES, easing: EASE }).onfinish = () => { lift.risen = true; sway(lift); };
+  }
+  /** Its ray goes out, and once nobody holds the card, that stands on the ground again. Says whether it held one. */
+  function letGo(s, quick) {
+    if (!s.ray.on) return false;
+    quick ||= !watched();
+    s.ray.on = false;
+    s.ray.light.animate([{ opacity: 0, scale: "0.12 0" }], { duration: quick ? 0 : 340, delay: quick ? 0 : 160, fill: "forwards", easing: "ease-in" });
+    const lift = [...lifts.values()].find((l) => l.by.delete(s));
+    const { el: card, shade } = lift, from = getComputedStyle(card).translate;
+    halt(lift);
+    if (lift.by.size) { sway(lift); return true; }
+    lifts.delete(lift.id);
+    card.style.translate = "";
+    for (const type of ["pointerenter", "pointerleave"]) card.removeEventListener(type, touched);
+    if (!quick) card.animate([{ translate: from }, { translate: "0px 0px" }], { duration: SETS_DOWN - 60, easing: EASE });
+    shade.animate([{ opacity: 0 }], { duration: quick ? 0 : SETS_DOWN, fill: "forwards" }).onfinish = () => shade.remove();
+    return true;
+  }
+  /** Keeps to its card: where that is, how large, whether it was drawn anew, and whether anybody sees it. */
+  function follow(lift, cam) {
+    const c = F.card(lift.id);
+    if (!c?.el) return;
+    if (c.el !== lift.el) {
+      halt(lift);
+      lift.el = c.el;
+      c.el.style.translate = `0px ${-LIFT}px`;
+      for (const type of ["pointerenter", "pointerleave"]) c.el.addEventListener(type, touched);
+    }
+    const head = headOf(c), at = [c.x, c.y, c.w, c.h, head].join();
+    if (at !== lift.at) {
+      lift.at = at;
+      Object.assign(lift.shade.style, { transform: `translate(${c.x + 14}px, ${c.y + head}px)`, width: `${c.w - 28}px`, height: `${Math.max(0, c.h - head - 24)}px` });
+    }
+    const x = c.x * cam.z + cam.x, y = c.y * cam.z + cam.y;
+    lift.seen = x < cam.w && y < cam.h && x + c.w * cam.z > 0 && y + c.h * cam.z > 0;
+    lift.z ??= cam.z;
+    if (lift.z !== cam.z) { // the ship has to float as far as the card does, on the screen: set right when the view stands still
+      clearTimeout(lift.zooms);
+      lift.zooms = setTimeout(() => { lift.z = F.camera().z; if (lifts.get(lift.id) === lift) { halt(lift, true); sway(lift); } }, 200);
+    }
+    sway(lift);
+  }
+  function halt(lift, goesOn) {
+    lift.from = goesOn ? lift.moves[0]?.currentTime : 0;
+    lift.moves.forEach((m) => m.cancel());
+    lift.moves = [];
+    lift.goes = false;
+  }
+  /** Lets it float, or rest where it is. Card and ships move as one: the same movement, begun at the same moment. */
+  function sway(lift) {
+    const goes = Boolean(lift.risen) && floats({ moods: [...lift.by].map((s) => s.mood), seen: lift.seen && !document.hidden, used: lift.used, still: still.matches });
+    if (goes && lift.moves.length !== lift.by.size + 1) {
+      halt(lift, true);
+      const how = { duration: SWAYS, iterations: Infinity, direction: "alternate", easing: "ease-in-out" };
+      const go_ = (n, from, by) => n.animate([{ translate: `0px ${from}px` }, { translate: `0px ${from - by}px` }], how);
+      lift.moves = [go_(lift.el, -LIFT, SWAY), ...[...lift.by].map((s) => go_(s.rig, 0, SWAY * lift.z))];
+      for (const m of lift.moves) m.currentTime = lift.from ?? 0;
+    } else if (goes !== lift.goes) {
+      const at = lift.moves[0]?.currentTime;
+      for (const m of lift.moves) { if (goes) m.play(); else m.pause(); m.currentTime = at; }
+    }
+    lift.goes = goes;
+    for (const s of lift.by) s.rig.classList.toggle("sways", goes);
+  }
+  /** Somebody points at a held card or its ship, or left it, or the focus moved. */
+  function touched() {
+    if (!lifts.size) return;
+    requestAnimationFrame(() => {
+      for (const lift of lifts.values()) {
+        lift.used = lift.el.matches(":hover") || lift.el.querySelector(".va-body")?.contains(document.activeElement) || [...lift.by].some((s) => s.node.matches(":hover, :focus-visible"));
+        sway(lift);
+      }
+    });
+  }
+  for (const type of ["focusin", "focusout", "blur", "focus"]) addEventListener(type, touched); // into a face's frame, only the window's blur says so
+
+  // ---- The ray itself, drawn once for its size: a cone of slices and fine lines, as light in the air is seen. ----
+  const AROUND = 24; // px drawn beside the card
+  const wideAt = (w, long) => Math.min(0.74, (long * 8) / w); // of the card, where the ray meets it: from there the light runs on along the edge
+  const RIM = 2; // px between a card and its paper
+  function drawing(rig) {
+    const box = el("div", "fl-ray", rig), light = el("div", "fl-light", box), cone = el("canvas", "fl-cone", light), lines = el("canvas", "fl-lines", light), way = el("div", "fl-way", light);
+    return { box, light, cone, lines, way, pulse: el("i", "fl-pulse", way), on: false, size: "", z: 0 };
+  }
+  /** Puts the ray between its ship and its card. It is drawn anew only for another size, and not while the view still zooms. */
+  function aim(s, cam) {
+    const c = F.card(s.spot), { ray, at } = s;
+    if (!c) return;
+    const zooms = ray.z && ray.z !== cam.z, day = document.documentElement.dataset.theme === "day";
+    ray.box.style.transform = `translate(${at.x.toFixed(1)}px, ${(at.y + FEET * at.k - 3).toFixed(1)}px) scale(${zooms ? (cam.z / ray.z).toFixed(4) : 1})`;
+    clearTimeout(ray.later);
+    if (zooms) { ray.later = setTimeout(() => { ray.z = 0; if (ray.on) aim(s, F.camera()); }, 160); return; }
+    const w = (c.w - RIM * 2) * cam.z, down = Math.min(90, Math.max(0, c.h - headOf(c)) * cam.z * 0.5), left = at.x - ((c.x + RIM) * cam.z + cam.x);
+    const size = [w, down, left].map((n) => n.toFixed(1)).join() + [cam.z, at.ray, day];
+    ray.z = cam.z;
+    if (size === ray.size) return;
+    ray.size = size;
+    drawRay(ray, { w, down, left, mouth: 11 * at.k, long: at.ray - LIFT * cam.z + 3, round: 18 * cam.z, color: s.color, day });
+  }
+  function drawRay(ray, { w, down, left, mouth, long, round, color, day }) {
+    const dpr = Math.min(2, devicePixelRatio || 1), W = w + AROUND * 2, H = long + down + 4, ox = left + AROUND;
+    const [cone, lines] = [ray.cone, ray.lines].map((c) => {
+      Object.assign(c, { width: Math.round(W * dpr), height: Math.round(H * dpr) });
+      Object.assign(c.style, { left: `${-ox}px`, width: `${W}px`, height: `${H}px` });
+      const pen = c.getContext("2d");
+      pen.scale(dpr, dpr);
+      return pen;
+    });
+    const WIDE = wideAt(w, long);
+    ray.long = long;
+    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)).map((v) => Math.round(day ? v * 0.86 : v + (255 - v) * 0.25)).join();
+    const ink = (a) => `rgba(${rgb},${a})`, foot = (t) => ox + (AROUND + w / 2 - ox) * 0.6 + (t - 0.5) * w * WIDE, top = (t) => ox + (t - 0.5) * 2 * mouth;
+    const fades = (pen, from, to, ...stops) => { const g = pen.createLinearGradient(0, from, 0, to); stops.forEach((a, i) => g.addColorStop(i / (stops.length - 1), ink(a))); return g; };
+    // The body of the light: three cones, one in the other, the inner ones denser.
+    for (const [wide, a] of [[1, 0.2], [0.72, 0.13], [0.4, 0.12]]) {
+      const l = 0.5 - wide / 2, r = 0.5 + wide / 2;
+      cone.fillStyle = fades(cone, 0, long, a * 2, a, a * 0.55);
+      cone.beginPath(); cone.moveTo(top(l), 0); cone.lineTo(top(r), 0); cone.lineTo(foot(r), long); cone.lineTo(foot(l), long); cone.fill();
+    }
+    // Slices through it, curved like the edge of a disc: they give it its depth.
+    for (let y = 5, i = 0; y < long - 2; y += 4 + i++ * 0.35) {
+      const t = y / long, a = top(0) + (foot(0) - top(0)) * t, b = top(1) + (foot(1) - top(1)) * t;
+      cone.strokeStyle = ink(0.24 * (1 - t) + 0.06);
+      cone.lineWidth = 0.8;
+      cone.beginPath(); cone.ellipse((a + b) / 2, y, (b - a) / 2, Math.min(4, (b - a) * 0.03), 0, 0, Math.PI); cone.stroke();
+    }
+    // Where it takes hold: along the paper's upper edge, round its corners and down its sides, out of the words' way.
+    const l = AROUND, r = AROUND + w, grip = cone.createRadialGradient(foot(0.5), long, 0, foot(0.5), long, w * 0.62);
+    grip.addColorStop(0, ink(1)); grip.addColorStop(0.55, ink(0.8)); grip.addColorStop(1, ink(0));
+    cone.strokeStyle = grip;
+    for (const [wide, a] of [[7, 0.16], [3.5, 0.3], [1.6, 1]]) {
+      cone.globalAlpha = a;
+      cone.lineWidth = wide;
+      cone.beginPath();
+      cone.moveTo(l, long + down); cone.lineTo(l, long + round); cone.quadraticCurveTo(l, long, l + round, long);
+      cone.lineTo(r - round, long); cone.quadraticCurveTo(r, long, r, long + round); cone.lineTo(r, long + down);
+      cone.stroke();
+    }
+    cone.globalAlpha = 1;
+    cone.globalCompositeOperation = "destination-out"; // down the sides it fades
+    cone.fillStyle = fades(cone, long + 3, long + down, 0, 1);
+    cone.fillRect(0, long + 3, W, down + 4);
+    cone.globalCompositeOperation = "source-over";
+    // A little of it goes on into the paper, over its margin.
+    const into = Math.min(16 * (round / 18), down), soft = cone.createRadialGradient(foot(0.5), 0, 0, foot(0.5), 0, w * WIDE * 0.5);
+    soft.addColorStop(0, ink(0.3)); soft.addColorStop(1, ink(0));
+    cone.save(); cone.translate(0, long); cone.scale(1, into / (w * WIDE * 0.5)); cone.fillStyle = soft; cone.fillRect(foot(0), 0, w * WIDE, w * WIDE * 0.5); cone.restore();
+    // Fine lines from the ship to the edge, nearer and farther ones. They breathe (fleet.css).
+    const many = Math.max(9, Math.min(34, Math.round(w / 13)));
+    for (let i = 0; i <= many; i++) {
+      const far = (i * 7) % 5;
+      lines.strokeStyle = fades(lines, 0, long, 0.75 - far * 0.1, 0.36 - far * 0.05, 0.1);
+      lines.lineWidth = 1.1 - far * 0.13;
+      lines.beginPath(); lines.moveTo(top(i / many), 0); lines.lineTo(foot(i / many), long); lines.stroke();
+    }
+    Object.assign(ray.way.style, { left: `${-ox}px`, width: `${W}px`, height: `${long}px`, clipPath: `polygon(${top(0)}px 0, ${top(1)}px 0, ${foot(1)}px 100%, ${foot(0)}px 100%)` });
+  }
+  /** One pulse of light down the ray, for what it just did: the same one for many acts at once. */
+  function pulse(s) {
+    const { pulse: n } = s.ray;
+    if (n.getAnimations().length) return;
+    n.animate([{ opacity: 0, transform: "translateY(-100%)" }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.75 }, { opacity: 0, transform: `translateY(${s.ray.long}px)` }], { duration: 760, easing: "cubic-bezier(.4,.1,.5,1)" });
+  }
+
+  // ---- The colour of who works there, a breath of it on the card (fleet.css), and its place in the radar. ----
+  let tinted = new Set();
+  function tint() {
+    const now = new Set();
+    for (const s of ships.values()) {
+      const card = s.a.card && F.card(s.a.card)?.el;
+      if (!card || now.has(card)) continue;
+      now.add(card);
+      card.dataset.agent = s.id;
+      card.style.setProperty("--agent", s.color);
+    }
+    for (const card of tinted) if (!now.has(card)) { delete card.dataset.agent; card.style.removeProperty("--agent"); }
+    tinted = now;
   }
 
   let list = [];
@@ -220,24 +452,40 @@
       if (left <= 0) continue;
       next = Math.min(next, left);
       here.add(a.id);
-      const s = ships.get(a.id) || build(a), mood = moodOf(a);
+      const s = ships.get(a.id) || build(a), quick = opening || !watched();
       s.a = a;
+      if (s.heard !== a.last_at) { s.alive = s.heard ? now : Math.min(now, Date.parse(a.last_at) || 0); s.heard = a.last_at; }
+      const was = s.mood, mood = (s.mood = moodOf(a, now - s.alive));
+      if (mood === "works") next = Math.min(next, Math.max(200, s.alive + THINKS - now)); // unless it does something first
       const { seen, acts } = actsSince(s.seen, a);
       s.seen = seen;
-      s.berth.dataset.mood = s.node.dataset.mood = mood;
-      send(s, placeOf(a), opening);
-      if (acts.length) shine(s, acts);
-      s.node.setAttribute("aria-label", `${a.title}: ${saysOf(s.a)} Open it`);
-      s.berth.setAttribute("aria-label", s.spot ? `${a.title}: ${saysOf(s.a)} Go to its card` : `${a.title}: ${saysOf(s.a)} Open it`);
+      s.berth.dataset.mood = s.rig.dataset.mood = mood;
+      send(s, placeOf(a), quick);
+      // It stopped: the ray goes out, the card stands on the ground and the ship on the card. Or it took its work up again.
+      if (s.spot && !s.trip && !s.leaves && (mood === "stopped") !== (was === "stopped")) {
+        if (mood === "stopped") letGo(s, quick);
+        if (quick) settle(s, true); else fliesFrom(s, s.at);
+      }
+      if (acts.length && s.ray.on && !quick) pulse(s);
+      s.word.textContent = WORDS[mood];
+      s.node.setAttribute("aria-label", `${a.title}: ${saysOf(a, mood)} Open it`);
+      s.berth.setAttribute("aria-label", `${a.title}: ${saysOf(a, mood)} ${s.spot ? "Go to its card" : "Open it"}`);
       if (told?.s === s) point(s, told.n);
     }
     for (const s of [...ships.values()]) if (!here.has(s.id)) scrap(s);
+    paint();
     clearTimeout(later);
     if (next < Infinity) later = setTimeout(() => tell(list), next + 50);
   }
 
   F.onChange(paint);
+  paint();
   addEventListener("resize", paint);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) for (const s of ships.values()) if (s.trip) { settle(s); if (s.spot) put(s, spotOf(s, F.camera())); } });
+  still.addEventListener("change", paint);
+  new MutationObserver(paint).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) for (const s of ships.values()) if (s.trip) settle(s, true);
+    for (const lift of lifts.values()) sway(lift);
+  });
   window.VoidShips = { tell };
 })();

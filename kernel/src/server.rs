@@ -8,10 +8,12 @@
 //! - Live World State & Optimistic Commits (`GET /world`, `POST /objects`, `POST /claim`)
 //! - One object, and taking it out of the world (`GET /objects/<id>`, `POST /objects/remove`)
 //! - One ordered record of every committed change and who made it (`GET /events?since=<seq>&object=<id>&last=<n>`)
+//! - What things were over time (`GET /history?kind=<k>[,<k>]&object=<id>&since=<ms>&until=<ms>&step=<ms>&fields=<a,b>`), see `history.rs`
 //! - Live Counterfactual Fork Engine (`POST /fork`)
 
 use crate::WorldKernel;
 use crate::contract::{CapabilityGrant, CapabilityKind, VisibilityScope, WorldEvent, WorldObject};
+use crate::history::{Change, History, Question, add_point};
 use crate::ontology::{Violation, check_data, check_schema};
 use crate::store::Store;
 use crate::federation::{
@@ -232,6 +234,24 @@ impl ServerState {
         Ok((found[older..].iter().map(|e| (*e).clone()).collect(), older > 0))
     }
 
+    /// See [`Store::history`].
+    fn history(&self, q: &Question) -> std::io::Result<(Vec<u8>, Option<u64>, bool)> {
+        let there = |id: &str| self.kernel.objects.contains_key(id);
+        if let Some(store) = &self.store {
+            return store.history(q, there);
+        }
+        let mut all = History::default();
+        let events = &self.kernel.events;
+        events.iter().for_each(|e| if let Some(change) = Change::of(e) { all.add(e.seq, change) });
+        let (found, from, more) = all.find(q, there);
+        let mut points = Vec::new();
+        for one in &found {
+            let line = serde_json::json!({ "event": events[(one.seq - events[0].seq) as usize] }).to_string();
+            add_point(&mut points, one, line.as_bytes(), q.fields.as_ref())?;
+        }
+        Ok((points, from, more))
+    }
+
     fn mode(&self) -> &'static str {
         mode_name(self.kernel.live_effects_enabled)
     }
@@ -315,10 +335,25 @@ struct Reply {
     status: u16,
     reason: String,
     body: serde_json::Value,
+    /// The inside of a list that is JSON already: it goes into the body as `points`.
+    points: Option<Vec<u8>>,
+}
+
+impl Reply {
+    fn payload(&self) -> String {
+        let mut payload = self.body.to_string();
+        if let Some(points) = &self.points {
+            payload.pop();
+            payload.push_str(",\"points\":[");
+            payload.push_str(&String::from_utf8_lossy(points));
+            payload.push_str("]}");
+        }
+        payload
+    }
 }
 
 fn write_json(reply: &mut Reply, status: u16, reason: &str, body: &serde_json::Value) {
-    *reply = Reply { status, reason: reason.to_string(), body: body.clone() };
+    *reply = Reply { status, reason: reason.to_string(), body: body.clone(), points: None };
 }
 
 fn refuse_unsigned(reply: &mut Reply, field: &str) {
@@ -368,8 +403,8 @@ fn percent_decode(raw: &str) -> String {
 }
 
 fn send(stream: &mut TcpStream, reply: &Reply) {
-    let Reply { status, reason, body } = reply;
-    let payload = body.to_string();
+    let Reply { status, reason, .. } = reply;
+    let payload = reply.payload();
     let resp = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         payload.len(),
@@ -1005,6 +1040,41 @@ fn route(
                 }
             }
         }
+        ("GET", "/history") => {
+            let list = |name: &str| param(query, name).map(|v| v.split(',').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>());
+            let ms = |name: &str| param(query, name).map(|v| v.parse::<u64>().map_err(|_| name.to_string())).transpose();
+            let q = (|| {
+                Ok::<_, String>(Question {
+                    kinds: list("kind").unwrap_or_default(),
+                    object: param(query, "object"),
+                    since: ms("since")?.unwrap_or(0),
+                    until: ms("until")?,
+                    step: ms("step")?.filter(|step| *step > 0),
+                    fields: list("fields").map(|names| names.into_iter().collect()),
+                })
+            })();
+            let q = match q {
+                Ok(q) if q.kinds.is_empty() && q.object.is_none() => {
+                    write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "kind or object required" }));
+                    return;
+                }
+                Ok(q) => q,
+                Err(name) => {
+                    write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": format!("{name} must be a whole number") }));
+                    return;
+                }
+            };
+            match st.history(&q) {
+                Ok((points, from, more)) => {
+                    write_json(stream, 200, "OK", &serde_json::json!({ "from": from, "more": more, "ok": true }));
+                    stream.points = Some(points);
+                }
+                Err(e) => {
+                    eprintln!("void-kernel could not read its log: {e}");
+                    write_json(stream, 500, "Internal Server Error", &serde_json::json!({ "ok": false, "error": "not_readable" }));
+                }
+            }
+        }
         ("GET", path) if path.starts_with("/objects/") => {
             match st.kernel.objects.get(&percent_decode(&path["/objects/".len()..])) {
                 Some(object) => write_json(stream, 200, "OK", &serde_json::json!({ "ok": true, "object": object })),
@@ -1276,7 +1346,7 @@ mod tests {
         fn call(&mut self, method: &str, target: &str, body: Value) -> (u16, Value) {
             let (path, query) = target.split_once('?').unwrap_or((target, ""));
             let reply = answer(&mut self.0, method, path, query, &body);
-            (reply.status, reply.body)
+            (reply.status, serde_json::from_str(&reply.payload()).unwrap())
         }
         fn post(&mut self, path: &str, body: Value) -> (u16, Value) {
             self.call("POST", path, body)
@@ -1702,6 +1772,38 @@ mod tests {
         assert_eq!(w.get("/objects/x")["object"]["version"], head);
         assert!(w.0.kernel.events.len() as u64 <= head / 2 + 1);
         assert_eq!(w.get("/events?last=1")["events"][0]["seq"], head);
+    }
+
+    #[test]
+    fn history_says_what_things_were_and_when() {
+        let dir = temp_dir("history");
+        for state_dir in [Some(dir.clone()), None] {
+            let kept = state_dir.is_some();
+            let mut w = World::open(NodeConfig { state_dir: state_dir.clone(), ..NodeConfig::default() });
+            let mut put = |id: &str, kind: &str, data: Value| w.post("/objects", json!({ "id": id, "kind": kind, "data": data })).1["object"]["updated_at_ms"].as_u64().unwrap();
+            put("a", "run", json!({ "cost": 0, "title": "A", "as_of": 1000, "face": "long" }));
+            put("a", "run", json!({ "cost": 5, "title": "A", "as_of": 3000 }));
+            put("l", "lamp", json!({ "cost": 9, "as_of": "soon" }));
+            let late = put("a", "run", json!({ "cost": 7, "title": "A" }));
+            put("a", "run", json!({ "cost": 8, "title": "A", "as_of": 2000 }));
+            w.post("/objects/remove", json!({ "id": "a" }));
+            if kept {
+                drop(w);
+                w = World::open(NodeConfig { state_dir, ..NodeConfig::default() }); // the index is made again
+            }
+            let out = w.get("/history?kind=run");
+            assert_eq!(out["points"][0], json!({ "id": "a", "at": 1000, "data": { "cost": 0, "title": "A", "as_of": 1000 } }), "without how it is drawn");
+            assert_eq!((&out["from"], &out["more"]), (&json!(1000), &json!(false)));
+            let ats: Vec<_> = out["points"].as_array().unwrap().iter().map(|p| (p["at"].as_u64().unwrap(), p["data"]["cost"].as_u64().unwrap())).collect();
+            assert_eq!(ats, [(1000, 0), (3000, 5), (late, 7), (late, 8)], "a thing that is gone has a history, and time never goes back in it");
+            assert_eq!(w.get("/history?kind=run&since=2000&until=3500&step=5000&fields=cost")["points"], json!([{ "id": "a", "at": 1000, "data": { "cost": 0 } }, { "id": "a", "at": 3000, "data": { "cost": 5 } }]));
+            assert_eq!(w.get("/history?kind=run,lamp&fields=cost")["points"].as_array().unwrap().len(), 5);
+            assert_eq!(w.get("/history?kind=run&object=l")["points"], json!([]));
+            assert_eq!(w.get("/history?object=l")["points"].as_array().unwrap().len(), 1);
+            assert_eq!(w.call("GET", "/history", Value::Null).0, 400);
+            assert_eq!(w.call("GET", "/history?kind=run&since=-5", Value::Null).0, 400);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

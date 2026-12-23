@@ -26,7 +26,7 @@ await new Promise((up) => udp.bind(0, "127.0.0.1", up));
 const OUT = `127.0.0.1:${tcp.address().port}`, STUN = `stun:127.0.0.1:${udp.address().port}`;
 
 // ---- A small Void: the real server part, a world in memory ----
-const listeners = new Set(), done = [], said = []; // said: what the page told Void of the faces it drew
+const listeners = new Set(), looks = [], done = [], said = []; // said: what the page told Void of the faces it drew
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: (e) => listeners.forEach((f) => f(e)) });
 const built = await Bun.build({ entrypoints: [path.join(HERE, "page.tsx")], target: "browser", define: { "process.env.NODE_ENV": '"production"' } });
 if (!built.success) throw new AggregateError(built.logs);
@@ -45,6 +45,7 @@ const server = Bun.serve({
         cancel() { listeners.delete(tell); },
       }), { headers: { "Content-Type": "text/event-stream" } });
     }
+    if (url.pathname === "/api/things/history") looks.push(url.search);
     if (url.pathname === "/api/things/said") said.push(await req.clone().json());
     return (await things.handleHttp(req, url)) ?? new Response("no", { status: 404 });
   },
@@ -60,7 +61,7 @@ const until = async (get, ok, ms = 6000) => { const end = Date.now() + ms; for (
 const log = path.join(os.tmpdir(), `void-net-${process.pid}.json`);
 // Pages that were left are not kept: each would hold its stream of events, and a browser opens only six connections to one server.
 const chrome = await openChrome({ args: [`--log-net-log=${log}`, "--disable-features=BackForwardCache"], remove: [log] });
-const face = (body, more = "") => `import { useThing, Thing, act } from "void";\nimport React, { useEffect, useRef, useState } from "react";\n${more}\nexport default function Face() {\n${body}\n}`;
+const face = (body, more = "") => `import { useThing, useHistory, Thing, act } from "void";\nimport React, { useEffect, useRef, useState } from "react";\n${more}\nexport default function Face() {\n${body}\n}`;
 const COUNTER = face(`const [n, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), 100); return () => clearInterval(t); }, []); return <p>alive {n}</p>;`);
 
 for (const kind of ["work", "box"]) await things.define({ kind, actions: ["answer", "stop"] });
@@ -122,6 +123,32 @@ try {
     t = await until(text, (s) => /own v|renamed v/.test(s), 10_000);
     const tall = await until(async () => JSON.parse(await chrome.run(`JSON.stringify([...document.querySelectorAll("iframe")].map((f) => f.offsetHeight))`)), (h) => h[0] > 200);
     await check("a thing is drawn four levels deep, and the card is as tall as all of it", /^board/m.test(t) && /^shelf/m.test(t) && /holds/.test(t) && /own v|renamed v/.test(t) && tall[0] > 200, { t, tall });
+  });
+
+  await part("past", async () => {
+    // A chart of what the points were. It draws ten times a second, and its window moves with the clock.
+    await things.put({ id: "p1", kind: "point", data: { v: 1, hush: "x" } });
+    await things.put({ id: "p1", data: { v: 2, hush: "x" } });
+    await things.define({ kind: "chart", actions: [], face: face(`const { me } = useThing(); const [n, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), 100); return () => clearInterval(t); }, []);
+      const past = useHistory({ kind: "point", since: Date.now() - 600_000, fields: ["v"] }), own = useHistory({ id: me.id, fields: ["title"] });
+      return <p>{past.loading ? "loading" : "points"} {past.points.map((p) => p.id + JSON.stringify(p.data)).join(" ")} {past.error} own {own.points.map((p) => p.data.title).join()} {past.from === past.points[0]?.at ? "true start" : ""} drawn {n}</p>;`) });
+    await put(null, { id: "chart", kind: "chart", shows: ["point"] });
+    await open("chart");
+    t = await says('points p1{"v":1} p1{"v":2}');
+    await check("a face sees what the things it shows were", t.includes('points p1{"v":1} p1{"v":2}') && t.includes("own chart") && t.includes("true start"), t);
+    t = await says(/drawn \d\d/);
+    await check("drawing again asks nothing again", looks.length === 2, looks);
+    await things.put({ id: "p2", kind: "point", data: { v: 3 } });
+    for (let v = 4; v < 9; v++) await things.put({ id: "p2", data: { v } });
+    t = await says('p2{"v":8}', 8000);
+    await check("a change comes by itself, and many at once are asked for once or twice", t.includes('p2{"v":8}') && looks.length <= 4, { t, looks });
+
+    const nosy = await put(face(`const past = useHistory({ kind: "point" }); return <p>{past.loading ? "loading" : "nosy got " + past.points.length + " " + past.error}</p>;`), { shows: ["point"] });
+    const many = await put(face(`const [n, set] = useState(1); const all = [1,2,3,4,5,6,7,8,9].map((i) => useHistory({ id: useThing().me.id, step: i * n })); return <p onClick={() => set(2)}>answered {all.filter((a) => !a.loading && !a.error).length} refused {all.filter((a) => a.error).length}</p>;`));
+    await open(nosy, many);
+    t = await says(/nosy got[^]*answered 8/);
+    await check("a face that an agent made sees only the past of its own thing", /nosy got 0 A face sees/.test(t), t);
+    await check("a face asks only so much", t.includes("answered 8 refused 1"), t);
   });
 
   await part("twice", async () => {

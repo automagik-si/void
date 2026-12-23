@@ -5,6 +5,7 @@
  * image that asks for one is given the drawing instead. Without 3D there is no drawing and the image stays hidden.
  */
 import * as T from "three";
+import { claudeIn } from "./pets.js";
 import { buildShip, lightFleet, lay } from "./ships.js";
 
 const SIZE = 256;
@@ -42,15 +43,13 @@ export function portrait(key) {
 }
 
 /**
- * A small ship from several sides, for who moves many of them (fleet.js): one picture per turn, beside each other, each
- * `side` px large. The upper row rests, the lower one burns. Its star has a colour of its own.
+ * Claude in this colour from several sides, for who moves many of them (fleet.js): one picture per turn, beside each
+ * other, each `side` px large. The upper row rests, the lower one burns.
  */
-export function poses(key, light, turns, side) {
+export function poses(color, turns, side) {
   const { renderer, scene } = open();
-  const { model, thrust } = buildShip(key);
-  const star = model.getObjectByName("star"), own = new T.MeshBasicMaterial({ color: light });
-  star.scale.setScalar(1.55);
-  star.traverse((part) => { if (part.isMesh) part.material = own; });
+  const { model, thrust } = buildShip(claudeIn(color));
+  model.getObjectByName("star").scale.setScalar(1.35);
   const camera = new T.OrthographicCamera(-POSE.half, POSE.half, POSE.up + POSE.half, POSE.up - POSE.half, .1, 100);
   camera.position.z = 20;
   const sheet = document.createElement("canvas");
@@ -60,12 +59,11 @@ export function poses(key, light, turns, side) {
   scene.add(model);
   turns.forEach((turn, i) => [0, 1.5].forEach((power, row) => {
     model.quaternion.setFromRotationMatrix(lay).premultiply(new T.Quaternion().setFromEuler(new T.Euler(.16, turn, 0)));
-    thrust(power, light);
+    thrust(power);
     renderer.render(scene, camera);
     pen.drawImage(renderer.domElement, i * side, row * side, side, side);
   }));
   scene.remove(model);
-  own.dispose();
   return sheet;
 }
 /** What a pose shows, in the units of the pets: `half` a side, around a point `up` from the middle of its body. */

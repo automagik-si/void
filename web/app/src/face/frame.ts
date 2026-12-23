@@ -45,7 +45,9 @@ type Run = {
   asked: number; sent: number; second: { at: number; messages: number; changes: number; characters: number };
   owes: number; // the ping after which the page hears that the latest state was drawn
   canvases: Set<HTMLCanvasElement>; seen: boolean;
+  no: number; pasts: Set<number>; // its own number, and its open questions about the past
 };
+let runs = 0;
 let shown: Run | null = null; // the one on the screen
 let next: Run | null = null; // a newer one that has drawn nothing yet
 let said: Record<string, unknown> | null = null; // the last state from the page
@@ -61,6 +63,7 @@ function end(run: Run | null) {
   run.dead = true;
   run.worker.terminate(); // its drawing stops with it
   for (const c of run.canvases) { sight.unobserve(c); inSight.delete(c); }
+  for (const n of run.pasts) toPage({ t: "past", n: `${run.no} ${n}` });
   if (run === next) next = null;
 }
 
@@ -80,7 +83,7 @@ function start(face: string, code: string, trouble: string) {
   const root = document.createElement("div");
   root.className = "face";
   const run: Run = { worker, root, drawn: false, dead: false, face, trouble, nodes: new Map([[0, root]]), ids: new WeakMap([[root as Node, 0]]), held: new Map(), text: 0, ears: new WeakMap(), types: new Set(),
-    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 }, owes: 0, canvases: new Set(), seen: true };
+    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 }, owes: 0, canvases: new Set(), seen: true, no: ++runs, pasts: new Set() };
   next = run;
   worker.onmessage = (e) => { if (!run.dead) try { heard(run, e.data); } catch (err) { failed(run, String((err as Error).message)); } };
   worker.onerror = (e) => { e.preventDefault(); if (!run.drawn) failed(run, e.message || "It cannot be read."); };
@@ -114,6 +117,12 @@ function heard(run: Run, m: Record<string, unknown>) {
   if (m.t === "pong") {
     if (m.n === run.asked) run.asked = 0;
     if (m.n === run.owes && run === shown) good(run);
+  }
+  else if (m.t === "past" && isId(m.n)) { // a question about the past, or that nobody asks it any more
+    const q = JSON.stringify(m.q ?? null);
+    if (q.length > 4000) throw new Error("Its question about the past is too long.");
+    if (m.q) run.pasts.add(m.n); else run.pasts.delete(m.n);
+    toPage({ t: "past", n: `${run.no} ${m.n}`, q: JSON.parse(q) });
   }
   else if (m.t === "bad") failed(run, String(m.why).slice(0, 500));
   else if (m.t === "ops" && Array.isArray(m.ops)) {
@@ -421,6 +430,11 @@ addEventListener("message", (e) => {
     const now = next ?? shown;
     if (now && !now.dead && m.face === now.face) { now.trouble = String(m.trouble ?? ""); if (now === shown) tellNote(now.trouble); }
     for (const run of [shown, next]) if (run) state(run);
+    return;
+  }
+  if (e.source === page && m.t === "past") {
+    const [no, n] = String(m.n).split(" ").map(Number);
+    for (const run of [shown, next]) if (run?.no === no && !run.dead) { run.worker.postMessage({ t: "past", n, answer: m.answer }); ask(run); }
     return;
   }
   if (e.source === page && m.t === "ping") return toPage({ t: "pong" });

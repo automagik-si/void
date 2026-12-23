@@ -5,19 +5,11 @@ import {runInNewContext} from "node:vm";
 
 const window = {};
 runInNewContext(readFileSync(new URL("../fleet.js",import.meta.url),"utf8"), {window});
-const {LIGHTS,STAYS,lightOf,moodOf,placeOf,staysFor,actsSince,saysOf,secondsFor,onTheWay} = window.VoidShipsCore;
+const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,sizeAt,rayAt,standsAt,floats,secondsFor,onTheWay} = window.VoidShipsCore;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const now = Date.parse("2030-01-01T10:00:00Z");
 const agent = (more) => ({id:"a1",title:"Fix the sign-in",state:"working",ended_at:null,last_at:"2030-01-01T09:59:00Z",doing:"Reads signin.tsx",tool_calls:4,card:"card",asks:false,...more});
 const ended = (state,min,more) => agent({state,ended_at:new Date(now-min*60_000).toISOString(),...more});
-
-test("each ship has its own light, the same one after a reload",()=>{
-  const taken = [];
-  for (let i=0;i<LIGHTS.length;i++) taken.push(lightOf(`agent-${i}`,taken));
-  assert.equal(new Set(taken).size,LIGHTS.length);
-  assert.equal(lightOf("agent-0"),taken[0]);
-  assert.ok(LIGHTS.includes(lightOf("one too many",taken)));
-});
 
 test("it stands at its card for the whole job, and goes home only when that ended",()=>{
   assert.equal(placeOf(agent()),"card");
@@ -25,7 +17,7 @@ test("it stands at its card for the whole job, and goes home only when that ende
   assert.equal(placeOf(agent({asks:true})),"card","a question waits where the work is");
   assert.equal(placeOf(ended("done",0)),null);
   assert.equal(placeOf(ended("failed",0)),"card","one that failed stays where it failed");
-  assert.equal(moodOf(ended("failed",0)),"dark");
+  assert.equal(moodOf(ended("failed",0)),"stopped");
   assert.equal(placeOf(agent({card:null})),null);
 });
 
@@ -55,6 +47,54 @@ test("what it says of an agent is one human sentence, never a file or a command"
   }
   assert.match(saysOf(agent()),/^It is at work\.$/);
   assert.match(saysOf(agent({asks:true,recent:[{n:1,kind:"run",what:""}]})),/waits for your answer/);
+});
+
+test("five kinds of standing, each with its word",()=>{
+  const act = (kind,more) => agent({recent:[{n:1,at:"2030-01-01T09:59:00Z",kind}],last_at:"2030-01-01T09:59:04Z",...more});
+  assert.equal(moodOf(act("read"),1000),"works");
+  assert.equal(moodOf(act("read"),THINKS),"thinks","nothing for a while");
+  assert.equal(moodOf(act("run",{last_at:"2030-01-01T09:59:00Z"}),THINKS*9),"works","what it began still goes on");
+  assert.equal(moodOf(act("say",{last_at:"2030-01-01T09:59:00Z"}),THINKS),"thinks","words are over when they are said");
+  assert.equal(moodOf(agent({state:"quiet"})),"thinks");
+  assert.equal(moodOf(act("run",{asks:true})),"asks");
+  assert.equal(moodOf(ended("stopped",0,{asks:true})),"stopped");
+  assert.equal(moodOf(ended("done",0)),"done");
+  assert.deepEqual(Object.keys(WORDS).sort(),["asks","done","stopped","thinks","works"]);
+});
+
+test("it holds its card from over its middle, large enough to press at every zoom, and off the words",()=>{
+  const card = {x:100,y:100,w:440,h:200};
+  for (const z of [.2,.35,.5,1,1.6]) {
+    const cam = {x:30,y:40,z}, paper = (card.y+34)*z+cam.y, at = standsAt(card,cam,{head:34});
+    assert.ok(Math.abs(at.x-((card.x+220)*z+cam.x))<1e-9);
+    assert.ok(SIDE*at.k>=39.9,"to be pressed");
+    assert.ok(Math.abs(at.y+FEET*at.k+rayAt(z)-paper)<1e-9 && rayAt(z)>=28,"the ray fills the way from its feet to the paper");
+    const stopped = standsAt(card,cam,{head:34,holds:false});
+    assert.ok(Math.abs(stopped.y+FEET*stopped.k-paper)<1e-9,"one that stopped stands on the card");
+    const [a,b] = [0,1].map((i)=>standsAt(card,cam,{head:34,i,of:2}));
+    assert.ok(b.x-a.x>=SIDE*a.k+50 && Math.abs((a.x+b.x)/2-at.x)<1e-9,"two share it, with room for a word");
+  }
+});
+
+test("with a card close above, the ship fits between the two and covers no words",()=>{
+  const card = {x:100,y:1025,w:560,h:900}, above = {x:100,y:0,w:560,h:985}, beside = {x:700,y:0,w:560,h:1020}, margin = 20;
+  const middle = (c) => ({...c,x:c.x+c.w/2,y:c.y+c.h/2}); // as VoidField.cards() gives them
+  for (const z of [.5,.7,1]) {
+    const cam = {x:0,y:0,z}, at = standsAt(card,cam,{head:34,others:[card,above,beside].map(middle)});
+    assert.ok(at.y-STAR*at.k>=(above.y+above.h-margin)*z,`its star stays off the words above, at ${z}`);
+    assert.ok(at.ray>=8 && at.ray<rayAt(z) && at.tight);
+    assert.equal(at.y+FEET*at.k+at.ray,(card.y+34)*z,"the ray still reaches the card");
+    const alone = standsAt(card,cam,{head:34,others:[card,beside].map(middle)});
+    assert.ok(alone.ray===rayAt(z) && !alone.tight,"one beside it takes nothing away");
+  }
+});
+
+test("a card floats only for who is at work, in sight, and not while it is used",()=>{
+  const now = {moods:["works"],seen:true,used:false,still:false};
+  assert.equal(floats(now),true);
+  assert.equal(floats({...now,moods:["thinks"]}),true);
+  assert.equal(floats({...now,moods:["asks","works"]}),true,"one of two is at work");
+  for (const no of [{moods:["asks"]},{moods:["stopped"]},{moods:["done"]},{moods:[]},{seen:false},{used:true},{still:true}]) assert.equal(floats({...now,...no}),false,JSON.stringify(no));
 });
 
 test("the way leaves from where it stood and ends exactly at the card, also when the card moved meanwhile",()=>{

@@ -13,7 +13,7 @@ import { PlainMarkdown } from "./markdown";
 type Step = { title: string; state: string };
 type Estimate = { low_ms: number; high_ms: number; words: string; why: string };
 export type Agent = {
-  id: string; title: string; type: string | null; model: string | null; state: string; started_at: string; ended_at: string | null; last_at: string;
+  id: string; color?: string; title: string; type: string | null; model: string | null; state: string; started_at: string; ended_at: string | null; last_at: string;
   doing: string; tool_calls: number; steps: Step[]; preview_url: string | null; estimate: Estimate | null; report: string | null;
   checks?: { run: number; failed: number; last_failed: boolean };
   news?: string; // moves when its transcript does
@@ -59,7 +59,7 @@ type Source = {
 };
 const ofAgent = (a: Agent): Source => ({
   key: `agent:${a.id}`, id: a.id, purpose: false, state: a.state, name: a.title, on: a.doing, steps: a.steps, model: modelName(a.model || ""), kind: a.type || "",
-  color: null, // the copilot's own crew wears its colours
+  color: a.color ?? null,
   program: "claude", started: a.started_at, ended: a.ended_at, url: a.preview_url, estimate: a.estimate, report: a.report || "", question: "", checks: null, news: a.news ?? "", now: a.now ?? "",
 });
 function ofPurpose(p: Purpose): Source {

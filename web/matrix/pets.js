@@ -11,8 +11,8 @@
 const ink = "#241a1c", white = "#ffffff";
 
 // ---- Claude: a square body, short arms, four legs that are the thrusters, and its star turning on its head. ----
-function claude() {
-  const body = "#D97757", shade = "#B9593B", cream = "#FFF1E2", gold = "#FFC98F";
+function claude(body = "#D97757", shade = "#B9593B") {
+  const cream = "#FFF1E2", gold = "#FFC98F";
   const legs = [-.80, -.44, .44, .80];
   const hull = [[body,[0,.12,0],[2.1,1.26,.86],{r:.11}]];
   for (const s of [-1,1]) {
@@ -168,4 +168,11 @@ export const PETS = {
   rose: alex({ body: "#FC94BD", shade: "#BD477A", pale: "#FFF0F6", light: "#FFC5F0" }),
 };
 
-export const petOf = (key) => PETS[{ alex: "human", antigravity: "violet" }[key] || key] || PETS.human;
+const painted = new Map();
+/** Claude in another colour, for the copilot's agents: the same shape, the same star. */
+export function claudeIn(color) {
+  if (!painted.has(color)) painted.set(color, claude(color, `#${[1, 3, 5].map((i) => Math.round(parseInt(color.slice(i, i + 2), 16) * 0.72).toString(16).padStart(2, "0")).join("")}`));
+  return painted.get(color);
+}
+
+export const petOf = (key) => key?.pieces ? key : PETS[{ alex: "human", antigravity: "violet" }[key] || key] || PETS.human;

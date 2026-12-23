@@ -9,7 +9,7 @@ repository = "https://github.com/automagik-si/void"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 # Without float_roundtrip a saved number can come back very slightly different.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 
 [lib]
 name = "void_kernel"

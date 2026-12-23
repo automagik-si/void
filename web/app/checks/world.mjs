@@ -1,12 +1,31 @@
 /** A world in memory with the answers of the real one (kernel/src/server.rs), for checks. A kind keeps its face. */
 export function createWorld() {
   const objects = new Map(), types = new Map(), events = [];
-  const record = (kind, object_id, payload) => events.push({ seq: events.length + 1, kind, object_id, payload });
+  const record = (kind, object_id, payload) => events.push({ seq: events.length + 1, kind, object_id, payload, occurred_at_ms: Date.now() });
   return async (address, { body } = {}) => {
     const { pathname, searchParams } = new URL(address), b = body ? JSON.parse(body) : {};
     const answer = (d, status = 200) => Response.json({ ok: status === 200, ...d }, { status });
     if (pathname === "/world") return answer({ objects: [...objects.values()], events_count: events.length });
-    if (pathname === "/events") return answer({ events: events.slice(Number(searchParams.get("since"))), more: false, head_seq: events.length });
+    if (pathname === "/events") {
+      const about = searchParams.get("object"), last = Number(searchParams.get("last") ?? events.length);
+      const found = events.slice(Number(searchParams.get("since"))).filter((e) => !about || e.object_id === about);
+      return answer({ events: found.slice(Math.max(0, found.length - last)), more: false, head_seq: events.length });
+    }
+    if (pathname === "/history") {
+      const q = Object.fromEntries(searchParams), since = Number(q.since ?? 0), its = new Map();
+      for (const { payload: { object: o }, occurred_at_ms } of events) {
+        if (!o || (q.kind && !q.kind.split(",").includes(o.kind)) || (q.object && o.id !== q.object)) continue;
+        const all = its.get(o.id) ?? its.set(o.id, []).get(o.id);
+        all.push({ id: o.id, at: Math.max(all.at(-1)?.at ?? 0, Math.min(o.data.as_of ?? occurred_at_ms, occurred_at_ms)), data: o.data });
+      }
+      const points = [...its].flatMap(([id, all]) => {
+        const inside = all.filter((p) => p.at >= since && p.at <= Number(q.until ?? Infinity)), before = all.findLast((p) => p.at < since);
+        const steps = q.step ? [...new Map(inside.map((p) => [Math.floor((p.at - since) / q.step), p])).values()] : inside;
+        return [...(before && (inside.length || objects.has(id)) ? [before] : []), ...steps];
+      }).sort((a, b) => a.at - b.at);
+      const only = (data) => Object.fromEntries(Object.entries(data).filter(([name]) => !/^face(_by)?$/.test(name) && (!q.fields || q.fields.split(",").includes(name))));
+      return answer({ points: points.map((p) => ({ ...p, data: only(p.data) })), from: Math.min(...[...its.values()].map((all) => all[0].at)), more: false });
+    }
     if (pathname === "/objects/remove") {
       const removed = objects.delete(b.id);
       if (removed) record("object.removed", b.id, {});
