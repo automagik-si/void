@@ -80,6 +80,9 @@
   /** Whether this browser gives a microphone, and Void has what hears it. */
   const canHear = (cap) => Boolean(navigator.mediaDevices?.getUserMedia) && voiceStatus?.configured !== false && pluginCap("alexandria-voice", cap);
 
+  /** Talking needs the voice program on the computer Void runs on, too. */
+  const canTalk = () => canHear("stt") && canHear("voice") && voiceStatus?.alex_serve_ready !== false;
+
   async function togglePluginCap(id, cap = null) {
     try {
       const r = await (await fetch("/api/plugins/toggle", {
@@ -107,8 +110,7 @@
         voiceConfig = r.config;
         renderProfilePlugins();
         if (liveCall) {
-          stopLiveVoice();
-          showServerJoin({ name: `Voice switched to ${voiceConfig.language.toUpperCase()} — click wave to reconnect`, color: "#24D7B2", is_copilot: false });
+          stopLiveVoice("The voice speaks the other language now. Press the button to talk again.");
         }
       }
     } catch {}
@@ -169,31 +171,83 @@
     } catch {}
   }
 
-  // Voice typing. What is said goes to the speech service in pieces about a sentence long, cut at a rest or else where it is
-  // quietest: of pieces shorter than SHORTEST it loses words, or takes them for another language. It hears one request after
-  // the other, also those nobody waits for any more, so each sound goes once, one at a time, and silence stays here. Only the
-  // first EARLY goes ahead by itself, so that words show soon. A sound is thrown away as soon as its words are there.
-  const BLOCK_S = 0.1, REST = 5, EARLY = 20, SHORTEST = 40, LONGEST = 120; // the last four are blocks of BLOCK_S
-  let voiceRec = null; // { stream, ctx, tap, rate, hops, blocks, levels, room, early, earlyWords, queue, writing, askedAt, failed, repeated, again, soundAt, voiceAt, wordless, words, lostAt, timer, aim, after, next, ending }
-  let keptRec = null; // the last one that ended, while its words are still being written, or wait for one press on Try again
+  // Voice typing. While a sentence is spoken, the speech service is asked for its words so far, again and again: they stand in the
+  // field in a lighter tone until the sentence is over (a rest, or LONGEST) and its words are sure. One request at a time, and in
+  // between Void waits half as long as the last one took, so that others get their turn. Pieces under SHORTEST are not taken for
+  // a sentence: of those the service loses words. After an answer that took longer than SLOW ms it asks for whole sentences only, until
+  // one comes quickly again: a busy service gets no more work than the sound itself. Silence stays here. A sound is thrown away as soon as its words are sure.
+  const BLOCK_S = 0.1, REST = 5, FRESH = 8, SHORTEST = 40, LONGEST = 90, BEFORE = 3, SILENCE = 15, SLOW = 3000; // blocks of BLOCK_S: FRESH is how much is new before it asks again, BEFORE what goes along from before the voice, SILENCE ends a short one, too
+  const newPiece = () => ({ blocks: [], levels: [], heard: 0, stands: 0, words: "" }); // `heard`: how many of its blocks `words` are of; `stands`: for how many some words are in the field
+  let voiceRec = null; // the one that listens: { stream, ctx, tap, rate, hops, piece, queue, total, settled, unsure, heard, room, waves, loudest, writing, askedAt, restUntil, slow, misses, trouble, failed, soundAt, voiceAt, wordless, words, aim, after, next, ending, timer, awake }
+  let keptRec = null; // the last one that ended, while its words are still being written, or wait for one press to try again
   let aims = 0; // how often the chat turned to somebody else
   let asking = Promise.resolve(); // the request that is on its way
-  let micAsked = false; // the browser asks the person for the microphone
-  let voiceNote = ["", false];
+  let micAsked = ""; // "asked" while the browser asks for the microphone, "off" when it is not wanted any more
+  let allWritten = 0; // until when the button shows that all of it is there
+  let voiceNote = "";
 
   /** One plain sentence right above the field: what is wrong, and what to do. */
-  function sayVoice(text = "", again = false) {
-    if (voiceNote[0] === text && voiceNote[1] === again) return;
-    voiceNote = [text, again];
+  function sayVoice(text = "") {
+    if (voiceNote === text) return;
+    voiceNote = text;
     showVoiceNote();
   }
   function showVoiceNote() {
-    const el = stripEl?.querySelector("#cs-voice-note"), [text, again] = voiceNote;
+    const el = stripEl?.querySelector("#cs-voice-note");
     if (!el) return;
-    el.hidden = !text;
-    el.firstElementChild.textContent = text;
-    el.lastElementChild.hidden = !again;
+    el.hidden = !voiceNote;
+    el.textContent = voiceNote;
   }
+
+  /** A device that can is felt when it begins and ends to listen. */
+  const buzz = (...ms) => navigator.vibrate?.(ms);
+
+  // ---- The button says the rest: whether it listens, how loud the voice is, and how much of the sound has become words ----
+  const RING = `<svg class="cs-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20"/><circle class="cs-done" cx="22" cy="22" r="20" pathLength="100"/></svg>`, WAVES = `<span class="cs-waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`;
+  const MIC_SAYS = { "": "Voice typing", asked: "The microphone starts", on: "Stop voice typing", writing: "Writing what you said", done: "All is written", failed: "Try again to write what you said" };
+
+  /** How much of what was recorded has become words, or is silence. Nothing here is guessed. */
+  function written() {
+    let total = 0, done = 0;
+    for (const rec of new Set([keptRec, voiceRec])) if (rec) {
+      total += rec.total;
+      done += rec.settled;
+      for (const piece of [...rec.queue, rec.piece]) {
+        const limit = piece.limit ?? voiceLimit(rec);
+        let n = Math.max(piece.heard, piece.stands);
+        while (n < piece.levels.length && piece.levels[n] <= limit) n++;
+        done += n;
+        if (n < piece.levels.length) break;
+      }
+    }
+    return total ? done / total : 0;
+  }
+  function showMic() {
+    const btn = stripEl?.querySelector("#cs-mic-btn");
+    if (!btn) return;
+    const state = micAsked === "asked" ? "asked" : voiceRec && !voiceRec.ending ? "on" : keptRec?.failed ? "failed" : voiceRec || keptRec ? "writing" : Date.now() < allWritten ? "done" : "";
+    btn.style.setProperty("--done", state === "done" ? 1 : written().toFixed(3));
+    if (btn.dataset.voice === state) return;
+    btn.dataset.voice = state;
+    btn.setAttribute("aria-label", MIC_SAYS[state]);
+    if (state !== "on") for (const i of [0, 1, 2]) btn.style.removeProperty(`--w${i}`);
+  }
+  /** The bars of a button that listens: the last three moments of real sound, from the middle outwards. They rest below what counts as a voice, and are full at the loudest this voice was lately. */
+  function moveWaves(btn, of, level) {
+    const limit = voiceLimit(of);
+    of.loudest = Math.max(level, (of.loudest || 0) * 0.995, limit * 3);
+    of.waves = [Math.max(0, Math.log(level / limit) / Math.log(of.loudest / limit)) ** 1.5, ...(of.waves || [0, 0])].slice(0, 3);
+    of.waves.forEach((w, i) => btn?.style.setProperty(`--w${i}`, w.toFixed(2)));
+  }
+  /** The quietest lately; it learns when the room gets louder. A microphone that only just starts is quieter than any room. */
+  function learnRoom(of, level) {
+    if (of.heard || level > 0.0001) of.heard = (of.heard || 0) + 1;
+    of.room = Math.max(0.0001, of.heard > 3 ? Math.min(level, of.room * 1.02) : level);
+  }
+  const loudness = (sound) => { let sum = 0; for (const v of sound) sum += (v / 32768) ** 2; return Math.sqrt(sum / sound.length); };
+
+  /** A phone whose screen goes dark ends what listens. */
+  const keepAwake = () => navigator.wakeLock?.request("screen").catch(() => null);
 
   const micTrouble = (err) => ({
     NotAllowedError: "This page may not use the microphone. Allow it in the browser's settings, then press again.",
@@ -236,131 +290,146 @@
   const gone = (rec) => rec.aim !== aims;
 
   /** Phones differ in how loud a voice arrives, so it is what stands out from the quiet of this room. */
-  const voiceLimit = (rec) => Math.max(0.0005, rec.room * 2);
+  const voiceLimit = (of) => Math.max(0.0005, of.room * 2);
+  /** Whether a voice is in what of `piece` was not heard, or so shortly before that a word may have been cut in two. */
+  const isFresh = (rec, piece) => { const limit = piece.limit ?? voiceLimit(rec); return piece.heard < piece.levels.length && piece.levels.some((l, i) => i >= piece.heard - 3 && l > limit); };
 
-  /** Takes the first `count` blocks as a piece to be written, or drops them when there is no voice in them. */
+  /** Ends the open piece after `count` blocks. What it says is sure once it was heard as a whole. */
   function cutPiece(rec, count) {
-    const sound = rec.blocks.splice(0, count), limit = voiceLimit(rec);
-    if (rec.levels.splice(0, count).some((l) => l > limit)) rec.queue.push(sound);
-    void writePieces(rec);
+    const { piece } = rec, next = newPiece();
+    next.blocks = piece.blocks.splice(count);
+    next.levels = piece.levels.splice(count);
+    next.stands = Math.max(0, piece.stands - count);
+    piece.stands = Math.min(piece.stands, count);
+    if (piece.heard > count) Object.assign(piece, { heard: 0, within: true }); // its words so far are also of what comes after it
+    piece.limit = voiceLimit(rec);
+    rec.queue.push(piece);
+    rec.piece = next;
   }
 
   /** `mic` is a few milliseconds of sound; a block of BLOCK_S is what is looked at. */
   function takeSound(rec, mic) {
     rec.hops.push(mic);
-    if (rec.hops.length * mic.length < BLOCK_S * rec.rate) return;
-    const block = joined(rec.hops), now = Date.now();
+    const n = rec.hops.length, whole = n * mic.length >= BLOCK_S * rec.rate;
+    if (whole || n === 6) { // twice in a block
+      if (!rec.ending && rec.room) moveWaves(stripEl?.querySelector("#cs-mic-btn"), rec, loudness(joined(rec.hops.slice(-6))));
+    }
+    if (!whole) return;
+    const block = joined(rec.hops), level = loudness(block), now = Date.now(), { piece } = rec;
     rec.hops = [];
-    let sum = 0;
-    for (const v of block) sum += (v / 32768) ** 2;
-    const level = Math.sqrt(sum / block.length);
     if (level > 0) rec.soundAt = now;
-    rec.room = Math.max(0.0001, Math.min(level, (rec.room ?? level) * 1.02)); // the quietest lately; it learns when the room gets louder
+    learnRoom(rec, level);
     if (level > voiceLimit(rec)) rec.voiceAt = now;
-    rec.blocks.push(block);
-    rec.levels.push(level);
-    const n = rec.blocks.length;
-    if (n >= LONGEST) {
-      let at = n >> 1;
-      for (let i = at; i < n; i++) if (rec.levels[i] < rec.levels[at]) at = i;
+    rec.total++;
+    piece.blocks.push(block);
+    piece.levels.push(level);
+    const limit = voiceLimit(rec), first = piece.levels.findIndex((l) => l > limit), length = piece.blocks.length - first;
+    if (first < 0) {
+      if (piece.blocks.length > 30 && piece.heard) cutPiece(rec, piece.blocks.length);
+      else if (piece.blocks.length > 30) { piece.blocks.shift(); piece.levels.shift(); rec.settled++; } // silence
+    } else if (length >= LONGEST) {
+      let at = first + (length >> 1);
+      for (let i = at; i < piece.levels.length; i++) if (piece.levels[i] < piece.levels[at]) at = i;
       cutPiece(rec, at + 1);
-    } else if (n >= SHORTEST && rec.levels.slice(-REST).every((l) => l <= voiceLimit(rec))) cutPiece(rec, n - 2); // the next word may begin in what stays
-    else if (n === EARLY && !rec.early) void lookEarly(rec);
-    if (!rec.ending) stripEl?.querySelector("#cs-mic-btn")?.style.setProperty("--mic-level", Math.min(1, Math.sqrt(level) * 2.5).toFixed(2));
+    } else if (piece.levels.slice(length >= SHORTEST ? -REST : -SILENCE).every((l) => l <= limit)) cutPiece(rec, piece.blocks.length - 2); // the next word may begin in what stays
+    void writeOn(rec);
+    showMic();
   }
 
-  function addWords(text, instead = "") {
-    const inp = stripEl?.querySelector("#cs-input");
+  /** Puts words at the end of the field, instead of those that were not sure yet. `unsure` ones stand in a lighter tone. */
+  function putWords(rec, sure, unsure = "") {
+    const inp = stripEl?.querySelector("#cs-input"), old = rec.unsure;
     if (!inp) return;
-    const before = inp.value.trim();
-    inp.value = [instead && before.endsWith(instead) ? before.slice(0, -instead.length).trim() : before, text].filter(Boolean).join(" ");
+    const all = inp.value.trimEnd(), untouched = all.endsWith(old);
+    if (!untouched) { // somebody changed them by hand: that stays, and only what was said since is added
+      if (!sure) return;
+      sure = sure.split(" ").slice(old.split(" ").length).join(" ");
+    }
+    const here = document.activeElement === inp && inp.selectionStart < inp.value.length ? [inp.selectionStart, inp.selectionEnd] : null;
+    inp.value = [untouched ? all.slice(0, all.length - old.length).trimEnd() : all, sure, unsure].filter(Boolean).join(" ");
+    rec.unsure = unsure;
     inp.dispatchEvent(new Event("input", { bubbles: true }));
-    if (!byFinger.matches) inp.focus();
-    inp.setSelectionRange(inp.value.length, inp.value.length);
-    inp.scrollLeft = inp.scrollWidth; inp.scrollTop = inp.scrollHeight; // the newest words are in sight
+    inp.setSelectionRange(...(here || [inp.value.length, inp.value.length]));
+    if (!here) { inp.scrollLeft = inp.scrollWidth; inp.scrollTop = inp.scrollHeight; } // the newest words are in sight
+    showTone();
+  }
+  /** A field has one colour. So while words are unsure, the same text is drawn over it in two. */
+  function showTone() {
+    const inp = stripEl?.querySelector("#cs-input"), el = stripEl?.querySelector("#cs-tone"), unsure = [keptRec, voiceRec].find((r) => r?.unsure)?.unsure;
+    if (!inp || !el) return;
+    el.hidden = !unsure || !inp.value.endsWith(unsure);
+    if (el.hidden) return;
+    const { font, lineHeight, padding, letterSpacing } = getComputedStyle(inp), line = inp.tagName === "INPUT";
+    Object.assign(el.style, { font, lineHeight: line ? `${inp.clientHeight}px` : lineHeight, padding: line ? "0" : padding, letterSpacing, whiteSpace: line ? "pre" : "pre-wrap", left: `${inp.offsetLeft}px`, top: `${inp.offsetTop}px`, width: `${inp.clientWidth}px`, height: `${inp.clientHeight}px` });
+    el.replaceChildren(inp.value.slice(0, -unsure.length), Object.assign(document.createElement("span"), { textContent: unsure }));
+    el.scrollLeft = inp.scrollLeft; el.scrollTop = inp.scrollTop;
   }
 
-  /** What the service answers to a sound, after everything that was asked before. */
-  async function hear(rec, blocks) {
+  /** What the service answers to the first `count` blocks of a piece, after everything that was asked before. */
+  async function hear(rec, piece, count) {
+    const limit = piece.limit ?? voiceLimit(rec), from = Math.max(0, piece.levels.findIndex((l) => l > limit) - BEFORE), body = encodePcm16Wav(piece.blocks.slice(from, count), rec.rate);
     const res = await (asking = asking.then(() => fetch("/api/voice/transcribe", {
       method: "POST",
       headers: { "Content-Type": "audio/wav" },
-      body: encodePcm16Wav(blocks, rec.rate),
+      body,
       signal: AbortSignal.timeout(100_000), // after the bridge's own
     })).catch(() => null)), said = await res?.json().catch(() => null);
-    return { ok: Boolean(said?.ok), text: String(said?.text || "").trim(), status: res?.status };
+    return { ok: Boolean(said?.ok), text: String(said?.text || "").trim().replace(/\s+/g, " "), status: res?.status };
   }
 
-  /** The first words of a recording, until the whole of its first piece is written in their place. */
-  async function lookEarly(rec) {
-    rec.early = true;
-    if (keptRec || !rec.levels.some((l) => l > voiceLimit(rec))) return;
-    rec.askedAt = Date.now();
-    const { text } = await hear(rec, rec.blocks.slice());
-    rec.askedAt = rec.queue.length ? Date.now() : 0;
-    if (!text || gone(rec)) return;
-    rec.words = true;
-    rec.earlyWords = text;
-    addWords(text);
-  }
-
-  /** Writes what waits, one piece after the other, until all is there or the service fails. */
-  function writePieces(rec) {
+  /** Writes on: first the pieces that are over, then what is there of the open one. It ends when there is nothing new, or no answer. */
+  function writeOn(rec) {
     return rec.writing ||= (async () => {
-      if (rec.queue.length) rec.askedAt = Date.now();
       await rec.after; // what was said before stands before
-      while (rec.queue.length && !rec.failed && !gone(rec)) {
-        rec.askedAt ||= Date.now();
-        const sound = rec.queue[0], { ok, text, status } = await hear(rec, sound);
-        rec.askedAt = 0;
-        if (gone(rec)) break;
-        if (!ok && !rec.repeated && !rec.again) { // once more by itself
-          rec.repeated = true;
-          await new Promise((r) => setTimeout(r, 1000));
+      while (!gone(rec) && !rec.failed) {
+        const over = rec.queue[0], piece = over || rec.piece, count = piece.blocks.length;
+        if (!isFresh(rec, piece)) {
+          if (!over) break;
+          rec.queue.shift();
+          rec.settled += count;
+          rec.wordless = piece.words ? 0 : rec.wordless + (piece.heard ? count * BLOCK_S : 0);
+          if (piece.words) putWords(rec, piece.words, piece.within ? rec.unsure.split(" ").slice(piece.words.split(" ").length).join(" ") : "");
+          else if (rec.unsure && !piece.within) putWords(rec, "");
           continue;
         }
+        if (!over && (count - piece.heard < FRESH || rec.ending || rec.slow)) break;
+        if (performance.now() < rec.restUntil && !rec.ending && (!over || rec.misses)) break;
+        const from = performance.now();
+        rec.askedAt = Date.now();
+        const { ok, text, status } = await hear(rec, piece, count);
+        rec.askedAt = 0;
+        const took = performance.now() - from;
+        rec.restUntil = performance.now() + (ok ? took / 2 : 2000);
+        rec.slow = took > SLOW;
+        if (gone(rec)) break;
         if (!ok) {
-          rec.failed = !status ? "Void does not answer." : status === 401 ? "You are signed out." : status === 403 ? "Voice typing is turned off in this Void." : `The speech service does not answer (${status}).`;
+          rec.misses++;
+          rec.trouble = !status ? "Void does not answer." : status === 401 ? "You are signed out." : status === 403 ? "Voice typing is turned off in this Void." : `The speech service does not answer (${status}).`;
           break;
         }
-        rec.queue.shift();
-        rec.again = rec.repeated = false;
-        rec.wordless = text ? 0 : rec.wordless + sound.length * BLOCK_S;
-        if (text) {
-          rec.words = true;
-          addWords(text, rec.earlyWords);
+        rec.misses = 0;
+        if (text) rec.words = true;
+        piece.stands = Math.min(count, piece.blocks.length);
+        if (count <= piece.blocks.length) Object.assign(piece, { heard: count, words: text });
+        else { // it was cut shorter meanwhile
+          piece.within = true;
+          (rec.queue[rec.queue.indexOf(piece) + 1] || rec.piece).stands = count - piece.blocks.length;
         }
-        rec.earlyWords = "";
+        if (piece !== rec.queue[0] || isFresh(rec, piece)) putWords(rec, "", text);
+        showMic();
       }
-    })().finally(() => { rec.writing = null; });
+    })().finally(() => { rec.writing = null; showMic(); });
   }
 
-  const LOST = "That did not work either, so what you said last is lost. Please say it again.";
   const noteOf = (rec) => {
-    const now = Date.now();
-    if (now - rec.lostAt < 8000) return [LOST];
-    if (rec.failed) return [`${rec.failed} What you said is kept.`, true];
-    if (!rec.ending && now - rec.soundAt > 2500) return ["The microphone gives no sound. Close other apps that use it, then press it again."];
-    if (rec.askedAt && now - rec.askedAt > 2500) return ["Still writing…"];
-    if (!rec.ending && now - rec.voiceAt > (rec.words ? 20_000 : 5000)) return ["No voice to hear. Speak closer to the microphone."];
-    return [rec.wordless > 5 ? "There is sound, but no words in it. Speak closer to the microphone." : ""];
+    const now = Date.now(), askedAt = keptRec?.askedAt || rec.askedAt;
+    if (rec.failed) return `${rec.failed} Press the button to try again.`;
+    if (rec.misses > 1) return `${rec.trouble} What you say is kept.`;
+    if (!rec.ending && now - rec.soundAt > 2500) return "The microphone gives no sound. Close other apps that use it, then press it again.";
+    if (askedAt && now - askedAt > 6000) return "Still writing…";
+    if (!rec.ending && now - rec.voiceAt > (rec.words ? 20_000 : 5000)) return "No voice to hear. Speak closer to the microphone.";
+    return rec.wordless > 5 ? "There is sound, but no words in it. Speak closer to the microphone." : "";
   };
-
-  /** One more try for what could not be written. After that the sound is gone. */
-  async function tryAgain() {
-    const rec = [voiceRec, keptRec].find((r) => r?.failed);
-    if (!rec) return;
-    rec.failed = "";
-    rec.again = true;
-    sayVoice("Still writing…");
-    const trying = writePieces(rec).then(() => !rec.failed);
-    if (rec === keptRec) rec.ending = trying;
-    await trying;
-    if (rec.failed && rec.again) Object.assign(rec, { queue: [], failed: "", again: false, lostAt: Date.now() });
-    if (rec !== keptRec) return;
-    if (!rec.failed) keptRec = null;
-    if (!voiceRec) sayVoice(...noteOf(rec));
-  }
 
   function appendLocalSkyMessage(from, author, text) {
     const clean = String(text || "").trim();
@@ -394,17 +463,24 @@
     renderLiveActivity();
   }
 
-  function stopLiveVoice() {
+  function showTalk() {
+    const btn = stripEl?.querySelector("#cs-voice-btn"), state = !liveCall ? "" : liveCall.levelTimer ? "on" : "asked";
+    if (!btn) return;
+    btn.dataset.voice = state;
+    btn.setAttribute("aria-label", { "": "Talk by voice", asked: "Getting ready to talk", on: "Stop talking" }[state]);
+    if (!state) for (const i of [0, 1, 2]) btn.style.removeProperty(`--w${i}`);
+  }
+
+  function stopLiveVoice(why = "") {
     const lc = liveCall;
     if (!lc) return;
     liveCall = null;
+    buzz(12, 70, 12);
+    sayVoice(why || (keptRec ? noteOf(keptRec) : ""));
+    lc.awake?.then((lock) => lock?.release());
     clearInterval(lc.levelTimer);
     try { lc.client.close(); } catch {}
-    const btn = stripEl?.querySelector("#cs-voice-btn");
-    if (btn) {
-      btn.classList.remove("voice-live");
-      btn.style.removeProperty("--mic-level");
-    }
+    showTalk();
     activity = null;
     traceOpen = false;
     renderLiveActivity();
@@ -415,10 +491,24 @@
       stopLiveVoice();
       return;
     }
-    if (!pluginCap("alexandria-voice", "voice")) return;
-    if (voiceRec) await stopVoiceTyping();
-
-    const btn = stripEl?.querySelector("#cs-voice-btn");
+    if (!canTalk()) return;
+    const state = {
+      client: null,
+      awake: null,
+      levelTimer: null,
+      brainActive: false,
+      speaking: false,
+      startedAt: Date.now(),
+      streamingText: "",
+      steps: [],
+    };
+    liveCall = state;
+    showTalk();
+    buzz(18);
+    const written = await stopVoiceTyping();
+    if (liveCall !== state) return;
+    if (!written) return stopLiveVoice(); // the line about it stands
+    sayVoice("Getting ready to talk…");
     const langTag = voiceConfig.language === "en" ? "EN" : "PT-BR";
 
     try {
@@ -428,17 +518,7 @@
         content: String(m.text || ""),
       }));
 
-      const state = {
-        client: null,
-        levelTimer: null,
-        brainActive: false,
-        speaking: false,
-        startedAt: Date.now(),
-        streamingText: "",
-        steps: [],
-      };
-      liveCall = state;
-      btn?.classList.add("voice-live");
+      if (liveCall !== state) return;
       syncLiveVoiceActivity(`Connecting Alex Voice (${langTag})…`, "connecting");
 
       const client = new LiveVoice(
@@ -450,17 +530,23 @@
           started() {
             if (liveCall !== state) return;
             state.startedAt = Date.now();
+            state.awake = keepAwake();
+            sayVoice("Listening. Just speak.");
             syncLiveVoiceActivity(`Alex listening · ${langTag}`, "listening");
             state.levelTimer = setInterval(() => {
               if (liveCall !== state) return;
-              const b = stripEl?.querySelector("#cs-voice-btn");
-              if (b) b.style.setProperty("--mic-level", Math.min(1, (client.level || 0) * 1.4).toFixed(2));
-            }, 45);
+              learnRoom(state, client.level || 0);
+              moveWaves(stripEl?.querySelector("#cs-voice-btn"), state, client.level || 0); // the voice of whoever speaks
+            }, 50);
+            showTalk();
           },
-          failure(message) {
+          failure(message, cause) {
             if (liveCall !== state) return;
-            stopLiveVoice();
-            showServerJoin({ name: message || "Alex Voice disconnected", color: "#e1495c", is_copilot: false });
+            stopLiveVoice(cause ? micTrouble(cause) : message);
+          },
+          turnFailed(code) {
+            if (liveCall !== state) return;
+            sayVoice(code === "tts_failed" ? "The voice that speaks does not come. It sleeps when nobody uses it and takes about four minutes to wake. The answer is in the chat." : code === "asr_failed" ? "That could not be heard. Please say it again." : "No answer came. Please say it again.");
           },
           playback(text) {
             if (liveCall !== state) return;
@@ -473,6 +559,7 @@
           },
           words(text) {
             if (liveCall !== state) return;
+            sayVoice();
             appendLocalSkyMessage("human", session?.owner_name || "You", text);
             state.startedAt = Date.now();
             state.steps = [{
@@ -563,71 +650,105 @@
       );
       state.client = client;
     } catch (err) {
-      stopLiveVoice();
-      showServerJoin({ name: `Alex Voice failed (${err?.message || "error"})`, color: "#e1495c", is_copilot: false });
+      if (liveCall === state) stopLiveVoice(`Talking does not start (${err?.message || "unknown"}). Load the page again, then press again.`);
     }
   }
 
-  /** Ends the recording and writes the last words. Says whether all that was said is in the field. */
+  /** Writes what is left of a recording that is over. Gives back whether all of it is in the field; if not, its sound waits for one press. */
+  async function finish(rec, why = "") {
+    const note = (text) => { if (rec === keptRec && !voiceRec) sayVoice(text); }, waiting = setInterval(() => { note(noteOf(rec)); showMic(); }, 250);
+    rec.misses = 0;
+    await rec.after;
+    while (rec.queue.length && !gone(rec)) {
+      await writeOn(rec);
+      if (!rec.misses) continue;
+      if (rec.misses > 1) { rec.failed = rec.trouble; break; }
+      await new Promise((r) => setTimeout(r, 1000)); // once more by itself
+    }
+    clearInterval(waiting);
+    const whole = !gone(rec) && !rec.failed;
+    if (gone(rec)) note("");
+    else if (whole) note(why || (rec.words ? "" : "No words came out of that. Speak closer to the microphone."));
+    else if (rec.next) { // the one after it takes over what is not written
+      rec.next.queue.unshift(...rec.queue);
+      rec.next.total += rec.queue.reduce((n, p) => n + p.blocks.length, 0);
+    } else note(noteOf(rec));
+    if (rec === keptRec && (whole || gone(rec) || rec.next)) keptRec = null;
+    if (whole && rec.words && !voiceRec && !keptRec) {
+      allWritten = Date.now() + 1000;
+      setTimeout(showMic, 1020);
+    }
+    showTone();
+    showMic();
+    return whole;
+  }
+
+  /** Ends the recording: the microphone is free at once, its last words follow. */
   function stopVoiceTyping(why = "") {
     const rec = voiceRec;
     if (!rec) return Promise.resolve(keptRec && !keptRec.failed ? keptRec.ending : true);
-    return rec.ending ||= (async () => {
-      clearInterval(rec.timer);
-      const btn = stripEl?.querySelector("#cs-mic-btn");
-      btn?.classList.remove("recording");
-      btn?.style.removeProperty("--mic-level");
+    if (rec.ending) return rec.ending;
+    buzz(12, 70, 12);
+    clearInterval(rec.timer);
+    rec.ending = (async () => {
       if (!gone(rec) && !document.hidden) await new Promise((r) => setTimeout(r, 300)); // the end of the last word is still on its way
       rec.tap.port.onmessage = null;
       for (const t of rec.stream.getTracks()) { t.onended = t.onmute = null; t.stop(); }
       rec.ctx.onstatechange = null;
       void rec.ctx.close();
       void rec.awake?.then((lock) => lock?.release());
-      cutPiece(rec, rec.blocks.length);
+      cutPiece(rec, rec.piece.blocks.length);
       voiceRec = null;
       keptRec = rec;
-      const note = (text, again) => { if (rec === keptRec && !voiceRec) sayVoice(text, again); };
-      const waiting = setInterval(() => note(...noteOf(rec)), 250);
-      await rec.after;
-      while (rec.writing || (rec.queue.length && !rec.failed && !gone(rec))) await writePieces(rec);
-      clearInterval(waiting);
-      const whole = !gone(rec) && !rec.failed;
-      if (gone(rec)) note();
-      else if (whole) note(why || (rec.words ? "" : "No words came out of that. Speak closer to the microphone."));
-      else if (rec.next) { rec.next.queue.unshift(...rec.queue); rec.next.failed = rec.failed; } // the one after it takes them over
-      else note(...noteOf(rec));
-      if (rec === keptRec && (whole || gone(rec) || rec.next)) keptRec = null;
-      return whole;
+      return finish(rec, why);
     })();
+    showMic();
+    return rec.ending;
   }
 
   addEventListener("void-aim", () => {
     aims++;
-    if (keptRec?.failed) { keptRec = null; sayVoice(); }
+    if (keptRec?.failed) { keptRec = null; sayVoice(); showMic(); }
     void stopVoiceTyping();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) void stopVoiceTyping("The recording ended when you left the page.");
+    if (!document.hidden) return;
+    void stopVoiceTyping("The recording ended when you left the page.");
+    if (byFinger.matches) stopLiveVoice("The talk ended when you left the page.");
   });
 
   async function toggleVoiceTyping() {
     if (liveCall) stopLiveVoice();
-    if (voiceRec) return void stopVoiceTyping();
-    if (micAsked || !canHear("stt")) return;
-    micAsked = true;
-    if (keptRec?.failed) keptRec = null;
+    if (voiceRec && !voiceRec.ending) return void stopVoiceTyping();
+    if (micAsked) { // not wanted after all, or wanted again
+      micAsked = micAsked === "asked" ? "off" : "asked";
+      return showMic();
+    }
+    if (keptRec?.failed) {
+      keptRec.failed = "";
+      keptRec.ending = finish(keptRec);
+      return showMic();
+    }
+    if (voiceRec || !canHear("stt")) return;
+    micAsked = "asked"; // the button answers at once, the browser may take its time
+    showMic();
+    buzz(18);
     sayVoice();
+    if (!byFinger.matches) stripEl?.querySelector("#cs-input")?.focus();
     let stream = null, ctx = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (micAsked === "off") return stream.getTracks().forEach((t) => t.stop());
       ctx = new AudioContext();
       await ctx.audioWorklet.addModule("/voice-capture.js"); // away from the page's own work, which would tear holes in it
+      if (micAsked === "off") { stream.getTracks().forEach((t) => t.stop()); return void ctx.close(); }
       const rec = {
         stream, ctx, tap: new AudioWorkletNode(ctx, "alex-voice-capture", { numberOfInputs: 2, outputChannelCount: [1] }), rate: ctx.sampleRate, hops: [],
-        blocks: [], levels: [], early: false, earlyWords: "", queue: [], writing: null, askedAt: 0, failed: "", repeated: false, again: false, soundAt: Date.now(), voiceAt: Date.now(), wordless: 0, words: false, lostAt: 0, aim: aims, after: keptRec?.ending, next: null, ending: null,
-        awake: navigator.wakeLock?.request("screen").catch(() => null), // a dark screen would end it
+        piece: newPiece(), queue: [], total: 0, settled: 0, unsure: "", heard: 0, room: 0, waves: null, writing: null, askedAt: 0, restUntil: 0, slow: false, misses: 0, trouble: "", failed: "",
+        soundAt: Date.now(), voiceAt: Date.now(), wordless: 0, words: false, aim: aims, after: keptRec?.ending, next: null, ending: null, timer: null,
+        awake: keepAwake(),
       };
       rec.tap.port.onmessage = ({ data }) => takeSound(rec, data.mic);
       ctx.createMediaStreamSource(stream).connect(rec.tap);
@@ -639,14 +760,15 @@
       void ctx.resume();
       if (keptRec) keptRec.next = rec;
       voiceRec = rec;
-      rec.timer = setInterval(() => sayVoice(...noteOf(rec)), 250);
-      stripEl?.querySelector("#cs-mic-btn")?.classList.add("recording");
+      rec.timer = setInterval(() => sayVoice(noteOf(rec)), 250);
     } catch (err) {
       stream?.getTracks().forEach((t) => t.stop());
       void ctx?.close();
+      buzz(12, 70, 12);
       sayVoice(micTrouble(err));
     } finally {
-      micAsked = false;
+      micAsked = "";
+      showMic();
     }
   }
 
@@ -1128,7 +1250,7 @@
     }
 
     const sttOn = canHear("stt");
-    const voiceOn = !guest && window.VoidViewer?.()?.role === "owner" && pluginCap("alexandria-voice", "voice") && sttOn;
+    const voiceOn = !guest && window.VoidViewer?.()?.role === "owner" && canTalk();
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
     const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
@@ -1144,17 +1266,18 @@
     if (chatEl.parentElement !== stripEl) stripEl.prepend(headEl, chatEl, lineEl, termEl);
     lineEl.insertAdjacentHTML("afterend", `
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
-      <p class="cs-voice-note" id="cs-voice-note" hidden><span role="status"></span> <button type="button" hidden>Try again</button></p>
+      <p class="cs-voice-note" id="cs-voice-note" role="status" hidden></p>
       <form class="cs-unfold-bar" id="cs-form">
         ${phone.matches ? `<textarea id="cs-input" rows="1" enterkeyhint="send" autocomplete="off"></textarea>` : `<input id="cs-input" type="text" enterkeyhint="send" autocomplete="off" />`}
+        <div class="cs-tone" id="cs-tone" aria-hidden="true" hidden></div>
         ${sttOn ? `
-          <button type="button" class="cs-mic-btn ${voiceRec && !voiceRec.ending ? "recording" : ""}" id="cs-mic-btn" title="Voice typing (Alt+V)" aria-label="Voice typing">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          <button type="button" class="cs-mic-btn" id="cs-mic-btn" title="Voice typing (Alt+V)">
+            ${RING}${WAVES}<svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg><svg class="cs-icon cs-again" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.2M20 4v7h-7"/></svg>
           </button>
         ` : ""}
         ${voiceOn ? `
-          <button type="button" class="cs-mic-btn ${liveCall ? "voice-live" : ""}" id="cs-voice-btn" title="Alex Live Voice · Hands + Mouth + Ears (studio.voice.v2)" aria-label="Alex Live Voice">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
+          <button type="button" class="cs-mic-btn" id="cs-voice-btn" title="Talk, and hear the answers">
+            ${WAVES}
           </button>
         ` : ""}
         <button type="submit" class="cs-send-btn" aria-label="Send">
@@ -1169,11 +1292,13 @@
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
     showVoiceNote();
-    const againBtn = stripEl.querySelector("#cs-voice-note button");
-    if (againBtn) againBtn.onclick = () => tryAgain();
+    showMic();
+    showTalk();
+    inp.oninput = inp.onscroll = showTone;
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping();
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
+    showTone();
     form.dataset.look = look;
     form.onmousedown = (e) => { if (byFinger.matches && e.target.closest(".cs-send-btn")) e.preventDefault(); }; // the field keeps the keyboard
     // On a phone the field grows with a long message (small.css). Its Enter sends, as the one of a line does.
@@ -1185,6 +1310,8 @@
       if (!text) return;
       keptRec = null;
       sayVoice();
+      showMic();
+      showTone();
       inp.value = "";
       inp.dispatchEvent(new Event("input", { bubbles: true }));
       const toCopilot = window.VoidUnit.aim().to === "claude";

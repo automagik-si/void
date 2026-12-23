@@ -234,10 +234,10 @@
 }
 
 .cs-voice-note { margin: 0; padding: 0 20px; color: var(--space-ink, #23202a); font: 400 14px/1.4 "DM Sans", sans-serif; }
-.cs-voice-note button { min-height: 44px; margin: -12px 0; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 
 /* Iconic Minimal Unfold Chatbar — neutral monochrome glass, blinking `_` caret, zero clutter */
 .cs-unfold-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -267,8 +267,19 @@
   color: var(--space-muted, #8a8294);
   opacity: 0.8;
 }
+/* While words are unsure, the field's own text gives way to the same text in two tones. */
+.cs-tone { position: absolute; box-sizing: border-box; overflow: hidden; overflow-wrap: break-word; pointer-events: none; color: var(--space-ink, #23202a); }
+.cs-tone span { opacity: 0.55; }
+.cs-unfold-bar:has(.cs-tone:not([hidden])) #cs-input { -webkit-text-fill-color: transparent; }
+/* The two buttons for the voice. A disc that swells with the voice and five bars that are its sound: it listens. A ring: how much of the sound has become words. */
 .cs-mic-btn {
+  --out: 4px; /* the ring stands around a small button, and inside a large one */
+  --disc: 3px;
+  --hue: #dc4256;
+  position: relative;
+  isolation: isolate;
   border: 0;
+  padding: 0;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -278,23 +289,40 @@
   place-items: center;
   cursor: pointer;
   flex: none;
-  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, transform 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.16s ease;
 }
-.cs-mic-btn:hover {
-  color: var(--space-ink, #23202a);
-  background: color-mix(in srgb, var(--space-ink, #23202a) 7%, transparent);
-}
-.cs-mic-btn.recording {
-  color: #ffffff;
-  background: #e1495c;
-  box-shadow: 0 0 0 calc(3px + var(--mic-level, 0) * 9px) rgba(225, 73, 92, 0.24);
-  animation: micPulse 1.3s ease-in-out infinite;
-}
-.cs-mic-btn.voice-live {
-  color: #ffffff;
-  background: #1ea896;
-  box-shadow: 0 0 0 calc(3px + var(--mic-level, 0) * 9px) rgba(30, 168, 150, 0.28);
-  animation: micPulse 1.3s ease-in-out infinite;
+#cs-voice-btn { --hue: #178f80; }
+.cs-mic-btn > :not(.cs-ring) { grid-area: 1 / 1; }
+.cs-mic-btn::before { content: ""; position: absolute; z-index: -1; inset: var(--disc); border-radius: 50%; background: var(--hue); opacity: 0; transform: scale(0.6); transition: transform 0.09s linear, opacity 0.12s ease; }
+@media (hover: hover) { .cs-mic-btn:hover { color: var(--space-ink, #23202a); } .cs-mic-btn:is([data-voice=""], [data-voice="done"]):hover { background: color-mix(in srgb, var(--space-ink, #23202a) 7%, transparent); } }
+.cs-mic-btn:active { color: var(--hue); }
+.cs-icon { width: 16px; height: 16px; }
+.cs-again, .cs-mic-btn[data-voice="failed"] .cs-icon:not(.cs-again) { display: none; }
+.cs-mic-btn[data-voice="failed"] .cs-again { display: block; }
+.cs-mic-btn:is([data-voice="asked"], [data-voice="on"]) { color: #fff; }
+.cs-mic-btn[data-voice="asked"]::before { opacity: 0.75; transform: scale(0.9); }
+.cs-mic-btn[data-voice="on"]::before { opacity: 1; transform: scale(calc(0.88 + 0.2 * var(--w0, 0))); }
+.cs-mic-btn:is([data-voice="writing"], [data-voice="done"]) { color: var(--space-ink, #23202a); }
+.cs-mic-btn[data-voice="failed"] { color: var(--hue); }
+/* the bars */
+.cs-waves { display: flex; align-items: center; gap: 2px; height: 16px; }
+.cs-waves i { width: 2.4px; height: 16px; border-radius: 2px; background: currentColor; transform: scaleY(calc(0.2 + 0.8 * var(--w, 0))); transition: transform 0.08s linear; }
+.cs-waves i:nth-child(3) { --w: var(--w0, 0); }
+.cs-waves i:is(:nth-child(2), :nth-child(4)) { --w: var(--w1, 0); }
+.cs-waves i:is(:nth-child(1), :nth-child(5)) { --w: var(--w2, 0); }
+#cs-voice-btn:not([data-voice="on"]) { --w0: 0.85; --w1: 0.5; --w2: 0; } /* the sign of the button, at rest */
+#cs-mic-btn:not([data-voice="on"]) .cs-waves, #cs-mic-btn[data-voice="on"] .cs-icon { display: none; }
+/* the ring */
+.cs-ring { position: absolute; inset: calc(-1 * var(--out)); width: calc(100% + 2 * var(--out)); height: calc(100% + 2 * var(--out)); transform: rotate(-90deg); fill: none; stroke: currentColor; stroke-width: 3; opacity: 0; transition: opacity 0.35s ease; pointer-events: none; }
+.cs-ring circle { stroke-opacity: 0.16; }
+.cs-ring .cs-done { stroke-opacity: 1; stroke-dasharray: 100; stroke-dashoffset: calc((1 - var(--done, 0)) * 100px); transition: stroke-dashoffset 0.25s linear; }
+.cs-mic-btn:is([data-voice="on"], [data-voice="writing"], [data-voice="failed"], [data-voice="done"]) .cs-ring { opacity: 1; }
+.cs-mic-btn[data-voice="on"] .cs-ring { color: var(--hue); }
+@media (prefers-reduced-motion: reduce) { /* nothing swells or runs: the bars stand, and grow stronger with the voice */
+  .cs-mic-btn[data-voice="on"]::before { transform: none; }
+  .cs-mic-btn .cs-waves i { transform: scaleY(0.7); opacity: calc(0.35 + 0.65 * var(--w, 0)); transition: none; }
+  .cs-mic-btn::before, .cs-ring, .cs-ring .cs-done { transition: none; }
 }
 /* Quiet Modular Plugin Toggles inside Profile popover (zero topbar bloat) */
 .profile-plugins {
@@ -332,10 +360,6 @@
   background: var(--space-ink, #1f1c26);
   color: var(--ground, #ffffff);
   border-color: transparent;
-}
-@keyframes micPulse {
-  0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.06); }
 }
 .cs-send-btn {
   border: 0;

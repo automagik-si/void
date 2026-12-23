@@ -510,11 +510,11 @@ class LiveVoice {
       try {
         this.receive(JSON.parse(data));
       } catch {
-        this.fail("Falha no fluxo de áudio.");
+        this.fail("The sound broke off. Press the button to start again.");
       }
     };
-    this.ws.onclose = this.ws.onerror = () => this.fail("Conexão com o serviço de voz interrompida.");
-    this.timeout(8000);
+    this.ws.onclose = this.ws.onerror = () => this.fail(this.local === undefined ? "Talking does not start right now. The microphone still writes what you say." : "The connection broke off. Press the button to start again.");
+    this.timeout(25000);
   }
   updateInstructions(instructions) {
     if (this.offline || this.closed || this.mode !== "studio.voice.v2")
@@ -549,13 +549,13 @@ class LiveVoice {
   }
   timeout(ms) {
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.fail("O serviço de voz não respondeu."), ms);
+    this.timer = window.setTimeout(() => this.fail("The voice does not answer. Try again in a moment."), ms);
   }
   send(value) {
     if (this.closed || !this.ws)
       return;
     if (this.ws.readyState !== WebSocket.OPEN || this.ws.bufferedAmount > 128000) {
-      this.fail("A transmissão de áudio ficou atrasada.");
+      this.fail("Your connection is too slow for talking right now. The microphone still writes what you say.");
       return;
     }
     this.ws.send(JSON.stringify(value));
@@ -593,17 +593,17 @@ class LiveVoice {
         autoGainControl: settings.autoGainControl ?? null,
         noiseSuppression: settings.noiseSuppression ?? null
       };
-      track.onended = () => this.fail("O microfone foi desconectado.");
+      track.onended = () => this.fail("Another app or a call took the microphone. Press the button to go on.");
       ctx.onstatechange = () => {
         if (ctx.state !== "running")
-          this.fail("O dispositivo de áudio foi suspenso.");
+          this.fail("Another app or a call took the sound. Press the button to go on.");
       };
       const tap = this.work = new AudioWorkletNode(ctx, "alex-voice-capture", {
         numberOfInputs: 2,
         numberOfOutputs: 1,
         outputChannelCount: [1]
       });
-      tap.onprocessorerror = () => this.fail("A captura de áudio parou.");
+      tap.onprocessorerror = () => this.fail("The microphone stopped. Press the button to start again.");
       const bus = this.bus = ctx.createGain();
       bus.connect(ctx.destination);
       bus.connect(tap, 0, 1);
@@ -614,9 +614,9 @@ class LiveVoice {
         return;
       }
       this.send({ type: "studio.start", allow_remote: allowRemote });
-      this.timeout(6000);
-    } catch {
-      this.fail("Não foi possível abrir o microfone e a saída de áudio a 24 kHz.");
+      this.timeout(15000);
+    } catch (error) {
+      this.fail(null, error);
     }
   }
   hop({ mic, ref, end }) {
@@ -624,12 +624,12 @@ class LiveVoice {
       return;
     if (mic.length !== 400 || ref.length !== 400) {
       if (this.review)
-        this.fail("Houve uma lacuna na captura.");
+        this.fail("The sound had a gap. Press the button to start again.");
       return;
     }
     if (this.lastEnd && end !== this.lastEnd + 400) {
       if (this.review) {
-        this.fail("Houve uma lacuna na captura.");
+        this.fail("The sound had a gap. Press the button to start again.");
         return;
       }
       this.guard = speakerGuard();
@@ -787,10 +787,10 @@ class LiveVoice {
       if (this.mode === "studio.voice.v2" && (event.code === "asr_failed" || event.code === "mouth_failed" || event.code === "tts_failed")) {
         this.clear();
         this.hooks.playback(null);
-        this.hooks.event("Turno falhou", this.captured);
+        this.hooks.turnFailed?.(event.code);
         return;
       }
-      this.fail(event.code === "audio_unconfigured" ? "Voz ou transcrição sem configuração." : event.code === "asr_failed" ? "A transcrição falhou." : "O serviço de áudio não concluiu o turno.");
+      this.fail(event.code === "audio_unconfigured" ? "Talking is not set up in this Void." : "The voice stopped. Press the button to start again.");
     } else if (event.type === "input_transcript.added" && !this.muted) {
       if (typeof event.text !== "string" || !event.text.trim())
         return;
@@ -938,7 +938,7 @@ class LiveVoice {
     try {
       this.schedule(active, pcm);
     } catch {
-      this.fail("A reprodução foi interrompida.");
+      this.fail("The sound broke off. Press the button to start again.");
     }
   }
   say(text) {
@@ -1085,10 +1085,10 @@ class LiveVoice {
       played: track("played")
     };
   }
-  fail(message) {
+  fail(message, cause) {
     if (this.closed)
       return;
-    this.hooks.failure(message);
+    this.hooks.failure(message, cause);
     this.close();
   }
   close() {

@@ -61,8 +61,8 @@
   body.chat-open #copilot-strip #cs-input { min-height: 44px; font-size: 16px; } /* under 16 a phone zooms in on the field */
   /* It grows with a long message, up to five lines, and then the words in it move. */
   .cs-unfold-bar { align-items: end; } #cs-input { box-sizing: border-box; resize: none; } textarea#cs-input { margin-right: 8px; padding: 11px 0; line-height: 22px; field-sizing: content; max-height: 132px; overscroll-behavior: contain; } #cs-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cs-mic-btn, .cs-send-btn { width: 44px; height: 44px; } .cs-mic-btn svg, .cs-send-btn svg { width: 18px; height: 18px; }
-  .cs-unfold-bar:has(#cs-input:not(:placeholder-shown)) #cs-voice-btn:not(.voice-live) { display: none; } /* room for the words; the microphone stays, to add more */
+  .cs-mic-btn, .cs-send-btn { width: 44px; height: 44px; } .cs-mic-btn { --out: -2px; --disc: 7px; } .cs-icon, .cs-send-btn svg { width: 18px; height: 18px; }
+  .cs-unfold-bar:has(#cs-input:not(:placeholder-shown)) #cs-voice-btn:not([data-voice="asked"], [data-voice="on"]) { display: none; } /* room for the words; the microphone stays, to add more */
   body.chat-open #copilot-strip.small .cs-line { min-height: 40px; padding: 8px 18px 0; font-size: 16px; }
   body.chat-open #copilot-strip.small .cs-line:not([data-more], [data-doing]) { display: none; } /* read already: the cards have the room */
   .cs-send-btn { background: var(--space-ink); }

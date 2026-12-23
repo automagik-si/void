@@ -154,7 +154,7 @@ export async function ensureAlexServe({ cwd = process.cwd() } = {}) {
       }
     });
 
-    for (let i = 0; i < 40; i++) {
+    for (const end = Date.now() + 20_000; Date.now() < end;) { // a busy computer needs some seconds
       await new Promise((r) => setTimeout(r, 150));
       if (proc.exitCode !== null) {
         return { ok: false, status: 502, error: `alex_serve_exited_${proc.exitCode}` };
