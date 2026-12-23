@@ -69,7 +69,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
     mouse: (type, x, y, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "none", ...more }, sessionId),
     click: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 }, sessionId); },
     type: (text) => send("Input.insertText", { text }, sessionId),
-    key: async (key, code = key, text) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, ...(type === "keyDown" && text && { text }), windowsVirtualKeyCode: key === "Enter" ? 13 : 0 }, sessionId); },
+    key: async (key, code = key, text) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, ...(type === "keyDown" && text && { text }), windowsVirtualKeyCode: { Enter: 13, Escape: 27 }[key] ?? 0 }, sessionId); },
     shot: async (file) => { const r = await send("Page.captureScreenshot", { format: "png" }, sessionId); fs.writeFileSync(file, Buffer.from(r.result.data, "base64")); },
     async close() {
       ws.close();

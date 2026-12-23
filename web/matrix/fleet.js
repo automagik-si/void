@@ -49,6 +49,7 @@
   const SIDE = 54; // px of a ship at a card of full size
   const FEET = 15, STAR = 24; // px from its middle to its feet, and to the top of its star
   const LIFT = 7, SWAY = 5; // px of the card: how far off the ground it is held, and how much farther it floats
+  const FAR = 0.4; // of full size: farther away than this a ship has no room between two cards, and only its light is shown
   /** As large as the card is shown, but however far the view is, never too small to be recognised and pressed. */
   const sizeAt = (z) => Math.max(0.74, Math.min(1.2, z));
   /** How long the ray is on the screen, from the ship's feet to the card. `room`: px of the canvas up to a card above it. */
@@ -56,13 +57,15 @@
   /**
    * Where it stands on the screen: over the middle of its card, as high as its ray is long, or on the card's edge when it
    * holds it no more. Several stand side by side, clear of each other's word. `head`: how far below the card's top its paper
-   * is. `others`: the cards around it, by their middles (VoidField.cards). Where one is close above, the ray is short, so that the ship covers nothing of it.
+   * is. From far away it is a light on the card's edge. `others`: the cards around it, by their middles (VoidField.cards). Where one is close above, the ray is short, so that the ship covers nothing of it.
    */
   function standsAt(card, cam, { head = 0, holds = true, i = 0, of = 1, others = [] } = {}) {
-    const k = sizeAt(cam.z), apart = Math.max((card.w * cam.z) / (of + 1), SIDE * k + 58);
+    const k = sizeAt(cam.z), far = cam.z < FAR, apart = Math.max((card.w * cam.z) / (of + 1), far ? 48 : SIDE * k + 58);
     const top = card.y + head, room = Math.min(...others.filter((o) => Math.abs(o.x - card.x - card.w / 2) < (o.w + card.w) / 2 && o.y + o.h / 2 <= top).map((o) => top - o.y - o.h / 2));
+    const x = (card.x + card.w / 2) * cam.z + cam.x + (i - (of - 1) / 2) * apart;
+    if (far) return { x, y: (top - (holds ? LIFT : 0)) * cam.z + cam.y, k, ray: 0, tight: true };
     const ray = holds ? rayAt(cam.z, room) : 0;
-    return { x: (card.x + card.w / 2) * cam.z + cam.x + (i - (of - 1) / 2) * apart, y: top * cam.z + cam.y - FEET * k - ray, k, ray, tight: rayAt(cam.z, room) < rayAt(cam.z) };
+    return { x, y: top * cam.z + cam.y - FEET * k - ray, k, ray, tight: rayAt(cam.z, room) < rayAt(cam.z) };
   }
   /** Whether a held card floats now. It rests under the pointer and while something in it has the focus: there it is used. */
   const floats = ({ moods, seen, used, still }) => moods.some((m) => m === "works" || m === "thinks") && seen && !used && !still;
@@ -79,14 +82,13 @@
       burns: t > 0 && t < 0.94,
     };
   }
-  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, LIFT, SWAY, sizeAt, rayAt, standsAt, floats, secondsFor, onTheWay };
+  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, FAR, LIFT, SWAY, sizeAt, rayAt, standsAt, floats, secondsFor, onTheWay };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
   const F = window.VoidField;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const HOME = 0.72; // its size at the berth
-  const WORDS_FROM = 0.35; // farther than this, a card is smaller than the word over it
   const TURNS = [-0.95, -0.62, -0.3, 0, 0.3, 0.62, 0.95], AHEAD = 3, CELL = 144;
   const el = (tag, cls, parent) => { const n = document.createElement(tag); if (cls) n.className = cls; if (tag === "button") n.type = "button"; parent?.append(n); return n; };
   const EASE = "cubic-bezier(.3,0,.2,1)";
@@ -195,13 +197,13 @@
     put(s, spotOf(s, cam));
     s.node.classList.toggle("tight", s.at.tight);
     if (s.mood !== "stopped") hold(s, quick);
-    if (s.ray.on) aim(s, cam);
+    if (s.ray.on && cam.z >= FAR) aim(s, cam);
   }
   let grown = "";
   function paint() {
     const cam = F.camera(), up = String(Math.max(1, 1 / sizeAt(cam.z)));
     if (up !== grown) layer.style.setProperty("--up", (grown = up)); // mark and word stay as large on the screen as they are near
-    layer.classList.toggle("far", cam.z < WORDS_FROM);
+    layer.classList.toggle("far", cam.z < FAR);
     for (const s of ships.values()) if (s.spot && !s.trip && !s.leaves) stand(s, cam, true);
     for (const lift of lifts.values()) follow(lift, cam);
     tint();

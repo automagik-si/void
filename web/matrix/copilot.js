@@ -917,6 +917,7 @@
   // The copilot is a real program in a real terminal: this puts that terminal in the chat's place.
   function setTerminalView(on) {
     terminalView = on;
+    if (on) window.dispatchEvent(new Event("void-chat-unfold"));
     try { localStorage.setItem(VIEW_KEY, on ? "terminal" : "chat"); } catch {}
     syncTerminalView();
     setTimeout(() => { // once it is on screen, unless the click that closed it went to another field
@@ -924,14 +925,17 @@
     }, 60);
   }
 
-  // A click anywhere else puts the terminal away.
-  document.addEventListener("pointerdown", (e) => {
-    if (chatTerm && !chatTerm.el.contains(e.target)) setTerminalView(false);
-  }, true);
+  // A small chat keeps its terminal running out of sight. The press that opens it goes on there.
+  window.addEventListener("void-chat-fold", (e) => {
+    syncTerminalView();
+    if (e.detail.small || e.detail.first || !chatTerm) return;
+    chatTerm.toEnd();
+    chatTerm.focus();
+  });
 
   function syncTerminalView() {
     const hcId = terminalView && phase === "connected" && window.VoidWorkbench ? session?.hc_id : null;
-    document.body.classList.toggle("chat-terminal", Boolean(hcId));
+    document.body.classList.toggle("chat-terminal", Boolean(hcId) && !stripEl.classList.contains("small"));
     if (chatTerm && (chatTerm.hcId !== hcId || !chatTerm.el.isConnected)) {
       chatTerm.close();
       chatTerm.el.remove();
@@ -947,7 +951,7 @@
   }
 
   function focusChatBar() {
-    if (chatTerm) { chatTerm.focus(); return; }
+    if (document.body.classList.contains("chat-terminal")) { chatTerm?.focus(); return; }
     const inp = stripEl?.querySelector("#cs-input");
     if (!inp || document.activeElement === inp) return;
     stripEl.dataset.quiet = ""; // nobody pressed it: a small chat stays small

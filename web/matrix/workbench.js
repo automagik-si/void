@@ -321,7 +321,7 @@
   function mountTerminal(mountEl, hcId) {
     const sess = { id: hcId, mountEl };
     attachPty(sess);
-    return { focus: () => sess.term?.focus(), close: () => detachPty(sess) };
+    return { focus: () => sess.term?.focus(), toEnd: () => sess.term?.scrollToBottom(), close: () => detachPty(sess) };
   }
 
   // ---- Tabs and panes ----

@@ -6,20 +6,26 @@ import { openChrome } from "./chrome.mjs";
 const WEB = path.resolve(import.meta.dir, "../../matrix");
 const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 
-/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. */
-export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null } = {}) {
+/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `terminal`: the copilot has one; `shell` is its other end. */
+export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false } = {}) {
   if (!fs.existsSync(path.join(WEB, "dist/chat.js"))) throw new Error("run `bun run build` in web/app first");
   const pages = new Set(), sent = [];
   const push = (e) => { for (const tell of [...pages]) tell(e); };
   const me = { id: "ada", name: "Ada", role: "owner", kind: "human", authenticated: true };
-  const session = { id: "claude", name: "Claude", color: "#FF8754", status: "connected", messages };
+  const session = { id: "claude", name: "Claude", color: "#FF8754", status: "connected", messages, ...(terminal && { hc_id: "t1" }) };
+  const shell = { opened: 0, open: 0, typed: "", sizes: [], print: (text) => lines.forEach((ws) => ws.send(text)) }, lines = new Set();
   const plain = {
     "/api/copilot": () => ({ paired: session, activity: null, options: [], history: [] }),
     "/api/matrix/world": () => ({ actors: [me], rooms: [], threads: [], messages: [] }),
     "/api/canvas": () => ({ cards: [] }), "/api/things": () => ({ things: [], kinds: [], live: {} }), "/api/purposes": () => ({ purposes: [] }), "/api/crew": () => ({ agents: [] }),
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req) {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, websocket: {
+    open(ws) { shell.opened++; shell.open++; lines.add(ws); },
+    message(_, m) { if (m[0] === "{") shell.sizes.push(JSON.parse(m)); else shell.typed += m; },
+    close(ws) { shell.open--; lines.delete(ws); },
+  }, async fetch(req) {
     const url = new URL(req.url), p = url.pathname;
+    if (terminal && p === "/ws/hc/t1" && server.upgrade(req)) return;
     const own = await answer(url, req);
     if (own) return own;
     if (p === "/api/matrix/events") {
@@ -53,5 +59,5 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (await Promise.resolve(is()).catch(() => false)) return;
     throw new Error(`not in time: ${what}`);
   }
-  return { chrome, open, until, push, say, sent, session, close: () => { chrome.close(); server.stop(true); } };
+  return { chrome, open, until, push, say, sent, session, shell, close: () => { chrome.close(); server.stop(true); } };
 }

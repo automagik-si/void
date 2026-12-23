@@ -177,7 +177,7 @@
   }
   let cam = { x: 0, y: 0, z: 1 };
   let touched = false; // Once the person moves the view, it is theirs.
-  addEventListener("void-chat-fold", () => { touched = true; }); // they made the chat smaller or larger: that must not move what they look at
+  addEventListener("void-chat-fold", (e) => { if (!e.detail.first) touched = true; }); // they made the chat smaller or larger: that must not move what they look at
   let fitted = false;
   let size = { w: 0, h: 0 };
   let formOpen = false;

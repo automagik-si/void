@@ -20,7 +20,9 @@ export function useFold(box: HTMLElement | null, last: string) {
     if (!box) return;
     let away = false; // the window was left: the field gets the keyboard back with it, and nobody asked for the chat
     const make = (small: boolean) => setFold((f) => (f.small === small ? f : { small, seen: now.current }));
-    const field = (e: Event) => (e.target as Element).id === "cs-input";
+    // Over a terminal the field writes to the copilot while the terminal stays out of sight: only the line brings that back.
+    const terminal = () => Boolean(box.querySelector(".cs-term"));
+    const field = (e: Event) => (e.target as Element).id === "cs-input" && !terminal();
     const onDown = (e: PointerEvent) => {
       if (box.contains(e.target as Node)) return;
       pressed.current = false;
@@ -33,7 +35,8 @@ export function useFold(box: HTMLElement | null, last: string) {
     const onFocus = () => setTimeout(() => { away = false; });
     const onEnter = (e: Event) => { if (field(e) && !away && !box.hasAttribute("data-quiet")) make(false); };
     const onInput = (e: Event) => { if (field(e)) make(false); };
-    const onPress = (e: Event) => { if (!(e.target as Element).closest(".cs-asks")) make(false); };
+    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() ? at.closest(".cs-line") : !at.closest(".cs-asks")) make(false); };
+    const onUnfold = () => make(false);
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement;
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || at?.closest(".xterm, [role=dialog], [popover]")) return;
@@ -43,6 +46,7 @@ export function useFold(box: HTMLElement | null, last: string) {
     addEventListener("blur", onBlur);
     addEventListener("focus", onFocus);
     addEventListener("keydown", onKey);
+    addEventListener("void-chat-unfold", onUnfold);
     box.addEventListener("focusin", onEnter);
     box.addEventListener("input", onInput);
     box.addEventListener("click", onPress);
@@ -51,6 +55,7 @@ export function useFold(box: HTMLElement | null, last: string) {
       removeEventListener("blur", onBlur);
       removeEventListener("focus", onFocus);
       removeEventListener("keydown", onKey);
+      removeEventListener("void-chat-unfold", onUnfold);
       box.removeEventListener("focusin", onEnter);
       box.removeEventListener("input", onInput);
       box.removeEventListener("click", onPress);
@@ -63,11 +68,15 @@ export function useFold(box: HTMLElement | null, last: string) {
     const from = box.offsetHeight;
     box.classList.toggle("small", fold.small);
     try { localStorage.setItem(KEY, JSON.stringify(fold)); } catch { /* private window */ }
+    dispatchEvent(new CustomEvent("void-chat-fold", { detail: { small: fold.small, first: first.current } }));
     if (first.current) { first.current = false; return; }
-    dispatchEvent(new Event("void-chat-fold"));
     const to = box.offsetHeight;
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    box.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }], { duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
+    // A terminal tells its program each size it gets, so it has its own from the start and only comes into sight.
+    const steps = document.body.classList.contains("chat-terminal")
+      ? [{ clipPath: `inset(${to - from}px 0 0 round 26px)` }, { clipPath: "inset(0 round 26px)" }]
+      : [{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }];
+    box.animate(steps, { duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
   }, [box, fold]);
 
   return { more: fold.small && Boolean(last) && fold.seen !== last, inside: { onPointerDownCapture: () => { pressed.current = true; } } };
@@ -75,10 +84,9 @@ export function useFold(box: HTMLElement | null, last: string) {
 
 /** The one line of the small chat: what it is doing, or how the last words begin. */
 export function OneLine({ place, doing, text, more }: { place: HTMLElement; doing: string; text: string; more: boolean }) {
-  const line = doing || startOf(text);
-  return createPortal(line && (
+  const line = doing || startOf(text) || "Open the chat";
+  return createPortal(
     <button type="button" className="cs-line" data-more={more || undefined} aria-expanded={false} title="Open the chat">
       <span aria-live="polite">{line}</span>{more && <i role="img" aria-label="There is more to read" />}
-    </button>
-  ), place);
+    </button>, place);
 }

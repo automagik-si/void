@@ -22,7 +22,7 @@ body.chat-open.chat-all #copilot-strip .cs-sky-chat { max-height: 72vh; }
 body.chat-open #copilot-strip .cs-live-slot { margin: 0; padding: 0 14px 4px; }
 body.chat-open #copilot-strip .cs-whisper { border: 0; background: none; backdrop-filter: none; }
 body.chat-open #copilot-strip .cs-unfold-bar { padding: 6px 8px 8px 22px; border: 0; background: none; box-shadow: none; backdrop-filter: none; }
-body.chat-open.chat-terminal #copilot-strip { height: 72vh; width: min(1000px, 100vw - 2 * var(--side)); background: none; box-shadow: none; }
+body.chat-open.chat-terminal #copilot-strip { height: 45vh; width: min(1000px, 100vw - 2 * var(--side)); background: none; box-shadow: none; }
 
 .pf-viewport { perspective: 1100px; }
 .pf-deck { position: absolute; inset: 0; transform-origin: 50% 50%; }

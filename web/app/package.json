@@ -8,7 +8,8 @@
     "check:faces": "bun checks/faces.mjs",
     "check:card": "bun checks/card.mjs",
     "check:dash": "bun checks/dash.mjs",
-    "check:fold": "bun checks/fold.mjs"
+    "check:fold": "bun checks/fold.mjs",
+    "check:terminal": "bun checks/terminal.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

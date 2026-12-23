@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 
 const window = {};
 runInNewContext(readFileSync(new URL("../fleet.js",import.meta.url),"utf8"), {window});
-const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,sizeAt,rayAt,standsAt,floats,secondsFor,onTheWay} = window.VoidShipsCore;
+const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,FAR,LIFT,sizeAt,rayAt,standsAt,floats,secondsFor,onTheWay} = window.VoidShipsCore;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const now = Date.parse("2030-01-01T10:00:00Z");
 const agent = (more) => ({id:"a1",title:"Fix the sign-in",state:"working",ended_at:null,last_at:"2030-01-01T09:59:00Z",doing:"Reads signin.tsx",tool_calls:4,card:"card",asks:false,...more});
@@ -64,7 +64,7 @@ test("five kinds of standing, each with its word",()=>{
 
 test("it holds its card from over its middle, large enough to press at every zoom, and off the words",()=>{
   const card = {x:100,y:100,w:440,h:200};
-  for (const z of [.2,.35,.5,1,1.6]) {
+  for (const z of [FAR,.5,1,1.6]) {
     const cam = {x:30,y:40,z}, paper = (card.y+34)*z+cam.y, at = standsAt(card,cam,{head:34});
     assert.ok(Math.abs(at.x-((card.x+220)*z+cam.x))<1e-9);
     assert.ok(SIDE*at.k>=39.9,"to be pressed");
@@ -87,6 +87,18 @@ test("with a card close above, the ship fits between the two and covers no words
     const alone = standsAt(card,cam,{head:34,others:[card,beside].map(middle)});
     assert.ok(alone.ray===rayAt(z) && !alone.tight,"one beside it takes nothing away");
   }
+});
+
+test("from far away only its light is left, on the edge of its card and off the one above",()=>{
+  const card = {x:100,y:1025,w:560,h:900}, above = {x:380,y:492.5,w:560,h:985};
+  for (const z of [.2,.3,.39]) {
+    const at = standsAt(card,{x:0,y:0,z},{head:34,others:[above]}), mark = 9;
+    assert.ok(Math.abs(at.y-(card.y+34-LIFT)*z)<1e-9 && at.ray===0,"on the edge of the held card");
+    assert.ok(at.y-mark>(above.y+above.h/2-20)*z,`off the words above, at ${z}`);
+    const [a,b] = [0,1].map((i)=>standsAt(card,{x:0,y:0,z},{head:34,i,of:2}));
+    assert.ok(b.x-a.x>=48,"each light has room for its mark");
+  }
+  assert.ok(standsAt(card,{x:0,y:0,z:FAR},{head:34}).ray>0,"nearer it is a ship with its ray");
 });
 
 test("a card floats only for who is at work, in sight, and not while it is used",()=>{

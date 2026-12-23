@@ -57,7 +57,7 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 /* The small chat (fold.tsx): one line, what waits for a yes, and the line to write in. It grows from its foot. */
 #copilot-strip { justify-content: flex-end; }
 #copilot-strip .cs-line { display: none; }
-body.chat-open:not(.chat-terminal) #copilot-strip.small :is(.cs-sky-chat, .cs-live-slot) { display: none; }
+body.chat-open #copilot-strip.small :is(.cs-sky-chat, .cs-live-slot) { display: none; }
 body.chat-open #copilot-strip.small .cs-line {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 22px 2px; border: 0; background: none; color: var(--space-muted);
   font: 400 14px/1.4 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer;
