@@ -26,7 +26,7 @@ class Node {
   closest(q) { for (let n = this; n; n = n.parentElement) if (q.split(", ").some((x) => n.is(x))) return n; return null; }
   contains(n) { return n === this || this.all().includes(n); }
   setAttribute(k, v) { this.attrs[k] = v; }
-  addEventListener() {}
+  addEventListener(type, handler) { this.handlers[type] = handler; }
   focus() {}
   get offsetWidth() { return this.classList.contains("pu") ? 640 : 0; }
   get offsetHeight() { return this.classList.contains("pu") ? 440 : 0; }
@@ -61,6 +61,28 @@ const base = {
 };
 const work = {steps: [], pace: null, files: [], file_count: 0, at: "step", file: null, preview: 0};
 const hiddenAt = (n) => { for (; n; n = n.parentElement) if (n.hidden) return true; return false; };
+
+test("a titled card keeps the whole goal in its tooltip and above the full result", async () => {
+  const {send, part} = page();
+  const goal = "Build a sign-in page.\nLet people reset their password by email.";
+  const title = "Sign-in & <reset>", result = "The page is ready.";
+  await send({...base, title, goal, status: "done", result, ended_at: new Date().toISOString()});
+  assert.equal(part("pu-goal").textContent, title);
+  assert.equal(part("pu-goal").title, goal);
+  const viewport = part("pf-viewport");
+  const wheel = (deltaY) => viewport.handlers.wheel({deltaY, clientX: 0, clientY: 0, preventDefault() {}});
+  wheel(1000);
+  assert.ok(part("far").contains(part("pu-goal")));
+  assert.equal(part("pu-goal").textContent, title);
+  wheel(-1000);
+  part("pu-more").onclick();
+  const reader = part("pf-reader");
+  const heading = reader.querySelector("h2"), body = reader.querySelector(".vc");
+  assert.equal(reader.hidden, false);
+  assert.equal(heading.textContent, goal);
+  assert.equal(body.textContent, result);
+  assert.ok(reader.children.indexOf(heading) < reader.children.indexOf(body));
+});
 
 test("a card at work shows its goal, agent, time, steps and files", async () => {
   const {send, part} = page();

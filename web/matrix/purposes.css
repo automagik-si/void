@@ -109,7 +109,7 @@
 .pf-fit { position: absolute; right: 12px; bottom: 12px; min-width: 48px; background: var(--vc-panel); }
 .pf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-/* Far away: the goal and the status, in letters that stay readable. */
+/* Far away: the card heading and the status, in letters that stay readable. */
 .far .pu { gap: .35em; font-size: var(--far-text, 22px); line-height: 1.2; }
 .far .pu > :not(.pu-head, .pu-goal) { display: none !important; }
 .far .pu-head { flex-direction: column-reverse; align-items: flex-start; gap: .2em; }

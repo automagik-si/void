@@ -419,7 +419,7 @@
     card.style.transform = `translate(${num(at.x)}px, ${num(at.y)}px) translate(-50%, -50%)`;
     setText(parts.name, p.agent?.name || "Agent");
     setText(parts.word, WORDS[p.status] || p.status);
-    setText(parts.goal, p.goal);
+    setText(parts.goal, p.title || p.goal);
     parts.goal.title = p.goal;
     parts.time.hidden = !live;
     setText(parts.doing, p.doing || (p.status === "starting" ? "Getting ready" : ""));
