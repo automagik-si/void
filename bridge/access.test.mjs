@@ -14,10 +14,17 @@ const sid = "accesstest00000000000000000000001";
 const owner = { id: "owner", name: "Captain", role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 };
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ [sid]: owner }));
 
+const kernel = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  fetch(req) {
+    const url = new URL(req.url);
+    return Response.json(url.pathname + url.search);
+  },
+});
 const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
   env: {
     ...process.env, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
-    VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1",
+    VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernel.url.origin, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1",
   },
   stdout: "ignore", stderr: "ignore",
 });
@@ -93,8 +100,18 @@ try {
   const run = await (await send("/mcp", { accept: "application/json" }, call)).json();
   assert.match(JSON.stringify(run), /script_id/);
 
-  console.log("access.test.mjs: all 7 suites passed");
+  // 8. Only signed-in callers reach the kernel. GET keeps the original query and encoded path.
+  const events = "/events?object=a%2Fb&last=5&since=42";
+  assert.equal((await send("/api/kernel" + events, {}, {}, "GET")).status, 401);
+  for (const target of [events, "/objects/a%2Fb%2520c", "/events?object=a%20b&object=c+d"]) {
+    const response = await send("/api/kernel" + target, signedIn, {}, "GET");
+    assert.equal(await response.json(), target);
+  }
+  assert.equal(await (await send("/api/kernel/objects?last=5", signedIn)).json(), "/objects");
+
+  console.log("access.test.mjs: all 8 suites passed");
 } finally {
+  kernel.stop(true);
   proc.kill();
   await proc.exited;
   fs.rmSync(dir, { recursive: true, force: true });

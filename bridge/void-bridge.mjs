@@ -2072,10 +2072,11 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname.startsWith("/api/kernel/")) {
         const sub = url.pathname.slice("/api/kernel".length);
+        const query = req.method === "GET" ? url.search : "";
         try {
           const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };
           if (req.method === "POST") opts.body = await req.text();
-          const kr = await fetch(`${KERNEL_URL}${sub}`, opts);
+          const kr = await fetch(`${KERNEL_URL}${sub}${query}`, opts);
           const text = await kr.text();
           return new Response(text, { status: kr.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         } catch (err) {
