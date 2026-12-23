@@ -63,6 +63,7 @@ const SETS = {
   full: FULL,
   day: DAY,
   empty: { tasks: [], agents: [] },
+  rest: { agents: [], tasks: [job("Arca", "Install the new machine", "", { ...terminal("r1", "infra / 1", "done"), terminal: true, as: "Installer" }, { ...terminal("r2", "indexer", "working"), terminal: true }, agent("a9", "Notes of the install", { state: "done", ended_at: ago(5) }))] },
   one: { tasks: [DAY.tasks[1]], agents: [] },
   idle: { tasks: DAY.tasks.filter((t) => !["now", "you"].includes(t.state)), agents: [] },
   sixty: {

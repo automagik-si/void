@@ -10,5 +10,5 @@ export function Thing({ id }: { id: string }) {
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   useLayoutEffect(() => (there ? mount(el.current!, id, setH) : undefined), [id, there]);
   if (!there) return <p className="vt-none">There is nothing called {id} here.</p>;
-  return <iframe key={id} ref={el} className="vt" title={String(thingOf(id)!.data.title ?? id)} sandbox="allow-scripts" src={FRAME_URL} style={{ height: h }} />;
+  return <iframe key={id} ref={el} className="vt" aria-label={String(thingOf(id)!.data.title ?? id)} sandbox="allow-scripts" src={FRAME_URL} style={{ height: h }} />;
 }

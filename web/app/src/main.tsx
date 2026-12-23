@@ -12,7 +12,7 @@ import { Approvals } from "./approvals";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
-import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look } from "./protocol";
+import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
 import { registry, reply } from "./registry";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string };
@@ -183,15 +183,11 @@ function Canvas({ cards: all, look, ready, pen }: ReturnType<typeof useCanvas>) 
   const seen = useRef<Map<string, number> | null>(null);
   const before = seen.current;
   useEffect(() => { if (ready) seen.current = new Map(cards.map((c) => [c.id, c.version])); }, [cards, ready]);
-  const flown = useRef({ to: "", at: 0 });
-  const fly = (to: Look) => {
-    const key = JSON.stringify(to);
-    if (flown.current.to === key && performance.now() - flown.current.at < 15_000) return; // the reply and Void both say so
-    if (window.VoidField?.show(to)) flown.current = { to: key, at: performance.now() };
-  };
+  const [once] = useState(looker);
+  const fly = (to: Look, from: "reply" | "void") => once(JSON.stringify(to), from, () => window.VoidField?.show(to));
   const wanted = look ? JSON.stringify(look) : "";
-  useEffect(() => { if (wanted) fly(JSON.parse(wanted)); }, [wanted]);
-  useEffect(() => { looks.add(fly); return () => { looks.delete(fly); }; }, []);
+  useEffect(() => { if (wanted) fly(JSON.parse(wanted), "reply"); }, [wanted]);
+  useEffect(() => { const said = (to: Look) => fly(to, "void"); looks.add(said); return () => { looks.delete(said); }; }, []);
   const world = window.VoidField?.world;
   if (!world) return null;
   return createPortal(

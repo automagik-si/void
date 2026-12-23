@@ -91,6 +91,8 @@ try {
     await open(own, none, box);
     t = await until(text, (s) => (s.match(/own v1/g) ?? []).length === 2 && s.includes("box holds 2") && (s.match(/A list of what is known/g) ?? []).length === 2);
     await check("a thing is drawn by its own face, by its kind's, or as a list, and inside another one", (t.match(/own v1/g) ?? []).length === 2 && t.includes("box holds 2") && (t.match(/A list of what is known/g) ?? []).length === 2, t);
+    const named = JSON.parse(await chrome.run(`JSON.stringify([...document.querySelectorAll("iframe.vt")].map((f) => [f.title, f.getAttribute("aria-label")]))`));
+    await check("a thing's frame has a name, and no tooltip lies over it", named.length > 0 && named.every(([title, label]) => !title && label), named);
     await check("a face knows its width", t.includes("420 px"), t);
     await check("its <style> is not shown as words", !(await text()).includes("font-size"), await text());
     await check("its <style> counts", (await chrome.frames(`getComputedStyle(document.querySelector("h1") ?? document.body).fontSize`)).includes("20px"));

@@ -179,8 +179,13 @@ pluginHost = await createPluginHost({
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
+/** hc's terminals, with the copilot's own marked: it is the one who looks, not other work. */
+async function terminalStates() {
+  const own = copilotManager.getState()?.hc_id, rows = await readHcTerminalStates();
+  return rows?.map((t) => (t.id === own ? { ...t, own: true } : t)) ?? null;
+}
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
+if (!practice) void pluginHost.bring({ things, crew, terminals: terminalStates, watched: () => listConnectedUiClients().length > 0 });
 
 function kernelSyncGet(endpoint) {
   try {
@@ -2003,6 +2008,7 @@ if (process.argv.includes("--stdio")) {
         return Response.json({ ok: true, plugins: pluginHost.list() }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/plugins/toggle" && req.method === "POST") {
+        if (!isOwner) return ownerOnly();
         const body = await req.json().catch(() => ({}));
         const out = pluginHost.toggle({
           id: body.id,

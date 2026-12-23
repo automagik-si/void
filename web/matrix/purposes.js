@@ -1210,7 +1210,8 @@
   /** Takes the person to a card, or to a place: the ship goes there, the window follows, and the hand taps it. */
   function show({ card, x, y }) {
     if (crews.size && items.has(card)) card = crewId(); // a purpose is in the crew card then
-    const c = card && cardsDrawn.get(card);
+    const drawn = card && cardsDrawn.get(card);
+    const c = drawn && tows.has(card) ? { ...drawn, ...tows.get(card).to } : drawn; // still being carried: where it will be
     const it = card && items.get(card);
     if (card && !c && !it) return false;
     const at = it ? it.moved || it.p : null;

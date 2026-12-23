@@ -8,10 +8,10 @@ import { useEffect, useRef, useState } from "react";
 
 type Step = { title: string; state: string };
 type Agent = {
-  id: string; title: string; state: "working" | "quiet" | "done" | "failed" | "stopped"; model?: string; started_at?: string; ended_at?: string; last_at?: string; doing?: string;
+  id: string; title: string; state: "working" | "quiet" | "done" | "failed" | "stopped" | "idle" | "closed"; as?: string; terminal?: boolean; model?: string; started_at?: string; ended_at?: string; last_at?: string; doing?: string;
   steps?: Step[]; estimate?: { low_ms: number | null; high_ms: number | null; words: string; why?: string } | null; report?: string | null; preview_url?: string | null;
   checks?: { run: number; failed: number; last_failed: boolean } | null;
-}; // a subagent, or a terminal, of which only the first three are known
+}; // a subagent, or a terminal, of which only the first five are known
 type Task = { id: string; title: string; state: string; order: number; project?: string; note?: string; ask?: { text: string; options?: string[]; recommend?: string; urgent?: boolean }; agent?: string | string[]; done_at?: string | number; crew: Agent[]; live?: Agent };
 
 // ---- Words ----
@@ -21,11 +21,14 @@ const since = (at?: string | number) => long(Date.now() - new Date(at ?? Date.no
 const ago = (at?: string | number) => (at ? ` ${since(at)} ago` : "");
 const clock = (at: string | number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const model = (m?: string | null) => (m ?? "").replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?.*$/, (_, name, a, b) => `${name[0].toUpperCase()}${name.slice(1)} ${a}${b ? `.${b}` : ""}`);
+/** What is said after an agent's name. A terminal that ended its turn has not finished: it rests. */
+const stands = (a: Agent) => (a.state === "working" ? "" : a.terminal ? (a.state === "closed" ? "closed" : "resting") : a.state === "done" ? "finished" : a.state);
 const over = (a: Agent) => a.state !== "working" && a.state !== "quiet";
 const broken = (t: Task) => t.crew.length > 0 && t.crew.every((a) => a.state === "failed" || a.state === "stopped");
 
 /** How long it still takes, only as exactly as it is known. */
 function left(a: Agent) {
+  if (a.terminal) return ""; // hc says nothing of how long
   if (a.state === "done") return `Its agent finished${ago(a.ended_at)}`;
   if (a.state === "quiet") return a.last_at ? `Quiet for ${since(a.last_at)}` : "";
   const e = a.estimate, slow = /^longer/i.test(e?.words ?? "");
@@ -84,8 +87,8 @@ const plain = (text: string) => text.replace(/^```.*$/gm, "").replace(/^#{1,6}\s
 /** Who works on it, and whether they still do. */
 function Crew({ t, of = t.crew }: { t: Task; of?: Agent[] }) {
   return <>{of.map((a) => {
-    const name = a.title && a.title !== t.title ? a.title : model(a.model) || "its agent";
-    return <button key={a.id} className={`agent ${a.state}`} aria-label={`${name}, ${a.state}`} onClick={() => act("look", { agent: a.id })}><u>{name}</u> {a.state === "working" ? "" : a.state === "done" ? "finished" : a.state}</button>;
+    const name = a.as || (a.title && a.title !== t.title ? a.title : model(a.model) || "its agent");
+    return <button key={a.id} className={`agent ${a.state}`} aria-label={`${name}, ${stands(a) || "working"}`} onClick={() => act("look", { agent: a.id })}><u>{name}</u> {stands(a)}</button>;
   })}</>;
 }
 
@@ -96,7 +99,7 @@ function Details({ t }: { t: Task }) {
       {t.note && <p>{t.note}</p>}
       {known.map((a) => (
         <section key={a.id}>
-          <p className="quiet">{[a.title || t.title, model(a.model), a.started_at && (a.ended_at ? `worked for ${long(new Date(a.ended_at).getTime() - new Date(a.started_at).getTime())}` : `at it for ${since(a.started_at)}`), a.checks?.run ? `${a.checks.run} checks, ${a.checks.failed || "none"} failed` : ""].filter(Boolean).join(", ")}</p>
+          <p className="quiet">{[a.as || a.title || t.title, model(a.model), a.started_at && (a.ended_at ? `worked for ${long(new Date(a.ended_at).getTime() - new Date(a.started_at).getTime())}` : `at it for ${since(a.started_at)}`), a.checks?.run ? `${a.checks.run} checks, ${a.checks.failed || "none"} failed` : ""].filter(Boolean).join(", ")}</p>
           {a.estimate?.why && !over(a) && <p className="quiet">{a.estimate.why}</p>}
           {Boolean(a.steps?.length) && <ol>{a.steps!.map((s, i) => <li key={i} className={s.state}>{s.title}</li>)}</ol>}
           {a.report && <p className="report">{plain(a.report)}</p>}

@@ -114,6 +114,25 @@ try {
   fs.rmSync(at, { recursive: true, force: true });
 }
 
+// ---- The work board: short names for people, and the copilot's own terminal ----
+{
+  const { createLive } = await import("../plugins/work-board/plugin.mjs");
+  const term = (id, title, more) => ({ id, title, state: "done", where: "", project: "", ...more });
+  const agents = [{ id: "a1", title: "Do the thing at length", state: "working", report: null }];
+  const tasks = [
+    { id: "named", data: { state: "now", agent: [{ id: "t01", as: "Installer" }, { id: "a1", as: "Helper" }, "t02", "t03", "t04", "t09"] }, updated_at_ms: 0 },
+    { id: "mine", data: { state: "now", agent: "t05" }, updated_at_ms: 0 },
+    { id: "gone", data: { state: "now", agent: { id: "No such agent", as: "Nobody" } }, updated_at_ms: 0 },
+  ];
+  const terminals = [term("t01", "void-brainstorm-claude"), term("t02", "akasha / 1"), term("t03", "Alex / Alex Lead"), term("t04", "repos / Alex-void agent"), term("t05", "void-copilot-claude", { state: "working", own: true })];
+  const out = createLive()({ things: () => tasks, agents, terminals });
+  assert.deepEqual(out.named.agents.map((a) => [a.title, a.as]), [["void-brainstorm-claude", "Installer"], ["Do the thing at length", "Helper"], ["akasha", undefined], ["Alex Lead", undefined], ["repos / Alex-void agent", undefined], ["t09", undefined]]);
+  assert.equal(out.named.agents.at(-1).state, "closed");
+  assert.deepEqual(out.work.agents, [], "the copilot's own terminal is not other work");
+  assert.equal(out.mine.agents[0].id, "t05", "and it shows where a task names it");
+  assert.equal(out.work.stale.find((s) => s.id === "gone").why, "no agent or terminal is called No such agent");
+}
+
 // ---- The work board's live join ----
 {
   const { createLive } = await import("../plugins/work-board/plugin.mjs");
@@ -129,7 +148,7 @@ try {
   const see = (terminals) => live({ things: () => tasks, agents: [agent("a1", "working", { report: "x".repeat(3000) }), agent("a2", "done"), agent("a3", "quiet"), agent("a4", "failed")], terminals });
   let out = see([term("t01", "working"), term("mac/t02", "idle"), term("t03", "done"), term("t04", "working"), term("t05", "idle")]);
   assert.equal(out.byTitle.agents[0].report.length, 2000);
-  assert.deepEqual(out.busy.agents[0], { id: "t01", title: "T t01", state: "working", where: "site", project: "site" }, "nothing else of a terminal");
+  assert.deepEqual(out.busy.agents[0], { id: "t01", title: "T t01", state: "working", where: "site", project: "site", terminal: true }, "nothing else of a terminal");
   assert.deepEqual(out.work.agents.map((a) => a.id), ["a3", "t04"], "at work and on no task");
   assert.deepEqual(out.work.stale.map((s) => s.id), ["ended", "nobody", "lost", "idle", "closed"]);
   // Several on one task: it is only in doubt when none of them is at work.

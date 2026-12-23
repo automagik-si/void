@@ -4,7 +4,7 @@
  *
  * Live, never written to the world:
  *   live[task]  { agents }: the crew agents and `hc` terminals its `agent` names, one or a list (id, exact title or
- *               terminal address)
+ *               terminal address, or { id, as } to give it a short name)
  *   live.work   { agents: at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
@@ -15,7 +15,12 @@ const ADDRESS = /^(?:[\w.-]+\/)?t[0-9a-z]+$/; // t9w7, mac/t11s4
 const REPORT = 2000;
 
 const ofAgent = (a) => ({ ...a, report: a.report && a.report.length > REPORT ? `${a.report.slice(0, REPORT - 1)}…` : a.report });
-const ofTerminal = ({ id, title, state, where, project }) => ({ id, title, state, where, project });
+/** A terminal's name as a person would say it: without a trailing " / 1", and not "x / x lead" but "x lead". */
+function readable(title) {
+  const short = title.replace(/\s*\/\s*1$/, ""), [a, b, ...more] = short.split(" / ");
+  return b && !more.length && `${b} `.toLowerCase().startsWith(`${a} `.toLowerCase()) ? b : short;
+}
+const ofTerminal = ({ id, title, state, where, project }) => ({ id, title: readable(title), state, where, project, terminal: true });
 
 export function createLive({ now = Date.now } = {}) {
   const stoppedSince = new Map(); // terminal address -> when it was first seen not at work
@@ -28,14 +33,15 @@ export function createLive({ now = Date.now } = {}) {
     };
     for (const task of things("task")) {
       const { agent, state } = task.data;
-      const names = [agent].flat().filter((n) => typeof n === "string" && n);
+      const names = [agent].flat().map((n) => (typeof n === "string" ? { id: n } : n)).filter((n) => typeof n?.id === "string" && n.id);
       const its = [], doubts = [];
       let atWork = false;
-      for (const name of names) {
+      for (const { id: name, as } of names) {
+        const called = (a) => (typeof as === "string" && as ? { ...a, as } : a);
         const crew = agents.find((a) => a.id === name || a.title === name);
         if (crew) {
           named.add(crew.id);
-          its.push(ofAgent(crew));
+          its.push(called(ofAgent(crew)));
           if (AT_WORK.has(crew.state)) atWork = true;
           else doubts.push(`its agent ended: ${crew.state}`);
           continue;
@@ -45,7 +51,7 @@ export function createLive({ now = Date.now } = {}) {
         const terminal = terminals.find((t) => t.id === name);
         named.add(name);
         look(name, terminal);
-        its.push(terminal ? ofTerminal(terminal) : { id: name, title: name, state: "done", where: "", project: "" });
+        its.push(called(terminal ? ofTerminal(terminal) : { id: name, title: name, state: "closed", where: "", project: "", terminal: true }));
         // Only when it stopped since the task was written: who wrote it after that knew.
         if (terminal?.state === "working" || !(stoppedSince.get(name) > (task.updated_at_ms ?? 0))) atWork = true;
         else doubts.push(terminal ? `terminal ${name} is ${terminal.state}` : `terminal ${name} is closed`);
@@ -57,7 +63,7 @@ export function createLive({ now = Date.now } = {}) {
     out.work = {
       agents: [
         ...agents.filter((a) => AT_WORK.has(a.state) && !named.has(a.id)).map(ofAgent),
-        ...(terminals ?? []).filter((t) => t.state === "working" && !named.has(t.id)).map(ofTerminal),
+        ...(terminals ?? []).filter((t) => t.state === "working" && !t.own && !named.has(t.id)).map(ofTerminal),
       ],
       stale,
     };

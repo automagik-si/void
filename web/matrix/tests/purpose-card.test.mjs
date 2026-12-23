@@ -36,23 +36,27 @@ class Node {
   getBoundingClientRect() { const top = (this.parentElement?.getBoundingClientRect().top || 0) + (this.parentElement ? this.parentElement.children.indexOf(this) * 30 : 0); return {left: 0, top, width: this.offsetWidth, height: 20, right: 0, bottom: top + 20}; }
 }
 
-function page() {
+function page({chat} = {}) {
   const listeners = {}, asked = [], drawn = [];
   const body = new Node("body"), root = new Node("html");
   const answers = {};
-  class Watch { observe() {} disconnect() {} }
-  const window = {VoidPreview: (el, text, options) => drawn.push({el, text, options})};
+  const sized = [], painting = [];
+  class Watch { constructor(tell) { this.tell = tell; } observe() { sized.push(this.tell); } disconnect() {} }
+  const window = {VoidChatState: chat, VoidPreview: (el, text, options) => drawn.push({el, text, options})};
   const ctx = {
     window, console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, URLSearchParams, FormData, performance,
     document: {readyState: "complete", hidden: false, body, documentElement: root, activeElement: null, createElement: (t) => new Node(t), getElementById: () => null, querySelector: () => null, addEventListener() {}},
     matchMedia: () => ({matches: false, addEventListener() {}}), ResizeObserver: Watch, MutationObserver: Watch, localStorage: {getItem: () => null, setItem() {}},
-    addEventListener: (type, f) => { (listeners[type] ||= []).push(f); }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, innerWidth: 1200, innerHeight: 800,
+    addEventListener: (type, f) => { (listeners[type] ||= []).push(f); }, requestAnimationFrame: (f) => painting.push(f), cancelAnimationFrame() {}, innerWidth: 1200, innerHeight: 800,
     fetch: async (url) => { asked.push(url); return {json: async () => (url.startsWith("/api/purposes/preview") ? answers.preview : {ok: false})}; },
   };
   runInNewContext(readFileSync(new URL("../purposes.js", import.meta.url), "utf8"), ctx);
   const send = async (...purposes) => { listeners["void-sse-event"].forEach((f) => f({detail: {type: "purposes", purposes: JSON.parse(JSON.stringify(purposes))}})); await new Promise((r) => setTimeout(r, 5)); };
   const part = (cls) => body.all().find((n) => n.classList.contains(cls));
-  return {send, part, asked, drawn, answers, body, window};
+  /** The page gets its size and paints until nothing more happens. */
+  const size = (width, height) => sized.forEach((f) => f([{contentRect: {width, height}}]));
+  const paint = async () => { for (let at = 0, i = 0; i < 400; i++) { await null; painting.splice(0).forEach((f) => f(at += 50)); await new Promise((r) => setImmediate(r)); } };
+  return {send, part, asked, drawn, answers, body, window, size, paint};
 }
 
 const step = (title, state) => ({title, state});
@@ -265,4 +269,16 @@ test("a live page without the focus moves the canvas when dragged, and taking th
   assert.equal(world.style.transform, before);
   tabTo(false);
   assert.notEqual(world.style.transform, before);
+});
+
+test("a card shown while the ship still carries it is shown where it will be", async () => {
+  const {window, body, size, paint} = page({chat: {}});
+  size(1200, 800);
+  const field = window.VoidField, el = new Node("article");
+  field.setCard("c", {x: 0, y: 0, w: 400, h: 300, el, title: "C"});
+  assert.ok(field.tow("c", {x: 0, y: 0}, {x: 5000, y: 0}, () => {}), "the ship carries it");
+  field.show({card: "c"});
+  await paint();
+  const view = field.view();
+  assert.ok(view.x <= 5000 && view.x + view.w >= 5400, `the view ends at ${view.x} to ${view.x + view.w}`);
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { canvasPrompt, catalog } from "./catalog";
-import { applyPatches, readReply, START, titleOf } from "./protocol";
+import { applyPatches, readReply, START, titleOf, looker } from "./protocol";
 
 const card = (id: string) => `{"op":"add","path":"/root","value":"${id}"}\n{"op":"add","path":"/elements/${id}","value":{"type":"Text","props":{"text":"hi"},"children":[]}}`;
 
@@ -43,6 +43,24 @@ test("only a card's own name removes it: an emptied root does not", () => {
   const two = applyPatches(START, readReply(`${card("a")}\n${card("b")}`).patches);
   expect(applyPatches(two, [{ op: "remove", path: "/root" }]).cards).toHaveLength(2);
   expect(applyPatches(two, [{ op: "remove", path: "/cards/a" }]).cards.map((c) => c.id)).toEqual(["b"]);
+});
+
+test("the reply's look and Void's look for one thing are one flight, and saying it again flies again", () => {
+  let at = 0, flights = 0;
+  const once = looker(() => at), say = (from: "reply" | "void", to = "a") => once(to, from, () => ++flights);
+  say("reply");
+  say("void");
+  expect(flights).toBe(1);
+  say("void"); // canvas_show, asked for
+  say("void"); // and again
+  expect(flights).toBe(3);
+  say("void", "b");
+  say("reply", "b"); // whichever comes first
+  expect(flights).toBe(4);
+  say("reply", "c");
+  at = 20_000;
+  say("void", "c"); // too late to be the same saying
+  expect(flights).toBe(6);
 });
 
 test("cards never cover each other or what else is there, and a chosen place is kept", () => {

@@ -52,6 +52,9 @@ try {
   await open("full", 1700);
   const soft = await inside(`JSON.stringify([...document.querySelectorAll(".soft")].map((e) => e.textContent))`);
   check("only a name with steps or an estimate has a soft end", soft === '["The work board on the canvas","Backups que voltam sozinhos depois de uma queda"]', soft);
+  t = await open("rest");
+  const said = await inside(`JSON.stringify([...document.querySelectorAll(".agent")].map((b) => [b.innerText.trim(), b.getAttribute("aria-label")]))`);
+  check("a terminal is called by its short name and rests; only a subagent finishes", /Installer resting/.test(said) && !/infra/.test(said + t) && /Notes of the install finished/.test(said) && (said.match(/finished/g) ?? []).length === 2 && !/Its agent finished/.test(t), [said, t]);
   t = await open("empty");
   check("with nothing on it, it says so", t.includes("Nothing on the board"), t);
   t = await open("idle");

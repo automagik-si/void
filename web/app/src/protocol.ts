@@ -31,6 +31,15 @@ export const START: Screen = {
   look: null,
   layout: Object.fromEntries(Object.entries(LAYOUT_LIMITS).map(([k, l]) => [k, l.start])) as Layout,
 };
+/** Flies where a look says. A reply's look and Void's for the same thing are one flight; said again, it flies again. */
+export function looker(now: () => number = () => performance.now()) {
+  let flown = { to: "", from: "", at: 0 };
+  return (to: string, from: "reply" | "void", fly: () => unknown) => {
+    if (flown.to === to && flown.from !== from && now() - flown.at < 15_000) flown = { to: "", from: "", at: 0 };
+    else if (fly()) flown = { to, from, at: now() };
+  };
+}
+
 export const CARD_WIDTH = { min: 260, max: 1800, start: 560 };
 export const FAR_AWAY = 100_000;
 const GUESS_H = 420;
