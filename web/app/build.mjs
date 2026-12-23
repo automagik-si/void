@@ -3,6 +3,8 @@ import { $ } from "bun";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
+import zlib from "node:zlib";
 import { canvasPrompt, previewPrompt } from "./src/catalog.ts";
 
 process.chdir(import.meta.dir);
@@ -12,7 +14,8 @@ fs.rmSync(next, { recursive: true, force: true });
 const built = await Bun.build({
   entrypoints: ["src/main.tsx"],
   outdir: next,
-  naming: { entry: "chat.[ext]", chunk: "chunk-[hash].[ext]", asset: "[name]-[hash].[ext]" },
+  // What is in kept/ is named after its content: browsers keep it for good (bridge/files.mjs).
+  naming: { entry: "chat.[ext]", chunk: "kept/chunk-[hash].[ext]", asset: "kept/[name]-[hash].[ext]" },
   target: "browser",
   splitting: true,
   minify: true,
@@ -26,6 +29,9 @@ fs.cpSync("node_modules/@fontsource-variable/dm-sans/files", `${next}/files`, { 
 fs.writeFileSync(`${next}/canvas-prompt.md`, canvasPrompt());
 fs.writeFileSync(`${next}/preview-prompt.md`, previewPrompt());
 fs.writeFileSync(`${next}/face.html`, await faceFrame());
+// Compressed ahead, as small as it gets: only once for each build.
+const small = promisify(zlib.brotliCompress);
+await Promise.all(fs.readdirSync(next, { recursive: true }).filter((f) => /\.(js|css|svg|json|html)$/.test(f)).map(async (f) => fs.promises.writeFile(`${next}/${f}.br`, await small(await fs.promises.readFile(`${next}/${f}`)))));
 fs.rmSync(out, { recursive: true, force: true });
 fs.renameSync(next, out);
 console.log(`built ${out}`);

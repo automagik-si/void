@@ -1,6 +1,6 @@
 /** The words of a question of the copilot's program, apart from the page (bridge/questions.mjs asks it, questions.tsx draws it). */
 export type Question = {
-  id: string; agent: string | null; name: string; color: string | null; tool: string; what: string; why: string; command: string;
+  id: string; agent: string | null; where: string | null; kind: string; name: string; color: string | null; tool: string; what: string; why: string; command: string;
   for_good: boolean; until: number | null; answerable: boolean; pressing: boolean; trouble: string;
 };
 
@@ -11,10 +11,14 @@ const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b
 /** The command letter by letter: what a page would hide or turn round is shown by its number. */
 export const plainly = (text: string) => text.replace(HIDDEN, (c) => `⟨${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 
-/** Who asks and what for, in one sentence. */
-export function asks({ what, tool }: Pick<Question, "what" | "tool">) {
+/** Whose words come next. Only a permission is answered here; the rest is said in its terminal. */
+export const says = (kind: string) => (({ permission: "wants to:", question: "asks you:", auth: "needs you to sign in:" }) as Record<string, string>)[kind] ?? "waits for you:";
+
+/** What for, in one sentence. */
+export function asks({ what, tool, kind }: Pick<Question, "what" | "tool"> & { kind?: string }) {
   const said = plainly(what).trim().replace(/[.\s]+$/, "");
-  return said || (tool === "Bash" ? "Run a command it did not describe" : `Use “${tool}”`);
+  if (said || (kind && kind !== "permission")) return said || "Look in its terminal";
+  return tool === "Bash" ? "Run a command it did not describe" : tool ? `Use “${tool}”` : "Do something that only its terminal shows";
 }
 
 /** The command as it stands there unasked: whole when it is short, else how it begins and what the rest is called. */

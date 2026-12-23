@@ -73,6 +73,8 @@ import {
   isWatched,
   isAtHome,
   readHcTerminalStates,
+  hcTerminalStates,
+  HC_ENV,
   readHcNow,
   subscribeMatrixEvents,
   readRunningHcTerminals,
@@ -91,7 +93,7 @@ import { createSpaceManager } from "./spaces.mjs";
 import { createAnswers } from "./answers.mjs";
 import { spoken } from "../web/app/src/said.ts";
 import { createCanvas } from "./canvas.mjs";
-import { createCrew } from "./crew.mjs";
+import { colorFor, createCrew } from "./crew.mjs";
 import { callsIn } from "../web/app/src/called.ts";
 import { createPreviews } from "./previews.mjs";
 import { createProofs } from "./proofs.mjs";
@@ -100,6 +102,9 @@ import { createEstimates, progressOf } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
+import { askedFor } from "./asked.mjs";
+import { createAttention } from "./attention.mjs";
+import { createHcLive, pressIn, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
 import { createComputers } from "./computers.mjs";
 import { createPeople } from "./people.mjs";
@@ -113,6 +118,7 @@ import { createCardAnswers } from "./card-answers.mjs";
 import { createPractice } from "./practice.mjs";
 import { createKernel } from "./kernel.mjs";
 import { createDoors } from "./doors.mjs";
+import { createFiles } from "./files.mjs";
 import { createOutside } from "./outside.mjs";
 import { createNotes } from "./notes.mjs";
 import { currentVersion } from "./version.mjs";
@@ -216,7 +222,8 @@ const questions = createQuestions({
   file: PRACTICE ? null : path.join(STATE_DIR, "questions.jsonl"),
   onEvent: (evt) => broadcastMatrixEvent(evt),
   onLate: () => {}, // nobody answered for a minute: telling the owner outside of Void (WhatsApp, a push to the phone) belongs here
-  whoIs: async (agent) => {
+  whoIs: async (agent, terminal) => {
+    if (terminal) return whoseTerminal(terminal);
     if (!agent) { const s = copilotManager.getState(); return s && { name: s.name, color: s.color }; }
     const one = (await crew.list()).find((a) => a.id === agent);
     return one && { name: one.title, color: one.color };
@@ -288,7 +295,7 @@ const overseers = createOverseers({
     if (card) things.setAnswer(card.id, { to: overseers.get(to)?.name ?? to, at, text, state: "delivered" });
   },
   onEvent: () => { showOverseers(); broadcastMatrixEvent({ type: "crew" }); },
-  terminals: readHcNow,
+  terminals: async () => terminalsNow() ?? readHcNow(),
   watched: () => listConnectedUiClients().length > 0,
   worn: async () => (await crew.list()).map((a) => a.color),
   copilot: () => { const c = copilotManager.getState(); return c ? ["copilot", c.id, c.name] : []; },
@@ -304,6 +311,40 @@ const overseers = createOverseers({
       .map((m) => ({ id: m.id, at: new Date(m.ts).toISOString(), from: m.sender_name, from_id: m.sender_id, text: m.text, ...(m.visitor && { visitor: true }) })),
   },
 });
+/** Whose terminal it is: who leads a project there, else what `hc` calls it. */
+function whoseTerminal(address) {
+  const lead = overseers.ships().find((o) => o.hc === address);
+  if (lead) return { name: lead.title, color: lead.color };
+  const t = hcLive?.get(address), far = address.includes("/") ? ` on ${address.split("/")[0]}` : "";
+  const called = [t?.name, t?.labels?.where, t?.labels?.purpose, t?.title].find((v) => typeof v === "string" && v.trim()) ?? address;
+  return { name: `${called.trim().slice(0, 60)}${far}`, color: colorFor(address, []) };
+}
+/** Not the copilot's own terminal, which says itself what it asks, nor those of Void's own agents. */
+const isOthers = (t) => t.address !== copilotManager.getState()?.hc_id && !/^void-(copilot|purpose)-/.test(t.name ?? "");
+const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : createHcLive({
+  env: HC_ENV,
+  onAll: (all) => attention?.all(all),
+  onChange: (t, before, how) => {
+    const { address } = t ?? before;
+    attention?.change(t, before, how);
+    if (t?.status?.state !== before?.status?.state) overseers.look();
+    questions.waits(address, t && isOthers(t) ? t : null, { screen: () => screenOf(address, HC_ENV), press: (key, may) => pressIn(address, key, may, { env: HC_ENV }),
+      ...(!address.includes("/") && t?.labels?.["revive.session"] && { record: () => askedFor(CLAUDE_DIR, t.labels["revive.session"]) }) });
+  },
+  onBeat: () => { void questions.beat(); attention?.look(); },
+  onAway: () => questions.away(),
+});
+/** What the copilot sees of them all, and what wakes it. */
+const attention = hcLive && createAttention({
+  file: path.join(STATE_DIR, "attention.json"), live: hcLive, mine: () => copilotManager.getState()?.hc_id ?? null,
+  leads: () => overseers.leads(), cards: () => things.list("task"), mayWake: overseers.mayWake,
+  tell: (text) => copilotManager.tell("agents", text),
+});
+/** What the stream knows, as `readHcNow` gives it. A computer answers while a terminal of it is there. */
+function terminalsNow() {
+  const all = hcLive?.all();
+  return all ? { machines: Object.fromEntries(all.filter((t) => t.address.includes("/")).map((t) => [t.address.split("/")[0], "connected"])), terminals: Object.fromEntries(all.map((t) => [t.address, t.status?.state ?? "idle"])) } : null;
+}
 /** Somebody of the crew is known by their name and in their color from the start, before their own line to Void is there. */
 function shows({ id, name, color, ...more }) {
   const was = getActor(id);
@@ -335,12 +376,13 @@ pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, previews, terminals: readHcTerminalStates, watched: isWatched });
+if (!practice) void pluginHost.bring({ things, crew, previews, terminals: async () => (hcLive?.all() ? hcTerminalStates({ terminals: hcLive.all().map((t) => ({ ...t, where: t.labels?.where })) }) : readHcTerminalStates()), watched: isWatched });
 
 if (!practice) pluginHost.connect({
   ready: () => Boolean(copilotManager.getState()?.conversation_id),
   hand: (turn) => copilotManager.pass(turn),
-  tell: (text) => copilotManager.tell("WhatsApp", text),
+  tell: (text, from) => copilotManager.tell(from, text),
+  broadcast: (evt) => broadcastMatrixEvent(evt, null),
   ownerName: () => copilotManager.getState()?.owner_name || OWNER_NAME,
   // By the voice service Void hears its own person with, when that is on.
   transcribe: async (bytes, contentType) => (pluginHost.isEnabled("alexandria-voice", "stt") && (await pluginHost.get("alexandria-voice").transcribeAudioBuffer(bytes, { contentType })).text) || null,
@@ -927,13 +969,13 @@ const TOOLS = [
   {
     name: "void_sense",
     description:
-      "Perceive live Void Matrix state and camera (zero-shot readback). Use scope='world' for rooms + dead-reckoned actor coordinates, 'actors' for positions/arrival ETA, 'viewport' for live Chrome Matrix camera/panels/rendered actor poses, 'screenshot' for a real PNG capture of the Matrix window, or 'clients' for connected browser tabs.",
+      "Perceive live Void Matrix state and camera (zero-shot readback). Use scope='world' for rooms + dead-reckoned actor coordinates, 'actors' for positions/arrival ETA, 'viewport' for live Chrome Matrix camera/panels/rendered actor poses, 'screenshot' for a real PNG capture of the Matrix window, 'clients' for connected browser tabs, or 'agents' for the owner's copilot alone: the overseers and every agent a card names, who works, who waits for what and since when, who stopped. It costs nothing to read; Void wakes the copilot by itself when somebody must act.",
     inputSchema: {
       type: "object",
       properties: {
         scope: {
           type: "string",
-          enum: ["world", "viewport", "actors", "rooms", "screenshot", "clients"],
+          enum: ["world", "viewport", "actors", "rooms", "screenshot", "clients", "agents"],
           description: "What to sense (default: 'world' — includes actors and rooms).",
         },
         actor_id: {
@@ -1005,18 +1047,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'history' says what things were over time, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'proof' hands in a picture, a short silent video or a page that shows a finished task's real result, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them. WhatsApp: words that begin [WhatsApp · …] came from there, and only 'whatsapp_send' answers there; 'whatsapp' shows the chosen chats and what was said, 'whatsapp_follow' chooses a chat (only when asked).",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'history' says what things were over time, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'proof' hands in a picture, a short silent video or a page that shows a finished task's real result, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them. WhatsApp: words that begin [WhatsApp · …] came from there, and only 'whatsapp_send' answers there; 'whatsapp' shows the chosen chats and what was said, 'whatsapp_follow' chooses a chat (only when asked). Your human's other computers: 'computers' lists them and the agents on each, 'computer_add' and 'computer_remove' ask your human for one more or one less, and only their press does it. 'add_device' and 'add_person' ask them to let in a phone or computer of theirs, or somebody else.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "proof", "thing_remove", "kind_define", "whatsapp", "whatsapp_send", "whatsapp_follow", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "proof", "thing_remove", "kind_define", "whatsapp", "whatsapp_send", "whatsapp_follow", "computers", "computer_add", "computer_remove", "add_device", "add_person", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1106,6 +1148,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     /* ---- v2 Zero-Shot Pilot Tools ---- */
     case "void_sense": {
       const scope = args.scope || "world";
+      if (scope === "agents") return !ownCopilot(actor, meta) ? NOT_YOURS : attention?.picture() ?? { ok: false, error: "no_hc", message: "There is no hc here to know them from." };
       if (scope === "clients") {
         return { ok: true, kind: "api_read", clients: listConnectedUiClients() };
       }
@@ -1851,6 +1894,8 @@ if (process.argv.includes("--stdio")) {
     return "application/octet-stream";
   };
 
+  const files = createFiles({ built: path.join(MATRIX_DIR, "dist"), typeOf: mimeFor });
+
   // Everything needs a login except these.
   const OPEN_ROUTES = new Set([
     "/health", "/signin", "/favicon.ico", "/api/sdk/void.d.ts",
@@ -2016,7 +2061,7 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/voice-capture.js") {
         const full = path.join(MATRIX_DIR, "voice-capture.js");
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } });
+          return files.serve(req, full, { ...corsHeaders });
         }
       }
       if (url.pathname.startsWith("/matrix/")) {
@@ -2025,23 +2070,23 @@ if (process.argv.includes("--stdio")) {
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
           // The frame every face is drawn in belongs to nobody, even when somebody opens it by its address.
           const alone = full === path.join(MATRIX_DIR, "dist/face.html") && { "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer" };
-          const worker = rel === "app/worker.js" && { "Service-Worker-Allowed": "/matrix" }; // for the page, not only for its folder
+          const worker = rel === "app/worker.js" && { "Service-Worker-Allowed": "/matrix", "Cache-Control": "no-store" }; // for the page, not only for its folder
           const framedBy = full === path.join(MATRIX_DIR, "index.html") && doors?.framedBy(human); // the page by its file's name is still the page
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store", ...alone, ...worker, ...(framedBy && { "Content-Security-Policy": framedBy }) } });
+          return files.serve(req, full, { ...corsHeaders, ...alone, ...worker, ...(framedBy && { "Content-Security-Policy": framedBy }) });
         }
       }
       if (url.pathname.startsWith("/ds/")) {
         const rel = url.pathname.slice("/ds/".length).replace(/\.\./g, "");
         const full = path.join(MATRIX_DIR, "ds", rel);
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store" } });
+          return files.serve(req, full, { ...corsHeaders });
         }
       }
       if (url.pathname.startsWith("/vendor/xterm/")) {
         const rel = url.pathname.slice("/vendor/xterm/".length).replace(/\.\./g, "");
         const full = path.join(XTERM_DIR, rel);
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "public, max-age=86400" } });
+          return files.serve(req, full, { ...corsHeaders });
         }
       }
 
@@ -2746,7 +2791,7 @@ if (process.argv.includes("--stdio")) {
     },
   };
 
-  const answer = async (req, srv) => outside.closeUp(await away.admit(req, srv, handleHttpRequest), URL.canParse(req.url) ? new URL(req.url).pathname : "");
+  const answer = async (req, srv) => await files.lighten(req, outside.closeUp(await away.admit(req, srv, handleHttpRequest), URL.canParse(req.url) ? new URL(req.url).pathname : ""));
   const server = Bun.serve({
     hostname: HOST,
     port: PORT,

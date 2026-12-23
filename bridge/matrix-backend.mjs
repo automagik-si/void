@@ -19,7 +19,7 @@ import { callsIn } from "../web/app/src/called.ts";
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
 const DEFAULT_OWNER_ID = (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase();
-const HC_ENV = {
+export const HC_ENV = {
   ...process.env,
   PATH: `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ""}`,
   HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET || `/run/user/${process.getuid?.() ?? 1000}/herdr-core/default.sock`,
@@ -1344,7 +1344,9 @@ export function hcTerminalStates(data) {
   return (Array.isArray(rows) ? rows : []).filter((t) => !t?.state || t.state === "live").map((t) => {
     const id = String(t?.address || t?.id || "");
     const title = [t?.name, t?.labels?.purpose, t?.label, t?.where].find((v) => typeof v === "string" && v.trim()) || id;
-    return { id, title, state: t?.status === "working" || t?.status === "done" ? t.status : "idle", where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
+    // `hc ls` gives the word alone, its events the whole status and what still runs beneath it.
+    const said = t?.status?.state ?? t?.status, state = ["done", "idle"].includes(said) && Object.values(t?.records ?? {}).some((r) => r?.state === "working") ? "working" : said;
+    return { id, title, state: state === "working" || state === "done" ? state : "idle", ...(["blocked", "error"].includes(state) && { stands: state }), where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
   }).filter((t) => t.id);
 }
 

@@ -13,7 +13,8 @@
  *   which only the owner does, with a button of the page, and
  *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
  *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
- * - `connect(ctx)` is called once and may keep something open outside Void; it asks `ctx.on()` before each step.
+ * - `connect(ctx)` is called once and may keep something open outside Void; it asks `ctx.on()` before each step. `ctx.tell(text)`
+ *   are words for the copilot, with the plugin's name before them.
  *   `ops` ({ name: (params) => answer }) are operations of void_view, for the owner's own copilot alone (plugins/omni).
  */
 
@@ -295,7 +296,7 @@ export async function createPluginHost({
 
   function connect(ctx) {
     for (const p of registry.values()) {
-      try { p.connect?.({ ...ctx, stateDir, on: () => isEnabled(p.id) }); } catch (err) { console.error(`[void-plugins] ${p.id}: ${err.message}`); }
+      try { p.connect?.({ ...ctx, tell: (text) => ctx.tell(text, p.name), stateDir, on: () => isEnabled(p.id) }); } catch (err) { console.error(`[void-plugins] ${p.id}: ${err.message}`); }
     }
   }
 

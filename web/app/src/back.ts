@@ -37,7 +37,7 @@ export function useWayBack(inside: boolean, out: () => void) {
 }
 
 /** What the scripts of the page open themselves (web/matrix): whether it is, and the button that closes it. */
-const PLACES: [string, string][] = [["#term-sheet:not([hidden])", "#btn-term-close"], ["#pair-modal:not([hidden])", "#btn-pair-close"], [".pf-reader:not([hidden])", ".pf-reader > .pf-close"], ["body[data-workbench]", "#btn-workbench"]];
+const PLACES: [string, string][] = [["#term-sheet:not([hidden])", "#btn-term-close"], [".pf-reader:not([hidden])", ".pf-reader > .pf-close"], ["body[data-workbench]", "#btn-workbench"]];
 if (typeof document !== "undefined") {
   addEventListener("popstate", () => {
     if (ours) return stepped();
@@ -54,7 +54,7 @@ if (typeof document !== "undefined") {
   };
   const seen = new MutationObserver(look);
   seen.observe(document.body, { attributeFilter: ["data-workbench"] });
-  for (const e of document.querySelectorAll("#term-sheet, #pair-modal, .pf-reader")) seen.observe(e, { attributeFilter: ["hidden"] });
+  for (const e of document.querySelectorAll("#term-sheet, .pf-reader")) seen.observe(e, { attributeFilter: ["hidden"] });
   look();
   settle(); // a page that was loaded again begins with nothing open
 }

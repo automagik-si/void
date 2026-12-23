@@ -82,10 +82,10 @@ try {
   const one = [await chat(), Boolean(await card()), await steps()];
   await back();
   await check("back closes the chat first, then the card it was opened from, and stays in Void", both.join() === "true,true,2" && one.join() === "false,true,1" && !(await card()) && (await steps()) === 0 && (await js("location.href")) === AT, [both, one, await card(), await steps()]);
-  await run(`document.querySelector("#btn-pair").click()`); await Bun.sleep(200);
-  const pair = await steps();
+  await run(`document.querySelector("#btn-workbench").click()`); await Bun.sleep(200);
+  const bench = await steps();
   await back();
-  await check("and what the page opens by itself", pair === 1 && (await js(`document.querySelector("#pair-modal").hidden`)), pair);
+  await check("and what the page opens by itself", bench === 1 && !(await js(`document.body.hasAttribute("data-workbench")`)), bench);
   await run(`document.querySelector(".rm-handle").click()`); await Bun.sleep(400);
   const shared = await room();
   await run(`document.querySelector("#void-room .cs-fold").click()`); await Bun.sleep(500);

@@ -1,0 +1,38 @@
+/* "Add a device or a person": the one place (add.js), and what stands behind each way (phone.js, people.js, share.js, computers.tsx). */
+#add-panel { width:min(380px,calc(100vw - 28px)); max-height:calc(100dvh - 40px); box-sizing:border-box; margin:auto; padding:18px 22px 22px; border:0; border-radius:25px; overflow:auto; background:var(--surface); color:var(--space-ink); box-shadow:var(--lift); font:15px/1.45 "DM Sans",system-ui,sans-serif; overflow-wrap:anywhere; }
+#add-panel::backdrop { background:rgb(12 10 20 / .28); }
+#add-panel :is([hidden], #share.off) { display:none; }
+#add-panel > header { display:flex; align-items:center; gap:6px; min-height:44px; }
+#add-title { flex:1; margin:0; font-size:21px; font-weight:600; }
+#add-panel > header button { display:grid; place-items:center; width:44px; height:44px; margin:0 -10px; padding:0; border:0; border-radius:14px; background:none; color:var(--space-muted); cursor:pointer; }
+#add-panel svg:not(.add-code) { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#add-back + #add-title { margin-left:4px; } #add-back[hidden] + #add-title { margin-left:0; }
+#add-panel nav { display:grid; gap:10px; margin-top:10px; }
+#add-panel nav button { display:flex; align-items:center; gap:14px; min-height:62px; padding:0 18px; border:0; border-radius:18px; background:var(--vc-soft); color:var(--space-ink); font:600 16px/1.3 "DM Sans",sans-serif; text-align:left; cursor:pointer; }
+#add-panel nav svg { flex:none; width:28px; height:28px; color:var(--space-accent); }
+#add-panel :is(nav button, .quiet-pill):hover { background:color-mix(in srgb, var(--space-accent) 16%, var(--vc-soft)); }
+#add-panel button:focus-visible { outline:2px solid var(--space-accent); outline-offset:2px; }
+#add-panel p { margin:10px 0 0; } #add-panel p:empty { display:none; } #add-say { color:var(--space-muted); }
+#add-panel :is(.add-yes, #share form button) { width:100%; min-height:48px; margin-top:4px; padding:10px 16px; border:0; border-radius:16px; background:var(--space-accent); color:#0d1b20; font:600 16px/1.3 "DM Sans",sans-serif; cursor:pointer; }
+:root[data-theme="day"] #add-panel :is(.add-yes, #share form button) { color:#fff; } #add-panel .add-yes:disabled { opacity:.5; }
+#add-panel .quiet-pill { width:100%; min-height:48px; margin-top:12px; border-radius:16px; background:var(--vc-soft); color:var(--space-ink); font:600 15px/1.3 "DM Sans",sans-serif; justify-content:center; }
+/* A camera needs dark on light with a border, by day and by night. */
+#add-panel .add-code { display:block; width:100%; max-width:264px; margin:8px auto 0; border-radius:14px; background:#fff; }
+#phone p { text-align:center; } #phone p + p { color:var(--space-muted); } #phone b { color:var(--space-ink); }
+#phone p button { border:0; padding:0; background:none; color:var(--space-accent); font:inherit; text-decoration:underline; cursor:pointer; }
+#add-panel form { display:grid; gap:14px; margin-top:8px; }
+#add-panel form label { display:grid; gap:5px; font-weight:600; }
+#add-panel :is(input:not([type=radio]), select) { width:100%; min-width:0; min-height:46px; box-sizing:border-box; padding:8px 12px; border:0; border-radius:14px; background:var(--vc-soft); color:inherit; font:400 16px "DM Sans",sans-serif; }
+#people fieldset { border:0; padding:0; margin:0; } #people legend { padding:0; font-weight:600; }
+#people fieldset label { grid-template-columns:auto 1fr; align-items:center; column-gap:10px; min-height:44px; } #people fieldset span { grid-column:2; font-weight:400; color:var(--space-muted); }
+#people div input { margin:14px 0 8px; }
+#add-panel ul { margin:14px 0 0; padding:0; list-style:none; } #add-panel li { display:flex; justify-content:space-between; align-items:center; gap:10px; min-height:44px; } #add-panel li button { flex:none; white-space:nowrap; }
+@media (max-width:780px) { #add-title { font-size:18px; } #add-panel :is(li button, p button) { min-height:44px; } }
+/* What fits what one types (add.js, suggest). */
+#add-panel .add-known { margin:-6px 0 0; } #add-panel .add-known:empty { display:none; } #add-panel form .add-known li + li { margin-top:6px; }
+#add-panel .add-known button { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; min-height:46px; padding:6px 14px; border:0; border-radius:14px; background:color-mix(in srgb, var(--space-accent) 9%, var(--surface)); color:var(--space-ink); font:500 15px/1.3 "DM Sans",sans-serif; text-align:left; cursor:pointer; white-space:normal; flex:1; }
+#add-panel .add-known button:hover { background:color-mix(in srgb, var(--space-accent) 20%, var(--surface)); } #add-panel .add-known small { display:block; color:var(--space-muted); font-size:13px; } #add-panel .add-known b { flex:none; color:var(--space-accent); }
+#add-panel a { color:var(--space-accent); }
+/* The button that leads here, in one's profile. */
+#profile-panel #btn-add.quiet-pill { margin-top:14px; background:var(--space-accent); color:#0d1b20; } :root[data-theme="day"] #profile-panel #btn-add.quiet-pill { color:#fff; }
+#profile-panel #btn-add.quiet-pill:hover { background:color-mix(in srgb, var(--space-accent) 84%, var(--space-ink)); }

@@ -7,16 +7,60 @@
  *
  * Right before that the screen is read again. It must show the same whole command of the same agent, untouched, as the only
  * known question that looks like it. Otherwise nothing is pressed. Nothing here ever answers by itself.
+ *
+ * Every other terminal of the owner is heard through `hc`, which says at once that one waits and mostly for what (`waits`). What is
+ * shown and pressed there is what its own screen says. A command taller than its terminal is
+ * taken from the program's own record, when exactly one there ends as the screen does. What cannot be known whole is only shown.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { isOwner } from "./roles.mjs";
 
-const EVERY_MS = 500, UNSEEN_MS = 60_000, ODD_MS = 1500, LATE_MS = 60_000, BACK_MS = 5000;
+const SETTLE_MS = 1200, EVERY_MS = 500, UNSEEN_MS = 60_000, ODD_MS = 1500, LATE_MS = 60_000, BACK_MS = 5000;
+/** "/ tmp" is not "/tmp"; only how many spaces or lines are between two words does not count, because `hc` does not say it. */
+const spaced = (s) => String(s ?? "").trim().split(/\s+/).join(" ");
 const squeeze = (s) => String(s ?? "").replace(/\s+/g, "");
 
+/**
+ * The lines of a command as they were before a terminal of `cols` wrapped them, as far as that is certain; else as they stand there.
+ * `words` is the same command with every line break and space as one space, when `hc` said it.
+ */
+function unwrapped(rows, cols, words) {
+  if (!cols) return rows.join("\n");
+  const room = cols - 4, gaps = new Set();
+  let n = 0;
+  if (words) for (const c of words) { if (/\s/.test(c)) gaps.add(n); else n++; }
+  let out = rows[0] ?? "", seen = squeeze(out).length;
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i], first = /^ (\S+)/.exec(row)?.[1];
+    const goesOn = first ? rows[i - 1].length + 1 + first.length > room : Boolean(words) && /^\S/.test(row) && seen > 0 && !gaps.has(seen);
+    out += (goesOn ? "" : "\n") + row;
+    seen += squeeze(row).length;
+  }
+  return out;
+}
+
+/** Whether `command` ends with exactly these lines of a terminal of `cols`. Fewer than 40 letters say too little. */
+function endsWith(command, rows, cols) {
+  const shown = squeeze(rows.join(""));
+  let at = command.length;
+  for (let n = shown.length; n && at > 0;) if (!/\s/.test(command[--at])) n--;
+  const its = command.slice(at);
+  return shown.length >= 40 && squeeze(its) === shown && spaced(unwrapped(rows, cols, its)) === spaced(its);
+}
+
+/** " Bash command · from the … agent". A narrow terminal draws the two beside each other, each in lines of its own. */
+function heading(part, from) {
+  const at = part[from].indexOf("· from the");
+  if (at < 0 || / · from the .+? agent(\s{2,}|$)/.test(part[from])) return { what: part[from].split(/ · |\s{2,}/)[0].trim(), agent: / · from the (.+?) agent(?:\s{2,}|$)/.exec(part[from])?.[1] ?? null, end: from + 1 };
+  let end = from, left = "", right = "";
+  for (; end < part.length && (end === from || /^\s+$|\s{2}$/.test(part[end].slice(0, at)) && part[end].length > at); end++) { left += ` ${part[end].slice(0, at)}`; right += ` ${part[end].slice(at)}`; }
+  const tidy = (s) => s.replace(/\s+/g, " ").trim();
+  return { what: tidy(left), agent: /^· from the (.+?) agent$/.exec(tidy(right))?.[1] ?? "?", end };
+}
+
 /** The question on the screen of Claude Code, or null. `cut`: the terminal is too small to show all of it. */
-export function readQuestion(text) {
+export function readQuestion(text, { cols = null, words = null } = {}) {
   const lines = String(text ?? "").split("\n").map((l) => l.trimEnd());
   // What the program was asked to run stands behind a "│", so it cannot pass for a line of the program itself.
   const ask = lines.findLastIndex((l) => /^ ?Do you want to .*\?$/.test(l));
@@ -29,15 +73,22 @@ export function readQuestion(text) {
   const untouched = options.length === 2 && options[0] === "❯ 1. Yes" && options[1] === "2. No" && under.some((l) => /tab to amend/.test(l));
   const top = lines.slice(0, ask).findLastIndex((l) => /^─{20,}$/.test(l));
   const part = lines.slice(top + 1, ask), rules = part.flatMap((l, i) => (/^╌{20,}$/.test(l) ? [i] : []));
-  if (cut || top < 0 || rules.length !== 2) return { cut: true, untouched };
-  const head = part.findIndex(Boolean), quoted = (from, to) => part.slice(from, to).filter((l) => /^ ?│/.test(l)).map((l) => l.replace(/^ ?│ ?/, ""));
+  const quoted = (from, to) => part.slice(from, to).filter((l) => /^ ?│/.test(l)).map((l) => l.replace(/^ ?│ ?/, "")), yesNo = options.length === 2 && /1\. Yes\b/.test(options[0]) && /2\. No$/.test(options[1]);
+  const reason = quoted((rules.at(-1) ?? -1) + 1).map((l) => l.trim()).join(" ");
+  if (cut || top < 0 || rules.length !== 2) {
+    // The lines of the command that still are there: the ones right above the last rule.
+    const from = rules.length ? part.slice(0, rules.at(-1)).findLastIndex((l) => !/^ ?│/.test(l)) + 1 : 0;
+    return { cut: true, untouched, plain: yesNo, end: rules.length ? quoted(from, rules.at(-1)) : [], above: under.find((l) => /^ *[↑↓] \d+ more/.test(l)) ?? "", reason };
+  }
+  const head = heading(part, part.findIndex(Boolean));
   const left = /\bin (\d+):(\d\d)\b/.exec(part.slice(rules[1] + 1).filter((l) => !/^ ?│/.test(l)).join(" "));
   return {
     cut: false, untouched,
-    agent: / · from the (.+?) agent(?:\s{2,}|$)/.exec(part[head])?.[1] ?? null,
-    description: part.slice(head + 1, rules[0]).map((l) => l.trim()).filter(Boolean).join(" "),
-    command: quoted(rules[0] + 1, rules[1]).join("\n"),
-    reason: quoted(rules[1] + 1).map((l) => l.trim()).join(" "),
+    plain: head.what === "Bash command" && yesNo,
+    agent: head.agent,
+    description: part.slice(head.end, rules[0]).map((l) => l.trim()).filter(Boolean).join(" "),
+    command: unwrapped(quoted(rules[0] + 1, rules[1]), cols, words),
+    reason,
     left: left ? Number(left[1]) * 60 + Number(left[2]) : null,
   };
 }
@@ -72,24 +123,28 @@ const WHY = {
  */
 export function createQuestions({ file = null, onEvent = () => {}, onLate = () => {}, whoIs = async () => null, lateMs = LATE_MS, every = EVERY_MS, backMs = BACK_MS, now = Date.now } = {}) {
   let open = [], terminal = null, timer = null, looking = null, told = "";
+  const called = (q, who) => (q.where && q.type ? `A helper of ${who?.name ?? q.where}` : who?.name);
+  const own = () => open.filter((q) => !q.where), waiting = new Map(); // address -> what `hc` said last of a terminal that waits
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const front = () => open.find((q) => q.on) ?? null;
+  /** One is shown: first what can be answered here. */
+  const front = () => { const there = open.filter((q) => q.on); return there.find((q) => q.pressing) ?? there.find((q) => q.answerable) ?? there[0] ?? null; };
+  const count = () => open.filter((q) => q.on || !q.where).length;
   function tell() {
-    const q = front(), is = q ? JSON.stringify([q.id, q.trouble, q.answerable, q.pressing, q.reason, open.length]) : "";
+    const q = front(), is = q ? JSON.stringify([q.id, q.trouble, q.answerable, q.pressing, q.reason, q.command, q.description, count()]) : "";
     if (is !== told) { told = is; onEvent({ type: "question" }); }
   }
 
   function close(q, answer, by = null) {
     if (!open.includes(q)) return;
     open = open.filter((o) => o !== q);
-    if (file && answer !== "unseen" && !q.unsure) void writeDown(q, answer, by);
+    if (file && answer !== "unseen" && !q.unsure && (!q.where || q.kind === "permission")) void writeDown(q, answer, by);
     tell();
   }
   /** Never the command itself: it can hold a secret. */
   async function writeDown(q, answer, by) {
-    const who = await whoIs(q.agent).catch(() => null), at = (ms) => new Date(ms).toISOString();
-    const row = { asked_at: at(q.at), who: who?.name ?? q.type ?? "copilot", agent: q.agent, tool: q.tool, what: veil(q.description), answer, answered_at: at(now()), by };
+    const who = await whoIs(q.agent, q.where).catch(() => null), at = (ms) => new Date(ms).toISOString();
+    const row = { asked_at: at(q.at), who: called(q, who) ?? q.type ?? "copilot", agent: q.agent, ...(q.where && { terminal: q.where }), tool: q.tool, what: veil(q.description), answer, answered_at: at(now()), by };
     try { fs.appendFileSync(file, `${JSON.stringify(row)}\n`, { mode: 0o600 }); } catch (e) { console.error(`[questions] ${e.message}`); }
   }
 
@@ -97,8 +152,8 @@ export function createQuestions({ file = null, onEvent = () => {}, onLate = () =
   async function look() {
     const from = terminal, text = await from?.screen();
     if (from !== terminal || typeof text !== "string") return;
-    const seen = readQuestion(text), any = seen !== null || asksAnything(text), alike = seen ? open.filter((q) => same(seen, q)) : [];
-    for (const q of [...open]) {
+    const seen = readQuestion(text), any = seen !== null || asksAnything(text), alike = seen ? own().filter((q) => same(seen, q)) : [];
+    for (const q of own()) {
       if (q.pressing) continue; // answer() watches it
       const here = alike.includes(q);
       if (here) {
@@ -107,19 +162,24 @@ export function createQuestions({ file = null, onEvent = () => {}, onLate = () =
         if (alike.length > 1) q.trouble = WHY.twice;
         else if (q.trouble === WHY.twice || q.odd) q.trouble = "";
         q.odd = false;
-      } else if (any && !alike.length && (!seen || seen.cut || q.command === null) && open.find((o) => !o.pressing) === q && now() - q.at >= ODD_MS) {
+      } else if (any && !alike.length && (!seen || seen.cut || q.command === null) && own().find((o) => !o.pressing) === q && now() - q.at >= ODD_MS) {
         // It asks, but Void cannot read there what: the owner hears of it and answers in the terminal.
         Object.assign(q, { on: true, odd: true, answerable: false, missed: 0 });
       } else if (q.on ? ++q.missed >= 2 : now() - q.at > UNSEEN_MS && !any) close(q, q.on ? "in the terminal" : "unseen");
-      if (q.on && !q.late && now() - q.at >= lateMs) { q.late = true; onLate({ id: q.id, agent: q.agent, at: q.at }, Math.round((now() - q.at) / 1000)); }
+      late(q);
     }
     tell();
+  }
+  function late(q) {
+    if (!q.on || q.late || now() - q.at < lateMs) return;
+    q.late = true;
+    onLate({ id: q.id, agent: q.agent, at: q.at }, Math.round((now() - q.at) / 1000));
   }
   const watch = () => (looking ||= look().catch((e) => console.error(`[questions] ${e.message}`)).finally(() => { looking = null; }));
   function keepLooking() {
     if (timer) return;
     void watch();
-    timer = setInterval(() => { if (open.length) void watch(); else { clearInterval(timer); timer = null; } }, every);
+    timer = setInterval(() => { if (own().length) void watch(); else { clearInterval(timer); timer = null; } }, every);
     timer.unref?.();
   }
 
@@ -132,28 +192,86 @@ export function createQuestions({ file = null, onEvent = () => {}, onLate = () =
         open.push({ id: crypto.randomUUID(), agent, type: rec.agent_type ?? null, tool: String(rec.tool_name ?? ""), description: String(rec.tool_input?.description ?? ""), command, input, at: now(), on: false, missed: 0, answerable: false, pressing: false, unsure: false, odd: false, late: false, reason: "", until: null, trouble: "" });
         return keepLooking();
       case "PostToolUse": case "PostToolUseFailure": { // it ran, so it was answered
-        const q = open.find((o) => o.agent === agent && o.tool === rec.tool_name && o.input === input && !o.pressing);
+        const q = own().find((o) => o.agent === agent && o.tool === rec.tool_name && o.input === input && !o.pressing);
         return q && close(q, q.on ? "in the terminal" : "unseen");
       }
       case "Stop": case "StopFailure": case "SessionStart":
-        if (!agent) for (const q of open.filter((o) => !o.agent && !o.pressing)) close(q, q.on ? "in the terminal" : "unseen");
+        if (!agent) for (const q of own().filter((o) => !o.agent && !o.pressing)) close(q, q.on ? "in the terminal" : "unseen");
     }
   }
   /** The program ended, and its questions with it. */
   function clear() {
-    for (const q of [...open]) if (!q.pressing) close(q, q.on ? "the program ended" : "unseen");
+    for (const q of own()) if (!q.pressing) close(q, q.on ? "the program ended" : "unseen");
     terminal = null;
   }
+
+  // ---- Every other terminal ----
+  /** What stands there is the question the owner saw: every word of it, and who asks. */
+  const isIt = (seen, q) => (seen?.cut ? Boolean(q.seen?.cut) && seen.plain && ["end", "above", "reason"].every((k) => String(seen[k]) === String(q.seen[k])) : isWhole(seen, q));
+  const isWhole = (seen, q) => Boolean(seen) && seen.plain && spaced(seen.command) === spaced(q.seen?.command) && ["agent", "description", "reason"].every((k) => squeeze(seen[k]) === squeeze(q.seen?.[k]));
+  /** The one command of its program's own record that ends as the terminal shows, or null: none, or more than one. */
+  async function recorded(q, seen) {
+    if (!seen?.cut || !seen.plain || !q.from.record) return null;
+    const its = (await q.from.record().catch(() => [])).filter((r) => endsWith(r.command, seen.end, q.cols) && (q.words === null || spaced(q.words) === spaced(r.command)));
+    return its.length === 1 ? its[0] : null;
+  }
+  const readHere = (q, text) => readQuestion(text, { cols: q.cols, words: q.words });
+  /**
+   * `hc` told how a terminal is: `t` as hc-live.mjs has it, or null with only its address when it is gone. While it waits for somebody there is
+   * one question of it; another state, or other words, end that one.
+   */
+  function waits(address, t, from) {
+    const is = t?.status?.state === "blocked" ? JSON.stringify([t.status_ms, t.status.kind, t.status.msg]) : "", was = open.find((q) => q.where === address);
+    if (is) waiting.set(address, { t, from }); else waiting.delete(address);
+    if (was && was.is === is) { was.cols = t.cols; return; }
+    if (was) { was.over = true; if (!was.pressing) close(was, was.on || was.seen ? "in the terminal" : "unseen"); }
+    if (is && !was?.pressing) ask(address, t, from);
+  }
+  function ask(address, t, from, settle = SETTLE_MS) {
+    const { kind = null, msg = "" } = t.status, [, tool = "", words = null] = kind === "permission" ? /^approve ([^:]{1,80}): (.*)$/s.exec(msg ?? "") ?? [] : [];
+    const q = { id: crypto.randomUUID(), where: address, from, is: JSON.stringify([t.status_ms, t.status.kind, t.status.msg]), kind: kind ?? "other", words, cols: t.cols, settle: kind === "permission" ? settle : 0, seen: null, agent: null, type: null, tool, at: now(), on: false, missed: 0,
+      description: kind === "permission" ? "" : String(msg ?? "").replace(/^answer: /, ""), command: words, input: "null", answerable: false, pressing: false, unsure: false, over: false, late: false, reason: "", until: null, trouble: "" };
+    open.push(q);
+    void (async () => { while (open.includes(q) && !q.on && !q.over && q.missed < 2) { await lookThere(q); if (!q.on) await pause(every / 2); } })();
+  }
+  /** Reads its screen: as it opens until something can be shown, then only when `hc` gives a sign of life or somebody presses. */
+  async function lookThere(q) {
+    const text = await q.from.screen().catch(() => null);
+    if (!open.includes(q) || q.pressing || q.over) return;
+    if (typeof text !== "string") { // its computer does not answer
+      if (++q.missed >= 2) Object.assign(q, { on: false, answerable: false });
+      return tell();
+    }
+    q.missed = 0;
+    const seen = q.kind === "permission" ? readHere(q, text) : null, whole = q.record && isIt(seen, q) ? q.record : await recorded(q, seen);
+    if (!open.includes(q) || q.pressing || q.over) return;
+    if (seen && !seen.cut && seen.plain && seen.command && (q.words === null || spaced(q.words) === spaced(seen.command))) {
+      if (q.seen && !isIt(seen, q)) { // another one stands there
+        close(q, "in the terminal");
+        const w = waiting.get(q.where);
+        return w && ask(q.where, w.t, w.from);
+      }
+      Object.assign(q, { seen, command: seen.command, description: seen.description, type: seen.agent, tool: "Bash", reason: seen.reason, until: seen.left === null ? null : q.until ?? now() + seen.left * 1000, on: true, answerable: !q.unsure });
+    } else if (whole) Object.assign(q, { seen, record: whole, command: whole.command, description: whole.description, type: whole.helper ? "helper" : null, tool: "Bash", reason: seen.reason, on: true, answerable: !q.unsure });
+    else if (q.seen && !asksAnything(text)) q.on = false; // answered there, and `hc` is about to say so
+    else if (q.seen || now() - q.at >= q.settle) Object.assign(q, { on: true, answerable: false });
+    late(q);
+    tell();
+  }
+  /** `hc` gave a sign of life. What waits is looked at once more: another computer can go silent without a word. */
+  const beat = () => Promise.all(open.filter((q) => q.where && !q.pressing).map(lookThere));
+  /** Nothing is known of the other terminals. */
+  function away() { waiting.clear(); for (const q of open.filter((o) => o.where)) { q.over = true; if (!q.pressing) close(q, "unseen"); } }
 
   /** What the owner's page shows: one question at a time, as the terminal does. */
   async function list() {
     const q = front();
     if (!q) return { ok: true, question: null, more: 0 };
-    const who = await whoIs(q.agent).catch(() => null);
+    const who = await whoIs(q.agent, q.where).catch(() => null);
     return {
-      ok: true, more: open.length - 1,
+      ok: true, more: count() - 1,
       question: {
-        id: q.id, agent: q.agent, name: who?.name ?? "An agent", color: who?.color ?? null, tool: q.tool, what: q.description, why: q.reason, command: q.command ?? JSON.stringify(JSON.parse(q.input), null, 2),
+        id: q.id, agent: q.agent, where: q.where ?? null, kind: q.kind ?? "permission", name: called(q, who) ?? "An agent", color: who?.color ?? null, tool: q.tool, what: q.description, why: q.reason, command: q.command ?? (q.where ? "" : JSON.stringify(JSON.parse(q.input), null, 2)),
         for_good: isForGood(q.command, q.reason), until: q.until, answerable: q.answerable, pressing: q.pressing, trouble: q.trouble,
       },
     };
@@ -170,35 +288,50 @@ export function createQuestions({ file = null, onEvent = () => {}, onLate = () =
     tell();
     let why = "";
     const may = (text) => {
-      const seen = readQuestion(text), alike = seen ? open.filter((o) => same(seen, o)) : [];
+      if (q.where) {
+        const seen = readHere(q, text);
+        why = q.over || !isIt(seen, q) ? "changed" : !seen.untouched ? "touched" : seen.left !== null && seen.left < 4 ? "ending" : "";
+        return !why;
+      }
+      const seen = readQuestion(text), alike = seen ? own().filter((o) => same(seen, o)) : [];
       why = !alike.includes(q) ? "changed" : alike.length > 1 ? "twice" : !seen.untouched ? "touched" : seen.left !== null && seen.left < 4 ? "ending" : "";
       return !why;
     };
-    const on = terminal, pressed = await on.press(allow ? "\r" : "\x1b", may).catch(() => false);
+    const on = q.where ? q.from : terminal;
+    if (q.record && (await recorded(q, q.seen))?.id !== q.record.id) why = "changed"; // another one ends the same by now, or it ran
+    const pressed = !why && await on.press(allow ? "\r" : "\x1b", may).catch(() => false);
     if (!pressed) {
       Object.assign(q, { pressing: false, trouble: WHY[why || "terminal"] });
+      const { trouble } = q;
+      if (q.over) goOn(q, "in the terminal"); else if (q.where) void lookThere(q); else void watch();
       tell();
-      void watch();
-      return fail(409, why || "terminal", q.trouble);
+      return fail(409, why || "terminal", trouble);
     }
     // Read back that it left. It is never pressed a second time.
     for (const end = now() + backMs; now() < end; await pause(80)) {
       const text = await on.screen().catch(() => null), seen = readQuestion(text);
-      if (typeof text !== "string" || (seen ? seen.cut || same(seen, q) : asksAnything(text))) continue;
-      close(q, allow ? "allowed" : "refused", by);
-      void watch();
+      if (!q.over && (typeof text !== "string" || (q.where ? asksAnything(text) && (!seen || (seen.cut && !q.record) || isIt(readHere(q, text), q)) : seen ? seen.cut || same(seen, q) : asksAnything(text)))) continue;
+      if (q.where) goOn(q, allow ? "allowed" : "refused", by); else { close(q, allow ? "allowed" : "refused", by); void watch(); }
       return { ok: true, answer: allow ? "allowed" : "refused" };
     }
     q.pressing = false;
-    if (terminal !== on) { close(q, "the program ended", by); return fail(410, "gone", WHY.gone); }
+    if (!q.where && terminal !== on) { close(q, "the program ended", by); return fail(410, "gone", WHY.gone); }
     Object.assign(q, { unsure: true, answerable: false, trouble: WHY.unsure });
     if (file) void writeDown(q, `pressed ${allow ? "allow" : "do not allow"}, not sure that it arrived`, by);
     tell();
     return fail(502, "unsure", WHY.unsure);
   }
 
+  /** Its terminal can ask the next thing already. */
+  function goOn(q, how, by) {
+    q.pressing = false;
+    close(q, how, by);
+    const w = waiting.get(q.where);
+    if (w) ask(q.where, w.t, w.from, q.over ? SETTLE_MS : 5000); // `hc` may still tell of the one just answered
+  }
+
   return {
-    heard, clear, list, answer,
+    heard, clear, list, answer, waits, beat, away,
     /** /api/questions. Only a page the owner is signed in to, and an answer only from such a page itself. */
     async handleHttp(req, url, { human = null, publicOrigin = "" } = {}) {
       const route = /^\/api\/questions(\/answer)?$/.exec(url.pathname);
@@ -213,6 +346,6 @@ export function createQuestions({ file = null, onEvent = () => {}, onLate = () =
       if (typeof body?.allow !== "boolean") return reply(fail(400, "bad_answer", "Say whether it is allowed."));
       return reply(await answer(body.id, body.allow, human.id));
     },
-    close() { clearInterval(timer); timer = null; open = []; terminal = null; },
+    close() { clearInterval(timer); timer = null; open = []; terminal = null; waiting.clear(); },
   };
 }

@@ -51,7 +51,7 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
       // Who is in stays as they are until the new link is used.
       all.set(id, had ? { ...had, link, until: Math.max(had.until, link.until) } : { id, login: who, name: called, role, color: personColor(id), since: null, until: link.until, link });
       save();
-      return { ok: true, code, id, until: link.until };
+      return { ok: true, code, id, login: who, until: link.until };
     },
     /** The link was used, on a device of that login: { sid, person }, or null. */
     enter(login, code) {
@@ -64,6 +64,8 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
       const { id, name, role, color, until } = next;
       return { sid: startInvitedSession({ id, name, role, color, login: next.login, until }), until };
     },
+    /** Whether this is the code of a link that works, whoever it is for. It stays as it is. */
+    invites: (code) => typeof code === "string" && [...all.values()].some((p) => p.until > now() && linkOf(p) && same(hash(code), p.link.hash)),
     /** Another device of somebody who is in: as they are now, and until the same day. */
     another(login) {
       const p = known(login);

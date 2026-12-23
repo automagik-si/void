@@ -73,7 +73,7 @@ try {
   const json = async (...a) => (await send(...a)).json();
   const home = { cookie: `void_session=${OWNER}`, origin: here, "content-type": "application/json" };
   const invite = (body, headers = home) => send("/api/people", headers, "POST", { login: BOB, name: "Bob Stone", role: "admin", days: 7, ...body });
-  const enter = (login, code, more) => send("/auth/invite", { ...as(login), ...more }, "POST", { code });
+  const enter = (login, code, more) => send("/add", { ...as(login), ...more }, "POST", { code });
   const cookieOf = (r) => r.headers.get("set-cookie").split(";")[0];
 
   // ---- Who may invite, and whom ----
@@ -88,22 +88,36 @@ try {
   assert.match((await json("/api/people", home)).roles.admin, /open the terminals of this computer and act there as you/);
 
   // ---- The link: for one login, once ----
-  const first = await (await invite()).json(), code = first.link.split("#")[1];
-  assert.ok(first.link.startsWith(`${AWAY}/auth/invite#`) && code.length >= 32 && first.until - Date.now() <= 86_400_000);
+  const first = await (await invite()).json(), code = first.link.split("#person=")[1];
+  assert.ok(first.link.startsWith(`${AWAY}/add#person=`) && code.length >= 32 && first.until - Date.now() <= 86_400_000);
   assert.ok(!read(path.join(state, "people.json")).includes(code), "the link itself is not kept");
   const opened = { ...as(BOB), "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
   delete opened.origin;
-  for (const route of ["/auth/invite", "/matrix"]) assert.match(await (await send(route, opened)).text(), /Come in/, route);
+  for (const route of ["/add", "/auth/invite", "/matrix"]) assert.match(await (await send(route, opened)).text(), /Come in/, route);
   for (const route of ["/api/matrix/world", "/matrix/matrix.js", "/ws/hc/t01", "/mcp", "/chat"]) assert.equal((await send(route, as(BOB))).status, 401, `invited, not in: ${route}`);
   assert.equal(await (await enter(EVE, code)).text(), NO, "somebody else with the link");
-  assert.equal((await enter(LOGIN, code)).headers.get("set-cookie"), null, "the owner with the link");
-  assert.equal((await send("/auth/phone", as(BOB), "POST", { code })).headers.get("set-cookie"), null, "the link as a phone's code");
+  const tried = await enter(LOGIN, code);
+  assert.deepEqual([tried.headers.get("set-cookie"), (await tried.json()).error], [null, "for_them"], "the owner with the link");
+  assert.equal((await (await enter(LOGIN, "x")).json()).error, "code_over");
   for (const more of [{ origin: "https://other.example.test" }, { "tailscale-funnel-request": "?1" }, { "x-forwarded-proto": "http" }, { host: here.slice(7) }]) assert.equal((await enter(BOB, code, more)).status, 403, JSON.stringify(more));
   const nameless = { ...as(BOB) };
   delete nameless["tailscale-user-login"];
-  assert.equal(await (await send("/auth/invite", nameless, "POST", { code })).text(), NO, "no login");
-  assert.equal((await send("/auth/invite", { ...nameless, "x-forwarded-for": "100.64.0.77" }, "POST", { code })).headers.get("set-cookie"), null, "the owner's listed device");
+  assert.equal(await (await send("/add", nameless, "POST", { code })).text(), NO, "no login");
+  assert.equal((await send("/add", { ...nameless, "x-forwarded-for": "100.64.0.77" }, "POST", { code })).headers.get("set-cookie"), null, "the owner's listed device");
   assert.equal((await enter(BOB, `${code}x`)).status, 403, "a wrong code");
+  // Typed by somebody who is told it: for the same login, once, and few tries. The link goes on.
+  const forEve = async () => (await invite({ login: EVE, name: "Eve", days: 1 })).json(), one = await forEve();
+  assert.ok(one.address === AWAY && /^\w{4}-\w{4}$/.test(one.short) && !read(path.join(state, "people.json")).includes(one.short.replace("-", "")));
+  for (const login of [BOB, LOGIN]) assert.equal((await enter(login, one.short)).status, 403, `Eve's letters under ${login}`);
+  assert.equal((await enter(EVE, one.short.toLowerCase())).status, 200, "typed");
+  assert.equal((await enter(EVE, one.short)).status, 403, "typed again");
+  assert.equal((await enter(EVE, one.link.split("#person=")[1])).status, 403, "and its link is used up, too");
+  const two = await forEve();
+  for (let n = 0; n < 5; n++) assert.equal((await enter(EVE, "AAAA-AAAA")).status, 403);
+  assert.equal((await enter(EVE, two.short)).status, 403, "after five wrong ones");
+  const eveIn = await enter(EVE, two.link.split("#person=")[1]);
+  assert.equal(eveIn.status, 200, "the link still opens");
+  await json("/api/people", home, "DELETE", { id: two.id });
   const came = await enter(BOB, code);
   assert.equal(came.status, 200);
   assert.match(came.headers.get("set-cookie"), /^__Host-void_person=[\w-]{32}; Max-Age=604(800|799); Path=\/; HttpOnly; Secure; SameSite=Lax$/);
@@ -119,8 +133,8 @@ try {
   for (const [who, headers, status] of [["another login", as(EVE, cookie), 403], ["the owner's login", as(LOGIN, cookie), 401], ["no login", { ...nameless, cookie }, 403], ["his session as a phone's", as(LOGIN, `__Host-void_phone=${sid}`), 401], ["his session at the computer", { cookie: `void_session=${sid}` }, 401], ["the same by its key", { cookie: `void_session=invited.${sid}` }, 401],
     ["the owner's session under his login", as(BOB, `__Host-void_person=${OWNER}`), 401], ["the owner's cookie under his login", as(BOB, `void_session=${OWNER}`), 401]]) assert.equal((await send("/api/hc/terminals", headers)).status, status, who);
   const phoneCode = (await json("/api/phone", home, "POST")).link.split("#")[1];
-  assert.equal((await send("/auth/phone", bob, "POST", { code: phoneCode })).status, 404, "a phone's code in his hands");
-  const phone = as(LOGIN, cookieOf(await send("/auth/phone", as(LOGIN), "POST", { code: phoneCode })));
+  assert.equal((await send("/add", bob, "POST", { code: phoneCode })).status, 403, "a phone's code in his hands");
+  const phone = as(LOGIN, cookieOf(await send("/add", as(LOGIN), "POST", { code: phoneCode })));
   assert.equal((await json("/api/people", phone)).people.length, 1, "the owner sees him from their phone, too");
   assert.deepEqual([await json("/api/questions", phone), (await send("/api/questions/answer", phone, "POST", { id: "x", allow: true })).status, (await send("/api/questions/answer", { ...phone, origin: here }, "POST", { id: "x", allow: true })).status], [{ ok: true, question: null, more: 0 }, 410, 403], "what the copilot's program asks is answered from the owner's phone, too, and only from its page there");
   assert.equal((await send("/api/hc/terminals", as(BOB, phone.cookie))).status, 401, "the owner's phone's cookie under his login");
@@ -140,11 +154,11 @@ try {
   const devices = (headers = bob) => json("/api/phone", headers);
   assert.deepEqual(await devices(), { ok: true, on: true, signed_in: 0 }, "not the owner's phone, which is in");
   const made = await json("/api/phone", bob, "POST", { login: EVE, id: "owner", role: "owner", days: 30 }), hisCode = made.link.split("#")[1];
-  assert.ok(made.link.startsWith(`${AWAY}/auth/invite#`) && made.address === AWAY && /^\w{4}-\w{4}$/.test(made.short) && made.for_ms === 120_000 && made.qr.length > 20);
+  assert.ok(made.link.startsWith(`${AWAY}/add#`) && made.address === AWAY && /^\w{4}-\w{4}$/.test(made.short) && made.for_ms === 120_000 && made.qr.length > 20);
   const phonesCode = (await json("/api/phone", home, "POST")).link.split("#")[1];
   await invite({ login: EVE, name: "Eve", days: 1 });
-  for (const [who, r] of [["another invited person", enter(EVE, hisCode)], ["she types it", enter(EVE, made.short)], ["the owner", send("/auth/phone", as(LOGIN), "POST", { code: hisCode })], ["the owner types it", send("/auth/phone", as(LOGIN), "POST", { code: made.short })],
-    ["the owner's code under his login", enter(BOB, phonesCode)], ["and at the owner's door", send("/auth/phone", as(BOB), "POST", { code: phonesCode })], ["another website", enter(BOB, hisCode, { origin: "https://other.example.test" })]]) assert.equal((await r).headers.get("set-cookie"), null, who);
+  for (const [who, r] of [["another invited person", enter(EVE, hisCode)], ["she types it", enter(EVE, made.short)], ["the owner", send("/add", as(LOGIN), "POST", { code: hisCode })], ["the owner types it", send("/add", as(LOGIN), "POST", { code: made.short })],
+    ["the owner's code under his login", enter(BOB, phonesCode)], ["another website", enter(BOB, hisCode, { origin: "https://other.example.test" })]]) assert.equal((await r).headers.get("set-cookie"), null, who);
   await json("/api/people", home, "DELETE", { id: (await json("/api/people", home)).people.find((p) => p.login === EVE).id });
   const tablet = await enter(BOB, made.short.toLowerCase()), his2 = as(BOB, cookieOf(tablet));
   assert.equal(tablet.status, 200, "typed on his other device");
@@ -289,7 +303,7 @@ try {
   assert.equal(conversation(), before);
   assert.equal((await send("/api/matrix/say", bob, "POST", { room: "void", thread: talk, text: "x".repeat(4001) })).status, 400);
   // Another admin sees nothing of it, and asks in a talk of their own.
-  const other = as(EVE, cookieOf(await enter(EVE, (await (await invite({ login: EVE, name: "Eve", days: 1 })).json()).link.split("#")[1])));
+  const other = as(EVE, cookieOf(await enter(EVE, (await (await invite({ login: EVE, name: "Eve", days: 1 })).json()).link.split("#person=")[1])));
   assert.ok(!(await (await send(`/api/matrix/world?thread=${talk}`, other)).text()).includes("It forgets"), "another admin");
   assert.equal((await send("/api/matrix/say", other, "POST", { room: "void", thread: talk, text: "x" })).status, 409, "nor writes there");
   assert.deepEqual([await devices(), await json("/api/phone", bob, "DELETE")], Array(2).fill({ ok: true, on: true, signed_in: 0 }), "her device is none of his");
@@ -326,14 +340,14 @@ try {
   assert.ok(!refused.text.includes("attached"));
   await send("/api/matrix/walk", bob, "POST", { x: 40, y: 50 });
   const diary = read(path.join(state, "people-log.jsonl"));
-  for (const did of ["GET /ws/hc/t01", "POST /api/things/act", "POST /api/matrix/say", "POST /api/phone", "POST /auth/invite"]) assert.ok(diary.split("\n").some((l) => l.includes(`"id":"${id}","name":"Bob Stone","did":"${did}"`)), did);
+  for (const did of ["GET /ws/hc/t01", "POST /api/things/act", "POST /api/matrix/say", "POST /api/phone", "POST /add"]) assert.ok(diary.split("\n").some((l) => l.includes(`"id":"${id}","name":"Bob Stone","did":"${did}"`)), did);
   assert.ok(!diary.includes("/api/matrix/walk"), "where he moves is not something he did");
 
   // ---- It outlasts a restart; a second device; and the owner ends it all at once, from their phone ----
-  const second = as(BOB, cookieOf(await enter(BOB, (await (await invite({ name: "Bob" })).json()).link.split("#")[1])));
+  const second = as(BOB, cookieOf(await enter(BOB, (await (await invite({ name: "Bob" })).json()).link.split("#person=")[1])));
   assert.deepEqual((await json("/api/people", home)).people.map((p) => [p.id, p.name, p.devices]), [[id, "Bob", 2]]);
   assert.equal((await send("/auth/session", bob)).status, 204, "the first device stays in");
-  const spare = (await (await invite({})).json()).link.split("#")[1];
+  const spare = (await (await invite({})).json()).link.split("#person=")[1];
   const ended = await send("/api/people", phone, "DELETE", { id });
   assert.deepEqual([ended.status, (await ended.json()).people], [200, []]);
   await until(() => shell.closed && his.over, "what he had open");
@@ -344,7 +358,7 @@ try {
   assert.equal((await send("/api/people", home, "DELETE", { id })).status, 404);
   assert.equal((await send("/auth/session", phone)).status, 204, "the owner's phone stays in");
 
-  const again = as(BOB, cookieOf(await enter(BOB, (await (await invite({ days: 1 })).json()).link.split("#")[1])));
+  const again = as(BOB, cookieOf(await enter(BOB, (await (await invite({ days: 1 })).json()).link.split("#person=")[1])));
   proc.kill();
   await proc.exited;
   // A role Void does not know, written into the file, is nobody.
@@ -360,7 +374,7 @@ try {
   const shown = (one) => { const a = woken.actors.find((w) => w.id === one); return [a?.name, a?.color, a?.pet]; };
   assert.deepEqual([shown("copilot-claude"), shown("harbour-lead").slice(0, 2)], [["Claude", "#E08462", "claude"], ["Harbour lead", "#86E3C0"]], "and an overseer's");
   const out = await send("/auth/logout", again, "POST");
-  assert.deepEqual([out.status, out.headers.get("location")], [303, "/auth/invite"]);
+  assert.deepEqual([out.status, out.headers.get("location")], [303, "/add"]);
   assert.equal((await send("/auth/session", again)).status, 401);
   proc.kill();
   await proc.exited;

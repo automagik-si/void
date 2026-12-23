@@ -461,6 +461,12 @@ export function endPhoneSession(sid = null) {
   saveHumanSessions();
 }
 
+/** Every one of them but this. */
+export function endOtherPhones(sid) {
+  for (const [key, person] of [...humanSessions]) if (key.startsWith(PHONE) && key !== PHONE + sid) { person.disconnect.abort(); humanSessions.delete(key); }
+  saveHumanSessions();
+}
+
 /* People the owner invited to the private address (people.mjs). Their keys are out of reach of the other cookies in the same way. */
 const INVITED = "invited.";
 

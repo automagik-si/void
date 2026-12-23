@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pictureOf } from "./card-ship";
-import { asks, inSight, meaning, plainly, STANDS, type Question } from "./question";
+import { asks, inSight, meaning, plainly, says, STANDS, type Question } from "./question";
 import { small } from "./small";
 
 type News = { question: Question | null; more: number };
@@ -41,13 +41,13 @@ export function Questions() {
   }, [waits]);
 
   // The same question while it is answered: its id is over then, and it must not begin again.
-  const same = question && [question.agent, question.command, question.what].join("\n");
+  const same = question && [question.where, question.agent, question.command, question.what].join("\n");
   return question && createPortal(<Notice key={same} q={question} more={more} again={load} />, document.body);
 }
 
 function Notice({ q, more, again }: { q: Question; more: number; again: () => Promise<void> }) {
   const box = useRef<HTMLElement>(null), text = useRef<HTMLPreElement>(null), pic = useRef<HTMLCanvasElement>(null), since = useRef(Infinity), back = useRef(0);
-  const [open, setOpen] = useState(false), [over, setOver] = useState(false), [flat, setFlat] = useState(true), [held, setHeld] = useState(false), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState("");
+  const [open, setOpen] = useState(false), [over, setOver] = useState(false), [flat, setFlat] = useState(true), [held, setHeld] = useState(false), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState(""), [away, setAway] = useState(false), [later, setLater] = useState(false);
   const color = /^#[0-9a-f]{6}$/i.test(q.color ?? "") ? q.color! : "#8a8f9e", command = plainly(q.command), { begin, rest } = inSight(command), hidden = Boolean(rest) && !open;
 
   // Over everything, also over what the browser itself puts on top. The keyboard comes here only when nothing else has it.
@@ -79,7 +79,7 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
   }, [color]);
   useLayoutEffect(() => { since.current = document.visibilityState === "visible" ? performance.now() : Infinity; setTrouble(""); }, [q.id]); // the same words can be asked again
 
-  useLayoutEffect(() => { const e = text.current!; setOver(e.scrollHeight > e.clientHeight + 1); }, [open, command]);
+  useLayoutEffect(() => { const e = text.current; setOver(Boolean(e && e.scrollHeight > e.clientHeight + 1)); }, [open, command]);
 
   const can = q.answerable && !q.pressing && !busy;
   async function answer(allow: boolean, e: Event) {
@@ -103,7 +103,8 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
   }
   /** In a low window even a short command can stand outside of what is seen. */
   function outOfSight() {
-    const a = text.current!.getBoundingClientRect(), b = text.current!.parentElement!.getBoundingClientRect();
+    if (!text.current) return false;
+    const a = text.current.getBoundingClientRect(), b = text.current.parentElement!.getBoundingClientRect();
     return !open && (a.top < b.top - 1 || a.bottom > b.bottom + 1);
   }
   function onKey(e: React.KeyboardEvent) {
@@ -115,28 +116,36 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
     if (does === "nothing" || e.repeat) return;
     if (does !== "open") return void answer(does === "allow", e.nativeEvent);
     if (rest) return show(true);
-    text.current!.scrollIntoView({ block: "nearest" });
+    text.current?.scrollIntoView({ block: "nearest" });
     back.current = performance.now();
+  }
+
+  /** Its terminal, inside Void. This waits behind it, and comes back when it closes. */
+  function look() {
+    if (!q.where) return window.VoidCopilot?.terminal?.();
+    setAway(true);
+    window.VoidWorkbench?.openTab(q.where);
   }
 
   const words = q.trouble || trouble, unread = !q.answerable && !q.pressing && !busy;
   return (
-    <section ref={box} className="qn" popover="manual" role="alertdialog" aria-label={`${q.name} asks`} tabIndex={-1} data-good={q.for_good || undefined} data-busy={busy || q.pressing || undefined} style={{ "--asks": color } as React.CSSProperties}
+    <section ref={box} className="qn" popover="manual" role="alertdialog" aria-label={`${q.name} ${says(q.kind)}`} tabIndex={-1} data-away={away || undefined} data-later={later || undefined} data-good={q.for_good || undefined} data-busy={busy || q.pressing || undefined} style={{ "--asks": color } as React.CSSProperties}
       onKeyDown={onKey} onFocus={() => setHeld(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false); }}>
       <span className="qn-ship" data-flat={flat || undefined} aria-hidden="true"><canvas ref={pic} /></span>
       <div className="qn-words">
-        <p className="qn-who">{q.name} wants to:{more > 0 && <span> · {more === 1 ? "one more waits" : `${more} more wait`}</span>}</p>
+        <p className="qn-who">{q.name} {says(q.kind)}{more > 0 && <span> · {more === 1 ? "one more waits" : `${more} more wait`}</span>}</p>
         <h2 data-open={open || undefined}>{asks(q)}</h2>
-        <pre ref={text} tabIndex={open ? 0 : undefined} data-open={open || undefined}>{hidden ? begin : command}{hidden && <span> …</span>}</pre>
+        {command && <pre ref={text} tabIndex={open ? 0 : undefined} data-open={open || undefined}>{hidden ? begin : command}{hidden && <span> …</span>}</pre>}
         {rest && <button type="button" className="qn-fold" aria-expanded={open} onClick={() => show(!open)}>{open ? `All ${rest} are here${over ? ", scroll to read on" : ""}. Show\u00a0less` : `Show all ${rest}`}</button>}
         {q.why && <p className="qn-why">{plainly(q.why)}</p>}
         {q.for_good && <p className="qn-good">This may delete something for good.</p>}
         {words && <p className="qn-trouble" role="status">{words}</p>}
-        {unread && !words && <p className="qn-trouble" role="status">Void cannot see all of this question in the terminal, so answer it there.</p>}
+        {unread && !words && <p className="qn-trouble" role="status">{q.kind === "permission" ? "Void cannot see all of this question in the terminal, so answer it there." : "Answer this one in its terminal."}</p>}
       </div>
+      <button type="button" className="qn-later" aria-expanded={!later} onClick={() => setLater(!later)}>{later ? (more ? `${more + 1} questions wait` : "A question waits") : "Later"}</button>
       <footer>
         {unread
-          ? <button type="button" onClick={() => window.VoidCopilot?.terminal?.()}>Open the terminal</button>
+          ? <button type="button" onClick={look}>Open the terminal</button>
           : <>
               <button type="button" data-answer="deny" aria-disabled={!can} onClick={(e) => void answer(false, e.nativeEvent)}>Don’t allow</button>
               <button type="button" data-answer="allow" aria-disabled={!can} onClick={(e) => void answer(true, e.nativeEvent)}>{busy || q.pressing ? "Telling it…" : hidden ? "Allow without reading all" : "Allow"}</button>

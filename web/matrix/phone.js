@@ -1,48 +1,45 @@
 /**
- * "Open on your phone or another computer", for the owner at their computer, and for an admin on any device they are in on: a code a
- * phone's camera reads and a person can type. It signs one device of theirs in, within two minutes (bridge/away.mjs).
- * Nothing is shown to guests, on the owner's own such devices, or while Void has no address for it.
+ * "My phone or computer", for the owner at their computer, and for an admin on any device they are in on: a code a phone's
+ * camera reads and a person can type. It signs one device of theirs in, within two minutes (bridge/away.mjs). Not there while
+ * Void has no address for it. The owner's own such devices say where it is done, until they may do it themselves.
  */
 (() => {
-  const box = document.getElementById("phone"), panel = document.getElementById("profile-panel");
+  const box = document.getElementById("phone");
   let over = 0, turn = 0;
 
   const el = (tag, text = "", more = {}) => Object.assign(document.createElement(tag), { textContent: text, ...more });
   const button = (text, onclick, more) => el("button", text, { type: "button", onclick, ...more });
   const ask = async (method) => (await fetch("/api/phone", { method, cache: "no-store" })).json();
-  const put = (...parts) => { clearTimeout(over); box.replaceChildren(...parts); box.hidden = !parts.length; };
-  const failed = () => put(offer(), el("p", "Void does not answer. Try again."));
-  const offer = (text = "Open on your phone or another computer") => button(text, () => code().catch(failed), { className: "quiet-pill" });
+  const put = (...parts) => { clearTimeout(over); box.replaceChildren(...parts); };
+  const again = () => button("New code", code, { className: "add-yes" });
+  const failed = () => put(el("p", "Void does not answer."), again());
+  const inside = el("p", "", { role: "status" });
+  const here = () => window.VoidAdd.way() === "device";
+  let now = null;
 
-  async function show() {
-    const mine = ++turn;
-    const admin = window.VoidViewer?.()?.role === "admin";
-    if (!admin && window.VoidViewer?.()?.role !== "owner") return put();
-    const now = await ask("GET");
-    if (mine !== turn) return;
-    if (!now.on) return put();
-    if (!now.signed_in) return put(offer());
-    const one = now.signed_in === 1, line = el("p", admin ? (one ? "You are in on one other device. " : `You are in on ${now.signed_in} other devices. `) : one ? "One device is signed in. " : `${now.signed_in} devices are signed in. `);
-    line.append(button(one ? "Sign it out" : "Sign them all out", () => ask("DELETE").then(show, failed)));
-    put(offer(), line);
+  function count() {
+    const n = now?.signed_in ?? 0, admin = window.VoidViewer?.()?.role === "admin";
+    inside.textContent = !n ? "" : `${n === 1 ? "One" : n} ${admin ? "other " : ""}device${n === 1 ? " is" : "s are"} signed in. `;
+    if (n) inside.append(button(n === 1 ? "Sign it out" : "Sign them all out", () => ask("DELETE").then(show, failed)));
   }
-
-  async function code() {
-    const mine = ++turn, made = await ask("POST");
+  async function show() {
+    const mine = ++turn, before = now?.signed_in ?? 0, role = window.VoidViewer?.()?.role;
+    const said = role === "owner" || role === "admin" ? await ask("GET") : null;
     if (mine !== turn) return;
-    if (!made.ok) return failed();
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path"), n = made.qr.length + 8;
-    svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
-    svg.setAttribute("shape-rendering", "crispEdges");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "The code for your phone");
-    path.setAttribute("d", made.qr.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join(""));
-    svg.append(path);
-    const hand = el("p", "On a computer, open ");
-    hand.append(el("b", made.address), " and type ", el("b", made.short), ".");
-    put(svg, el("p", "Point your phone's camera at this."), hand, el("p", "It works once, for two minutes, and only on your own devices with Tailscale on."));
-    box.scrollIntoView({ block: "nearest" }); // on a phone the panel is longer than the screen
-    over = setTimeout(() => put(offer("Make a new code"), el("p", "The code is over.")), made.for_ms);
+    now = said?.ok && (said.on || said.on_the_computer) ? said : null;
+    window.VoidAdd.offer("device", Boolean(now));
+    count();
+    if (here() && box.querySelector("svg") && now?.signed_in > before) put(el("p", "It is in."), inside, button("One more", code, { className: "add-yes" }));
+  }
+  async function code() {
+    put(el("p", "One moment…"));
+    const made = await ask("POST").catch(() => null);
+    if (!here()) return put();
+    if (!made?.ok) return failed();
+    const hand = el("p", "Or open ");
+    hand.append(el("b", made.address), " there and type ", el("b", made.short), ".");
+    put(window.VoidAdd.picture(made.qr, "The code for your phone"), el("p", "Scan this with your phone."), hand, el("p", "Once, for two minutes. Tailscale has to be on there."), inside);
+    over = setTimeout(() => put(el("p", "The code is over."), again(), inside), made.for_ms);
   }
 
   const look = () => void show().catch(() => {});
@@ -50,5 +47,8 @@
   look(); // over a slow line this comes after who looks is known
   addEventListener("void-sse-event", (e) => { if (e.detail?.type === "phone") look(); });
   // A code is on the screen only while somebody looks at it.
-  panel.addEventListener("toggle", (e) => { if (e.newState === "closed" && box.querySelector("svg")) look(); });
+  addEventListener("void-add", () => {
+    if (!here()) return put();
+    if (now?.on) void code(); else put(el("p", "A new device is added on the computer Void runs on: press your picture there, then this same button."));
+  });
 })();

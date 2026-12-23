@@ -8,9 +8,11 @@ import { JSONUIProvider, Renderer } from "@json-render/react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { Adding } from "./adding";
 import { Approvals } from "./approvals";
 import { useAgents } from "./agent-log";
 import { useWayBack } from "./back";
+import { Computers } from "./computers";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { ClaudeWords } from "./open-words";
@@ -392,6 +394,8 @@ function App() {
         chat.host,
       )}
       <Approvals place={chat.asks} />
+      <Computers place={chat.asks} />
+      <Adding place={chat.asks} />
       <Questions />
     </>
   );

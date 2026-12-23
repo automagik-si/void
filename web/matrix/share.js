@@ -1,5 +1,5 @@
 /**
- * Share, in the owner's profile: with whom, how much, and Take back (bridge/doors.mjs). Only in a space that is in a world.
+ * Share, behind "A person" (add.js): with whom, how much, and Take back (bridge/doors.mjs). Only in a space that is in a world.
  */
 (() => {
   const box = document.getElementById("share"), MAY = { see: "Can look", comment: "Can comment", edit: "Can edit" };
@@ -30,5 +30,5 @@
   form.onsubmit = async (e) => { e.preventDefault(); if (await run(() => ask("share", { handle: who.value, may: may.value }), "They have a door to your space now.")) form.reset(); };
   const quietly = () => void look().catch(() => {});
   addEventListener("matrix-viewer-ready", quietly);
-  document.getElementById("profile-panel").addEventListener("toggle", (e) => { if (e.newState === "open") quietly(); });
+  addEventListener("void-add", (e) => { if (e.detail.way !== "person") return; if (e.detail.ask) who.value = e.detail.ask.who; quietly(); });
 })();

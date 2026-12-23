@@ -28,7 +28,7 @@ function space(name, look = {}) {
   const all = new Map(), cards = [], stateDir = path.join(dir, name);
   fs.mkdirSync(stateDir, { recursive: true });
   const things = { load: async () => ({ ok: true }), kind: () => ({}), list: () => [...all.values()], get: (id) => all.get(id), put: async (t) => { all.set(t.id, t); }, remove: async (id) => { all.delete(id); }, cards: { stand: (id) => cards.push(id) } };
-  const doors = createDoors({ silence: 600, taken: () => ["Captain"], stateDir, things, address: `http://${name}.localhost:1`, look: () => look, log: () => {}, wait: 50 });
+  const doors = createDoors({ silence: 600, goodbye: 1500, taken: () => ["Captain"], stateDir, things, address: `http://${name}.localhost:1`, look: () => look, log: () => {}, wait: 50 });
   const ask = async (method, route, body, human = { id: "owner", role: "owner" }) => {
     const r = await doors.handleHttp(new Request(`http://${name}.localhost:1${route}`, { method, body: body && JSON.stringify(body) }), new URL(`http://x${route}`), { human });
     const text = await r.text();
@@ -136,6 +136,8 @@ try {
   assert.equal(ben.titles().length, 1, "what is known of others stays until the world says otherwise");
   server = await open();
   await until("the door is gone", () => ben.titles().length === 0);
+  await until("no page of hers may stand anywhere else", () => ada.doors.framedBy({ role: "visitor" }) === "frame-ancestors 'none'");
+  assert.ok(ada.front().headers.get("content-security-policy").endsWith("frame-ancestors http://ben.localhost:1"), "the door alone still says there that the visit is over");
   await until("nobody may look any more", () => ada.front().headers.get("content-security-policy").endsWith("frame-ancestors 'none'"));
   assert.equal((await ben.ask("GET", `/visit/${shared.share}`)).status, 404);
   // The same after everything started again, from what is on the disk.

@@ -15,8 +15,16 @@ const env = {
   PATH: `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ""}`,
   HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET || `/run/user/${process.getuid?.() ?? 1000}/herdr-core/default.sock`,
 };
-/** What `hc` answers, or null. */
-const ask = (args) => new Promise((done) => { execFile("hc", args, { env, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => done(err ? null : out)); });
+/** What `hc` answers: { ok, out }, or what it says is wrong, { ok: false, kind, message }. It is never asked by a shell, and asks nothing back. */
+export const askHc = (args, timeout = 8000) => new Promise((done) => {
+  execFile("hc", args, { env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, out, bad) => {
+    if (!err) return done({ ok: true, out });
+    let said = {};
+    try { said = JSON.parse(bad).error ?? {}; } catch {}
+    done({ ok: false, kind: said.kind ?? (err.killed ? "too_long" : err.code === "ENOENT" ? "no_hc" : "failed"), message: String(said.message ?? "") });
+  }).stdin?.end();
+});
+const ask = async (args) => (await askHc(args)).out ?? null;
 
 const AGAIN = 30_000, OLD = 600_000; // ms after which a computer is asked again: when an address is nobody's, and in any case
 /** On a Mac it is often not where programs are looked for. */

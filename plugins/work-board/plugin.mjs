@@ -34,7 +34,7 @@ function readable(title) {
   const short = title.replace(/\s*\/\s*1$/, ""), [a, b, ...more] = short.split(" / ");
   return b && !more.length && `${b} `.toLowerCase().startsWith(`${a} `.toLowerCase()) ? b : short;
 }
-const ofTerminal = ({ id, title, state, where, project }) => ({ id, title: readable(title), state, where, project, terminal: true });
+const ofTerminal = ({ id, title, state, stands, where, project }) => ({ id, title: readable(title), state, ...(stands && { stands }), where, project, terminal: true });
 
 export function createLive({ now = Date.now } = {}) {
   const stoppedSince = new Map(); // terminal address -> when it was first seen not at work

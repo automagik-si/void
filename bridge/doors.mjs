@@ -23,10 +23,11 @@ const newId = () => crypto.randomBytes(12).toString("hex");
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 
 /** `look`: () => the tokens of the look this space has now. `address`: where this space is, for others. `silence`: how long visits outlast the world. */
-export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, log = console.error, wait = 1000, silence = 60_000 }) {
+export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, log = console.error, wait = 1000, silence = 60_000, goodbye = 120_000 }) {
   const file = path.join(stateDir, "world.json");
   let me = null, heard = { doors: [], guests: [], holds: [] }, near = false, heardAt = 0, line = null, over = false;
   const visits = createVisits({ taken, changed }), started = Date.now(), used = new Map(); // passes that were used, until they are old
+  const left = new Map(); // home of a guest that is none any more -> when: there it still says that the visit is over
   try { me = JSON.parse(fs.readFileSync(file, "utf8")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${file} cannot be read: ${err.message}`); }
   function save(next) {
     const now = `${file}.next`;
@@ -50,7 +51,9 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
     if (me.world_key && d.key !== me.world_key) { log("[doors] The world has another key than on the day this space joined it, so nothing it says is taken."); return fail(502, "other_world", "The world is not the one this space joined."); }
     if (!me.world_key) save({ ...me, world_key: d.key });
     const local = me.world.startsWith("http:");
-    heard = { doors: d.doors.filter((x) => /^[a-z0-9]+$/.test(x.share) && MAYS.includes(x.may) && addressOf(x.address, local) && x.address !== me.address), guests: d.guests.filter((a) => addressOf(a, local)), holds: d.holds ?? [] };
+    const guests = d.guests.filter((a) => addressOf(a, local));
+    for (const a of heard.guests) if (!guests.includes(a)) left.set(a, Date.now());
+    heard = { doors: d.doors.filter((x) => /^[a-z0-9]+$/.test(x.share) && MAYS.includes(x.may) && addressOf(x.address, local) && x.address !== me.address), guests, holds: d.holds ?? [] };
     endOver();
     if (d.person.name !== me.person?.name) save({ ...me, person: d.person });
     if (!(await things.load()).ok || !things.kind("door")) { // Void is still starting
@@ -182,12 +185,14 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
   /** The edge around nothing: why nobody can go in now. */
   const closed = (door, why) => { const at = edge(door, `<p role="status">${html(why)}</p>`); return page(nameOf(door.name), at.style, at.body, LEAVE, "frame-ancestors 'self'"); };
   function front() {
+    for (const [a, at] of left) if (Date.now() - at > goodbye || heard.guests.includes(a)) left.delete(a);
+    const said = [...left.keys()];
     const now = look(), ground = toned("--ground", "#fffdfb", now), ink = toned("--space-ink", "#372d49", now);
     return page("A space", `body{margin:0;min-height:100dvh;display:grid;place-items:center;text-align:center;color:${ink};background:radial-gradient(64% 58% at 22% 24%,${toned("--sky-glow-a", "transparent", now)},transparent 72%),radial-gradient(56% 52% at 82% 76%,${toned("--sky-glow-b", "transparent", now)},transparent 70%),${ground};font:18px/1.5 "DM Sans",system-ui,sans-serif}main{padding:24px;max-width:420px}p{margin:0}`,
-      '<main><p role="status">One moment…</p></main>', COME_IN, `connect-src 'self'; ${framedBy(true)}`);
+      '<main><p role="status">One moment…</p></main>', COME_IN, `connect-src 'self'; ${framedBy(true, said)}`);
   }
-  /** Where a page of this space may stand: a visitor's in the homes of its guests, any other only in its own. */
-  const framedBy = (visitor) => `frame-ancestors ${visitor ? heard.guests.join(" ") || "'none'" : "'self'"}`;
+  /** Where a page of this space may stand: a visitor's in the homes of its guests, any other only in its own. The door, which says nothing, also where one has just left (`more`). */
+  const framedBy = (visitor, more = []) => `frame-ancestors ${visitor ? [...heard.guests, ...more].join(" ") || "'none'" : "'self'"}`;
   /** Somebody at the door with a pass: a cookie for their visit, or why not. */
   async function comeIn(req) {
     const say = (d, more) => Response.json(d, { status: d.ok ? 200 : d.status, headers: { ...QUIET, ...more } });

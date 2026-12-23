@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { asks, inSight, meaning, plainly } from "./question";
+import { asks, inSight, meaning, plainly, says } from "./question";
 
 test("a command is shown letter by letter, with what a page would hide", () => {
   expect(plainly("rm -rf $S/*\n\techo <b>x</b>")).toBe("rm -rf $S/*\n\techo <b>x</b>");
@@ -9,6 +9,10 @@ test("one sentence says what it is for", () => {
   expect(asks({ what: "Clear the old pictures. ", tool: "Bash" })).toBe("Clear the old pictures");
   expect(asks({ what: "", tool: "Bash" })).toBe("Run a command it did not describe");
   expect(asks({ what: "", tool: "WebFetch" })).toBe("Use “WebFetch”");
+  expect(asks({ what: "Which colour?", tool: "", kind: "question" })).toBe("Which colour?");
+  expect(asks({ what: "", tool: "", kind: "auth" })).toBe("Look in its terminal");
+  expect(asks({ what: "", tool: "", kind: "permission" })).toBe("Do something that only its terminal shows");
+  expect(["permission", "question", "auth", "other"].map(says)).toEqual(["wants to:", "asks you:", "needs you to sign in:", "waits for you:"]);
 });
 test("Enter allows only what cannot delete, Escape never allows", () => {
   for (const on of ["sheet", "allow"] as const) { expect(meaning("Enter", on, false, false)).toBe("allow"); expect(meaning("Enter", on, true, false)).toBe("nothing"); }

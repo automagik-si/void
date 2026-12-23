@@ -41,12 +41,23 @@
 :root:not([data-theme="day"]) .qn-good { color: #ff9d92; }
 :root:not([data-theme="day"]) .qn[data-good] footer [data-answer="allow"] { color: #ffb4aa; }
 
+/* Its terminal is open in Void: what waits stands behind it. Put off, it is one small line with the ship. */
+body[data-workbench] .qn[data-away] { display: none; }
+.qn-later { position: absolute; top: 12px; right: 14px; appearance: none; min-height: 32px; padding: 0 10px; border: 0; border-radius: 12px; background: none; color: var(--space-muted); font: 500 14px/1.2 "DM Sans", system-ui, sans-serif; cursor: pointer; }
+.qn .qn-who { padding-right: 56px; }
+.qn.qn[data-later] { width: max-content; padding: 6px 8px 6px 62px; display: block; border-radius: 22px; }
+.qn[data-later] > :not(.qn-ship, .qn-later) { display: none; }
+.qn[data-later] .qn-ship { position: absolute; left: 6px; top: -6px; width: 48px; height: 48px; margin: 0; }
+.qn[data-later] .qn-later { position: static; min-height: 36px; color: var(--space-ink); font-size: 15px; }
+
 /* A phone: at the thumb. While somebody writes it stands under the bar, away from the field over the keyboard. */
 @media (max-width: 780px), (max-height: 500px) and (pointer: coarse) {
   .qn { inset: auto 4px calc(4px + env(safe-area-inset-bottom, 0px)); border-radius: 30px; translate: none; width: auto; max-width: 560px; max-height: calc(100dvh - 120px - env(safe-area-inset-top, 0px)); margin: 0 auto; padding: 18px 16px 14px; font-size: 16px; -webkit-backdrop-filter: none; backdrop-filter: none; background: radial-gradient(120% 90% at 0 0, color-mix(in srgb, var(--asks) 24%, transparent), transparent 62%), color-mix(in srgb, var(--asks) 7%, var(--vc-panel)); }
   @starting-style { .qn:popover-open { translate: 0 14px; } }
   .qn footer button { min-height: 56px; font-size: 17px; }
   .qn-words { grid-column: 1 / -1; } .qn-ship { z-index: 1; } .qn :is(.qn-who, h2) { padding-left: 66px; } /* the command has the whole width */
+  .qn-later { top: 6px; min-height: 44px; font-size: 15px; } .qn[data-later] .qn-later { min-height: 44px; }
+  .qn.qn[data-later] { inset: calc(62px + env(safe-area-inset-top, 0px)) 8px auto auto; margin: 0; padding-block: 0; }
   .qn-fold { min-height: 44px; font-size: 15px; } .qn-keys { display: none; }
   body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn { inset: calc(58px + env(safe-area-inset-top, 0px)) 4px auto; max-height: calc(100dvh - 138px - env(safe-area-inset-top, 0px)); padding-block: 12px 10px; }
   body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn-ship { margin-top: -20px; }

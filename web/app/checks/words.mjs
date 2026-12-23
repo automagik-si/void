@@ -90,7 +90,7 @@ try {
   check("the picture is there", now.img === 720, now);
 
   // What draws diagrams and colours code is not in what the page starts with: it comes with the first text that has some.
-  const loaded = () => run(`performance.getEntriesByType("resource").filter((e) => /dist\\/chunk-/.test(e.name)).length`), before = await loaded();
+  const loaded = () => run(`performance.getEntriesByType("resource").filter((e) => /dist\\/kept\\/chunk-/.test(e.name)).length`), before = await loaded();
   await it.write([`The way there.\n\n${"```"}mermaid\nflowchart LR\n  Home --> Lake --> Coast\n${"```"}\n\nAnd its times.\n\n${"```"}js\nconst home = "09:12"; // by train\n${"```"}\n\nThat is all.`], "Draw me the way");
   const drawn = () => run(`(() => { const o = document.querySelector(".ow:not(.ow-gone)"), svg = [...o.querySelectorAll("svg")].find((s) => s.textContent.includes("Coast")), code = [...o.querySelectorAll("pre span, code span")].filter((e) => e.childElementCount === 0 && e.textContent.trim()); return { svg: Math.round(svg?.getBoundingClientRect().width ?? 0), colours: new Set(code.map((e) => getComputedStyle(e).color)).size }; })()`);
   await until(async () => { const d = await drawn(); return d.svg > 60 && d.colours > 1; }, "the diagram and the colours", 20_000).catch(() => {});

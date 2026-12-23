@@ -18,7 +18,7 @@ body[data-visitor="see"] #void-room form { display: none; }
 #new-note { position: fixed; left: 50%; bottom: 26px; z-index: 63; transform: translateX(-50%); padding: 11px 24px; border: 0; border-radius: 99px; background: var(--space-ink, #1b1a22); color: var(--ground, #fff); font: 600 15px "DM Sans", system-ui, sans-serif; cursor: pointer; }
 #new-note:focus-visible { outline: 2px solid var(--space-accent, #136879); outline-offset: 3px; } #new-note:disabled { opacity: .5; }
 
-/* Who this space is shared with, in the profile (share.js). */
+/* Who this space is shared with, behind "A person" (share.js). */
 #share { margin-top: 14px; font-size: 14px; } #share h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; } #share form { display: grid; gap: 10px; }
 #share label { display: grid; gap: 4px; } #share :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border-subtle, #8886); border-radius: 10px; background: none; color: inherit; font: inherit; }
 #share ul { margin: 10px 0 0; padding: 0; list-style: none; } #share li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; }

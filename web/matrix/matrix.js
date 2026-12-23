@@ -53,8 +53,6 @@ function setOperator(mode) {
   $("profile-source").textContent = signedIn ? (account.email || "") :
     "Activate Automagik ID to see your profile and photo.";
   $("logout").hidden = !signedIn;
-  $("btn-pair").hidden = account.role !== "owner"; // who is invited is the owner's
-  $("pair-account").textContent = signedIn ? account.name+" · Automagik ID" : "Sign in with Automagik ID to access your profile.";
   const details = $("profile-details");
   details.replaceChildren();
   if (signedIn) {
@@ -475,78 +473,6 @@ function initControls() {
     sh.classList.toggle("maximized");
     $("btn-term-max").textContent = sh.classList.contains("maximized") ? "Card" : "Full";
     setTimeout(() => state.termFit?.fit(), 50);
-  });
-
-  // Automagik ID Pairing Modal (RFC 8628 Device Flow)
-  const modal = $("pair-modal");
-  $("btn-pair")?.addEventListener("click", async () => {
-    modal.hidden = false;
-    $("btn-pair-alex").disabled = !state.actors.get("alex")?.hc_id;
-    const rows = Array.from(state.actors.values()).map((a) => `
-      <div class="pair-row">
-        <span>${escapeHtml(presenceLabel(a))} <span class="mono-dim">(${escapeHtml(a.hc_id || a.kind)})</span></span>
-        <span style="color:${a.paired ? "var(--status-done)" : "var(--text-faint)"}">
-          ${a.paired ? "Automagik ID linked" : "Automagik ID unlinked"}
-        </span>
-      </div>
-    `).join("");
-    $("pair-agents-list").innerHTML = rows;
-  });
-  $("btn-pair-close").addEventListener("click", () => { modal.hidden = true; });
-
-  async function startPair(agent_id, name, pet, hc_id) {
-    const out = $("pair-result");
-    out.hidden = false;
-    out.textContent = "Contacting https://id.automagik.si/api/auth/device/code…";
-    const r = await (await fetch("/auth/agent/pair", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent_id, name, pet, hc_id }),
-    })).json();
-    if (!r.ok) {
-      out.textContent = `Automagik ID returned: ${r.error || r.status} (${r.endpoint || r.issuer})`;
-      return;
-    }
-    out.innerHTML = `
-      <div>User Code: <strong style="color:var(--gold);font-size:15px">${escapeHtml(r.user_code)}</strong></div>
-      <div>Approve at: <a href="${escapeHtml(r.verification_uri_complete || r.verification_uri)}" target="_blank">${escapeHtml(r.verification_uri)}</a></div>
-      <div class="mono-dim" id="pair-poll-status">Waiting for Automagik ID passkey approval…</div>
-    `;
-    const poller = setInterval(async () => {
-      const p = await (await fetch("/auth/agent/pair/poll", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pairing_id: r.pairing_id }),
-      })).json();
-      if (p.ok && p.paired) {
-        clearInterval(poller);
-        $("pair-poll-status").textContent = `✓ Paired! Automagik sub: ${p.identity.automagik_sub || "verified"}`;
-      } else if (!p.pending) {
-        clearInterval(poller);
-        $("pair-poll-status").textContent = `Stopped: ${p.error || p.status}`;
-      }
-    }, (r.interval || 5) * 1000);
-  }
-
-  $("btn-pair-agy").addEventListener("click", () => {
-    const agy = state.actors.get("antigravity");
-    startPair("antigravity", agy?.name || "Antigravity", agy?.pet || "antigravity", agy?.hc_id || "");
-  });
-  $("btn-pair-alex").addEventListener("click", () => {
-    const alex = state.actors.get("alex");
-    if (alex?.hc_id) startPair(alex.id, alex.name, alex.pet, alex.hc_id);
-  });
-  $("btn-human-invite").addEventListener("click", async () => {
-    const out = $("pair-result");
-    out.hidden = true;
-    if (await window.VoidPeople?.invite().catch(() => false)) return; // for one person, at the private address
-    out.hidden = false;
-    const inv = await (await fetch("/invites", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "collaborator", label: "Void Guest" }),
-    })).json();
-    out.innerHTML = `Invite link (Automagik ID OIDC):<br><a href="${escapeHtml(inv.join_url)}" target="_blank">${escapeHtml(inv.join_url)}</a>`;
   });
 }
 

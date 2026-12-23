@@ -134,7 +134,8 @@ try {
   await fetch(`${here}/auth/logout`, { method: "POST", headers: as("owner"), redirect: "manual" });
   await until(() => last.closed && read(typed) === "\x1c", "signing out did not detach it");
   assert.equal((await get("/api/hc/terminals", as("owner"))).status, 401);
-  assert.deepEqual(read(calls).split("\n").filter((l) => l && !/^(ls --json|attach t01)$/.test(l)), [], "nothing but listing and attaching");
+  // `events` only listens: it is how the copilot and the owner hear of an agent that waits (hc-live.mjs).
+  assert.deepEqual(read(calls).split("\n").filter((l) => l && !/^(ls --json|events --json|attach t01)$/.test(l)), [], "nothing but listing, listening and attaching");
 
   // A practice world has neither, whoever asks.
   const kernel = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ mode: "practice" }, { headers: { "Void-Guarded": "1" } }) });

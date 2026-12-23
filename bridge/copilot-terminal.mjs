@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
+import { pressIn, screenOf } from "./hc-live.mjs";
 
 const HOOK_SCRIPT = path.join(import.meta.dirname, "copilot-hook.sh");
 const STATUS_SCRIPT = path.join(import.meta.dirname, "copilot-status.sh");
@@ -296,42 +297,8 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
     }
   }
 
-  async function screen() {
-    const r = address ? await hc(["read", address, "--json"], { env }) : null;
-    try { return r?.ok ? JSON.parse(r.stdout).text : null; } catch { return null; }
-  }
-
-  /**
-   * Presses one key at once, when `may(screen)` says yes twice in a row. `hc keys` would not do: it holds a key back while somebody types,
-   * and lets go of it later, when another question may stand there. Returns whether it was pressed.
-   */
-  async function press(key, may) {
-    const info = await inspect();
-    if (!address || info?.address !== address || !isOurs(info)) return false;
-    let painted, asked = false;
-    const there = new Promise((r) => { painted = r; });
-    const view = Bun.spawn(["hc", "attach", address], {
-      env: { ...env, TERM: "xterm-256color" },
-      terminal: { cols: info.cols || 200, rows: info.rows || 120, data(tty, bytes) {
-        if (asked) return painted(true);
-        // hc first asks what kind of terminal this is, and waits half a second when nobody says.
-        if (Buffer.from(bytes).includes("\x1b[c")) { asked = true; tty.write("\x1b[?62c"); }
-      } },
-    });
-    try {
-      if (!(await Promise.race([there, view.exited.then(() => false), new Promise((r) => setTimeout(r, 3000, false))]))) return false;
-      for (let look = 0; look < 2; look++) {
-        if (look) await new Promise((r) => setTimeout(r, 150));
-        const text = await screen();
-        if (closed || text === null || !may(text)) return false;
-      }
-      view.terminal.write(key);
-      await new Promise((r) => setTimeout(r, 60)); // hc passes it on before it is ended
-      return true;
-    } finally {
-      view.kill();
-    }
-  }
+  const screen = async () => (address ? screenOf(address, env) : null);
+  const press = async (key, may) => Boolean(address) && pressIn(address, key, (text) => !closed && may(text), { env, isIt: isOurs });
 
   const enqueue = (job) => {
     const next = queue.then(job).catch((err) => ({ ok: false, error: err?.message || String(err) }));

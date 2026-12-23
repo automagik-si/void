@@ -9,6 +9,7 @@ import { agentsNow } from "./agent-log";
 import { Answer } from "./answer";
 import { CardShips } from "./card-ship";
 import { duration } from "./crew";
+import { stands } from "./stands";
 import { Dash } from "./dash";
 import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
@@ -26,18 +27,6 @@ const RESULT: Record<string, string> = { shown: "Ready, not checked yet", checke
 
 const nameOf = (w: Worker) => w.as || w.now?.title || w.name;
 const open = (w: Worker) => lookAt(w.now?.id ?? w.name);
-
-/** How the work stands, as a person would say it. `tone` colours it. `unknown`: somebody is there, but not
- * how they do. `auto`: Void made the card by itself, so nobody checks the work. */
-function stands(now: Worker["now"], results: Result[], { state, auto = false, unknown = false }: { state?: unknown; auto?: boolean; unknown?: boolean } = {}): [words: string, tone?: string] {
-  if ((state === "done" && !auto) || (results.length && results.every((r) => r.state === "checked"))) return ["Done", "good"];
-  if (state === "you") return ["Waiting for you", "wait"];
-  if (!now) return [unknown ? "" : auto ? "Not running any more" : "No agent on this"];
-  if (now.state === "failed" || now.state === "stopped") return ["Stopped", "bad"];
-  if (now.terminal && now.state === "done") return ["Resting"]; // it ended its turn, not its work
-  if (now.ended_at) return !auto && results.length ? ["Agent finished", "wait"] : ["Finished", "good"];
-  return now.state === "quiet" ? ["Quiet for a while"] : ["Working", "good"];
-}
 
 /** What all of it took: as the bridge wrote it down (cards.mjs), else as far as the crew knows. */
 function total(data: ThingData["data"], workers: Worker[]) {

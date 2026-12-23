@@ -23,7 +23,9 @@ function asking(tell) {
     async press(key, may) { await Bun.sleep(150); if (t.person) { t.person(); t.person = null; } if (!may(await t.screen())) return false; t.pressed.push({ "\r": "yes", "\x1b": "no" }[key]); waits.shift(); return true; },
     ask(w) { const one = { why: "", what: "Clear the old pictures", agent: null, ...w }; waits.push(one); q.heard({ hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: one.command, description: one.what }, ...(one.agent && { agent_id: one.agent, agent_type: "general-purpose" }) }, t); },
   };
-  const q = createQuestions({ onEvent: (e) => tell(e), whoIs: async (a) => (a ? PEOPLE[a] : { name: "Claude", color: "#FF8754" }) });
+  const q = createQuestions({ onEvent: (e) => tell(e), whoIs: async (a, where) => (where ? { name: where.includes("/") ? "Akasha on ryzen" : "Akasha", color: "#E9C62F" } : a ? PEOPLE[a] : { name: "Claude", color: "#FF8754" }) });
+  /** Another terminal that waits, as `hc` tells it, with what stands on its screen. Null: it goes on working. */
+  t.other = (address, status, screen = "") => q.waits(address, { address, cols: 200, status_ms: 1, status: status ? { state: "blocked", ...status } : { state: "working" } }, { screen: async () => screen, press: async (key, may) => { if (!may(screen)) return false; t.pressed.push(`${address} ${{ "\r": "yes", "\x1b": "no" }[key]}`); screen = "❯ "; return true; } });
   t.answer = async (url, req) => (url.pathname === "/matrix/portrait.js" && CHECKS ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : q.handleHttp(req, url, { human: t.me }));
   return t;
 }
@@ -157,6 +159,36 @@ if (!CHECKS) {
       const cut = await there("answer it there");
       await check("what Void cannot see whole is answered in the terminal alone", cut?.buttons.map((b) => b.says).join() === "Open the terminal", cut);
       t.waits.length = 0; await gone();
+
+      // ---- Other terminals ----
+      const asked = `${RULE}\n Bash command · from the general-purpose agent\n\n Empty the cellar\n${THIN}\n${quote("rm -rf $C/*")}\n${THIN}\n\n${quote(WHY)}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel\n`;
+      t.pressed.length = 0;
+      t.other("ryzen/t52q", { kind: "question", msg: "answer: Which colour should the door have? (Blue · Green · Red)" }, "enter to select · esc to cancel");
+      const colour = await there("Which colour");
+      await check("another terminal's question with choices: its words, no command, one button to its terminal", colour?.text.includes("Akasha on ryzen asks you:") && colour.text.includes("(Blue · Green · Red)") && colour.buttons.map((b) => b.says).join() === "Open the terminal" && (await js(`document.querySelector(".qn pre")`)) === null, colour);
+      await still(); await shot("choice");
+      t.other("t9x6", { kind: "permission", msg: "approve Bash: rm -rf $C/*" }, asked);
+      const cellar = await there("Empty the cellar");
+      await check("one that can be answered here comes first, with its helper's name, and the other is counted", cellar?.text.includes("A helper of Akasha wants to: · one more waits") && cellar.text.includes("rm -rf $C/*") && cellar.buttons.map((b) => b.says).join() === "Don’t allow,Allow", cellar);
+      await still(); await shot("another-terminal");
+      await stands(); await press("Don’t allow");
+      const left = await there("Which colour");
+      await check("the answer goes to that terminal and to no other", pressed() === "t9x6 no" && left && !left.text.includes("one more"), [pressed(), left]);
+      t.other("t9x6", null);
+      await still();
+      const later = await js(`(() => { const r = document.querySelector(".qn-later").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, h: r.height }; })()`);
+      await chrome.click(later.x, later.y);
+      const small = await soon(() => js(`(() => { const e = document.querySelector(".qn[data-later]"); if (!e) return null; const r = e.getBoundingClientRect(); return { h: r.height, w: r.width, right: innerWidth - r.right, top: r.top, text: e.innerText.trim() }; })()`));
+      await check("put off it is one small line, and nothing is pressed", small?.h <= 52 && small.w < 260 && small.right >= 0 && small.top >= 0 && small.text === "A question waits" && pressed() === "t9x6 no", small);
+      await shot("later");
+      await run(`document.querySelector(".qn-later").click()`);
+      await run(`window.VoidWorkbench = { ...window.VoidWorkbench, openTab: (a) => { window.opened = a; document.body.dataset.workbench = "side"; } }`);
+      await soon(() => js(`!document.querySelector(".qn[data-later]")`)); await still(); await press("Open the terminal");
+      await check("its button opens that terminal, and the notice does not stand before it", (await soon(() => js("window.opened"))) === "ryzen/t52q" && (await gone()) === null);
+      await run(`delete document.body.dataset.workbench`);
+      await check("when the terminal is closed again it still waits", Boolean(await there("Which colour")));
+      t.other("ryzen/t52q", null);
+      await check("and it leaves when that terminal goes on", (await gone()) === null);
 
       if (!phone) {
         await run(`document.documentElement.dataset.theme = "night"`); t.ask(SWEEP); await there("Clear the old pictures"); await Bun.sleep(500); await shot("night"); t.waits.length = 0; await gone(); await run(`document.documentElement.dataset.theme = "day"`);

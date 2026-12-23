@@ -146,7 +146,7 @@ export function look(light: unknown) {
 /** Who works on a thing: the names its `agent` gives, one or a list, each a text or { id, as }, and what is known of each now. */
 export type Worker = { name: string; as?: string; now?: Known };
 /** What the crew knows of an agent. `now` is one sentence of its own on what it does. Of a terminal only id, title and state are known. */
-type Known = Agent & { terminal?: boolean; recent?: { at: string; kind: string; what: string }[]; cost_usd?: number | null };
+type Known = Agent & { terminal?: boolean; stands?: "blocked" | "error"; recent?: { at: string; kind: string; what: string }[]; cost_usd?: number | null };
 export function workersOf(t: ThingData, crew: Agent[] = []): Worker[] {
   const now: Known[] = [...((live.get(t.id) as { agents?: Known[] } | undefined)?.agents ?? []), ...crew];
   return [t.data.agent].flat().flatMap((n) => {

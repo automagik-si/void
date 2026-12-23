@@ -131,6 +131,8 @@ export function createOverseers({
     woke.set(id, [...at, now()]);
     return true;
   }
+  /** The same for what it says itself, and when: then nobody has to say it for it (attention.mjs). */
+  function speaks(o) { if (!mayWake(o.id)) return false; o.spoke_at = now(); return true; }
   function note(text) { kept.unheard = [...kept.unheard, text].slice(-50); flush(); return !kept.unheard.length; }
   const TOO_MANY = () => fail(429, "too_many", `The copilot was told ${WAKES} things from you in an hour. Gather the rest into one.`);
 
@@ -187,7 +189,7 @@ export function createOverseers({
     const by = get(from_id), who = named(text).filter((o) => o !== by);
     for (const o of who) waiting.get(o.id)?.();
     if (who.length) onEvent(); // their ships turn to the chat
-    if (!(owner || by) || !callsIn(text, [{ names: copilot() }]).length || (by && !mayWake(by.id))) return false;
+    if (!(owner || by) || !callsIn(text, [{ names: copilot() }]).length || (by && !speaks(by))) return false;
     return note(`${line(from)}${by ? ` (overseer of ${by.project})` : ""} calls you in the Void chat: ${quoted(text)}. Answer there with void_talk({ thread: "room:void", text }), if it needs an answer.`);
   }
 
@@ -329,7 +331,7 @@ export function createOverseers({
       if (!words || words.length > QUESTION) return fail(400, "bad_question", `A question has 1 to ${QUESTION} letters.`);
       const same = kept.questions.find((q) => q.by === o.id && q.card === id && q.text === words && q.state !== "answered");
       if (same) return { ok: true, question: same.id, state: same.state, note: "You asked this already." };
-      if (!mayWake(o.id)) return TOO_MANY();
+      if (!speaks(o)) return TOO_MANY();
       const q = { id: `q_${crypto.randomBytes(5).toString("hex")}`, by: o.id, card: id, text: words, at: new Date(now()).toISOString(), state: "with the copilot" };
       kept.questions = [...kept.questions, q].slice(-300);
       const told = note(`${o.name} (overseer of ${o.project}) wants a decision on the card ${quoted(t.data.title)} (${id}): ${quoted(words)}. Question ${q.id}. If your human has to decide, bring it in these exact words: void_overseer({ action: "bring", question: "${q.id}" }).`);
@@ -353,7 +355,7 @@ export function createOverseers({
       const t = id === undefined ? null : cardOf(o, id);
       if (id !== undefined && !t) return NONE();
       if (!["done", "stuck"].includes(kind) || !line(text)) return fail(400, "bad_report", "kind is done or stuck, and text says it.");
-      if (!mayWake(o.id)) return TOO_MANY();
+      if (!speaks(o)) return TOO_MANY();
       return { ok: true, told: note(`${o.name} (overseer of ${o.project}) says it is ${kind}${t ? `, on the card ${quoted(t.data.title)} (${id})` : ""}: ${quoted(text)}`) };
     },
   };
@@ -389,7 +391,7 @@ export function createOverseers({
     const mine = Buffer.from(hash(token), "hex");
     return all().find((o) => o.token_sha256 && crypto.timingSafeEqual(Buffer.from(o.token_sha256, "hex"), mine)) ?? null;
   }
-  const outward = ({ token_sha256, computer, read_to, chat_at, did, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
+  const outward = ({ token_sha256, computer, read_to, chat_at, did, spoke_at, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
 
   async function invite({ name, project, terminal, days = DAYS, address }) {
     const id = slug(name), of = line(project), old = kept.overseers.find((o) => o.id === id);
@@ -490,6 +492,9 @@ export function createOverseers({
   }
   return {
     verify, get, list: () => all().map(outward), said, named, answered, heard,
+    leads: () => all().map(({ id, name, project, terminal, spoke_at }) => ({ id, name, project, terminal, spoke_at })), mayWake,
+    /** Something changed in the terminals: their ships show it at once. */
+    look: () => { asked = 0; if (watched()) void look(); },
     ships: () => all().map(ship), colors: () => all().map((o) => ({ color: o.color })),
     /** All that an overseer's token opens. `local`: it calls from this computer. */
     async handleMcp(req, o, { local = false } = {}) {

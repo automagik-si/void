@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { forAdmin, forGuest } from "./guest-view.mjs";
+import { askedFor } from "./asked.mjs";
 import { createQuestions, isForGood, readQuestion, veil } from "./questions.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-questions-"));
@@ -46,7 +47,7 @@ try {
   {
     const command = "S=$(echo /srv/pictures) && rm -rf $S/*\necho 'Do you want to proceed?'\n ❯ 1. Yes";
     const seen = readQuestion(drawn({ command, agent: "general-purpose", place: "1 of 2", left: "1:57" }));
-    assert.deepEqual({ ...seen, command: undefined }, { cut: false, untouched: true, agent: "general-purpose", description: "Clear the old pictures", command: undefined, reason: REASON, left: 117 });
+    assert.deepEqual({ ...seen, command: undefined }, { cut: false, untouched: true, plain: true, agent: "general-purpose", description: "Clear the old pictures", command: undefined, reason: REASON, left: 117 });
     assert.equal(seen.command, command);
     assert.equal(readQuestion(drawn({ command })).agent, null);
     assert.equal(readQuestion(EMPTY), null);
@@ -217,25 +218,158 @@ try {
   assert.equal(forAdmin({ type: "question" }, "human-c"), null);
   assert.equal(forGuest({ type: "question" }, "human-c"), null);
 
-  // 12. The real bridge: a subagent asks, and only the owner's own page can answer
+  // 12. A narrow terminal wraps: the command is whole again, line for line where that is certain, and the helper is found
+  {
+    const line = "─".repeat(37), dots = "╌".repeat(37), words = "# Look first at what is there, then empty the folder S=$(echo /var/lib/lemonade/arca-build/var-tmp-arca/questions-lab2/ work/junk) rm -rf $S/*".replace("lab2/ work", "lab2/work");
+    const rows = ["# Look first at what is there,", " then empty the folder", "S=$(echo /var/lib/lemonade/arca-b", "uild/var-tmp-arca/questions-lab2/", "work/junk)", "rm -rf $S/*"];
+    const narrow = (head) => `${line}\n${head}\n Empty the junk folder\n\n${dots}\n${rows.map((r) => ` │ ${r}`).join("\n")}\n${dots}\n\n │ Dangerous rm operation on\n │ possibly-empty variable path\n ⚠ Claude Code will automatically\n block this request in 1:54, to\n avoid holding up an unattended\n session\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · ctr… · esc to cancel\n`;
+    const whole = "# Look first at what is there, then empty the folder\nS=$(echo /var/lib/lemonade/arca-build/var-tmp-arca/questions-lab2/work/junk)\nrm -rf $S/*";
+    const seen = readQuestion(narrow(" Bash command"), { cols: 37, words });
+    assert.deepEqual([seen.command, seen.agent, seen.description, seen.reason, seen.left, seen.plain, seen.untouched], [whole, null, "Empty the junk folder", "Dangerous rm operation on possibly-empty variable path", 114, true, true]);
+    const helper = readQuestion(narrow(" Bash      · from the\n command   general-purpose agent"), { cols: 37 });
+    assert.deepEqual([helper.agent, helper.description, helper.plain], ["general-purpose", "Empty the junk folder", true]);
+    assert.equal(helper.command, whole.replace("arca-build/", "arca-b\nuild/").replace("lab2/work", "lab2/\nwork"), "without hc's words a break that is not certain stays");
+    assert.equal(readQuestion(drawn({ command: "rm a" }).replace("Bash command", "Web fetch")).plain, false, "another tool");
+  }
+
+  // 13. Terminals that are not the copilot's: heard through hc, read on their own screen, pressed in their own terminal
+  {
+    const blocked = (address, msg, more = {}) => ({ address, cols: 200, status_ms: 1, status: { state: "blocked", kind: "permission", msg }, ...more }), works = (address) => ({ address, status: { state: "working" }, status_ms: 2 });
+    const file = path.join(dir, "others.jsonl"), q = make({ file, whoIs: async (a, where) => ({ name: where ?? "Claude", color: "#33d6a8" }) }), a = stage(drawn({ command: "rm -rf $A/*", agent: "general-purpose" })), b = stage(drawn({ command: "rm -rf $B/*" }));
+    q.waits("t7", blocked("t7", "approve Bash: rm -rf $A/*"), a);
+    const first = await shown(q);
+    assert.deepEqual([first.question.name, first.question.command, first.question.why, first.question.where, first.question.answerable, first.question.for_good], ["A helper of t7", "rm -rf $A/*", REASON, "t7", true, true]);
+    q.waits("ryzen/t7", blocked("ryzen/t7", "approve Bash: rm -rf $B/*"), b);
+    await shown(q, (l) => l.more === 1);
+    q.waits("t7", blocked("t7", "approve Bash: rm -rf $A/*"), a);
+    assert.equal((await q.list()).question.id, first.question.id, "the same news twice is one question");
+    assert.equal((await q.answer(first.question.id, true, "owner")).answer, "allowed");
+    assert.deepEqual([a.pressed, b.pressed], [["\r"], []], "in its own terminal alone");
+    q.waits("t7", works("t7"), a);
+    const second = await shown(q, (l) => l.question?.where === "ryzen/t7");
+    assert.equal(second.more, 0);
+    assert.equal((await q.answer(second.question.id, false, "owner")).answer, "refused");
+    assert.deepEqual([a.pressed, b.pressed], [["\r"], ["\x1b"]]);
+    q.waits("ryzen/t7", works("ryzen/t7"), b);
+    assert.equal((await q.list()).question, null);
+    const rows = fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(rows.map((r) => [r.who, r.terminal, r.answer, r.what]), [["A helper of t7", "t7", "allowed", "Clear the old pictures"], ["ryzen/t7", "ryzen/t7", "refused", "Clear the old pictures"]]);
+    assert.ok(!fs.readFileSync(file, "utf8").includes("rm -rf"), "never the command");
+
+    // What the screen shows changed, or somebody is at it, or hc told of something else: nothing is pressed
+    for (const [what, next, why] of [["another command", drawn({ command: "rm -rf $OTHER/*" }), "changed"], ["a space more", drawn({ command: "rm -rf $A /*" }), "changed"], ["another reason", drawn({ command: "rm -rf $A/*", reason: "Something else" }), "changed"], ["a helper asks the same", drawn({ command: "rm -rf $A/*", agent: "Explore" }), "changed"], ["answered already", EMPTY, "changed"], ["somebody moved in it", drawn({ command: "rm -rf $A/*", focus: 2 }), "touched"], ["cut off", drawn({ command: "rm -rf $A/*", more: " ↑ 12 more lines" }), "changed"]]) {
+      const t = stage(drawn({ command: "rm -rf $A/*" }));
+      q.waits("t8", blocked("t8", "approve Bash: rm -rf $A/*"), t);
+      const { question } = await shown(q, (l) => l.question?.answerable);
+      t.before = () => { t.on[0] = next; };
+      assert.deepEqual([(await q.answer(question.id, true, "owner")).error, t.pressed], [why, []], what);
+      assert.equal((await q.answer(question.id, true, "owner")).error, "gone", what);
+      q.waits("t8", works("t8"), t);
+    }
+    {
+      const t = stage(drawn({ command: "rm -rf $A/*" }));
+      q.waits("t8", blocked("t8", "approve Bash: rm -rf $A/*"), t);
+      const { question } = await shown(q);
+      t.before = () => q.waits("t8", blocked("t8", "approve Bash: rm -rf $A/*", { status_ms: 9 }), t);
+      assert.deepEqual([(await q.answer(question.id, true, "owner")).error, t.pressed], ["changed", []], "the same words asked anew are another question");
+      const anew = await shown(q);
+      assert.notEqual(anew.question.id, question.id);
+      q.waits("t8", null, t);
+      assert.equal((await q.list()).question, null, "a terminal that is gone asks nothing");
+    }
+
+    // What cannot be read safely is shown and never pressed
+    for (const [what, status, on, is] of [
+      ["hc says another command than the screen", { kind: "permission", msg: "approve Bash: rm -rf $B/*" }, drawn({ command: "rm -rf $A/*" }), ["permission", "", "rm -rf $B/*"]],
+      ["hc says it with another space", { kind: "permission", msg: "approve Bash: rm -rf $B /*" }, drawn({ command: "rm -rf $B/*" }), ["permission", "", "rm -rf $B /*"]],
+      ["too long for the terminal", { kind: "permission", msg: "permission prompt" }, drawn({ command: "rm -rf $A/*", more: " ↑ 12 more lines" }), ["permission", "", ""]],
+      ["another tool", { kind: "permission", msg: "approve WebFetch: https://example.com" }, drawn({ command: "https://example.com" }).replace("Bash command", "Fetch"), ["permission", "", "https://example.com"]],
+      ["three choices", { kind: "question", msg: "answer: Which colour? (Blue · Green · Red)" }, " Which colour?\n ❯ 1. Blue\n   2. Green\n   3. Red\n\n enter to select · esc to cancel", ["question", "Which colour? (Blue · Green · Red)", ""]],
+      ["another program", { msg: "Approve this plan?" }, "Approve this plan? [y/n]", ["other", "Approve this plan?", ""]],
+    ]) {
+      const t = stage(on);
+      q.waits("t9", { address: "t9", cols: 200, status_ms: 3, status: { state: "blocked", ...status } }, t);
+      const { question } = await shown(q);
+      assert.deepEqual([question.answerable, question.kind, question.what, question.command], [false, ...is], what);
+      assert.equal((await q.answer(question.id, true, "owner")).error, "not_here", what);
+      assert.deepEqual(t.pressed, []);
+      q.waits("t9", works("t9"), t);
+    }
+
+    // A command taller than its terminal comes from the program's own record, if exactly one there ends as the screen does
+    {
+      const rows = Array.from({ length: 30 }, (_, i) => `echo "the folder of ${1990 + i}"`), whole = `rm -rf $FIRST/*\n${rows.join("\n")}`, tall = drawn({ command: rows.join("\n"), more: " ↑ 5 more lines" }).split("\n").slice(12).join("\n");
+      const one = { id: "u1", command: whole, description: "Clear and list", helper: true }, waits = { kind: "permission", msg: "permission prompt" };
+      for (const [what, records, ok] of [["one ends so", [one, { ...one, id: "u0", command: "ls" }], true], ["none does", [{ ...one, command: `${whole} ` + "x" }], false], ["another space", [{ ...one, command: whole.replace("of 2019", "of  2019").replace("the folder of 2018", "thefolder of 2018") }], false], ["two do", [one, { ...one, id: "u2", command: `ls\n${rows.join("\n")}` }], false]]) {
+        const t = Object.assign(stage(tall), { record: async () => records });
+        q.waits("t9", { address: "t9", cols: 200, status_ms: 5, status: { state: "blocked", ...waits } }, t);
+        const { question } = await shown(q);
+        assert.deepEqual([question.answerable, question.command, question.name], ok ? [true, whole, "A helper of t9"] : [false, "", "t9"], what);
+        if (ok) assert.equal((await q.answer(question.id, true, "owner")).answer, "allowed");
+        assert.deepEqual(t.pressed, ok ? ["\r"] : [], what);
+        q.waits("t9", works("t9"), t);
+      }
+      // By the time of the press another one ends the same, or the screen shows another end
+      for (const [what, change] of [["two do now", (t) => { t.record = async () => [one, { ...one, id: "u2", command: `ls\n${rows.join("\n")}` }]; }], ["it ran", (t) => { t.record = async () => []; }], ["another end", (t) => { t.before = () => { t.on[0] = tall.replace("2019", "2020"); }; }], ["more above it", (t) => { t.before = () => { t.on[0] = tall.replace("5 more", "6 more"); }; }]]) {
+        const t = Object.assign(stage(tall), { record: async () => [one] });
+        q.waits("t9", { address: "t9", cols: 200, status_ms: 6, status: { state: "blocked", ...waits } }, t);
+        const { question } = await shown(q, (l) => l.question?.answerable);
+        change(t);
+        assert.deepEqual([(await q.answer(question.id, true, "owner")).error, t.pressed], ["changed", []], what);
+        q.waits("t9", works("t9"), t);
+      }
+      // The record itself: what ran is not in it, a helper's is, and a name that is no session reads nothing
+      const session = "0a1b2c3d-0000-4000-8000-00000000000a", home = path.join(dir, "claude"), at = path.join(home, "projects/-srv-album"), use = (id, command) => JSON.stringify({ message: { content: [{ type: "tool_use", id, name: "Bash", input: { command, description: "d" } }] } });
+      fs.mkdirSync(path.join(at, session, "subagents"), { recursive: true });
+      fs.writeFileSync(path.join(at, `${session}.jsonl`), [use("a", "ls"), JSON.stringify({ message: { content: [{ type: "tool_result", tool_use_id: "a" }] } }), use("b", "pwd")].join("\n"));
+      fs.writeFileSync(path.join(at, session, "subagents/agent-1.jsonl"), use("c", whole));
+      assert.deepEqual((await askedFor(home, session)).map((r) => [r.id, r.command, r.helper]), [["b", "pwd", false], ["c", whole, true]]);
+      assert.deepEqual(await askedFor(home, "../x"), []);
+    }
+
+    // What can be answered here stands before what cannot; a computer that goes silent takes its question along, and brings it back
+    {
+      const choice = stage("enter to select · esc to cancel"), t = stage(drawn({ command: "rm -rf $A/*" })), read = t.screen;
+      q.waits("t9", { address: "t9", status_ms: 4, status: { state: "blocked", kind: "question", msg: "answer: Which?" } }, choice);
+      await shown(q);
+      q.waits("ryzen/t8", blocked("ryzen/t8", "approve Bash: rm -rf $A/*"), t);
+      await shown(q, (l) => l.question?.where === "ryzen/t8" && l.more === 1);
+      t.screen = async () => null;
+      await q.beat(); await q.beat();
+      assert.deepEqual([(await q.list()).question.where, (await q.list()).more], ["t9", 0]);
+      t.screen = read;
+      await q.beat();
+      assert.equal((await q.list()).question.where, "ryzen/t8");
+      q.away();
+      assert.equal((await q.list()).question, null, "without hc nothing of theirs is known");
+      assert.deepEqual([t.pressed, choice.pressed], [[], []]);
+    }
+    q.close();
+  }
+
+  // 14. The real bridge: a subagent asks, and only the owner's own page can answer
   {
     const bin = path.join(dir, ".local/bin"), at = (f) => path.join(dir, f), typed = at("typed"), screen = at("screen"), log = at("copilot-events-claude-x.jsonl");
     fs.mkdirSync(bin, { recursive: true });
     const settings = at("copilot-hooks-claude.json"), info = { address: "t1", state: "live", pid: 1, cols: 100, rows: 40, status: { state: "blocked" }, foreground: { argv: ["claude", "--settings", settings] } };
+    // The copilot's own terminal, one of Void's own agents, one that is no agent, and a lead on another computer.
+    const farCommand = "rm -rf $B/*", waits = { app: "claude-code", state: "blocked", kind: "permission", msg: `approve Bash: ${farCommand}` };
+    const terminals = [{ address: "t1", name: "void-copilot-claude", status: waits }, { address: "t2", name: "void-purpose-p1", status: waits }, { address: "t3", status: null }, { address: "ryzen/t52q", name: "album-lead", cols: 60, status_ms: 1, status: waits }];
+    fs.writeFileSync(`${screen}-far`, drawn({ command: farCommand, description: "Clear the cellar" }));
     // Like hc it asks what kind of terminal looks at it, before it shows anything.
     fs.writeFileSync(path.join(bin, "hc"), `#!${process.execPath}
-const fs = require("node:fs"), [what] = process.argv.slice(2);
-if (what === "get") console.log(${JSON.stringify(JSON.stringify(info))});
-if (what === "read") console.log(JSON.stringify({ text: fs.readFileSync(${JSON.stringify(screen)}, "utf8") }));
+const fs = require("node:fs"), [what, where] = process.argv.slice(2), far = where === "ryzen/t52q", screen = far ? ${JSON.stringify(screen + "-far")} : ${JSON.stringify(screen)};
+if (what === "get") console.log(far ? '{"address":"ryzen/t52q","cols":60,"rows":40}' : ${JSON.stringify(JSON.stringify(info))});
+if (what === "read") console.log(JSON.stringify({ text: fs.readFileSync(screen, "utf8") }));
 if (what === "keys" || what === "send") fs.appendFileSync(${JSON.stringify(typed)}, "BY " + what);
-if (what === "events") setInterval(() => {}, 1000);
+if (what === "events") { const all = where === "--json" && process.argv.length === 4; setInterval(() => { if (all && !globalThis.told && fs.existsSync(${JSON.stringify(at("go"))})) { globalThis.told = true; console.log(${JSON.stringify(JSON.stringify({ seq: 1, terminals }))}); } }, 50); }
 if (what === "attach") {
   process.stdin.setRawMode(true);
   let known = false;
   process.stdin.on("data", (d) => {
     if (!known) { known = true; return process.stdout.write("the screen"); }
-    fs.appendFileSync(${JSON.stringify(typed)}, d);
-    fs.writeFileSync(${JSON.stringify(screen)}, ${JSON.stringify(EMPTY)});
+    fs.appendFileSync(far ? ${JSON.stringify(typed + "-far")} : ${JSON.stringify(typed)}, d);
+    fs.writeFileSync(screen, ${JSON.stringify(EMPTY)});
   });
   process.stdout.write("\\x1b]10;?\\x1b\\\\\\x1b[c");
 }
@@ -271,6 +405,11 @@ if (what === "attach") {
 
       // An agent with a real token of its own, such as the one that asks, or the copilot.
       const post = (route, body) => fetch(here + route, { method: "POST", body: JSON.stringify(body) }).then((r) => r.json());
+      fs.writeFileSync(at("go"), "");
+      const both = await (async () => { let l; await until(async () => (l = await (await look(as("owner"))).json()).more === 1, "the lead's question beside it"); return l; })();
+      await wait(1800); // longer than one that cannot be read needs to be shown
+      assert.equal((await (await look(as("owner"))).json()).more, 1, "the copilot's own terminal and Void's agents stay out");
+      assert.equal(both.question.id, asked.id, "one is shown, the other counted");
       const { token } = await post("/api/agent/claim", { code: (await post("/api/agent/mint-claim", { agent_id: "copilot-claude" })).code });
       assert.ok(token);
       const yes = { id: asked.id, allow: true };
@@ -286,6 +425,11 @@ if (what === "attach") {
       // No tool of the agents does it either.
       const tools = await fetch(`${here}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }).then((r) => r.text());
       assert.doesNotMatch(tools, /api\/questions/);
+      const senses = await fetch(`${here}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "void_sense", arguments: { scope: "agents" } } }) }).then((r) => r.text());
+      assert.match(senses, /not_yours/, "how the owner's agents are is for the owner's own copilot");
+      const mine = async () => JSON.parse((await fetch(`${here}/mcp?actor=copilot-claude`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "void_sense", arguments: { scope: "agents" } } }) }).then((r) => r.text())).replace(/^[^{]*/, "").trim()).result;
+      const picture = JSON.parse((await mine()).content[0].text);
+      assert.deepEqual([picture.known, picture.agents, picture.others], [true, [], { waiting: 2 }], "whom nobody assigned is only counted, and its own terminal is not");
       for (const bad of [{ id: asked.id }, { id: asked.id, allow: "true" }, { allow: true }, { id: "guess", allow: true }]) assert.ok((await say({ ...as("owner"), origin: here }, bad)).status >= 400);
       assert.equal(keys(), "", "nothing was pressed for any of them");
 
@@ -293,17 +437,24 @@ if (what === "attach") {
       assert.deepEqual([out.status, (await out.json()).answer, keys()], [200, "allowed", "\r"]);
       assert.equal((await say({ ...as("owner"), origin: here }, yes)).status, 410);
       assert.equal(keys(), "\r");
+      const lead = (await (await look(as("owner"))).json()).question;
+      assert.deepEqual([lead.name, lead.what, lead.command, lead.where, lead.answerable], ["album-lead on ryzen", "Clear the cellar", farCommand, "ryzen/t52q", true]);
+      for (const headers of [{ origin: here }, { ...as("admin"), origin: here }, { ...as("guest"), origin: here }, as("owner")]) assert.ok([401, 403].includes((await say(headers, { id: lead.id, allow: true })).status));
+      const farKeys = () => (fs.existsSync(`${typed}-far`) ? fs.readFileSync(`${typed}-far`, "utf8") : "");
+      assert.equal(farKeys(), "");
+      assert.equal((await say({ ...as("owner"), origin: here }, { id: lead.id, allow: false })).status, 200);
+      assert.deepEqual([farKeys(), keys()], ["\x1b", "\r"], "pressed in that terminal and no other");
       await until(() => fs.existsSync(at("questions.jsonl")), "written down");
       const kept = fs.readFileSync(at("questions.jsonl"), "utf8");
       assert.match(kept, /"who":"Sweep the hall".*"answer":"allowed".*"by":"owner"/);
-      assert.ok(!kept.includes("/srv/pictures"));
+      assert.ok(!kept.includes("/srv/pictures") && !kept.includes("rm -rf"));
     } finally {
       proc.kill();
       await proc.exited;
     }
   }
 
-  console.log("questions.test.mjs: all 12 parts passed");
+  console.log("questions.test.mjs: all 14 parts passed");
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

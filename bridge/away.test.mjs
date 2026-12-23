@@ -56,8 +56,8 @@ try {
   };
 
   // ---- A code, made at the computer ----
-  const code = async () => { const r = await (await send("/api/phone", atHome(owner), "POST")).json(); assert.ok(r.link.startsWith(`${AWAY}/auth/phone#`), JSON.stringify(r)); return r.link.split("#")[1]; };
-  const use = (value, headers = { ...mine, ...page, origin: AWAY }) => send("/auth/phone", headers, "POST", { code: value });
+  const code = async () => { const r = await (await send("/api/phone", atHome(owner), "POST")).json(); assert.ok(r.link.startsWith(`${AWAY}/add#`), JSON.stringify(r)); return r.link.split("#")[1]; };
+  const use = (value, headers = { ...mine, ...page, origin: AWAY }) => send("/add", headers, "POST", { code: value });
   assert.deepEqual(await (await send("/api/phone", atHome(owner))).json(), { ok: true, on: true, signed_in: 0 });
   for (const method of ["GET", "POST", "DELETE"]) {
     assert.equal((await send("/api/phone", atHome(guest), method)).status, 403, `a guest: ${method}`);
@@ -115,10 +115,10 @@ try {
   for (const route of ROUTES.filter((r) => !["/", "/matrix", "/auth/phone", "/matrix/dist/face.html", "/matrix/app/icon-192.png"].includes(r))) {
     for (const headers of [forged, { ...forged, cookie: `void_session=${owner.sid}` }, { ...forged, cookie: `__Host-void_phone=${owner.sid}` }, { ...forged, cookie: `x__Host-void_phone=${sid}` }]) assert.equal((await send(route, headers)).status, 401, `forged: ${route}`);
   }
-  for (const route of ["/", "/matrix", "/auth/phone"]) {
+  for (const route of ["/", "/matrix", "/add", "/auth/phone", "/auth/invite"]) {
     const r = await send(route, { ...mine, ...opened });
     assert.equal(r.status, 200);
-    assert.match(await r.text(), /On the computer Void runs on, press your picture/, `${route} says how to sign in`);
+    assert.match(await r.text(), /press your picture, then Add a device/, `${route} says how to sign in`);
     assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   }
   assert.equal((await send("/matrix/dist/face.html", { ...mine, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })).status, fs.existsSync(path.join(import.meta.dirname, "../web/matrix/dist/face.html")) ? 200 : 401, "a face inside a face");
@@ -151,7 +151,7 @@ try {
   for (const route of ["/mcp", "/mcp/", "/api/agent/mint-claim", "/api/agent/claim", "/auth/agent/pair", "/auth/agent/pair/poll", "/auth/oidc/start", "/auth/oidc/callback", "/auth/window", "/signin", "/join/x", "/.well-known/oauth-protected-resource", "/api/mcp/join-config"]) {
     for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, writes, method)).status, 404, `closed to the phone: ${method} ${route}`);
   }
-  assert.deepEqual(await (await send("/api/phone", phone)).json(), { ok: true, on: false }, "the page asks, and is told that codes are not made there");
+  assert.deepEqual(await (await send("/api/phone", phone)).json(), { ok: true, on: false, on_the_computer: true }, "the page asks, and is told where codes are made");
   for (const method of ["POST", "DELETE", "PUT"]) assert.equal((await send("/api/phone", writes, method)).status, 404, `closed to the phone: ${method} /api/phone`);
   assert.equal((await (await send("/api/approvals/approve", { ...writes, "content-type": "application/json" }, "POST", {})).json()).error, "other_window", "an approval from the phone");
 
@@ -228,7 +228,7 @@ try {
 
   // ---- A device signs itself out alone, the computer signs out all, and a code dies with the sign-in it was made from ----
   const out = await send("/auth/logout", { ...next, origin: AWAY }, "POST");
-  assert.deepEqual([out.status, out.headers.get("location")], [303, "/auth/phone"]);
+  assert.deepEqual([out.status, out.headers.get("location")], [303, "/add"]);
   assert.match(out.headers.get("set-cookie"), /^__Host-void_phone=; Max-Age=0; /);
   assert.deepEqual([await signedIn(next), await signedIn(old)], [401, 204]);
   const both = [old, { ...mac, cookie: cookieFrom(await use(await code(), typing)) }];
@@ -254,7 +254,7 @@ try {
   const { createAway } = await import("./away.mjs");
   const inside = async () => new Response("inside"), good = { origin: AWAY, login: LOGIN, host: "127.0.0.1", publicOrigin: "http://127.0.0.1:7777" };
   const at = async (settings, headers) => (await createAway({ log() {}, ...settings }).admit(new Request("http://x/health", { headers }), null, inside)).status;
-  const door = (settings, more = {}) => createAway({ log() {}, ...good, ...settings }).admit(new Request(`http://${HOST}/auth/phone`, { headers: { ...without(mine, "host"), ...opened, ...more } }), null, inside).then((r) => r.status);
+  const door = (settings, more = {}) => createAway({ log() {}, ...good, ...settings }).admit(new Request(`http://${HOST}/add`, { headers: { ...without(mine, "host"), ...opened, ...more } }), null, inside).then((r) => r.status);
   assert.equal(await door({}), 200);
   assert.equal(await door({ devices: ` ${MAC} , ${MAC6},` }), 200);
   for (const bad of [...["macbook", "100.64.0", "100.64.0.0/10", "192.168.1.5", "127.0.0.1", "100.128.0.1", "::1", "fd7a:115c:a1e1::1", "*", `${MAC} ${MAC6}`, `${MAC},x`].map((devices) => ({ devices })), { login: "" }, { login: " " }, { login: "ada and bob" }, { host: "0.0.0.0" }, { host: "" }, { origin: "http://void.example.test:7443" }, { origin: `${AWAY}/void` }, { origin: "https://127.0.0.1:7443" }, { origin: "void" }]) assert.equal(await door(bad), 403, JSON.stringify(bad));
@@ -263,13 +263,37 @@ try {
   let clock = 0;
   const timed = createAway({ log() {}, ...good, now: () => clock }), human = { ...person("owner"), disconnect: new AbortController() };
   const made = () => timed.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human }).json().then((r) => r.link.split("#")[1]);
-  const enters = async (value) => (await timed.admit(new Request(`http://${HOST}/auth/phone`, { method: "POST", headers: { ...without(mine, "host"), ...page, origin: AWAY }, body: JSON.stringify({ code: value }) }), null, inside)).status;
+  const enters = async (value) => (await timed.admit(new Request(`http://${HOST}/add`, { method: "POST", headers: { ...without(mine, "host"), ...page, origin: AWAY }, body: JSON.stringify({ code: value }) }), null, inside)).status;
   const [soon] = [await made()];
   clock += 119_000;
   assert.equal(await enters(soon), 200);
   const late = await made();
   clock += 120_000;
   assert.equal(await enters(late), 403, "after two minutes");
+
+  const { createPeople } = await import("./people.mjs"), BOB = "bob@example.test";
+  const asked = createAway({ log() {}, ...good, now: () => clock, people: createPeople({ owner: LOGIN, now: () => clock }) });
+  for (const [after, status] of [[15 * 60_000 - 1, 200], [15 * 60_000, 403]]) {
+    const url = new URL("http://x/api/people"), { short } = await (await asked.invitations(new Request(url, { method: "POST", body: JSON.stringify({ login: BOB, role: "admin", days: 1 }) }), url, { human })).json();
+    clock += after;
+    assert.equal((await asked.admit(new Request(`http://${HOST}/add`, { method: "POST", headers: { ...without(mine, "host"), ...page, origin: AWAY, "tailscale-user-login": BOB }, body: JSON.stringify({ code: short }) }), null, inside)).status, status, `an invitation typed after ${after} ms`);
+  }
+
+  // ---- Whether the owner's own phone makes the code: one choice, off ----
+  for (const ownerAddsAway of [undefined, true]) {
+    const one = createAway({ log() {}, ...good, ...(ownerAddsAway && { ownerAddsAway }), now: () => 0 }), ask = (route, method, more = {}, body) => one.admit(new Request(`http://${HOST}${route}`, { method, headers: { ...without(mine, "host"), ...page, origin: AWAY, ...more }, body }), null, inside);
+    const first = await one.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human }).json();
+    const phone = { cookie: (await ask("/add", "POST", {}, JSON.stringify({ code: first.short }))).headers.get("set-cookie").split(";")[0] };
+    if (!ownerAddsAway) { assert.equal((await ask("/api/phone", "POST", phone)).status, 404, "off"); continue; }
+    const next = await (await ask("/api/phone", "POST", phone)).json();
+    const other = { cookie: (await ask("/add", "POST", {}, JSON.stringify({ code: next.short }))).headers.get("set-cookie").split(";")[0] };
+    assert.equal((await ask("/health", "GET", other)).status, 200, "a next device, by the phone's code");
+    assert.equal((await ask("/api/phone", "POST")).status, 401, "a device that is not signed in");
+    const before = (await one.handleHttp(new Request("http://x/api/phone"), new URL("http://x/api/phone"), { human }).json()).signed_in;
+    assert.deepEqual(await (await ask("/api/phone", "GET", phone)).json(), { ok: true, on: true, signed_in: before - 1 }, "it counts the others");
+    await ask("/api/phone", "DELETE", phone);
+    assert.deepEqual([(await ask("/health", "GET", phone)).status, (await ask("/health", "GET", other)).status], [200, 401], "it signs out the others and not itself");
+  }
 
   // ---- The drawing of the address, checked once against another encoder and a reader ----
   const { qr } = await import("./qr.mjs");
