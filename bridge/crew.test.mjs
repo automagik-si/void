@@ -43,7 +43,8 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null,
+    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null, files: [], tests: [],
+    recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
   assert.deepEqual(events, [{ type: "crew" }], "the event carries no words");
@@ -56,7 +57,7 @@ try {
   fs.appendFileSync(file, whole.slice(0, 30));
   assert.equal((await crew.list())[0].tool_calls, 3);
   fs.appendFileSync(file, `${whole.slice(30)}\n`);
-  assert.equal((await crew.list())[0].doing, "Reading page.tsx");
+  assert.equal((await crew.list())[0].doing, "Reads page.tsx");
   const fd = fs.openSync(file, "r+");
   fs.writeSync(fd, "#".repeat(40), 0); // what was read before is not read again
   fs.closeSync(fd);
@@ -181,6 +182,60 @@ try {
   a = await agent();
   assert.equal(a.talk.length, 5);
   assert.ok(a.talk.every((t) => t.words.length <= 2000));
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- What a card draws from: acts, files and checks, in words a person reads ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-acts-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-c.meta.json"), JSON.stringify({ description: "Card" }));
+  const add = (rec) => fs.appendFileSync(path.join(sub, "agent-c.jsonl"), `${JSON.stringify(rec)}\n`);
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  const agent = async () => (await its.list())[0];
+  let n = 0;
+  const call = (name, input, failed, answered = true) => {
+    const id = `k${++n}`;
+    add(says(n, [use(name, input, id)]));
+    if (answered) add(hears(n, [{ type: "tool_result", tool_use_id: id, content: "out", is_error: failed }]));
+    return agent();
+  };
+  const bash = async (command, description) => (await call("Bash", { command, description })).doing;
+
+  add(hears(0, "Do the thing."));
+  for (const [command, words] of [
+    ["cd /made/up/place && export A=1; bun bridge/crew.test.mjs 2>&1 | tail -3", "Tests crew"],
+    ["cd web/app && TMPDIR=/made/up timeout 90 bun run build", "Builds the page"],
+    ["set -e\ncd /made/up/place\ngrep -n doing crew.mjs", "Runs grep doing"],
+    ["X=$(date) timeout 5 /usr/local/bin/tool /made/up/folder/notes.txt", "Runs tool notes.txt"],
+    ["curl -s -H 'Authorization: Bearer abc123' https://host.example.com/x", "Runs curl"],
+    ["cd /made/up/place", "Runs a command"],
+  ]) assert.equal(await bash(command), words, command);
+  assert.equal(await bash("true", "Send token=abc123 to someone@example.com at 10.1.2.3:80 from /made/up/place/notes.md in ~/made sk-abcdefghijkl"), "Send … to an address at an address from notes.md in a folder …");
+  add(says(20, [{ type: "text", text: "## The **cause** is in `web/app/src/crew.tsx`: see http://127.0.0.1:9/x\nmore" }]));
+  assert.deepEqual((await agent()).recent.at(-1), { n: 8, at: stamp(20), kind: "say", what: "The cause is in crew.tsx: see an address" });
+
+  await call("Read", { file_path: "/made/up/things.ts" });
+  await call("Edit", { file_path: "/made/up/a/crew.tsx", old_string: "one\ntwo\nthree", new_string: "one\n2\n2b\nthree" });
+  await call("Write", { file_path: "/made/up/new.md", content: "a\nb\nc\n" });
+  await call("Edit", { file_path: "/made/up/a/crew.tsx", old_string: "x", new_string: "y" });
+  await call("Edit", { file_path: "/made/up/no.ts", old_string: "x", new_string: "y" }, true);
+  let a = await call("Edit", { file_path: "/made/up/later.ts", old_string: "x", new_string: "y" }, false, false);
+  assert.deepEqual(a.files, [{ name: "new.md", added: 3, removed: 0, at: stamp(10) }, { name: "crew.tsx", added: 3, removed: 2, at: stamp(11) }], "only what was done, newest last, by name");
+  assert.deepEqual(a.recent.slice(-3).map((r) => [r.kind, r.what, r.failed]), [["write", "Edits crew.tsx", undefined], ["write", "Edits no.ts", true], ["write", "Edits later.ts", undefined]]);
+
+  await call("Bash", { command: "bun bridge/crew.test.mjs" }, true);
+  a = await call("Bash", { command: "cd web/app && bunx tsc -p .", description: "Check the types" });
+  assert.deepEqual(a.tests.slice(-2).map((t) => [t.what, t.ok]), [["Tests crew", false], ["Check the types", true]]);
+  for (let i = 0; i < 20; i++) {
+    await call("Edit", { file_path: `/made/up/f${i}.ts`, old_string: "x", new_string: "y" });
+    a = await call("Bash", { command: "bun test" });
+  }
+  assert.deepEqual([a.recent.length, a.files.length, a.tests.length, a.files.at(-1).name], [12, 12, 8, "f19.ts"]);
+  assert.ok(a.recent.every((r, i) => !i || r.n > a.recent[i - 1].n) && a.recent.every((r) => r.what.length <= 90));
+  assert.ok(!JSON.stringify(a).includes("/made/up"), "no folder reaches the list");
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }

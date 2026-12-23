@@ -6,7 +6,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { formatToolLabel } from "./copilot-stream.mjs";
 import { GAP_CAP_MS } from "./estimate.mjs";
 
 const RECENT = 8; // ended agents still listed
@@ -18,6 +17,7 @@ const MAX_REPORT = 8000;
 const TALK = 5; // exchanges a panel shows
 const HEARD = 20; // messages remembered, so that what the person wrote is found again
 const WORDS = 2000; // of each message, and of each thing said after it
+const ACTS = 12, FILES = 12, TESTS = 8; // what a card can draw from
 // Claude Code puts its own words around a message that reaches an agent.
 const WRAP = /^The coordinator sent a message[^\n]*\n|\n\nAddress this before completing your current task\.\s*$/g;
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
@@ -28,6 +28,65 @@ const clip = (s, n) => {
   const clean = String(s ?? "").replace(/\s+/g, " ").trim();
   return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean;
 };
+// What it does, in words a person reads: never a folder, an address or something that looks like a secret.
+const SECRET = /\b(?:sk|pk|ghp|gho|ghs|glpat|xox[abp])[-_][\w-]{8,}|\bAKIA[0-9A-Z]{12,}|\beyJ[\w.-]{10,}|\b(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])[\w+=-]{24,}|\b(?:password|passwd|token|secret|api[_-]?key)\b\s*[:=]\s*\S+|\bbearer\s+\S+/gi;
+const ADDRESS = /\b[a-z][\w+.-]*:\/\/[^\s)\]>"'`]+|[\w.+-]+@[\w.-]*\w|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|\blocalhost(?::\d+)?|\b(?:[\w-]+\.)+(?:com|net|org|io|dev|local|lan|internal)\b(?::\d+)?/gi;
+const PATH = /(?<![\w.@-])(?:~|\.{1,2})?\/[\w.@+/-]+|[\w.@+-]+(?:\/[\w.@+-]+){2,}\/?|[\w.@+-]+\/[\w@+-]+\.[a-z]\w{0,4}\b/gi;
+const baseOf = (path) => String(path ?? "").split("/").filter(Boolean).pop() || "";
+const fileIn = (path) => { const name = baseOf(path); return /[^.]\.[a-z]\w{0,4}$/i.test(name) ? name : "a folder"; };
+const plain = (text) => clip(String(text ?? "").slice(0, 1000).replace(SECRET, "…").replace(ADDRESS, "an address").replace(PATH, fileIn), 90);
+// What may stand before the program of a command.
+const BEFORE = /^(?:(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\$\([^)]*\)|\S*)|time|nohup|env|sudo|exec|timeout(?:\s+-\S+)*\s+[\d.]+[smhd]?)(?:\s+|$)|\(\s*)+/;
+
+function commandWords(command) {
+  if (CHECK.test(command)) {
+    const one = /([\w-]+)\.test\.[cm]?[jt]sx?\b|checks\/([\w-]+)\.mjs/.exec(command);
+    return one ? `Tests ${one[1] || one[2]}` : /pii-check/.test(command) ? "Checks for private data" : /chk\.sh/.test(command) ? "Runs all checks"
+      : /\btsc\b|typecheck/.test(command) ? "Checks the types" : "Runs the tests";
+  }
+  if (/\b(?:bun|npm|pnpm|yarn)(?: run)? build\b/.test(command)) return "Builds the page";
+  if (/\bcargo build\b/.test(command)) return "Builds the program";
+  for (const part of command.split(/&&|\|\||[;\n|]/)) {
+    const [program = "", ...rest] = part.trim().replace(BEFORE, "").split(/["'<>]/)[0].split(/\s+/); // what is quoted is not repeated
+    const name = baseOf(program);
+    if (!/^[\w.+-]+$/.test(name) || /^(?:cd|pushd|export|unset|set|source|mkdir|echo|true|\.)$/.test(name)) continue;
+    const object = rest.find((w) => /^[\w./-]+$/.test(w) && !w.startsWith("-") && w !== "run");
+    const of = object && (object.includes("/") ? fileIn(object) : object);
+    return plain(`Runs ${name}${of && of !== "a folder" ? ` ${of}` : ""}`);
+  }
+  return "Runs a command";
+}
+
+/** One tool call: what sort of act it is, and what it is for. */
+function act(name, input) {
+  const file = baseOf(input.file_path || input.notebook_path);
+  if (name === "Bash") {
+    const command = String(input.command ?? "");
+    return { kind: CHECK.test(command) ? "check" : "run", what: plain(input.description) || commandWords(command) };
+  }
+  if (name === "Read") return { kind: "read", what: plain(`Reads ${file}`) };
+  if (name === "Edit" || name === "MultiEdit" || name === "NotebookEdit") return { kind: "write", what: plain(`Edits ${file}`) };
+  if (name === "Write") return { kind: "write", what: plain(`Writes ${file}`) };
+  if (name === "Grep" || name === "Glob") return { kind: "read", what: "Searches the code" };
+  if (name === "WebFetch" || name === "WebSearch") return { kind: "read", what: "Reads the web" };
+  return { kind: "other", what: plain(input.description) || plain(`Uses ${name.replace(/^mcp__.+?__/, "").replaceAll("_", " ")}`) };
+}
+
+/** Lines an edit put in and took out, without those it only repeats around the change. */
+function changed(name, input) {
+  const lines = (text) => (text ? String(text).replace(/\n$/, "").split("\n") : []);
+  let added = 0, removed = 0;
+  for (const edit of name === "Write" ? [{ new_string: input.content }] : input.edits || [input]) {
+    const was = lines(edit.old_string), is = lines(edit.new_string ?? edit.new_source);
+    let from = 0, to = 0;
+    while (from < was.length && was[from] === is[from]) from++;
+    while (to < was.length - from && to < is.length - from && was.at(-1 - to) === is.at(-1 - to)) to++;
+    removed += was.length - from - to;
+    added += is.length - from - to;
+  }
+  return { added, removed };
+}
+
 const STATES = { pending: "todo", in_progress: "active", completed: "done" };
 
 /** The address in the last `Preview:` line: http on this computer, with a port of its own. Anything else is ignored. */
@@ -42,7 +101,7 @@ export function previewOf(text, ownPorts = []) {
   return found;
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -65,6 +124,29 @@ function take(a, record, ownPorts) {
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
   const said = (text) => { a.preview_url = previewOf(text, ownPorts) || a.preview_url; };
   const end = (state) => { a.end = { state, at }; a.doing = ""; };
+  const did = (kind, what) => {
+    const one = { n: ++a.acts, at, kind, what };
+    if (a.recent.push(one) > ACTS) a.recent.shift();
+    return one;
+  };
+  const say = (text) => {
+    const line = String(text ?? "").split("\n").map((l) => l.replace(/^[#>*\-\s]+|[*`]/g, "").trim()).find(Boolean);
+    if (line) did("say", plain(line));
+  };
+  // A call that has its answer: whether it failed, what it changed, how the check went.
+  const settle = (id, failed) => {
+    const call = a.pending.get(id);
+    if (!call) return;
+    a.pending.delete(id);
+    if (failed) call.one.failed = true;
+    else if (call.file) {
+      const had = a.files.get(call.file) || { added: 0, removed: 0 };
+      a.files.delete(call.file); // the newest last
+      a.files.set(call.file, { name: plain(baseOf(call.file)), added: had.added + call.lines.added, removed: had.removed + call.lines.removed, at });
+      if (a.files.size > FILES) a.files.delete(a.files.keys().next().value);
+    }
+    if (call.check && a.tests.push({ what: call.one.what, ok: !failed, at }) > TESTS) a.tests.shift();
+  };
   // What it says after a message: the first words, which answer it, and the latest.
   const answer = (text) => {
     const said = a.heard.at(-1)?.said;
@@ -75,6 +157,7 @@ function take(a, record, ownPorts) {
   if (type === "user") {
     for (const b of blocks) {
       if (b.type === "tool_result") {
+        settle(b.tool_use_id, Boolean(b.is_error));
         if (a.checking.delete(b.tool_use_id)) {
           a.checks.run++;
           a.checks.last_failed = Boolean(b.is_error);
@@ -96,6 +179,7 @@ function take(a, record, ownPorts) {
       a.words = b.text;
       said(b.text);
       answer(b.text);
+      say(b.text);
       if (record.isApiErrorMessage) end("failed");
       else if (message.stop_reason === "end_turn") end("done");
     } else if (b.type === "tool_use") {
@@ -104,14 +188,24 @@ function take(a, record, ownPorts) {
         a.report = String(input.message ?? "");
         said(a.report);
         answer(a.report);
+        say(a.report);
         end("done");
         continue;
       }
       if (a.end) goOn();
-      if (b.name === "SendMessage") answer(input.message);
       a.tool_calls++;
-      a.doing = clip(input.description || formatToolLabel(b.name, input).label, 80);
-      if (b.name === "Bash" && !input.run_in_background && CHECK.test(String(input.command ?? ""))) a.checking.add(b.id);
+      const check = b.name === "Bash" && !input.run_in_background && CHECK.test(String(input.command ?? ""));
+      if (b.name === "SendMessage") {
+        answer(input.message);
+        say(input.message);
+        a.doing = "Sends word";
+      } else {
+        const { kind, what } = act(b.name, input);
+        a.doing = what;
+        const file = kind === "write" && (input.file_path || input.notebook_path);
+        a.pending.set(b.id, { one: did(kind, what), check, file, lines: file && changed(b.name, input) });
+      }
+      if (check) a.checking.add(b.id);
       if (b.name === "TodoWrite" && Array.isArray(input.todos)) a.steps = input.todos.map((t) => ({ title: clip(t.content, 120), state: STATES[t.status] || "todo" }));
       else if (b.name === "TaskCreate") a.steps.push({ use: b.id, id: null, title: clip(input.subject, 120), state: "todo" });
       else if (b.name === "TaskUpdate") {
@@ -206,7 +300,7 @@ export function createCrew({
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
       doing: end ? "" : a.doing, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
-      preview_url: a.preview_url, checks: { ...a.checks }, talk: talkOf(a.heard, wrote(id)), estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
+      preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], talk: talkOf(a.heard, wrote(id)), estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active }) ?? null; } catch {}
