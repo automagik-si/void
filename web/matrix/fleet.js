@@ -144,7 +144,11 @@
     const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, stood: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
     for (const n of [berth, node]) el("i", "fl-mark", n);
     s.word = el("span", "fl-word", node);
-    const look = () => dispatchEvent(new CustomEvent("void-look", { detail: { agent: s.id } }));
+    // Its tab on the chat, as a press on its card does. Where no chat takes it, its panel.
+    const look = () => {
+      const detail = { agent: s.id, card: s.a.card };
+      if (dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail }))) dispatchEvent(new CustomEvent("void-look", { detail }));
+    };
     node.onclick = look;
     berth.onclick = () => (s.spot ? F.visit(s.spot) : look());
     for (const n of [berth, node]) {

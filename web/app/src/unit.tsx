@@ -148,11 +148,10 @@ function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
     const world = window.VoidField?.viewport;
     if (!world) return;
     let down = { x: 0, y: 0 };
-    const press = (id: string | undefined, named?: string | null) => {
-      const card = id && !guest() ? now.current.find(id) : null;
-      if (!card) return false;
-      const { agents } = now.current;
-      go(aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents));
+    const press = (id: string | null | undefined, named?: string | null) => {
+      const { agents, find } = now.current, card = id ? find(id) : null, one = card ? undefined : agents.find((a) => a.id === named);
+      if (guest() || !(card || one)) return false;
+      go(card ? aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents) : { to: "agent", id: one!.id, title: one!.title });
       return true;
     };
     const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
@@ -164,7 +163,7 @@ function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
       press(target.closest<HTMLElement>(".va")?.dataset.id);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.target as Element).matches(".va-head")) { e.preventDefault(); press((e.target as Element).closest<HTMLElement>(".va")?.dataset.id); } };
-    // A card that says itself whom it is about (worker.tsx).
+    // A card that says itself whom it is about (worker.tsx), or a ship, which may have no card (web/matrix/fleet.js).
     const onAttach = (e: Event) => { const { card, agent } = (e as CustomEvent).detail ?? {}; if (press(card, agent)) e.preventDefault(); };
     world.addEventListener("pointerdown", onDown, true);
     world.addEventListener("click", onClick);

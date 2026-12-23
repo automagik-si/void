@@ -30,12 +30,12 @@ export function useFold(box: HTMLElement | null) {
     // Over a terminal the field writes to whom the tab is for while the terminal stays out of sight: only the line brings that back.
     const terminal = () => Boolean(box.dataset.terminal);
     const field = (e: Event) => (e.target as Element).id === "cs-input" && !terminal();
-    /** Unless the same press opens it: one on a card brings the chat there, and that must not flicker. */
+    /** Unless the same press opens it: one on a card or a ship brings the chat there, and that must not flicker. */
     const smallAfter = (ms: number) => { const before = opened; setTimeout(() => { if (!pressed.current && opened === before) make(true); }, ms); };
     const onDown = (e: PointerEvent) => {
       if (box.contains(e.target as Node)) return;
       pressed.current = false;
-      if (!(e.target as Element).closest?.(".va")) return smallAfter(0);
+      if (!(e.target as Element).closest?.(".va, .fl-ship, .fl-berth")) return smallAfter(0);
       const before = opened;
       addEventListener("pointerup", () => { if (opened === before) smallAfter(60); }, { once: true });
     };

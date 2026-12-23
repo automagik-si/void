@@ -255,7 +255,7 @@ try {
   await put("garden", { important: false, results: results(4, 5) });
   await put("bills", { results: results(3, 5) });
   const now = new Date().toISOString();
-  agents = ["garden", "bills", "lamp", "rug"].map((id, i) => ({ id: `at-${id}`, title: `At ${id}`, state: "working", started_at: now, last_at: now, ended_at: null, recent: [{ n: 1, kind: "run", at: now }], color: ["#35AEEF", "#E0A030", "#8A63D2", "#1E8E7E"][i] }));
+  agents = ["garden", "bills", "lamp", "rug"].map((id, i) => ({ id: `at-${id}`, title: `At ${id}`, state: "working", started_at: now, last_at: now, ended_at: null, steps: [], recent: [{ n: 1, kind: "run", at: now }], color: ["#35AEEF", "#E0A030", "#8A63D2", "#1E8E7E"][i] }));
   for (const { id, title } of agents) await put(id.slice(3), { agent: title, problem: "The way through it is dark at night, and nobody finds the door at its end" });
   push({ type: "crew" });
   await until(async () => (await names()) === "garden bills lamp rug" && js(`document.querySelectorAll(".fl-ship.out:not(.flies)").length === 4`));
@@ -301,6 +301,52 @@ try {
   const heir = (await names()).split(" ")[0];
   await check("the ship of the next card waits until that card moves", first(rides[heir], shipMoved) >= first(rides[heir], cardMoved) && rides[heir].at(-1).x > rides[heir].at(-1).card.x + 100, [first(rides[heir], shipMoved), first(rides[heir], cardMoved)]);
   await shot("ships-home");
+
+  // ---- A press on a ship opens its agent's tab on the chat, as one on its card does ----
+  const chat = () => js(`(() => { const box = document.querySelector("#copilot-strip"); return { open: box.querySelector("[role=tab][aria-selected=true]")?.title ?? null, small: box.classList.contains("small"), who: box.style.getPropertyValue("--who"), panel: Boolean(document.querySelector("dialog.cr-peek[open]")) }; })()`);
+  const makeSmall = async () => { const [x, y] = await js(`(() => { for (let y = innerHeight - 20; y > 0; y -= 20) for (let x = 20; x < innerWidth; x += 20) { const on = document.elementFromPoint(x, y); if (VoidField.field.contains(on) && !on.closest(".va, button")) return [x, y]; } })()`); await chrome.click(x, y); return until(async () => (await chat()).small); };
+  const pressShip = async (id, what = ".fl-ship.out") => {
+    const at = await middle(`${what}[aria-label^="At ${id}"]`);
+    if (!(await js(`Boolean(document.elementFromPoint(${at})?.closest('[aria-label^="At ${id}"]'))`))) return { hidden: at };
+    await chrome.click(...at);
+    await later(500);
+    const now = await chat();
+    await chrome.run(`document.querySelector("dialog.cr-peek[open]")?.close()`);
+    return now;
+  };
+  const opens = (now, id) => now.open === `At ${id}` && !now.small && !now.panel && now.who === agents.find((a) => a.title === now.open).color;
+  const line3 = await line(), [atWhole, ...atShort] = line3.map((c) => c.id);
+  const bring = async (id) => { await js(`VoidField.show({ card: document.querySelector('${card(id)}').dataset.id })`); await still(); };
+  await bring(atWhole);
+  await makeSmall();
+  let opened = await pressShip(atWhole);
+  await check("a press on the ship of a whole card opens its agent's tab, in its colour, and makes a small chat large", opens(opened, atWhole), opened);
+  await shot("ship-pressed");
+  await chrome.run(`window.folds = 0; new MutationObserver(() => { if (document.querySelector("#copilot-strip").classList.contains("small")) folds++; }).observe(document.querySelector("#copilot-strip"), { attributeFilter: ["class"] })`);
+  opened = await pressShip(atShort[0]);
+  await check("one on the ship of a short card, too, and the open chat does not close in between", opens(opened, atShort[0]) && (await js("folds")) === 0, [opened, await js("folds ?? 0")]);
+  await makeSmall();
+  const z = await js("VoidField.camera().z");
+  await chrome.mouse("mouseWheel", ...(await middle(`${card(atWhole)} h2`)), { deltaX: 0, deltaY: Math.log(z / 0.3) / 0.0015 });
+  await still();
+  for (const id of line3.map((c) => c.id)) {
+    opened = await pressShip(id);
+    await check(`from far away the light at "${id}" opens its agent`, opens(opened, id) && (await js("VoidField.camera().z")) < 0.4, opened);
+  }
+  await shot("ship-pressed-far");
+  await makeSmall();
+  opened = await pressShip("lamp", ".fl-berth");
+  await check("one that has no card opens its tab from its place by the dock", opens(opened, "lamp"), opened);
+  await makeSmall();
+  opened = await pressShip(atShort[0], ".fl-berth");
+  await still();
+  const [sx, sy] = await middle(card(atShort[0]));
+  await check("and with a card that place still leads to the card", opened.small && !opened.panel && opened.open === "At lamp" && sx > 0 && sx < 1196 && sy > 0 && sy < 1100, [opened, sx, sy]);
+  await chrome.run(`window.looked = []; addEventListener("void-look", (e) => looked.push(e.detail.agent)); window.member = VoidChatState; window.VoidChatState = { ...member, guest: true }`);
+  await pressShip(atShort[0]);
+  await check("a guest gets what they had", (await js("looked")).join() === `at-${atShort[0]}`, await js("looked"));
+  await chrome.run(`window.VoidChatState = member; VoidUnit.home()`);
+  await still();
 
   // ---- The words say only what is known ----
   const ids = ["garden", "bills", "rug", "gate"], shown = [{ text: "It opens", state: "shown" }];
