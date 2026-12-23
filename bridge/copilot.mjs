@@ -729,13 +729,17 @@ export function createCopilotManager({
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 
-  /** News from Void itself. It starts a turn like a message does, but the chat does not show it as the person's. */
-  function tell(from, text) {
+  /** A turn with a header of its own. It starts work like a message does, but the chat does not show it as the person's. */
+  function put(turn) {
     const cur = readState();
-    if (!cur?.conversation_id) return false;
+    if (!cur?.conversation_id) return null;
     if (cur.transport !== "terminal") useTerminal(cur);
-    return Boolean(stream.sendTurn(`[Void · ${from}]: ${text}`, streamConfig(cur)).ok);
+    return stream.sendTurn(turn, streamConfig(cur));
   }
+  /** News from Void itself. */
+  const tell = (from, text) => Boolean(put(`[Void · ${from}]: ${text}`)?.ok);
+  /** Words from outside Void, as from WhatsApp. Answers whether the copilot's terminal took them. */
+  const pass = async (turn) => Boolean((await put(turn)?.sent)?.ok);
 
   function eject({ actorId = null, reason = "user_requested_switch", handoffNote = null, deferStopMs = 1200 } = {}) {
     const cur = readState();
@@ -812,6 +816,7 @@ export function createCopilotManager({
     recordCopilotSay,
     sendHumanMessage,
     tell,
+    pass,
     eject,
     unpair,
   };

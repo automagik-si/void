@@ -18,6 +18,7 @@ export type Agent = {
   checks?: { run: number; failed: number; last_failed: boolean };
   news?: string; // moves when its transcript does
   now?: string; // what it is at, in its own words
+  leads?: string; hc?: string; ends_at?: string; joined?: boolean; mood?: string; word?: string; // an overseer (bridge/overseers.mjs): its project, its terminal, how long its pass holds. Its last_at is its last call to Void
 };
 type More = { input?: string; output?: string | null; note?: string };
 export type Purpose = {
@@ -80,7 +81,7 @@ function ofPurpose(p: Purpose): Source {
 
 export function crewOf(agents: Agent[], purposes: Purpose[], now = Date.now()) {
   // A purpose that is live in Void has nothing left to watch.
-  return [...agents.map(ofAgent), ...purposes.filter((p) => p.stage !== "live").map(ofPurpose)].map((s) => {
+  return [...agents.filter((a) => !a.leads).map(ofAgent), ...purposes.filter((p) => p.stage !== "live").map(ofPurpose)].map((s) => {
     const far = s.checks ? { done: s.checks.done, total: s.checks.total, unit: "checks" }
       : s.steps.length ? { done: s.steps.filter((x) => x.state === "done").length, total: s.steps.length, unit: "steps" } : null;
     const word = WORDS[s.state] ?? s.state;

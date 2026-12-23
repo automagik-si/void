@@ -5,6 +5,7 @@
  * face's frame. What is not known is left out.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { agentsNow } from "./agent-log";
 import { Answer } from "./answer";
 import { duration } from "./crew";
 import { Dash } from "./dash";
@@ -91,7 +92,8 @@ function linksOf(links: unknown) {
 
 /** The chat comes to the card that is pressed: whoever has it takes the event. Until somebody does, the agent opens. */
 function attach(el: Element, thing: ThingData, worker?: Worker) {
-  const agent = worker?.now && !worker.now.terminal ? worker.now.id : null; // words reach a terminal another way
+  // Words reach a terminal another way, unless an overseer works in it.
+  const agent = worker?.now && !worker.now.terminal ? worker.now.id : agentsNow().find((a) => a.hc && a.hc === worker?.name)?.id ?? null;
   const asked = new CustomEvent("void-attach", { cancelable: true, detail: { card: el.closest<HTMLElement>(".va")?.dataset.id ?? thing.id, agent } });
   dispatchEvent(asked);
   if (!asked.defaultPrevented && worker) open(worker);

@@ -67,6 +67,8 @@ import {
   createMatrixSseResponse,
   isWatched,
   readHcTerminalStates,
+  readHcNow,
+  subscribeMatrixEvents,
   readRunningHcTerminals,
   ptyWebsocketHandlers,
   reloadBeingsFromDisk,
@@ -151,6 +153,7 @@ const crew = createCrew({
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
   progress: (agent) => progressOf(things.list("task"), agent),
   ownPorts: OWN_PORTS,
+  others: () => overseers.ships(),
   onEvent: (evt) => {
     broadcastMatrixEvent(evt);
     void pluginHost?.refresh();
@@ -230,7 +233,11 @@ const overseers = createOverseers({
     if (message) setDelivery(message, "delivered");
     if (card) things.setAnswer(card.id, { to: overseers.get(to)?.name ?? to, at, text, state: "delivered" });
   },
-  onEvent: showOverseers,
+  onEvent: () => { showOverseers(); broadcastMatrixEvent({ type: "crew" }); },
+  terminals: readHcNow,
+  watched: () => listConnectedUiClients().length > 0,
+  worn: async () => (await crew.list()).map((a) => a.color),
+  copilot: () => { const c = copilotManager.getState(); return c ? ["copilot", c.id, c.name] : []; },
   isTaken: (id) => canonicalActorId(id) !== id || isHumanAddress(id) || id === canonicalActorId(OWNER_NAME) || Boolean(getActor(id))
     || copilotManager.catalog.some((c) => copilotManager.matchesActor(c, id)) || listPairedAgents().some((a) => a.agent_id === id),
   room: {
@@ -243,9 +250,15 @@ const overseers = createOverseers({
       .map((m) => ({ id: m.id, at: new Date(m.ts).toISOString(), from: m.sender_name, from_id: m.sender_id, text: m.text })),
   },
 });
-/** They can be called and written to as soon as they are invited. */
-function showOverseers() { for (const { id, name } of overseers.list()) if (!getActor(id)) upsertActor({ id, name, kind: "agent", status: "" }); }
+/** They can be called and written to as soon as they are invited, and no more once they are sent away. */
+function showOverseers() {
+  const there = overseers.list();
+  for (const { id, name } of there) if (!getActor(id)?.leads) upsertActor({ id, name, kind: "agent", ...(!getActor(id) && { status: "" }), leads: true, ephemeral_mcp: true });
+  for (const a of listActors()) if (a.leads && !there.some((o) => o.id === a.id)) { upsertActor({ id: a.id, hc_id: null }); disconnectActorMcp(a.id); }
+}
 showOverseers();
+// Whoever an agent calls with @ in the Void chat hears it. The owner's words come by where their sign-in is known (/api/matrix/say).
+subscribeMatrixEvents(({ type, message: m }) => { if (type === "message" && m.thread === "room:void" && !isAside(m)) overseers.heard({ from: m.sender_name, from_id: m.sender_id, text: m.text }); });
 setOverseers((id) => Boolean(overseers.get(id)));
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
@@ -260,6 +273,15 @@ pluginHost = await createPluginHost({
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
 if (!practice) void pluginHost.bring({ things, crew, previews, terminals: readHcTerminalStates, watched: isWatched });
+
+if (!practice) pluginHost.connect({
+  ready: () => Boolean(copilotManager.getState()?.conversation_id),
+  hand: (turn) => copilotManager.pass(turn),
+  tell: (text) => copilotManager.tell("WhatsApp", text),
+  ownerName: () => copilotManager.getState()?.owner_name || OWNER_NAME,
+  // By the voice service Void hears its own person with, when that is on.
+  transcribe: async (bytes, contentType) => (pluginHost.isEnabled("alexandria-voice", "stt") && (await pluginHost.get("alexandria-voice").transcribeAudioBuffer(bytes, { contentType })).text) || null,
+});
 
 function kernelSyncGet(endpoint) {
   try {
@@ -939,18 +961,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'history' says what things were over time, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'proof' hands in a picture, a short silent video or a page that shows a finished task's real result, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'history' says what things were over time, 'result' says of one result of a task that it is open, shown (ready, being checked) or checked (ticked: only the copilot itself, never a subagent), 'proof' hands in a picture, a short silent video or a page that shows a finished task's real result, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them. WhatsApp: words that begin [WhatsApp · …] came from there, and only 'whatsapp_send' answers there; 'whatsapp' shows the chosen chats and what was said, 'whatsapp_follow' chooses a chat (only when asked).",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "proof", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "proof", "thing_remove", "kind_define", "whatsapp", "whatsapp_send", "whatsapp_follow", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1242,7 +1264,9 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       const action = args.action || (args.text ? "say" : "read");
       const room = args.room || "void";
       const canonId = actor.authenticated ? actor.agentId : canonicalActorId(args.sender_id || actor.agentId);
-      const thread = args.thread || (args.to ? resolveDmThread(canonId, args.to) : null);
+      // An overseer reads the Void chat and no other: there the copilot's words to one go.
+      const calling = !args.thread && !args.reply_to && ownCopilot(actor, meta), calls = calling ? overseers.named(args.text ?? "") : [], lead = calling ? overseers.get(args.to) : null;
+      const thread = args.thread || (lead || (args.room === "void" && calls.length) ? "room:void" : args.to ? resolveDmThread(canonId, args.to) : null);
 
       if (action === "rooms") {
         return { ok: true, ...listRoomsSummary(), actors: listActors() };
@@ -1297,10 +1321,11 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           sender_id: canonId,
           sender_name: hasExplicitSender ? (args.name || null) : actor.name,
           sender_kind: hasExplicitSender ? null : actor.kind,
-          text: args.text || "",
+          text: lead && !calls.includes(lead) ? `@${lead.name} ${args.text || ""}` : args.text || "",
           move_to: null,
           ...(toItsPerson && { aside: !(args.room || args.thread || args.to || args.reply_to) }),
         });
+        if (toItsPerson && msgOut.message?.aside && calls.length) msgOut.note = `Only your human got this. ${calls[0].name} hears you with room: "void".`;
         return voiceOut ? { ...msgOut, voice: voiceOut } : msgOut;
       }
       return { ok: true, ...readThreadMessages({ room, thread, limit: args.limit || 30 }) };
@@ -1308,7 +1333,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
 
     case "void_view": {
       const mine = ownCopilot(actor, meta);
-      const drawn = canvas.tool(args.op, args.params, Boolean(mine)) ?? things.tool(args.op, args.params, mine);
+      const drawn = canvas.tool(args.op, args.params, Boolean(mine)) ?? pluginHost.tool(args.op, args.params, Boolean(mine)) ?? things.tool(args.op, args.params, mine);
       if (drawn) return await drawn;
       const opMap = { read_state: "read_ui_state" };
       const mappedOp = opMap[args.op] || args.op;
@@ -2030,6 +2055,8 @@ if (process.argv.includes("--stdio")) {
         if (out.ok && isOwner && attribution.operator_mode === "self") {
           const { id, thread, text } = out.message, direct = thread.startsWith("dm:") && overseers.get(thread.split(":").find((x) => overseers.get(x)));
           for (const o of direct ? [direct] : thread === "room:void" ? overseers.named(text) : []) if (overseers.said(human, o, { where: direct ? "direct" : "chat", text, message: id })) setDelivery(id, "waiting");
+          const told = thread === "room:void" && !["pending", "queued"].includes(out.message.delivery) && overseers.heard({ from: human.name, from_id: out.message.sender_id, text, owner: true });
+          if (told && out.message.delivery !== "waiting") setDelivery(id, "delivered");
         }
         return Response.json(human ? viewFor(human, canonicalActorId(human.id), out) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
@@ -2135,6 +2162,8 @@ if (process.argv.includes("--stdio")) {
         ownerName: OWNER_NAME,
       });
       if (pluginResp) return pluginResp;
+      const overseersResp = practice ? null : await overseers.handleHttp(req, url, { human });
+      if (overseersResp) return overseersResp;
       const crewResp = await crew.handleHttp(req, url, { human, corsHeaders });
       if (crewResp) return crewResp;
       const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders, human });
@@ -2211,6 +2240,11 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/copilot/message" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
+        const lead = overseers.get(body.agent), text = String(body.text ?? "").trim();
+        if (lead) {
+          const said = text && text.length <= 4000 && overseers.said(human, lead, { where: "tab", text });
+          return Response.json(said ? { ok: true } : { ok: false, error: "not_sent", message: "Only the owner writes to it, at most 4000 letters." }, { status: said ? 200 : 400, headers: corsHeaders });
+        }
         let agent = null;
         if (body.agent != null) { // words for one of the crew
           agent = (await crew.list()).find((a) => a.id === body.agent);
@@ -2422,9 +2456,6 @@ if (process.argv.includes("--stdio")) {
         if (!human) return Response.redirect("/auth/oidc/start?return_to=messenger", 302);
         return new Response(renderWebMessengerHtml(human), { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
-
-      const overseersResp = practice ? null : await overseers.handleHttp(req, url, { human });
-      if (overseersResp) return overseersResp;
 
       if (url.pathname === "/mcp") {
         // An overseer's pass opens its own small server, never the one below.

@@ -20,6 +20,7 @@
    * last did anything.
    */
   function moodOf(a, idle = 0) {
+    if (a.mood) return a.asks && a.mood !== "gone" ? "asks" : a.mood; // an overseer: the bridge knows its terminal
     if (FELL.has(a.state)) return "stopped";
     if (a.ended_at || a.state === "done") return "done";
     if (a.asks) return "asks";
@@ -42,11 +43,12 @@
   }
 
   // Plain work needs no word: its card says so already.
-  const WORDS = { works: "", thinks: "Thinking", asks: "Needs you", stopped: "Stopped", done: "Finished" };
+  const WORDS = { works: "", thinks: "Thinking", asks: "Needs you", stopped: "Stopped", done: "Finished", rests: "", gone: "Gone" };
   const DOES = { read: "It is reading.", write: "It is building.", run: "It is trying something out.", check: "It is checking its work." };
   const IS = { works: "It is at work.", thinks: "It is thinking.", asks: "It waits for your answer.", stopped: "It stopped before it was done.", done: "It is finished." };
   /** The same in one sentence, for who points at it: never a command, a file or a tool. */
-  const saysOf = (a, mood = moodOf(a)) => (mood === "works" && DOES[a.recent?.at(-1)?.kind]) || IS[mood];
+  const saysOf = (a, mood = moodOf(a)) => (a.mood && mood !== "asks" ? a.now : mood === "works" && DOES[a.recent?.at(-1)?.kind]) || IS[mood];
+  const wordOf = (a, mood) => (a.word && mood !== "asks" ? a.word : WORDS[mood]);
 
   const SIDE = 54; // px of a ship at a card of full size
   const FEET = 15, STAR = 24; // px from its middle to its feet, and to the top of its star
@@ -91,7 +93,7 @@
       burns: t > 0 && t < 0.94,
     };
   }
-  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, FAR, LIFT, SWAY, sizeAt, rayAt, standsAt, ASIDE, LIGHT, standsBeside, floats, secondsFor, onTheWay };
+  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, wordOf, SIDE, FEET, STAR, FAR, LIFT, SWAY, sizeAt, rayAt, standsAt, ASIDE, LIGHT, standsBeside, floats, secondsFor, onTheWay };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -128,8 +130,18 @@
     try { s.sheet = made.poses(s.color, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
     s.shown = "";
     show(s, AHEAD, 0);
-    s.rest.getContext("2d").clearRect(0, 0, CELL, CELL);
-    s.rest.getContext("2d").drawImage(s.sheet, AHEAD * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
+    rests(s.rest, s.sheet);
+  }
+  function rests(c, sheet) {
+    const pen = c.getContext("2d");
+    pen.clearRect(0, 0, CELL, CELL);
+    pen.drawImage(sheet, AHEAD * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
+  }
+  /** Draws a ship in this colour, for a part of the page that has one standing somewhere else. False: no 3D here. */
+  async function portrait(c, color) {
+    const made = await studio;
+    c.width = c.height = CELL;
+    try { rests(c, made.poses(color, TURNS, CELL)); return true; } catch { return false; }
   }
   function show(s, turn, row) {
     if (!s.sheet || s.shown === `${turn},${row}`) return;
@@ -508,7 +520,7 @@
         if (quick) settle(s, true); else fliesFrom(s, s.at);
       }
       if (acts.length && s.ray.on && !quick) pulse(s);
-      s.word.textContent = WORDS[mood];
+      s.word.textContent = wordOf(a, mood);
       s.node.setAttribute("aria-label", `${a.title}: ${saysOf(a, mood)} Open it`);
       s.berth.setAttribute("aria-label", `${a.title}: ${saysOf(a, mood)} ${s.spot ? "Go to its card" : "Open it"}`);
       if (told?.s === s) point(s, told.n);
@@ -534,5 +546,5 @@
     if (document.hidden) for (const s of ships.values()) if (s.trip) settle(s, true);
     for (const lift of lifts.values()) sway(lift);
   });
-  window.VoidShips = { tell };
+  window.VoidShips = { tell, portrait };
 })();

@@ -35,7 +35,7 @@ const LOOPBACK = ["127.0.0.1", "localhost", "::1", "[::1]"];
 /** Where a link from somewhere else may lead. */
 const PAGES = ["/", "/matrix", "/matrix/", DOOR, GATE];
 /** What a page sends by itself all the time: nobody did it. */
-const BY_ITSELF = /^\/api\/(canvas\/(view|measure)|things\/said|matrix\/ui\/ack|copilot\/preflight)$/;
+const BY_ITSELF = /^\/api\/(canvas\/(view|measure)|things\/said|matrix\/(ui\/ack|walk)|copilot\/preflight)$/;
 /** The frame of every face: a file without anything of the owner's. Inside another face it is asked for by nobody's page, so without a sign-in. */
 const FACE = "/matrix/dist/face.html";
 /** The agents' ways in, and every sign-in but the code. They stay on the computer. */

@@ -1,7 +1,9 @@
 /** The place of a project on the canvas (queue.ts): a light of its own on the ground, and its name, which can be read from far away.
  * Beside the name is the home of the ships of whoever leads it (`.vq-ship`): nothing else stands there. */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { areaOf, countOf, needsYou, PLACE, QUEUE, type Place } from "./queue";
+import { useAgents } from "./agent-log";
+import { LeadShip } from "./lead";
+import { areaOf, countOf, needsYou, PLACE, QUEUE, same, type Place } from "./queue";
 
 type Data = Record<string, unknown>;
 const SHIPS = 200, WIDE = PLACE.w - 2 * QUEUE.aside - SHIPS;
@@ -21,6 +23,7 @@ export function Project({ name, x, y, wide = 0, all, onMove }: Place & { wide?: 
   }, []);
   const enter = () => { if (!dragged.current) window.VoidField!.enter(wide ? { ...at.current, w: wide, h: QUEUE.title } : areaOf(at.current)); };
   // As large as its place lets it be, once somebody is far away.
+  const leads = useAgents().agents.filter((a) => a.leads && same(a.leads, name)), asks = all.map((d) => (d.ask as { from?: unknown } | undefined)?.from);
   const words = countOf(all), fits = (text: string, each: number) => `${Math.floor(WIDE / (Math.max(4, text.length) * each))}px`;
   useLayoutEffect(() => { el.current!.style.setProperty("--name", fits(name, 0.54)); el.current!.style.setProperty("--words", fits(words, 0.5)); }, [name, words]);
   return (
@@ -29,7 +32,7 @@ export function Project({ name, x, y, wide = 0, all, onMove }: Place & { wide?: 
         onPointerDown={() => { dragged.current = false; }} onClick={enter} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dragged.current = false; enter(); } }}>
         <h2>{name}</h2><p data-needs={all.some(needsYou) || undefined}>{words}</p>
       </div>
-      <i className="vq-ship" style={{ width: SHIPS }} />
+      <div className="vq-ship" style={{ width: SHIPS }}>{leads.map((a) => <LeadShip key={a.id} agent={a} asks={asks.includes(a.title)} />)}</div>
     </header>
   );
 }

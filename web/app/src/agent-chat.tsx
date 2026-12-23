@@ -83,7 +83,7 @@ export function useStick(sent: number) {
 }
 
 /** What was said, and that it is at work on it. */
-export function Talk({ log, name, state = "", now = "" }: { log: Log; name: string; state?: string; now?: string }) {
+export function Talk({ log, name, state = "", now = "", waits = "on its way" }: { log: Log; name: string; state?: string; now?: string; waits?: string }) {
   const lines = talkOf(log, state === "done" || state === "failed");
   const typing = state === "working" && lines.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
   return (
@@ -92,7 +92,7 @@ export function Talk({ log, name, state = "", now = "" }: { log: Log; name: stri
         {lines.map((l) => (
           <li key={l.key} data-from={l.from}>
             {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
-            {l.from === "you" && <small>{[otherName(l.by), l.delivered ? "delivered" : "on its way"].filter(Boolean).join(" · ")}</small>}
+            {l.from === "you" && <small>{[otherName(l.by), l.delivered ? "delivered" : waits].filter(Boolean).join(" · ")}</small>}
           </li>
         ))}
       </ol>

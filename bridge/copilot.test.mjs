@@ -26,7 +26,7 @@ function makeFakeStreamFactory() {
       },
       sendTurn(text) {
         turns.push(text);
-        return { ok: true };
+        return made.answer;
       },
       markMcpSay() {},
       noteMcpTool() {},
@@ -45,7 +45,8 @@ function makeFakeStreamFactory() {
     };
   };
 
-  return {
+  const made = {
+    answer: { ok: true },
     factory,
     starts,
     turns,
@@ -55,6 +56,7 @@ function makeFakeStreamFactory() {
       callbacks.onInit({ copilot_id, conversation_id, tools: [] });
     },
   };
+  return made;
 }
 
 try {
@@ -196,8 +198,14 @@ try {
   assert.equal(mgr.tell("purposes", "An agent ended."), true);
   assert.equal(fake.turns.at(-1), "[Void · purposes]: An agent ended.");
   assert.equal(mgr.getState().messages?.length || 0, before);
+  // Words from outside Void go in as they are; whether the terminal took them is known only when it says so.
+  assert.equal(await mgr.pass("[WhatsApp · Ana]: hello"), false, "nobody said that they arrived");
+  fake.answer = { ok: true, sent: Promise.resolve({ ok: true }) };
+  assert.equal(await mgr.pass("[WhatsApp · Ana]: hello"), true);
+  assert.deepEqual([fake.turns.at(-1), mgr.getState().messages?.length || 0], ["[WhatsApp · Ana]: hello", before]);
   mgr.unpair();
   assert.equal(mgr.tell("purposes", "x"), false);
+  assert.equal(await mgr.pass("x"), false);
 
   console.log("copilot.test.mjs: all 8 suites passed");
 } finally {

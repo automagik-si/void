@@ -164,6 +164,8 @@ try {
     assert.doesNotMatch(JSON.stringify(out), new RegExp(`${SECRET}|Work board|"Work"`), `${op} ${JSON.stringify(params)}`);
   }
   assert.equal((await guest("void_view", { op: "thing_get", params: { id: "t-agent" } })).error, "not_found");
+  for (const op of ["whatsapp", "whatsapp_send", "whatsapp_follow"]) assert.equal((await guest("void_view", { op, params: { text: "x" } })).error, "not_your_copilot", op);
+  assert.deepEqual((await copilot("void_view", { op: "whatsapp" })).chats, []);
   nothing("void_sense", await guest("void_sense", { scope: "world" }));
   const board = await copilot("void_view", { op: "thing_get", params: { kind: "task" } });
   assert.equal(board.things.find((t) => t.id === "t-agent").live.agents[0].id, "a1");

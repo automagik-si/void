@@ -12,6 +12,7 @@ import { Handle, OneLine, unfold, useFold } from "./fold";
 import { Picker, type Choice } from "./picker";
 import { assign } from "./places";
 import { slopOf, small as phone } from "./small";
+import { LeadWords } from "./lead";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
@@ -252,10 +253,10 @@ function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors
     ...(at === keyOf(CLAUDE) ? [] : [pick(CLAUDE, { name: chat.name, color: chat.color })]),
     ...placed.map((a) => {
       const card = cards.find((c) => c.id === a.card);
-      const one = pick({ to: "agent", id: a.id, title: a.title, ...(card && { card: { id: card.id, title: card.title } }) }, { name: a.title, color: a.color, note: ENDED[a.state] ?? "at work" });
+      const one = pick({ to: "agent", id: a.id, title: a.title, ...(card && { card: { id: card.id, title: card.title } }) }, { name: a.title, color: a.color, note: a.leads ? `leads ${a.leads}` : ENDED[a.state] ?? "at work" });
       return { ...one, choose: (rest: string) => { one.choose(rest); if (card) window.VoidField?.show({ card: card.id }); } };
     }),
-    ...actors.filter((a) => a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent" })),
+    ...actors.filter((a) => !agents.some((g) => g.id === a.id) && a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent" })),
   ].filter((c) => c.name.toLowerCase().includes(query));
 }
 
@@ -273,7 +274,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
     return { ...shown, sign: known !== undefined && known !== shown.mark ? "new" : state === "done" || state === "failed" ? state : undefined };
   });
   const open = all.find((t) => t.key === tabs.at);
-  const about = aim.to === "claude" && aim.card;
+  const about = aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
   const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
 
   usePresses(find, agents);
@@ -320,6 +321,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "everybody in this Void", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
       {aim.to === "claude" ? claude(aim.card?.id)
+        : aim.to === "agent" && lead ? <LeadWords key={aim.id} agent={lead} />
         : aim.to === "agent" ? <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
       <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />

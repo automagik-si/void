@@ -12,6 +12,8 @@
  *   which only the owner does, with a button of the page, and
  *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
  *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
+ * - `connect(ctx)` is called once and may keep something open outside Void; it asks `ctx.on()` before each step.
+ *   `ops` ({ name: (params) => answer }) are operations of void_view, for the owner's own copilot alone (plugins/omni).
  */
 
 import { isOwner, manages } from "./roles.mjs";
@@ -287,5 +289,20 @@ export async function createPluginHost({
     await refresh(false, true);
   }
 
-  return { list, isEnabled, toggle, handleHttp, get, bring, refresh: () => host?.refresh() };
+  function connect(ctx) {
+    for (const p of registry.values()) {
+      try { p.connect?.({ ...ctx, stateDir, on: () => isEnabled(p.id) }); } catch (err) { console.error(`[void-plugins] ${p.id}: ${err.message}`); }
+    }
+  }
+
+  /** An operation of void_view that a plugin brings, or null. `mine`: the owner's own copilot asks. */
+  function tool(op, params, mine) {
+    const plugin = [...registry.values()].find((p) => Object.hasOwn(p.ops ?? {}, op));
+    if (!plugin) return null;
+    if (!mine) return { ok: false, status: 403, error: "not_your_copilot", message: "Only your human's own copilot may do that." };
+    if (!isEnabled(plugin.id)) return { ok: false, status: 403, error: "plugin_disabled", message: `${plugin.name} is turned off in this Void.` };
+    return plugin.ops[op](params ?? {});
+  }
+
+  return { list, isEnabled, toggle, handleHttp, get, bring, connect, tool, refresh: () => host?.refresh() };
 }

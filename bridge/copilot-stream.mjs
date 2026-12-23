@@ -364,8 +364,8 @@ export function createCopilotStream({
       // A restarted bridge reads this turn again from here, without its prompt.
       if (!prompted) savePosition();
       prompted = true;
-      // `<…>` is a note from hc or Claude Code itself, not a person.
-      const typed = i === -1 && !clean.startsWith("[Void · ") && !/^<[a-z]/.test(clean);
+      // `<…>` is a note from hc or Claude Code itself, not a person; what came by WhatsApp was not typed here either.
+      const typed = i === -1 && !/^\[(Void|WhatsApp) · /.test(clean) && !/^<[a-z]/.test(clean);
       if (typed && clean) onHumanPrompt({ copilot_id: session.copilotId, text: text.trim(), id: `hm_${promptId || session.conversationId}_${session.terminal.position().offset}` });
     }
 

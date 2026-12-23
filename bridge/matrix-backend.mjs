@@ -338,6 +338,7 @@ export function upsertActor(patch = {}) {
   if (patch.hc_id !== undefined) existing.hc_id = patch.hc_id;
   if (patch.mcp_connected !== undefined) existing.mcp_connected = Boolean(patch.mcp_connected);
   if (patch.mcp_session_id !== undefined) existing.mcp_session_id = patch.mcp_session_id;
+  if (patch.leads !== undefined) existing.leads = Boolean(patch.leads);
   if (patch.ephemeral_mcp !== undefined) existing.ephemeral_mcp = Boolean(patch.ephemeral_mcp);
   if (patch.paired !== undefined) existing.paired = Boolean(patch.paired);
   if (patch.automagik_sub) { existing.automagik_sub = patch.automagik_sub; existing.paired = true; }
@@ -1150,7 +1151,7 @@ export function dispatchUiCommand({
   });
 }
 
-export function subscribeMatrixEventsForTests(fn) {
+export function subscribeMatrixEvents(fn) {
   matrixEventListeners.add(fn);
   return () => matrixEventListeners.delete(fn);
 }
@@ -1328,6 +1329,18 @@ export function readHcTerminalStates() {
   return new Promise((resolve) => {
     execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
       try { resolve(err ? null : hcTerminalStates(JSON.parse(stdout))); } catch { resolve(null); }
+    });
+  });
+}
+
+/** What `hc` knows: which computers answer, and each live terminal's own status. Null when it says nothing. */
+export function readHcNow() {
+  return new Promise((resolve) => {
+    execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      try {
+        const { machines = [], terminals } = err ? {} : JSON.parse(stdout);
+        resolve(terminals ? { machines: Object.fromEntries(machines.map((m) => [m.name, m.state])), terminals: Object.fromEntries(terminals.filter((t) => !t.state || t.state === "live").map((t) => [t.address, t.status ?? "idle"])) } : null);
+      } catch { resolve(null); }
     });
   });
 }

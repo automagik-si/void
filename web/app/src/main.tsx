@@ -60,7 +60,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidCopilot?: { forMe(): boolean }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidCopilot?: { forMe(): boolean }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string): Promise<boolean> }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -231,7 +231,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
   }), [form, opened, card.id, card.loose, onOpen]);
 
   return (
-    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} data-form={form && (opened ? "opened" : form)} data-new={(fresh && Boolean(form)) || undefined} aria-label={title}
+    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} data-form={form && (opened ? "opened" : form)} data-new={(fresh && Boolean(form)) || undefined} data-asks={Boolean(dataOf(card)?.ask) || undefined} aria-label={title}
       style={{ width: w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title={`Press to ${small ? "open it" : "talk about it"}, drag to ${form ? "take it out of the queue" : "move it"}. With the keyboard: Enter and the arrow keys.`}
         onPointerDownCapture={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }}
@@ -303,12 +303,13 @@ const dataOf = (card: Stored) => thingIn(card)?.data ?? null;
 const placesOf = (cards: Stored[]) => cards.flatMap((c) => { const data = dataOf(c); return data ? [{ id: c.id, title: c.title || titleOf(c.id, c.spec), data }] : []; });
 
 /** Tells the fleet (web/matrix/fleet.js) who is there and which card each agent works on. */
-function Fleet({ cards }: { cards: Stored[] }) {
+function Fleet({ cards, queue }: { cards: Stored[]; queue: Places | null }) {
   const { agents } = useAgents();
   const [, again] = useState(0);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   useEffect(() => {
-    window.VoidShips?.tell(assign(agents, placesOf(cards)));
+    // An overseer stands beside the name of its project (project.tsx), and in the berth while that has no place.
+    window.VoidShips?.tell(assign(agents, placesOf(cards)).filter((a) => !(a.leads && queue?.projects?.some((p) => same(p.name, a.leads)))).map((a) => (a.leads ? { ...a, card: null } : a)));
   });
   return null;
 }
@@ -419,7 +420,7 @@ function App() {
   return (
     <>
       <Canvas {...canvas} />
-      <Fleet cards={canvas.cards} />
+      <Fleet cards={canvas.cards} queue={canvas.queue} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
           <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} claude={(card) => <ClaudeWords chat={chat} card={card} />} />

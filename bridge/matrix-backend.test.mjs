@@ -67,7 +67,7 @@ const verified = {id:"owner", name:"Owner", role:"owner", kind:"human", auth:"au
 // This suite exercises message delivery with an established human sender.
 backend.upsertActor(verified);
 const events = [];
-const unsub = backend.subscribeMatrixEventsForTests((e) => events.push(e));
+const unsub = backend.subscribeMatrixEvents((e) => events.push(e));
 
 try {
   // 1. world-sim must appear in rooms even from legacy store

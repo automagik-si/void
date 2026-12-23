@@ -911,6 +911,10 @@
     zoom(Math.hypot(now.x - other.x, now.y - other.y) / spread, (old.x + other.x) / 2, (old.y + other.y) / 2);
     pan((now.x - old.x) / 2, (now.y - old.y) / 2);
   });
+  // From far away nobody can answer on a card: a press on one that asks something brings the person to it.
+  let press = null;
+  field.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY, card: !e.target.closest("button, a") && e.target.closest(".far .va[data-asks]") }; }, true);
+  viewport.addEventListener("click", (e) => { if (press?.card && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) window.VoidField.visit(press.card.dataset.id); });
   const lift = (e) => { if (fingers.delete(e.pointerId) && e.pointerType === "touch" && small.matches) thumbUp(e); if (!fingers.size) viewport.classList.remove("panning"); };
   viewport.addEventListener("pointerup", lift);
   viewport.addEventListener("pointercancel", lift);

@@ -7,7 +7,7 @@ type Place = { id: string; data: Record<string, unknown> };
 export const namesOf = (data: Place["data"]) => [data.agent].flat().map((n) => (n && typeof n === "object" ? (n as { id?: unknown }).id : n));
 /** Two of one title: the work was given out again, and the later one has it. */
 export const agentNamed = (agents: Agent[], name: unknown) =>
-  agents.find((a) => a.id === name) ?? agents.filter((a) => a.title === name).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  agents.find((a) => a.id === name || (a.hc && a.hc === name)) ?? agents.filter((a) => a.title === name).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
 // Of several cards that name it: where the work needs the person, then where it goes on now.
 const urgency = ({ data }: Place) => (data.state === "you" ? 0 : data.state === "now" ? 1 : 2);
 

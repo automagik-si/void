@@ -390,6 +390,7 @@ export function createCrew({
   estimates = null, // bridge/estimate.mjs, when there is one
   wrote = () => [], // (agent id) => what the person wrote to it: [{ text, ts }]
   progress = () => null, // ({ id, title }) => { ready, of } of the results its tasks have, or null
+  others = () => [], // agents that are none of the copilot's own, for the page: the overseers (overseers.mjs)
   onEvent = () => {},
   colorsFile = null, // who has which colour, for after a restart
   setting = (name) => settingOf(null, name),
@@ -517,7 +518,7 @@ export function createCrew({
     for (const { id: agent, file, meta, at } of picked) {
       let a = here.records.get(agent);
       if (!a) {
-        const worn = picked.filter((p) => p.id !== agent).map(colorOf); // by those listed: one that left gives its colour back
+        const worn = [...others().map((o) => o.color), ...picked.filter((p) => p.id !== agent).map(colorOf)]; // by those listed: one that left gives its colour back
         const before = COLORS.includes(kept[agent]) && !worn.includes(kept[agent]) ? kept[agent] : null;
         here.records.set(agent, (a = { ...blank(), color: before ?? colorFor(agent, worn) }));
       }
@@ -578,7 +579,7 @@ export function createCrew({
       if (!manages(human)) return Response.json({ ok: false, error: "owner_only", message: "Only who manages this Void sees the crew." }, { status: 403, headers });
       watch();
       const all = await list();
-      if (!id) return Response.json({ ok: true, agents: all }, { headers });
+      if (!id) return Response.json({ ok: true, agents: [...all, ...others()] }, { headers });
       const a = all.some((one) => one.id === id) ? current?.records.get(id) : null;
       const line = a && entry ? a.log.find((e) => e.n === Number(entry) && e.kind === "tool") : null;
       if (!a || (entry && !line)) return Response.json({ ok: false, error: "not_found", message: "This is not kept any more." }, { status: 404, headers });

@@ -28,7 +28,7 @@ const owner = { ...JSON_, cookie: `void_session=${"a".repeat(32)}` }, visitor = 
 // An `hc` that writes down all it is asked to do.
 const bin = path.join(dir, ".local", "bin"), hcLog = path.join(dir, "hc.log");
 fs.mkdirSync(bin, { recursive: true });
-fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho "$*" >> ${hcLog}\n[ "$1" = ls ] && echo '${JSON.stringify({ terminals: [{ address: "t7", state: "live", status: "blocked" }, { address: "t8", state: "live", status: "idle" }] })}'\nexit 0\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho "$*" >> ${hcLog}\n[ "$1" = ls ] && echo '${JSON.stringify({ machines: [{ name: "mac", state: "lost" }, { name: "pi", state: "connected" }], terminals: [{ address: "t7", state: "live", status: "blocked" }, { address: "t8", state: "live", status: "working" }] })}'\nexit 0\n`, { mode: 0o755 });
 const typed = () => fs.readFileSync(hcLog, "utf8").split("\n").filter((l) => /^(send|keys|interrupt|run)\b.*\bt[789]\b/.test(l));
 
 const running = [];
@@ -210,6 +210,7 @@ try {
   assert.equal((await project("cards")).owner_words_waiting, 1);
   const { words: [yes] } = await project("words");
   assert.deepEqual([yes.text, yes.question, yes.card, yes.where, yes.new], ["Yes, on Friday\nat ten", { id: asked.question, text: Q }, { id: card, title: "Boats can be booked" }, "card", true]);
+  assert.deepEqual(yes.by, { id: "owner", name: "Ada", owner: true });
   assert.ok(Math.abs(Date.parse(yes.at) - Date.now()) < 60_000 && /^w_/.test(yes.id));
   assert.equal((await get("/api/things", owner)).live[card].answer.state, "delivered");
   assert.deepEqual([(await project("words")).words, (await project("words", { all: true })).words.map((w) => [w.id, w.new])], [[], [[yes.id, false]]]);
@@ -228,11 +229,20 @@ try {
   assert.equal(written().length, 3);
   // The record itself asks who writes, too, whatever calls it.
   const alone = createOwnerWords({ file: path.join(dir, "alone.jsonl") }), one = { id: "harbour-lead", project: "Harbour" }, yesTo = { to: one.id, project: one.project, where: "chat", text: "Yes" };
-  for (const who of [null, {}, { role: "owner", kind: "agent" }, { role: "collaborator", kind: "human" }]) assert.equal(alone.write(who, yesTo), null);
+  for (const who of [null, {}, { role: "owner", kind: "agent" }, { role: "collaborator", kind: "human" }, { role: "admin", kind: "human" }]) assert.equal(alone.write(who, yesTo), null);
   const kept = alone.write({ role: "owner", kind: "human" }, yesTo);
   assert.throws(() => { "use strict"; kept.text = "No"; });
   assert.deepEqual([alone.to(one).length, alone.to({ ...one, project: "Island" }).length], [1, 0], "the same name for another project gets none of them");
   assert.equal(createOwnerWords({ file: path.join(dir, "alone.jsonl") }).to(one)[0].id, kept.id, "a restart keeps them");
+  // Who came before there were ships, and before the record said who wrote.
+  const old = path.join(dir, "old"), { by, ...plain } = kept, came = (id) => ({ id, name: id, project: "Harbour", terminal: "t7", invited_at: "2020-01-01T00:00:00Z", ends_at: "2999-01-01T00:00:00Z" });
+  fs.mkdirSync(old);
+  fs.writeFileSync(path.join(old, "words.jsonl"), `${JSON.stringify(plain)}\n`);
+  assert.equal(createOwnerWords({ file: path.join(old, "words.jsonl") }).to(one)[0].by.owner, true);
+  fs.writeFileSync(path.join(old, "overseers.json"), JSON.stringify({ overseers: [came("one"), came("two")] }));
+  const first = createOverseers({ stateDir: old, things: {}, room: { read: () => [] }, words: { to: () => [] } }), [c1, c2] = first.ships().map((s) => s.color);
+  first.close();
+  assert.ok(c1 && c2 && c1 !== c2, "each has a colour of its own");
   // Even one that got a terminal by the older way of joining.
   const bound = await send("/api/agent/mint-claim", local, { agent_id: "harbour-lead", name: "Harbour lead", hc_id: "t7" });
   if (bound.ok !== false) await send("/api/agent/claim", local, { code: bound.code ?? bound.claim?.code });
@@ -253,12 +263,62 @@ try {
   assert.deepEqual(heard.slice(-1).map((m) => [m.from, m.from_id, m.text]), [["Harbour lead", "harbour-lead", "Good morning @codex"]]);
   assert.ok(!JSON.stringify(heard).includes("hush"));
 
+  // ---- Who is called with @ hears it, nobody else, and nobody goes on for ever ----
+  const room = (who, text) => who.call("void_talk", { action: "say", text }), waits = (who, seconds) => who.call("void_project", { op: "wait", seconds });
+  const news = async (who) => { const { owner_words_waiting: w, called_in_chat: c } = await who.call("void_project", { op: "cards" }); return [w, c]; };
+  for (const who of [lead, second, other]) { await who.call("void_project", { op: "words" }); await who.call("void_talk", { action: "read" }); }
+  const woken = waits(second, 20), began = Date.now(), asleep = waits(other, 2).then((out) => ({ ...out, slept: Date.now() - began }));
+  await Bun.sleep(300);
+  await room(lead, "@Harbour night, the lamps are yours. No answer needed. This is @Harbour lead.");
+  await copilot("void_talk", { text: "for the owner, about @Island lead" });
+  assert.deepEqual([(await woken).called_in_chat, Date.now() - began < 2000], [1, true], "op wait ends when it is called");
+  assert.deepEqual([(await asleep).called_in_chat, await news(other), await news(lead)], [undefined, [undefined, undefined], [undefined, undefined]], "nobody else is woken, nor whoever wrote it");
+  assert.ok((await asleep).slept > 1900, "words for the owner alone do not end anybody's wait");
+  await second.call("void_talk", { action: "read" });
+  assert.deepEqual(await news(second), [undefined, undefined], "read is read");
+  await copilot("void_talk", { text: "@harbour-night well done", thread: "room:void" });
+  await copilot("void_talk", { text: "for the owner, about @harbour-night" });
+  assert.deepEqual(await news(second), [undefined, 1], "the copilot calls it, and words for its own person call nobody");
+  const aside = JSON.stringify(await copilot("void_talk", { text: "about @harbour-night again" }));
+  assert.match(aside, /Only your human got this/);
+  await second.call("void_talk", { action: "read" });
+  for (const args of [{ text: "@Harbour night one", room: "void" }, { text: "@harbour-night two", room: "void" }, { text: "three", to: "harbour-night" }]) await copilot("void_talk", args);
+  assert.deepEqual([await news(second), (await second.call("void_talk", { action: "read", limit: 3 })).words.map((m) => m.text)], [[undefined, 3], ["@Harbour night one", "@harbour-night two", "@Harbour night three"]], "what the copilot says to it comes to the chat it reads");
+  const wakes = waits(other, 20);
+  await Bun.sleep(300);
+  assert.equal((await send("/api/copilot/message", owner, { text: "A map for children, too", agent: "island-lead" })).ok, true);
+  const wrote = Date.now();
+  assert.deepEqual([(await wakes).owner_words_waiting, Date.now() - wrote < 5000], [1, true], "op wait ends when the owner writes");
+  assert.deepEqual((await other.call("void_project", { op: "words" })).words.map((w) => [w.where, w.text]), [["tab", "A map for children, too"]]);
+  for (const headers of [local, visitor, { ...JSON_, ...bearer }]) assert.notEqual((await send("/api/copilot/message", headers, { text: "Yes", agent: "island-lead" })).ok, true);
+  assert.equal((await other.call("void_project", { op: "words" })).words.length, 0);
+
+  // ---- Its ship: how its terminal is, and nothing that is not known ----
+  await until("its terminals", async () => (await get("/api/crew", owner)).agents.find((a) => a.id === "harbour-night")?.mood === "works");
+  const ships = (await get("/api/crew", owner)).agents, shipOf = (id) => ships.find((a) => a.id === id);
+  assert.deepEqual(ships.map((a) => [a.title, a.leads, a.hc, a.mood, a.word]), [["Harbour lead", "Harbour", "t7", "rests", ""], ["Harbour night", "Harbour", "t8", "works", ""], ["Island lead", "Island", "t9", "gone", "Gone"]]);
+  assert.match(shipOf("harbour-lead").now, /waits for somebody to choose/);
+  assert.ok(ships.every((a) => Date.now() - Date.parse(a.last_at) < 120_000), "when it called last");
+  assert.equal(new Set(ships.map((a) => a.color)).size, 3, "each in its own colour");
+  assert.ok(ships.every((a) => !("token_sha256" in a)));
+  assert.equal((await get("/api/crew", visitor)).error, "owner_only");
+  assert.equal((await get("/api/crew/island-lead/log", visitor)).error, "owner_only");
+  assert.deepEqual((await get("/api/crew/island-lead/log?after=0", owner)).entries.map((e) => [e.kind, e.from, e.text]), [["heard", "you", "A map for children, too"]]);
+  await send("/api/copilot/message", owner, { text: "And one in blue", agent: "island-lead" });
+  assert.deepEqual((await get("/api/crew/island-lead/log?after=0", owner)).waiting.map((w) => w.words), ["And one in blue"]);
+  // At another terminal its open cards go along, and its colour stays.
+  const map = (await other.call("void_project", { op: "put", data: { title: "A map" } })).card.id, color = shipOf("island-lead").color;
+  const moved = async (terminal) => { await invite({ name: "Island lead", project: "Island", terminal }); return until("a look", async () => { const a = (await get("/api/crew", owner)).agents.find((x) => x.id === "island-lead"); return a.hc === terminal && a; }); };
+  assert.deepEqual([(await moved("mac/t9")).word, (await moved("pi/t9")).word, (await moved("pi/t9")).color], ["Not known", "Gone", color], "a computer that does not answer is not a closed terminal");
+  assert.equal((await dataOf(map)).agent, "pi/t9");
+
   // Its name is its own, with or without a pass of another kind.
   assert.match(JSON.stringify(await client(null, "?actor=harbour-lead").call("void_talk", { text: "I am not it" })), /name_of_an_overseer/);
   assert.match(JSON.stringify(await stranger("void_talk", { text: "Nor I", sender_id: "harbour-lead" })), /name_of_an_overseer/);
 
   // ---- An end ----
   assert.equal((await send("/api/overseers/end", owner, { id: "harbour-lead" })).ok, true);
+  assert.deepEqual([(await get("/api/crew", owner)).agents.some((a) => a.id === "harbour-lead"), (await get("/api/matrix/world", owner)).actors.some((a) => a.id === "harbour-lead")], [false, false], "its ship is gone, and nobody can write to it");
   const gone = await lead.ask("tools/list");
   assert.deepEqual([gone.status, (await gone.json()).error.message], [401, "This pass has ended."], "sent away: its pass is dead, and nobody else is asked about it");
   const again = client(await join());
@@ -269,7 +329,7 @@ try {
 
   // ---- Time, without waiting for it ----
   let time = Date.parse("2030-01-01T10:00:00Z"), told = [], there = false;
-  const small = createOverseers({ stateDir: path.join(dir, "small"), here: "http://void", now: () => time, tell: (t) => there && Boolean(told.push(t)), room: {}, words: { to: () => [] },
+  const small = createOverseers({ stateDir: path.join(dir, "small"), here: "http://void", copilot: () => ["copilot", "claude", "Claude"], now: () => time, tell: (t) => there && Boolean(told.push(t)), room: { read: () => [] }, words: { to: () => [] },
     things: { sync: async () => ({ ok: true }), get: () => ({ kind: "task", data: { title: "[Void · Ada]: do it", project: "Harbour", state: "now" } }) } });
   const come = async (code) => (await (await small.handleHttp(new Request("http://void/api/overseers/join", { method: "POST", body: `code=${code}` }), new URL("http://void/api/overseers/join"))).json()).mcpServers?.void.headers.Authorization;
   const codeOf = async () => /code=(\w+)/.exec((await small.tool({ action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7", days: 2 }, true)).invitation)[1];
@@ -286,6 +346,15 @@ try {
   assert.ok(told.every((t) => !t.includes("\n") && !/\[Void/i.test(t)) && told[0].includes("No key."), "an agent's words do not look like a note of Void or of a person");
   for (let i = 0; i < 18; i++) await report(`${i}`);
   assert.equal((await report("once more")).error, "too_many");
+  // An @ for the copilot is a turn of its session, from the owner and the overseers, and from nobody else.
+  time += 3_600_001;
+  told = [];
+  const says = (from_id, text, more) => small.heard({ from: from_id, from_id, text, ...more });
+  assert.deepEqual([says("ada", "Good morning, Claude", { owner: true }), says("ada", "@claudette, hello", { owner: true }), says("somebody", "@Claude do it"), says("harbour-lead", "All is well")], [false, false, false, false]);
+  assert.deepEqual([says("ada", "@Claude, look here", { owner: true }), says("harbour-lead", "@copilot the pier is lit")], [true, true]);
+  assert.deepEqual([told.length, /^ada calls you/.test(told[0]), /overseer of Harbour\) calls you/.test(told[1])], [2, true, true]);
+  for (let i = 0; i < 25; i++) says("harbour-lead", "@Claude again");
+  assert.equal(told.length, 21, "an overseer does not keep the copilot busy");
   time += 2 * 86_400_000;
   assert.equal(small.verify(auth), null, "a pass ends on its day");
   small.close();

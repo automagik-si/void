@@ -40,7 +40,8 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 
 /* Not at work: a mark everybody knows. Beside a ship at a card, the word for it. */
 .fl-mark { position: absolute; right: -1px; top: -7px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px 10px 10px 3px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line); color: var(--space-ink); font: 700 13px/20px "DM Sans", system-ui, sans-serif; text-align: center; }
-[data-mood="works"] .fl-mark, .fl-berth.empty > .fl-mark { display: none; }
+[data-mood="gone"] .fl-pic { filter: grayscale(1) brightness(.6); opacity: .55; } [data-mood="gone"] .fl-ray { opacity: 0; } [data-mood="rests"] .fl-ray { opacity: .35; }
+:is([data-mood="works"], [data-mood="rests"], [data-mood="gone"]) .fl-mark, .fl-berth.empty > .fl-mark { display: none; }
 [data-mood="thinks"] .fl-mark::before { content: "\2022\2022\2022"; font-size: 9px; letter-spacing: 1px; vertical-align: 1px; }
 [data-mood="asks"] .fl-mark { min-width: 28px; height: 28px; border-radius: 14px 14px 14px 4px; background: #f5a81c; box-shadow: none; color: #2b1a00; font-size: 19px; line-height: 28px; }
 [data-mood="asks"] .fl-mark::before { content: "?"; }

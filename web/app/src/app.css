@@ -285,7 +285,10 @@ button.cr-words[aria-expanded="false"] { display: -webkit-box; -webkit-box-orien
 /* The place of a project (project.tsx): light on the ground without an edge. From far away its name is as large as the place lets it be, and grows upwards. */
 .vq-ground { position: absolute; left: 0; top: 0; pointer-events: none; background: radial-gradient(circle at 25% 15%, oklch(.72 .14 var(--hue) / .19), oklch(.72 .14 var(--hue) / .08));
   mask: linear-gradient(90deg, transparent, #000 14%, #000 82%, transparent), linear-gradient(transparent, #000 14%, #000 74%, transparent); mask-composite: intersect; }
-.vq { position: absolute; left: 0; top: 0; display: flex; align-items: flex-end; gap: 24px; pointer-events: none; } .vq-ship { flex: none; align-self: stretch; }
+.vq { position: absolute; left: 0; top: 0; display: flex; align-items: flex-end; gap: 24px; pointer-events: none; } .vq-ship { flex: none; align-self: stretch; display: flex; align-items: flex-end; justify-content: space-around; }
+.ld-ship { position: relative; flex: 0 1 96px; min-width: 0; display: grid; justify-items: center; gap: 2px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--space-muted); font: 500 14px/1.2 "DM Sans", system-ui, sans-serif; pointer-events: auto; cursor: pointer; } .ld-ship:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 4px; }
+.ld-ship canvas { width: 88px; height: 88px; } .ld-ship[data-flat] canvas { width: 40px; height: 40px; border-radius: 50%; background: var(--light); } .ld-ship span { max-width: 100%; text-align: center; overflow-wrap: anywhere; } .ld-ship[data-mood="works"] span { color: var(--space-ink); }
+.ld-ship[data-mood="gone"] canvas { filter: grayscale(1); opacity: .45; } .ld-ship[data-mood="asks"]::before { content: "?"; position: absolute; right: 6px; top: 0; width: 28px; height: 28px; border-radius: 14px 14px 14px 4px; background: #f5a81c; color: #2b1a00; font-size: 19px; font-weight: 700; line-height: 28px; }
 .vq-name { pointer-events: auto; cursor: pointer; user-select: none; touch-action: none; border-radius: 14px; } .vq-name:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 8px; } .vq.dragging .vq-name { cursor: grabbing; }
 .vq h2, .vq p { margin: 0; white-space: nowrap; font: 500 min(var(--name), 140px, max(54px, 17px / var(--zoom, 1)))/1.1 "DM Sans", system-ui, sans-serif; letter-spacing: -.03em; color: var(--space-ink); }
 .vq p { font-weight: 400; font-size: min(var(--words), 90px, max(20px, 12px / var(--zoom, 1))); line-height: 1.35; letter-spacing: 0; color: var(--space-muted); } .vq p[data-needs] { color: #ffb07a; } :root[data-theme="day"] .vq p[data-needs] { color: #b4531a; }
@@ -411,7 +414,7 @@ body.chat-open.chat-terminal #copilot-strip:has(.un-tabs) { gap: 8px; background
 .un-picker span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .un-picker small { flex: none; font-size: 13px; opacity: .78; }
 .un-failed { margin: 6px 22px 0; font: 500 13.5px/1.45 "DM Sans", system-ui, sans-serif; color: color-mix(in srgb, #d64559 75%, var(--space-ink)); }
-.ac.un-talk { display: block; }
+.ac.un-talk { display: block; } .un-lead > * + * { margin-top: 10px; } .un-away { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; color: var(--space-muted); } .un-away button { padding: 4px 0; border: 0; border-radius: 4px; background: none; color: var(--space-muted); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .un-away button:hover { color: var(--space-ink); }
 .un-talk ol { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .un-talk li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
 .un-talk li > div { max-width: 100%; }

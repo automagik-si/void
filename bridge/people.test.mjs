@@ -184,8 +184,10 @@ try {
   ownersLine.ws.send("the owner\r");
   await until(() => read(`${typed}-t90`).includes("the owner"), "the owner types to the copilot");
   assert.ok(!read(`${typed}-t90`).includes("as if I were"), "he does not type as the owner");
+  await send("/api/matrix/walk", bob, "POST", { x: 40, y: 50 });
   const diary = read(path.join(state, "people-log.jsonl"));
   for (const did of ["GET /ws/hc/t01", "POST /api/things/act", "POST /api/copilot/message"]) assert.ok(diary.split("\n").some((l) => l.includes(`"id":"${id}","name":"Bob Stone","did":"${did}"`)), did);
+  assert.ok(!diary.includes("/api/matrix/walk"), "where he moves is not something he did");
 
   // ---- It outlasts a restart; a second device; and the owner ends it all at once, from their phone ----
   const second = as(BOB, cookieOf(await enter(BOB, (await (await invite({ name: "Bob" })).json()).link.split("#")[1])));

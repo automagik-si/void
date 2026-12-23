@@ -6,7 +6,7 @@ import {QUEUE} from "../../app/src/queue.ts";
 
 const window = {};
 runInNewContext(readFileSync(new URL("../fleet.js",import.meta.url),"utf8"), {window});
-const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,FAR,LIFT,sizeAt,rayAt,standsAt,ASIDE,LIGHT,standsBeside,floats,secondsFor,onTheWay} = window.VoidShipsCore;
+const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,wordOf,SIDE,FEET,STAR,FAR,LIFT,sizeAt,rayAt,standsAt,ASIDE,LIGHT,standsBeside,floats,secondsFor,onTheWay} = window.VoidShipsCore;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const now = Date.parse("2030-01-01T10:00:00Z");
 const agent = (more) => ({id:"a1",title:"Fix the sign-in",state:"working",ended_at:null,last_at:"2030-01-01T09:59:00Z",doing:"Reads signin.tsx",tool_calls:4,card:"card",asks:false,...more});
@@ -20,6 +20,17 @@ test("it stands at its card for the whole job, and goes home only when that ende
   assert.equal(placeOf(ended("failed",0)),"card","one that failed stays where it failed");
   assert.equal(moodOf(ended("failed",0)),"stopped");
   assert.equal(placeOf(agent({card:null})),null);
+});
+
+test("an overseer is as its terminal is, whatever time went by, and stays until it is sent away",()=>{
+  const lead = (more) => agent({state:"quiet",mood:"rests",word:"",now:"It is not at work right now.",...more});
+  assert.equal(moodOf(lead(),THINKS*9),"rests");
+  assert.equal(moodOf(lead({mood:"works"}),THINKS*9),"works");
+  assert.equal(moodOf(lead({asks:true})),"asks");
+  assert.equal(moodOf(lead({mood:"gone",asks:true})),"gone","a closed terminal waits for nobody");
+  const lost = lead({word:"Not known",now:"Its computer does not answer."});
+  assert.deepEqual([wordOf(lost,"rests"),saysOf(lost),wordOf(lead(),"rests")],["Not known","Its computer does not answer.",""]);
+  assert.equal(staysFor(lead({mood:"gone"}),now),Infinity);
 });
 
 test("an ended one leaves the fleet some minutes later; a failed one only when it has no card",()=>{
@@ -50,7 +61,7 @@ test("what it says of an agent is one human sentence, never a file or a command"
   assert.match(saysOf(agent({asks:true,recent:[{n:1,kind:"run",what:""}]})),/waits for your answer/);
 });
 
-test("five kinds of standing, each with its word",()=>{
+test("seven kinds of standing, each with its word",()=>{
   const act = (kind,more) => agent({recent:[{n:1,at:"2030-01-01T09:59:00Z",kind}],last_at:"2030-01-01T09:59:04Z",...more});
   assert.equal(moodOf(act("read"),1000),"works");
   assert.equal(moodOf(act("read"),THINKS),"thinks","nothing for a while");
@@ -60,7 +71,7 @@ test("five kinds of standing, each with its word",()=>{
   assert.equal(moodOf(act("run",{asks:true})),"asks");
   assert.equal(moodOf(ended("stopped",0,{asks:true})),"stopped");
   assert.equal(moodOf(ended("done",0)),"done");
-  assert.deepEqual(Object.keys(WORDS).sort(),["asks","done","stopped","thinks","works"]);
+  assert.deepEqual(Object.keys(WORDS).sort(),["asks","done","gone","rests","stopped","thinks","works"]);
 });
 
 test("it holds its card from over its middle, large enough to press at every zoom, and off the words",()=>{
