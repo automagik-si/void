@@ -53,11 +53,17 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-word { position: absolute; left: 56px; top: 22px; scale: var(--up, 1); transform-origin: 0 0; color: var(--space-muted); font: 500 11.5px/14px "DM Sans", system-ui, sans-serif; white-space: nowrap; }
 [data-mood="asks"] .fl-word { color: var(--space-ink); font-weight: 700; }
 .fl-ship.flies > :is(.fl-word, .fl-mark), .fl-layer.far :is(.fl-word, .fl-pic, .fl-ray) { display: none; }
+/* Beside a card that waits in the queue: its light lies on its side, and its mark sits on its shoulder. */
+.fl-ship.side:not(.flies)::after { content: ""; position: absolute; z-index: -1; left: 50%; top: calc(50% - var(--tall) / 2); width: var(--reach); height: var(--tall); background: linear-gradient(to right, color-mix(in srgb, var(--light) 25%, transparent), color-mix(in srgb, var(--light) 55%, transparent)); clip-path: polygon(0 42%, 100% 0, 100% 100%, 0 58%); pointer-events: none; }
+[data-mood="thinks"] > .fl-ship.side::after { opacity: .6; } :is([data-mood="stopped"] > .fl-ship.side, .fl-layer.far .fl-ship)::after { display: none; }
+.fl-ship.side > .fl-word { display: none; }
+.fl-layer .fl-ship.side > .fl-mark { left: auto; right: 0; top: 0; bottom: auto; scale: var(--mark); transform-origin: 100% 0; }
 /* From far away: a small light in its colour on the card's edge, and its mark beside it. */
 .fl-layer.far .fl-ship { left: -16px; top: -16px; width: 32px; height: 32px; }
 .fl-layer.far .fl-ship::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--light); box-shadow: 0 0 0 2px var(--vc-panel), 0 0 9px 3px color-mix(in srgb, var(--light) 60%, transparent); }
 .fl-layer.far [data-mood="stopped"] > .fl-ship::before { background: var(--space-muted); box-shadow: 0 0 0 2px var(--vc-panel); }
 .fl-layer.far .fl-ship > .fl-mark, .fl-layer.far [data-mood="asks"] > .fl-ship > .fl-mark { left: auto; right: 27px; top: 7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; font-size: 12px; line-height: 18px; }
+.fl-layer.far [data-mood] > .fl-ship.side > .fl-mark { inset: 50% auto auto 50%; translate: -50% -50%; transform-origin: 50% 50%; border-radius: 9px; box-shadow: 0 0 0 2px var(--light); } /* no room beside it: the mark is on the light */
 
 .fl-tip { position: fixed; z-index: 80; max-width: 340px; padding: 8px 12px; border-radius: 12px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), 0 10px 26px -12px #0006; color: var(--space-muted); font: 400 13px/1.35 "DM Sans", system-ui, sans-serif; pointer-events: none; }
 .fl-tip[hidden] { display: none; }

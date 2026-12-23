@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
+import {QUEUE} from "../../app/src/queue.ts";
 
 const window = {};
 runInNewContext(readFileSync(new URL("../fleet.js",import.meta.url),"utf8"), {window});
-const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,FAR,LIFT,sizeAt,rayAt,standsAt,floats,secondsFor,onTheWay} = window.VoidShipsCore;
+const {STAYS,THINKS,WORDS,moodOf,placeOf,staysFor,actsSince,saysOf,SIDE,FEET,STAR,FAR,LIFT,sizeAt,rayAt,standsAt,ASIDE,LIGHT,standsBeside,floats,secondsFor,onTheWay} = window.VoidShipsCore;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const now = Date.parse("2030-01-01T10:00:00Z");
 const agent = (more) => ({id:"a1",title:"Fix the sign-in",state:"working",ended_at:null,last_at:"2030-01-01T09:59:00Z",doing:"Reads signin.tsx",tool_calls:4,card:"card",asks:false,...more});
@@ -87,6 +88,21 @@ test("with a card close above, the ship fits between the two and covers no words
     const alone = standsAt(card,cam,{head:34,others:[card,beside].map(middle)});
     assert.ok(alone.ray===rayAt(z) && !alone.tight,"one beside it takes nothing away");
   }
+});
+
+test("beside a card that waits in the queue it stands in the free room at its left, off the next one's ship",()=>{
+  assert.equal(ASIDE,QUEUE.aside,"the room the queue keeps free");
+  for (const z of [.2,.3,.5,.7,1,2]) for (const h of [54,99,700]) for (const of of [1,2]) {
+    const cam = {x:30,y:40,z}, card = {x:600,y:300,w:530,h}, wide = z<FAR ? LIGHT : SIDE, left = card.x*z+cam.x, top = card.y*z+cam.y;
+    const all = Array.from({length:of},(_,i)=>standsBeside(card,cam,{i,of})), half = wide*all[0].k/2;
+    for (const at of all) {
+      assert.ok(at.x+half<=left+1e-9 && at.x-half>=left-ASIDE*z-1e-9,`between the two cards, at ${z}`);
+      assert.ok(at.y-half>=top-5*z-1e-9 && at.y+half<=top+(h+5)*z+1e-9,`no farther up or down than half the way to the next card, at ${z}, ${h} high`);
+    }
+    if (of===2) assert.ok(all[1].y-all[0].y>=half*2-1e-9,"two share it, one under the other");
+    if (h===700) assert.ok(all[0].y<top+100*z,"at an opened one it stays by the title");
+  }
+  assert.ok(SIDE*standsBeside({x:0,y:0,w:530,h:54},{x:0,y:0,z:.5}).k>=30,"at half size it is still a ship");
 });
 
 test("from far away only its light is left, on the edge of its card and off the one above",()=>{

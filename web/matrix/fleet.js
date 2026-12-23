@@ -1,9 +1,10 @@
 /**
  * The fleet: every subagent of the copilot is a small Claude in a colour of its own (`color`, from the bridge). Its berth
  * is at the left, over the copilot's dock. An agent that is given a card flies there once and holds it, in a ray of light,
- * for the whole job; when the job ended it sets the card down and flies home. So whoever looks at a place sees who works
- * there. A held card floats a little, by the compositor alone. Everything else that moves was caused by something the
- * agent really did (GET /api/crew).
+ * for the whole job; when the job ended, or the card goes into the void, it lets go and flies home. At a card that waits in
+ * the queue it stands at the left. It goes along wherever its card goes. So whoever looks at a place sees who works there.
+ * A held card floats a little, by the compositor alone. Everything else that moves was caused by something the agent really
+ * did (GET /api/crew).
  * web/app/src/main.tsx says who is there and on which card. purposes.js owns the canvas they fly over.
  */
 (() => {
@@ -68,6 +69,13 @@
     const ray = holds ? rayAt(cam.z, room) : 0;
     return { x, y: top * cam.z + cam.y - FEET * k - ray, k, ray, tight: rayAt(cam.z, room) < rayAt(cam.z) };
   }
+  const ASIDE = 62; // px of the canvas free at the left of the cards that wait in the queue: QUEUE.aside in web/app/src/queue.ts
+  const UPPER = 100, LIGHT = 22; // px: of such a card it stands level with; and across a far light with its rim
+  /** At a card that waits in the queue there is room only at its left: there it stands, as large as fits, on nobody's words and off the next one's ship. */
+  function standsBeside(card, cam, { i = 0, of = 1 } = {}) {
+    const { z } = cam, each = (Math.min(card.h, UPPER) + 10) / of, k = Math.min(sizeAt(z), (Math.min(ASIDE, each) * z) / (z < FAR ? LIGHT : SIDE));
+    return { x: (card.x - ASIDE / 2) * z + cam.x, y: (card.y - 5 + each * (i + 0.5)) * z + cam.y, k, ray: 0, side: true, tall: each * z };
+  }
   /** Whether a held card floats now. It rests under the pointer and while something in it has the focus: there it is used. */
   const floats = ({ moods, seen, used, still }) => moods.some((m) => m === "works" || m === "thinks") && seen && !used && !still;
 
@@ -83,7 +91,7 @@
       burns: t > 0 && t < 0.94,
     };
   }
-  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, FAR, LIFT, SWAY, sizeAt, rayAt, standsAt, floats, secondsFor, onTheWay };
+  window.VoidShipsCore = { STAYS, THINKS, WORDS, moodOf, placeOf, staysFor, actsSince, saysOf, SIDE, FEET, STAR, FAR, LIFT, SWAY, sizeAt, rayAt, standsAt, ASIDE, LIGHT, standsBeside, floats, secondsFor, onTheWay };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -133,7 +141,7 @@
 
   function build(a) {
     const berth = el("button", "fl-berth", berths), rig = el("div", "fl-rig", layer), ray = drawing(rig), node = el("button", "fl-ship", rig);
-    const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
+    const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, stood: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
     for (const n of [berth, node]) el("i", "fl-mark", n);
     s.word = el("span", "fl-word", node);
     const look = () => dispatchEvent(new CustomEvent("void-look", { detail: { agent: s.id } }));
@@ -180,13 +188,15 @@
 
   // ---- Where they are ----
   const homeOf = (s) => { const r = s.berth.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, k: HOME }; };
-  // The title line of a bare card shows nothing until it is pointed at: the ray may cross it.
-  const headOf = (c) => (c.el?.classList.contains("bare") && c.el.querySelector(".va-head")?.offsetHeight) || 0;
-  function spotOf(s, cam) {
+  const isShort = (c) => ["short", "line"].includes(c.el?.dataset.form); // web/app gives the queue its forms
+  const waits = (c) => isShort(c) || c.el?.dataset.form === "opened";
+  // The title line of a bare card shows nothing until it is pointed at: the ray may cross it. On a short one it lies over all of it.
+  const headOf = (c) => (!isShort(c) && c.el?.classList.contains("bare") && c.el.querySelector(".va-head")?.offsetHeight) || 0;
+  function spotOf(s, cam, side) {
     const c = s.spot && F.card(s.spot);
     if (!c) return s.spot && s.at ? s.at : homeOf(s);
-    const all = [...ships.values()].filter((o) => o.spot === s.spot);
-    return standsAt(c, cam, { head: headOf(c), holds: s.mood !== "stopped", i: all.indexOf(s), of: all.length, others: F.cards() });
+    const all = [...ships.values()].filter((o) => o.spot === s.spot), head = headOf(c), among = { i: all.indexOf(s), of: all.length };
+    return side ?? waits(c) ? standsBeside({ ...c, y: c.y + head, h: c.h - head }, cam, among) : standsAt(c, cam, { ...among, head, holds: s.mood !== "stopped", others: F.cards() });
   }
   function put(s, p) {
     s.at = p;
@@ -202,10 +212,23 @@
     if (s.spot) stand(s, F.camera(), quick);
   }
   function stand(s, cam, quick) {
+    const c = F.card(s.spot), now = c && { side: waits(c), at: [c.x, c.y, c.h].join() };
+    if (now && s.stood && now.side !== s.stood.side) { // its card goes to the front, or back: it goes over with it, and not before it
+      if (!s.stood.due) { requestAnimationFrame(() => { if (s.stood) s.stood.due = true; paint(); }); return; } // this may be told before the card begins to glide
+      if (F.sliding(s.spot) && now.at === s.stood.at) { put(s, spotOf(s, cam, s.stood.side)); return; } // it waits for a hole to shut
+      if (watched() && !opening()) { letGo(s); s.node.classList.add("flies"); fliesFrom(s, s.at); return; }
+    }
+    s.stood = now;
     put(s, spotOf(s, cam));
-    s.node.classList.toggle("tight", s.at.tight);
-    if (s.mood !== "stopped") hold(s, quick);
+    s.node.classList.toggle("tight", Boolean(s.at.tight));
+    s.node.classList.toggle("side", Boolean(s.at.side));
+    if (s.at.side) { letGo(s, quick); beam(s, cam); } else if (s.mood !== "stopped") hold(s, quick);
     if (s.ray.on && cam.z >= FAR) aim(s, cam);
+  }
+  /** Beside a card its light is short and lies on its side (fleet.css). The mark stays large enough to be read. */
+  function beam(s, cam) {
+    const { k, tall } = s.at;
+    for (const [name, v] of [["--reach", `${(ASIDE / 2 * cam.z) / k}px`], ["--tall", `${(tall * 0.75) / k}px`], ["--mark", Math.max(1, 0.8 / k)]]) s.node.style.setProperty(name, v);
   }
   let grown = "";
   function paint() {
@@ -232,6 +255,7 @@
     }
     if ([...ships.values()].some((s) => s.trip)) frame = requestAnimationFrame(fly); else last = 0;
   }
+  const opening = () => performance.now() - opened < 2500; // the page is still finding out where everybody is: nobody flies there
   const watched = () => !document.hidden && !still.matches && F.field.classList.contains("open");
   /** Sends it to a card, or home. What it holds is set down first. */
   function send(s, spot, quick) {
@@ -244,12 +268,14 @@
   function go(s, spot, quick) {
     const from = s.trip || s.spot ? s.at : homeOf(s);
     s.spot = spot;
+    s.stood = null;
     if (quick || !from) { settle(s, true); return; }
     s.berth.classList.add("empty");
     s.node.classList.add("out", "flies");
     fliesFrom(s, from);
   }
   function fliesFrom(s, from) {
+    s.stood = null;
     s.trip = { from: { ...from }, t: 0, seconds: secondsFor(from, spotOf(s, F.camera())) };
     frame ||= requestAnimationFrame(fly);
   }
@@ -279,8 +305,9 @@
     s.ray.on = false;
     s.ray.light.animate([{ opacity: 0, scale: "0.12 0" }], { duration: quick ? 0 : 340, delay: quick ? 0 : 160, fill: "forwards", easing: "ease-in" });
     const lift = [...lifts.values()].find((l) => l.by.delete(s));
-    const { el: card, shade } = lift, from = getComputedStyle(card).translate;
+    const { el: card, shade } = lift, [from, swayed] = [card, s.rig].map((n) => getComputedStyle(n).translate);
     halt(lift);
+    if (!quick) s.rig.animate([{ translate: swayed }, { translate: "0px 0px" }], { duration: SETS_DOWN - 60, easing: EASE });
     if (lift.by.size) { sway(lift); return true; }
     lifts.delete(lift.id);
     card.style.translate = "";
@@ -454,7 +481,6 @@
   function tell(agents) {
     list = agents;
     if (agents.length) opened ||= performance.now();
-    const opening = performance.now() - opened < 2500; // the page is still finding out where everybody is: nobody flies there
     const now = Date.now(), here = new Set();
     let next = Infinity;
     for (const a of agents) {
@@ -462,7 +488,7 @@
       if (left <= 0) continue;
       next = Math.min(next, left);
       here.add(a.id);
-      const s = ships.get(a.id) || build(a), quick = opening || !watched();
+      const s = ships.get(a.id) || build(a), quick = opening() || !watched();
       s.a = a;
       wear(s, a.color);
       if (s.heard !== a.last_at) { s.alive = s.heard ? now : Math.min(now, Date.parse(a.last_at) || 0); s.heard = a.last_at; }
@@ -473,7 +499,7 @@
       s.berth.dataset.mood = s.rig.dataset.mood = mood;
       send(s, placeOf(a), quick);
       // It stopped: the ray goes out, the card stands on the ground and the ship on the card. Or it took its work up again.
-      if (s.spot && !s.trip && !s.leaves && (mood === "stopped") !== (was === "stopped")) {
+      if (s.spot && !s.trip && !s.leaves && !s.at.side && (mood === "stopped") !== (was === "stopped")) {
         if (mood === "stopped") letGo(s, quick);
         if (quick) settle(s, true); else fliesFrom(s, s.at);
       }
@@ -489,6 +515,12 @@
     if (next < Infinity) later = setTimeout(() => tell(list), next + 50);
   }
 
+  // Its card is drawn into the void: whoever stands there lets go and flies home.
+  addEventListener("void-poof", ({ detail: { card } }) => {
+    for (const s of ships.values()) {
+      if (s.leaves) { if (s.leaves.spot === card) s.leaves.spot = null; } else if (s.spot === card) { letGo(s); go(s, null, !watched()); }
+    }
+  });
   F.onChange(paint);
   paint();
   addEventListener("resize", paint);

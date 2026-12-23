@@ -23,6 +23,7 @@ const gone = new Set(), proofs = createProofs({ dir: path.join(dir, "proofs"), f
 const things = createThings({ proofs, kernelUrl: "http://world", fetch: createWorld(), onEvent: push, canvas, onAnswer: async () => ({ ok: true }) });
 const host = await createPluginHost({ pluginsDir: path.join(root, "plugins"), stateDir: dir });
 await host.bring({ things, crew: { list: async () => [], copilot: async () => null, past: async function* () {} }, watched: () => true });
+let agents = []; // who the page is told of
 const types = { js: "text/javascript", css: "text/css", woff2: "font/woff2" };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req) {
   const url = new URL(req.url), at = url.pathname, json = (o) => Response.json(o);
@@ -37,7 +38,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async
       cancel() { listeners.delete(tell); },
     }), { headers: { "Content-Type": "text/event-stream" } });
   }
-  if (at === "/api/crew") return json({ ok: true, agents: [] });
+  if (at === "/api/crew") return json({ ok: true, agents });
   if (at === "/api/matrix/world") return json({ ok: true, viewer: { id: "ada", name: "Ada", authenticated: true }, actors: [], rooms: [{ id: "void", title: "#void" }], threads: [], messages: [] });
   if (at === "/api/copilot") return json({ ok: true, paired: { ...claude, status: "connected", conversation_id: "c1", messages: [] }, activity: null, options: [claude] });
   if (at === "/api/purposes") return json({ ok: true, purposes: [] });
@@ -246,6 +247,60 @@ try {
   await check("no pull then", !(await js(`document.querySelector("canvas.va-poof")`)));
   await later(500);
   await check("and one that goes only fades", (await js(`document.querySelectorAll(".va-poof, .va-poof canvas").length`)) === 0 && (await names()) === "garden bills", await names());
+
+  // ---- Who works on them goes along, and home when the card goes ----
+  await chrome.send("Emulation.setEmulatedMedia", { features: [] });
+  await put("lamp", { state: "now", results: results(2, 5) });
+  await put("rug", { state: "now", results: results(0, 5) });
+  await put("garden", { important: false, results: results(4, 5) });
+  await put("bills", { results: results(3, 5) });
+  const now = new Date().toISOString();
+  agents = ["garden", "bills", "lamp", "rug"].map((id, i) => ({ id: `at-${id}`, title: `At ${id}`, state: "working", started_at: now, last_at: now, ended_at: null, recent: [{ n: 1, kind: "run", at: now }], color: ["#35AEEF", "#E0A030", "#8A63D2", "#1E8E7E"][i] }));
+  for (const { id, title } of agents) await put(id.slice(3), { agent: title, problem: "The way through it is dark at night, and nobody finds the door at its end" });
+  push({ type: "crew" });
+  await until(async () => (await names()) === "garden bills lamp rug" && js(`document.querySelectorAll(".fl-ship.out:not(.flies)").length === 4`));
+  await still();
+  /** Each ship and its card on the screen: the middle of the ship, and of its card the left, the top and the height. */
+  const PAIRS = `[...document.querySelectorAll(".fl-ship")].map((n) => { const id = /^At (\\w+)/.exec(n.getAttribute("aria-label"))[1], s = n.getBoundingClientRect(), c = document.querySelector('.va[aria-label="' + id + '"]:not(.va-poof) .vt-card')?.getBoundingClientRect(); return { id, out: n.classList.contains("out"), x: s.x + s.width / 2, y: s.y + s.height / 2, r: s.width / 2, card: c && { x: c.x, y: c.y, h: c.height } }; })`;
+  const beside = ({ x, y, r, card: c }) => x + r <= c.x + 1 && x - r > c.x - 70 && y > c.y && y < c.y + c.h;
+  const follow = async (move, ms = 2600) => {
+    await chrome.run(`window.pairs = null; (() => { const all = [], began = performance.now(); (function next() { const at = performance.now() - began; all.push({ at, now: ${PAIRS} }); if (at < ${ms}) requestAnimationFrame(next); else window.pairs = all; })(); })()`);
+    await move();
+    const all = await until(() => js("window.pairs"), Boolean, ms + 6000);
+    return Object.groupBy(all.flatMap(({ at, now }) => now.map((s) => ({ at, ...s }))), (s) => s.id);
+  };
+  const leaps = (all) => Math.max(...all.slice(1).map((s, i) => (s.at - all[i].at < 60 ? Math.hypot(s.x - all[i].x, s.y - all[i].y) : 0)));
+  const first = (all, moved) => all.find((s) => moved(s, all[0]))?.at ?? Infinity;
+  const shipMoved = (s, was) => Math.hypot(s.x - was.x, s.y - was.y) > 4, cardMoved = (s, was) => !s.card || Math.abs(s.card.y - was.card.y) + Math.abs(s.card.x - was.card.x) + Math.abs(s.card.h - was.card.h) > 0.5;
+  const covered = () => js(`(() => { const over = [...document.querySelectorAll(".fl-ship.out, .fl-ship.out .fl-mark")].map((n) => n.getBoundingClientRect()).filter((r) => r.width), hit = new Set(), walk = document.createTreeWalker(document.querySelector(".va").parentElement, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode()); ) { if (!n.data.trim() || !n.parentElement.closest(".va-body")) continue; const range = document.createRange(); range.selectNodeContents(n); for (const t of range.getClientRects()) if (over.some((s) => s.left < t.right && t.left < s.right && s.top < t.bottom && t.top < s.bottom)) hit.add(n.data); }
+    return [...hit]; })()`);
+  const pairsNow = await js(PAIRS);
+  await check("at a short card a ship stands at its left", ["bills", "lamp", "rug"].every((id) => pairsNow.find((s) => s.id === id && beside(s))), pairsNow);
+  await check("and covers no words", !(await covered()).length, await covered());
+  await shot("ships");
+  let rides = await follow(() => put("rug", { important: true }));
+  await check("it goes along with its card, from the first frame to the last", ["rug", "bills", "lamp"].every((id) => rides[id].every(beside) && cardMoved(rides[id].at(-1), rides[id][0])), Object.fromEntries(Object.entries(rides).map(([id, all]) => [id, all.find((s) => !beside(s))])));
+  rides = await follow(() => put("lamp", { state: "you" }));
+  const lamp = rides.lamp.at(-1), garden = rides.garden.at(-1);
+  await check("with a card that comes to the front it flies over it, and down beside one that goes back", (await names()).startsWith("lamp garden") && lamp.y < lamp.card.y + 40 && lamp.x > lamp.card.x + 100 && beside(garden), [lamp, garden]);
+  await check("without a leap, and not before the card", ["lamp", "garden"].every((id) => leaps(rides[id]) < 140 && first(rides[id], shipMoved) >= first(rides[id], cardMoved)), [leaps(rides.lamp), leaps(rides.garden), ...["lamp", "garden"].map((id) => [first(rides[id], shipMoved), first(rides[id], cardMoved)])]);
+  await check("still no words are covered", !(await covered()).length, await covered());
+  await shot("ships-front");
+  const rest = await follow(async () => {}, 900);
+  await check("nobody moves while nothing happens", ["garden", "rug", "bills"].every((id) => !rest[id].some((s) => Math.hypot(s.x - rest[id][0].x, s.y - rest[id][0].y) > 0.1)));
+  await prove("lamp", "The lamp", { url: "https://made.example/lamp" });
+  await put("lamp", { results: results(5, 5), state: "done", report: "It gives light." });
+  await still();
+  await chrome.run(`addEventListener("void-poof", () => { window.wentAt = performance.now(); }, { once: true }); window.leftAt = 0; (function look() { if (document.querySelector('.fl-ship[aria-label^="At lamp"].flies')) leftAt = performance.now(); else requestAnimationFrame(look); })()`);
+  rides = await follow(() => js(`document.querySelector('${card("lamp")} .vt-got').click()`), 5000);
+  const left = await js("[window.leftAt - window.wentAt, window.leftAt]");
+  await check("when its card goes into the void it leaves at once", left[1] > 0 && left[0] < 200, left);
+  const berth = await js(`(() => { const r = document.querySelector('.fl-berth[aria-label^="At lamp"]')?.getBoundingClientRect(); return r && [r.x + r.width / 2, r.y + r.height / 2]; })()`), last = rides.lamp.at(-1);
+  await check("and flies home, though it is still at work", berth && !last.out && Math.hypot(last.x - berth[0], last.y - berth[1]) < 3 && leaps(rides.lamp) < 160, [berth, last, leaps(rides.lamp)]);
+  const heir = (await names()).split(" ")[0];
+  await check("the ship of the next card waits until that card moves", first(rides[heir], shipMoved) >= first(rides[heir], cardMoved) && rides[heir].at(-1).x > rides[heir].at(-1).card.x + 100, [first(rides[heir], shipMoved), first(rides[heir], cardMoved)]);
+  await shot("ships-home");
   const errors = chrome.errors.filter((e) => !/WebGL|jsdelivr/.test(e));
   await check("the page had no errors", !errors.length, errors);
 } finally {
