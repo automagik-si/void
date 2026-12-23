@@ -89,16 +89,17 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 ### Purposes: agents on the canvas
 
-**New purpose** in the top bar gives one agent a goal and a time limit. Neither can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
+**New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
 
-- Each agent runs in its own Firecracker microVM, with its own disk, 4 GB of memory and no network card. It sees nothing of this computer or of other agents, and reaches only its model. It cannot browse the web or download anything.
+- Each agent runs in its own Firecracker microVM, with its own disk, 4 GB of memory and no network card. It sees nothing of this computer or of other agents, and reaches only its own model's hosts (Anthropic's for Claude, `chatgpt.com` for Codex). It cannot browse the web or download anything.
 - `scripts/vm-setup.sh` makes the files the microVMs start from, without root. Until you run it, or without `/dev/kvm`, an agent runs in a bubblewrap jail instead: it writes only in its copy and does not see your home folder, but it can read this computer's system files.
-- It signs in with a copy of your Claude Code sign-in that cannot be renewed. A long purpose needs another Claude Code session on the computer, such as your copilot, to keep that fresh.
+- It signs in with a copy of your Claude Code or Codex sign-in that cannot be renewed: it never gets the refresh token. A long purpose needs another session of the same program on the computer, such as your copilot, to keep that fresh.
+- An agent that is not installed or not signed in is refused at the start, with the reason. Codex must be signed in with ChatGPT (`codex login`) and keep that in `auth.json`: an API key never expires, so Void does not give one to an agent. Codex's own web search and connected apps are off.
 - Every change to Void goes through your copilot: when an agent ends with commits, Void tells the copilot, which reads them, tests them and lands them. An agent the copilot started also sends it its questions and results.
 - Its commits stay with it until then. The card says so, and asks before it throws them away. From a microVM they come out as `<copy>/work.bundle`: `git fetch <copy>/work.bundle HEAD`.
 - `VOID_PURPOSE_MAX` is how many may run at once (default 4 in microVMs, 1 in the jail). `VOID_PURPOSE_DIR` is where the copies go, and `VOID_VM_DIR` where the microVM files are.
 
-It needs `hc`, `bwrap` and Claude Code on Linux, and `mksquashfs` and `mkfs.ext4` for microVMs.
+It needs `hc`, `bwrap` and Claude Code or Codex on Linux, and `mksquashfs` and `mkfs.ext4` for microVMs.
 
 ## Configuration (Environment Variables)
 

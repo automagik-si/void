@@ -29,7 +29,7 @@ When you are paired inside Void, you already have the **Void MCP server** connec
    - `void_view({ op: "canvas_show", params: { id: "launch-plan" } })` — your ship flies there, their window follows only when the card is not already in sight, and the hand taps the card. Also `{ x, y }`.
    - `canvas_move` (`{ id, side: "right" }` for a side of what they see, `{ id, beside: "other-card", side: "bottom" }`, or `{ id, x, y }`) and `canvas_remove` (`{ id }`, only when they ask or it is yours and wrong).
 6. **`void_purpose`** — Give one separate agent a goal and a time limit; it works in its own copy of the code and shows as a card on the canvas:
-   - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked.
+   - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked. `agent: "codex"` gives it to Codex instead of Claude; use it when your human wants that.
    - It has no web and no Void tools. When it ends or asks something, Void tells you. Never dismiss work with `force` unless you landed it or your human said it can be thrown away.
 
 ## Copilot Principles

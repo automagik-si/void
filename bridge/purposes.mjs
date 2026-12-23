@@ -10,11 +10,10 @@ import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
 import { formatToolLabel } from "./copilot-stream.mjs";
+import { AGENTS, DEFAULT_AGENT, isAgent } from "./purpose-agents.mjs";
 import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
 
-const AGENT = { id: "claude", name: "Claude" };
 const COLORS = ["#FF8754", "#5AA9FF", "#34D3A5", "#B98CFF", "#F7C548", "#FF7AB6"]; // so that arrows can be told apart
 const LIVE = new Set(["starting", "working", "waiting"]);
 const ID = /^p[a-z0-9]{6}$/;
@@ -22,7 +21,7 @@ const CELL = { w: 420, h: 320, columns: 4 };
 const CARD = { w: 360, h: 300 }; // its place is its middle
 const EVENT_MS = 250;
 const SIGN_IN_MS = 60_000;
-const SIGNED_OUT = "Its Claude sign-in ended. Use Claude Code once on this computer, then start it again.";
+const signedOutText = ({ name, program }) => `Its ${name} sign-in ended. Use ${program} once on this computer, then start it again.`;
 const QUESTION = /^[^\w\n]{0,6}QUESTION:[*_]*[ \t]*/im; // on any line, with or without markdown marks
 const IN_TERMINAL = "It is waiting in its terminal.";
 
@@ -36,6 +35,7 @@ export const PURPOSE_TOOL = {
       action: { type: "string", enum: ["start", "list", "stop", "answer", "dismiss"] },
       goal: { type: "string", description: "What the agent must achieve, 1-500 characters (action='start')." },
       ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60 (action='start')." },
+      agent: { type: "string", enum: Object.keys(AGENTS), description: "The coding agent that does the work, default claude. Choose codex only if your human asks for it or agreed to it (action='start')." },
       near: { type: "string", description: "Id of a card on the canvas this work is about: the agent appears beside it (action='start')." },
       id: { type: "string", description: "Purpose id (stop, answer, dismiss)." },
       text: { type: "string", description: "The answer to its question (action='answer')." },
@@ -104,8 +104,9 @@ export function createPurposeManager({
   const view = ({ own, ...p }) => ({ ...p });
   const list = () => records.map(view);
   const find = (id) => (typeof id === "string" && ID.test(id) ? records.find((p) => p.id === id) : null);
+  const agentOf = (p) => AGENTS[p.agent.id];
   const entry = (p) => {
-    if (!entries.has(p.id)) entries.set(p.id, { reader: COPILOT_PROGRAMS.claude.createReader(), block: "" });
+    if (!entries.has(p.id)) entries.set(p.id, { reader: agentOf(p).createReader(), block: "" });
     return entries.get(p.id);
   };
 
@@ -137,6 +138,7 @@ export function createPurposeManager({
 
   const spec = (p) => ({
     id: p.id,
+    agent: p.agent.id,
     repoRoot,
     copy: path.join(workDir, p.id),
     runDir: path.join(workDir, `${p.id}.run`),
@@ -215,8 +217,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   function turnEnded(p, action) {
     const e = entry(p);
     if (action.status === "error") {
-      const signedOut = /authentication_failed|\b401\b|\/login/i.test(action.error);
-      return end(p, "failed", signedOut ? SIGNED_OUT : `The agent stopped with an error: ${action.error}`);
+      const signedOut = /authentication_failed|\b401\b|\/login|sign in again|token could not be refreshed/i.test(action.error);
+      return end(p, "failed", signedOut ? signedOutText(agentOf(p)) : `The agent stopped with an error: ${action.error}`);
     }
     const said = (action.response || p.own.said || "").trim();
     e.blocked = false;
@@ -326,13 +328,16 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     }
   }
 
-  function start({ goal, ttl_min = 60, near = null } = {}, createdBy = "human") {
+  function start({ goal, ttl_min = 60, agent = DEFAULT_AGENT, near = null } = {}, createdBy = "human") {
     const text = typeof goal === "string" ? goal.trim() : "";
     if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
     if (!Number.isInteger(ttl_min) || ttl_min < 5 || ttl_min > 1440) return fail(400, "bad_ttl", "Give a time limit of 5 to 1440 minutes.");
+    if (!isAgent(agent)) return fail(400, "bad_agent", `Choose the agent: ${Object.keys(AGENTS).join(" or ")}.`);
     if (records.filter(live).length >= max) {
       return fail(409, "too_many", max === 1 ? "One purpose is already running. Stop it or wait for it to end." : `${max} purposes are already running. Stop one or wait for one to end.`);
     }
+    const why = host.refuse?.(agent);
+    if (why) return fail(409, "agent_not_ready", why);
     let id;
     do id = `p${Array.from({ length: 6 }, () => randomInt(36).toString(36)).join("")}`;
     while (find(id));
@@ -342,7 +347,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       created_at: new Date(at).toISOString(),
       ends_at: new Date(at + ttl_min * 60_000).toISOString(),
       ended_at: null,
-      agent: { ...AGENT, color: COLORS.find((c) => !records.some((r) => live(r) && r.agent.color === c)) || COLORS[records.length % COLORS.length] },
+      agent: { id: agent, name: AGENTS[agent].name, color: COLORS.find((c) => !records.some((r) => live(r) && r.agent.color === c)) || COLORS[records.length % COLORS.length] },
       created_by: createdBy,
       status: "starting",
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,

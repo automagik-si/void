@@ -570,7 +570,57 @@ esac
     assert.equal((await heard("human", ask)).said.length, 0, "its human answers on the card");
   }
 
-  console.log(canJail ? "purposes.test.mjs: all 13 suites passed" : "purposes.test.mjs: 12 suites passed, SKIPPED the jail: bwrap cannot run here");
+  // 14. Whoever starts it chooses the agent. One that cannot start is refused with the reason, and leaves nothing behind
+  {
+    const t = await started({}, { goal: "g", ttl_min: 30, agent: "codex" });
+    assert.deepEqual(t.one().agent, { id: "codex", name: "Codex", color: "#FF8754" }); // the card shows this name
+    assert.equal(t.term.s.agent, "codex");
+    const log = (type, payload) => {
+      const rec = { type, payload };
+      fs.appendFileSync(t.term.s.logPath, `${JSON.stringify(rec)}\n`);
+      t.term.offset = fs.statSync(t.term.s.logPath).size;
+      t.term.on.onRecord(rec);
+    };
+    const said = (type, text) => log("event_msg", { type: "item_completed", item: { type, content: [{ text }] } });
+    said("UserMessage", "Your goal: g");
+    log("response_item", { type: "custom_tool_call", call_id: "c", name: "exec", input: 'await tools.exec_command({cmd:"bun test"})' });
+    assert.equal(t.one().doing, "Running bun test");
+    log("event_msg", { type: "turn_aborted" });
+    assert.equal(t.one().status, "working", "Esc in its terminal is not the end");
+    log("event_msg", { type: "task_complete", last_agent_message: "QUESTION: red or blue?" });
+    assert.deepEqual([t.one().status, t.one().question], ["waiting", "red or blue?"]);
+    const u = restart(t);
+    await u.m.settled();
+    assert.equal(u.host.last().s.agent, "codex", "a restart keeps the agent");
+    u.host.last().on.onRecord({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ text: "red" }] } } });
+    u.host.last().on.onRecord({ type: "event_msg", payload: { type: "task_complete", last_agent_message: "Painted it red." } });
+    assert.deepEqual([u.one().status, u.one().result], ["done", "Painted it red."]);
+
+    for (const [payload, result] of [
+      [{ type: "task_complete", last_agent_message: null }, /without a final message/],
+      [{ type: "error", message: "Your access token could not be refreshed. Please log out and sign in again." }, /^Its Codex sign-in ended\. Use Codex once/],
+    ]) {
+      const f = await started({}, { goal: "g", agent: "codex" });
+      f.term.on.onRecord({ type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", content: [{ text: "On it." }] } } });
+      f.term.on.onRecord({ type: "event_msg", payload });
+      assert.equal(f.one().status, "failed");
+      assert.match(f.one().result, result);
+    }
+
+    const host = fakeHost();
+    host.refuse = (id) => (id === "codex" ? "Codex is not installed on this computer." : null);
+    const r = setup({ host });
+    for (const agent of ["gemini", "", null, 7, "constructor", ["codex"]]) assert.equal((await r.api("/api/purposes", { goal: "g", agent })).error, "bad_agent");
+    const no = await r.api("/api/purposes", { goal: "g", agent: "codex" });
+    assert.deepEqual([no.status, no.error, no.message], [409, "agent_not_ready", "Codex is not installed on this computer."]);
+    assert.equal((await r.m.tool({ action: "start", goal: "g", agent: "codex" })).error, "agent_not_ready");
+    assert.deepEqual(r.m.list(), []);
+    assert.equal((await r.m.tool({ action: "start", goal: "g" })).purpose.agent.id, "claude");
+    assert.deepEqual(PURPOSE_TOOL.inputSchema.properties.agent.enum, ["claude", "codex"]);
+    assert.ok(!PURPOSE_TOOL.inputSchema.required.includes("agent"));
+  }
+
+  console.log(canJail ? "purposes.test.mjs: all 14 suites passed" : "purposes.test.mjs: 13 suites passed, SKIPPED the jail: bwrap cannot run here");
 } finally {
   for (const m of managers) m.close();
   fs.rmSync(root, { recursive: true, force: true });

@@ -62,9 +62,16 @@ function pack(dir, name, from) {
   return making.get(file);
 }
 
-/** The disk with the agent's programs and the inside half of this file. */
-export const toolsDisk = (dir, { bun, claude }) =>
-  pack(dir, "tools", [[bun, "bun"], [claude, "claude"], ...["vm/init", "vm/guest.mjs", "copilot-hook.sh", "copilot-hide-patches.mjs"].map((f) => [path.join(import.meta.dirname, f), path.basename(f)])]);
+// A program is a file, or { root, bin }: a folder and the program in it. A folder's own date does not tell a new version.
+function program(name, at) {
+  if (typeof at === "string") return [at, name];
+  const s = fs.statSync(at.bin);
+  return [at.root, name, [at.bin, s.size, s.mtimeMs, s.ctimeMs]];
+}
+
+/** The disk with one agent's program and the inside half of this file. */
+export const toolsDisk = (dir, { bun, ...agent }) =>
+  pack(dir, "tools", [[bun, "bun"], ...Object.entries(agent).map(([name, at]) => program(name, at)), ...["vm/init", "vm/guest.mjs", "copilot-hook.sh", "copilot-hide-patches.mjs", "codex-run.mjs"].map((f) => [path.join(import.meta.dirname, f), path.basename(f)])]);
 
 /** The disk with the packages the repository's tests need: [folder, its place in the copy, lock file]. */
 export const modulesDisk = async (dir, folders) =>
@@ -76,7 +83,7 @@ export async function agentDisk(tree, file, gb) {
 }
 
 // ---- One machine ----
-// DIR/machine.json: { files, disks: [paths], cpus, mb, program: { argv, env }, log: { from, to } }
+// DIR/machine.json: { agent, files, disks: [paths], cpus, mb, program: { argv, env }, log: { from, to } }
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 
@@ -100,7 +107,7 @@ function boot(dir, { proxy = false } = {}) {
     "--", m.files.firecracker, "--no-api", "--config-file", path.join(dir, "fc.json"),
   ], { stdio: ["ignore", out, out] });
   fs.closeSync(out);
-  const server = proxy ? createProxy().listen(`${sock}_1080`) : null;
+  const server = proxy ? createProxy({ agent: m.agent }).listen(`${sock}_1080`) : null;
   const ended = new Promise((resolve) => { child.on("error", resolve); child.on("exit", resolve); });
   return { m, ended, stop() { server?.close(); child.kill("SIGKILL"); return ended; } };
 }

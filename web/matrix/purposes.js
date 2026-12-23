@@ -106,7 +106,9 @@
     };
   }
 
-  window.VoidPurposesCore = { CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, ease, hop, step, flight };
+  const AGENTS = [["claude", "Claude"], ["codex", "Codex"]]; // as in bridge/purpose-agents.mjs
+
+  window.VoidPurposesCore = { AGENTS, CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, ease, hop, step, flight };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -187,13 +189,25 @@
     label.append(radio, el("span", "", words));
     times.append(label);
   }
+  const agents = el("fieldset", "pf-times");
+  agents.append(el("legend", "pf-label", "Agent"));
+  for (const [id, words] of AGENTS) {
+    const label = el("label");
+    const radio = el("input");
+    radio.type = "radio";
+    radio.name = "agent";
+    radio.value = id;
+    radio.defaultChecked = id === "claude";
+    label.append(radio, el("span", "", words));
+    agents.append(label);
+  }
   const formError = el("p", "pf-error");
   formError.setAttribute("role", "alert");
   const startButton = el("button", "pf-btn primary", "Start");
   const formButtons = el("div", "pf-row");
   formButtons.append(startButton, button("Cancel", () => openForm(false)));
-  form.append(el("h2", "", "New purpose"), goalLabel, goal, times,
-    el("p", "pf-hint", "The goal and the time can't be changed after it starts."), formError, formButtons);
+  form.append(el("h2", "", "New purpose"), goalLabel, goal, times, agents,
+    el("p", "pf-hint", "The goal, the time and the agent can't be changed after it starts."), formError, formButtons);
 
   const reader = el("article", "pf-panel pf-reader");
   reader.hidden = true;
@@ -240,7 +254,7 @@
     const text = goal.value.trim();
     if (!text) { formError.textContent = "Write the goal first."; return; }
     startButton.disabled = true;
-    const d = await post("", { goal: text, ttl_min: Number(new FormData(form).get("ttl")) });
+    const d = await post("", { goal: text, ttl_min: Number(new FormData(form).get("ttl")), agent: new FormData(form).get("agent") });
     startButton.disabled = false;
     if (!d.ok) { formError.textContent = d.message; return; }
     openForm(false);

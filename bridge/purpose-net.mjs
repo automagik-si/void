@@ -1,10 +1,10 @@
 /**
  * The jail's only way out. It has its own network, so it cannot reach this computer's services or
- * desktop (the X server listens on a socket that belongs to the network). Claude Code still needs
- * its model, through a proxy that opens connections to Anthropic and nowhere else.
+ * desktop (the X server listens on a socket that belongs to the network). The agent still needs
+ * its model, through a proxy that opens connections to that model's hosts and nowhere else.
  *
- *   bun purpose-net.mjs out bwrap … -- …   outside: the proxy, on a socket put inside the jail
- *   bun purpose-net.mjs in  claude …       inside: a local port that leads to that socket
+ *   bun purpose-net.mjs out AGENT bwrap … -- …   outside: AGENT's proxy, on a socket put inside the jail
+ *   bun purpose-net.mjs in  claude …             inside: a local port that leads to that socket
  *
  * Both run in the purpose's terminal, so they live as long as the agent, not as long as the server.
  */
@@ -15,7 +15,11 @@ import net from "node:net";
 import path from "node:path";
 
 const SOCKET_DIR = "/tmp/.void-net"; // as seen inside the jail
-const ANTHROPIC = /^([a-z0-9-]+\.)*(anthropic\.com|claude\.com|claude\.ai)$/;
+// Codex's model answers at chatgpt.com. Where it would renew its sign-in (auth.openai.com) is left out on purpose.
+const HOSTS = {
+  claude: /^([a-z0-9-]+\.)*(anthropic\.com|claude\.com|claude\.ai)$/,
+  codex: /^chatgpt\.com$/,
+};
 
 const join = (a, b) => {
   a.pipe(b).pipe(a);
@@ -23,7 +27,9 @@ const join = (a, b) => {
   b.on("error", () => a.destroy());
 };
 
-export function createProxy({ allowed = (host, port) => port === 443 && ANTHROPIC.test(host), connect = net.connect } = {}) {
+export function createProxy({ agent = "claude", connect = net.connect } = {}) {
+  if (!Object.hasOwn(HOSTS, agent)) throw new Error(`no hosts are known for the agent ${agent}`);
+  const allowed = (host, port) => port === 443 && HOSTS[agent].test(host);
   return net.createServer((client) => {
     let head = Buffer.alloc(0);
     client.on("error", () => {});
@@ -61,8 +67,9 @@ function run([file, ...args], env = process.env) {
 if (import.meta.main) {
   const [side, ...command] = process.argv.slice(2);
   if (side === "out") {
+    const agent = command.shift();
     const dir = fs.mkdtempSync("/tmp/void-net-"); // short: a socket's path has a small limit
-    const proxy = createProxy().listen(path.join(dir, "s"));
+    const proxy = createProxy({ agent }).listen(path.join(dir, "s"));
     const end = command.indexOf("--"); // bwrap's own arguments stop here
     command.splice(end, 0, "--ro-bind", dir, SOCKET_DIR);
     const code = await run(command);
