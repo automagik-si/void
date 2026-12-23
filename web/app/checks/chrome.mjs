@@ -1,0 +1,82 @@
+/** Chrome without a window, driven over its own protocol. Frames of another process are followed, too. */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const CHROME = process.env.CHROME || ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((n) => Bun.which(n)).find(Boolean) || null;
+
+export async function openChrome({ width = 1200, height = 900, args = [], remove = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-chrome-"));
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars", `--window-size=${width},${height}`, ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  process.once("exit", () => { // however this ends, no browser is left, nor what it wrote
+    chrome.kill("SIGKILL");
+    for (const left of [dir, ...remove]) try { fs.rmSync(left, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* it still ends */ }
+  });
+  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => process.exit(1));
+  const address = await new Promise((done, failed) => {
+    let said = "";
+    chrome.stderr.on("data", (d) => { const m = /ws:\/\/\S+/.exec((said += d)); if (m) done(m[0]); });
+    chrome.on("exit", () => failed(new Error(`Chrome ended: ${said.slice(-300)}`)));
+  });
+  const ws = new WebSocket(address);
+  await new Promise((done) => { ws.onopen = done; });
+  let n = 0;
+  const asked = new Map(), sessions = new Map(), errors = [];
+  const send = (method, params = {}, sessionId) => new Promise((done) => { const id = ++n; asked.set(id, done); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+  const follow = (sessionId) => Promise.all([send("Runtime.enable", {}, sessionId), send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)]);
+  ws.onmessage = ({ data }) => {
+    const d = JSON.parse(data);
+    if (d.id) { asked.get(d.id)?.(d); asked.delete(d.id); }
+    else if (d.method === "Target.attachedToTarget") { const { sessionId, targetInfo } = d.params; sessions.set(sessionId, { type: targetInfo.type, contexts: new Map() }); void follow(sessionId); }
+    else if (d.method === "Target.detachedFromTarget") sessions.delete(d.params.sessionId);
+    else if (d.method === "Runtime.executionContextCreated") sessions.get(d.sessionId)?.contexts.set(d.params.context.id, d.params.context);
+    else if (d.method === "Runtime.executionContextDestroyed") sessions.get(d.sessionId)?.contexts.delete(d.params.executionContextId);
+    else if (d.method === "Runtime.executionContextsCleared") sessions.get(d.sessionId)?.contexts.clear();
+    else if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+  };
+  const { result: { targetInfos } } = await send("Target.getTargets");
+  const { result: { sessionId } } = await send("Target.attachToTarget", { targetId: targetInfos.find((t) => t.type === "page").targetId, flatten: true });
+  await send("Page.enable", {}, sessionId);
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+  const run = async (expression, session = sessionId, contextId, ms = 4000) => {
+    const r = await Promise.race([send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId && { contextId }) }, session), new Promise((done) => setTimeout(done, ms, null))]);
+    if (!r) return undefined;
+    if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text);
+    return r.result?.result?.value;
+  };
+  return {
+    errors, run,
+    /** For who looks for a fault: which frames answer, and which threads of the browser are busy. */
+    where: async () => {
+      const seen = [];
+      for (const [session, s] of [...sessions]) if (s.type !== "worker") for (const c of [...s.contexts.values()]) {
+        const began = Date.now(), v = await run("document.readyState + ' ' + document.body?.innerText.length + ' ' + document.documentElement.childElementCount", session, c.id, 3000).catch((x) => `error ${x.message}`);
+        seen.push(`${s.type} ${c.origin}: ${v ?? "no answer"} (${Date.now() - began} ms)`);
+      }
+      const all = Bun.spawnSync(["ps", "-eo", "pid,ppid"]).stdout.toString().split("\n").map((l) => l.trim().split(/\s+/).map(Number)), mine = new Set([chrome.pid]);
+      for (let i = 0; i < 4; i++) for (const [pid, above] of all) if (mine.has(above)) mine.add(pid);
+      const busy = Bun.spawnSync(["top", "-H", "-b", "-n", "2", "-d", "1", "-w", "200", ...[...mine].slice(0, 20).flatMap((p) => ["-p", String(p)])]).stdout.toString().split("top - ").at(-1).split("\n").slice(6).filter((l) => Number(l.trim().split(/\s+/)[8]) > 5).slice(0, 12);
+      return `${seen.join("\n")}\nworkers known: ${[...sessions.values()].filter((s) => s.type === "worker").length}\n${busy.join("\n")}`;
+    }, send: (method, params) => send(method, params, sessionId),
+    go: async (url) => { await send("Page.navigate", { url }, sessionId); },
+    /** Runs in every frame that is not the page, and gives all answers. */
+    frames: async (expression) => {
+      const all = [];
+      for (const [session, s] of [...sessions]) if (session !== sessionId && s.type !== "worker") for (const c of [...s.contexts.values()]) if (c.auxData?.isDefault) all.push(run(expression, session, c.id, 1500).catch(() => undefined));
+      return (await Promise.all(all)).filter((v) => v !== undefined);
+    },
+    mouse: (type, x, y, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "none", ...more }, sessionId),
+    click: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 }, sessionId); },
+    type: (text) => send("Input.insertText", { text }, sessionId),
+    key: async (key, code = key, text) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, ...(type === "keyDown" && text && { text }), windowsVirtualKeyCode: key === "Enter" ? 13 : 0 }, sessionId); },
+    shot: async (file) => { const r = await send("Page.captureScreenshot", { format: "png" }, sessionId); fs.writeFileSync(file, Buffer.from(r.result.data, "base64")); },
+    async close() {
+      ws.close();
+      const gone = new Promise((done) => chrome.once("exit", done));
+      chrome.kill();
+      await gone;
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}

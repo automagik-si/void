@@ -5,6 +5,7 @@ import { Markdown } from "./markdown";
 import { plain } from "./plain";
 import { Crew } from "./crew";
 import { FleetMap, MachineDetail } from "./fleet";
+import { Thing } from "./thing";
 
 export async function reply(text: string) {
   await fetch("/api/copilot/message", {
@@ -21,6 +22,7 @@ export const { registry, handlers } = defineRegistry(catalog, {
     Markdown: ({ props, loading }) => <Markdown text={props.content ?? ""} streaming={Boolean(loading)} />,
     Crew: ({ props }) => <Crew title={props.title} />,
     FleetMap: ({ children }) => <FleetMap>{children}</FleetMap>,
+    Thing: ({ props }) => <Thing id={props.id} />,
     MachineDetail: () => <MachineDetail ask={reply} />,
   },
   actions: {

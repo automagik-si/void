@@ -26,6 +26,7 @@ type Field = {
   deploy(id: string, writing: () => boolean): void;
   build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
+  pan(dx: number, dy: number): void;
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
@@ -156,7 +157,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
   }, [writing, card.id, card.version, card.h]);
 
   return (
-    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} aria-label={title}
+    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} aria-label={title}
       style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title="Drag to move. With the keyboard: arrow keys.">
         <span className="va-title">{title}</span>

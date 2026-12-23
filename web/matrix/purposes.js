@@ -1274,7 +1274,7 @@
     field, world, viewport, deck,
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     view: () => (size.w && size.h ? inWindow() : null),
-    middle, cards, fly, show, deploy, build, tow, showAll,
+    middle, cards, fly, show, deploy, build, tow, showAll, pan,
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
     arrows: () => [...arrows.values()].filter((a) => !a.gone && (!crews.size || a.id === COPILOT)).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
     /** How the ship floats over its hand, for dock.js. */

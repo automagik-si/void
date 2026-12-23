@@ -121,6 +121,22 @@ How the agent itself is doing (working, waiting, done, failed…) is its `status
 
 It needs `hc`, `bwrap` and Claude Code or Codex on Linux, and `mksquashfs` and `mkfs.ext4` for microVMs.
 
+## Start at Boot
+
+```bash
+npm run kernel:build              # the units run the release build
+scripts/install-services.sh       # without a settings file it prints an example
+```
+
+Put that example in `~/.config/void/services.env`, `chmod 600` it, make it say what you want and run the script again. It writes two systemd user units, `arca-void-kernel` and `arca-void-mcp` (the bridge), then enables them and starts what is not running. They start at boot and come back after a crash, at most five times in five minutes.
+
+- `--dry-run` prints the units and does nothing else.
+- The bridge listens to this computer only, unless the file sets `VOID_HOST`.
+- After a change, run it again. It never restarts a running service: it prints the command.
+- While either one runs as a unit made with `systemd-run`, it changes nothing and prints the steps to change over.
+- For a start at boot, not at your login, lingering must be on: `loginctl enable-linger`. The script tells you when it is off.
+- For `scripts/land.sh` to restart the bridge: `git config void.service arca-void-mcp`.
+
 ## Configuration (Environment Variables)
 
 | Variable | Default | Purpose |

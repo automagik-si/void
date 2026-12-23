@@ -50,7 +50,7 @@ try {
   const openUnder = ["/matrix/", "/ds/", "/vendor/", "/auth/", "/join/", "/.well-known/"];
   const source = fs.readFileSync(path.join(import.meta.dirname, "void-bridge.mjs"), "utf8");
   const routes = [...new Set([...source.matchAll(/url\.pathname(?:\.startsWith\(| === )"([^"]+)"/g)].map((m) => m[1]))]
-    .concat("/api/voice/config", "/api/voice/transcribe", "/no-such-route")
+    .concat("/api/voice/config", "/api/voice/transcribe", "/api/things", "/api/things/face", "/api/things/act", "/api/things/said", "/no-such-route")
     .filter((r) => !open.includes(r) && !openUnder.some((p) => r.startsWith(p)));
   assert.ok(routes.length > 40 && routes.includes("/api/copilot/message") && routes.includes("/chat"), `found ${routes.length}`);
   for (const route of routes) {

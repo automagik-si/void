@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "bun build.mjs",
-    "test": "bun test"
+    "test": "bun test src",
+    "check:faces": "bun checks/faces.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",
@@ -13,6 +14,7 @@
     "@json-render/shadcn": "0.24.0",
     "@streamdown/code": "2.0.2",
     "@streamdown/mermaid": "2.0.0",
+    "preact": "11.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "streamdown": "2.8.4",

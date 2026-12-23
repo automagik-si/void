@@ -203,6 +203,10 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .md-programs { position: relative; } .md-by { position: absolute; right: 0; display: flex; gap: 12px; font-size: 13px; } .md .md-by button { padding: 0; color: var(--space-muted); cursor: pointer; } .md .md-by button[aria-pressed="true"] { color: var(--space-ink); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { :is(.fl-arc, .fl-box, .fl-box circle, .md-bars i) { transition: none; } }
 
+/* A thing (thing.tsx): its face draws everything, in its own frame. */
+.vt { display: block; width: 100%; border: 0; background: transparent; color-scheme: normal; }
+.vt-none { margin: 0; padding: 14px 2px; font-size: 14px; color: var(--space-muted); }
+
 /* Arca's question: above the line you type in, so nothing on the canvas can cover it. */
 .va-ask-arca { flex: none; margin: 6px 12px 4px; padding: 13px 15px; border: 1px solid var(--vc-line); border-radius: 14px; background: var(--vc-soft); font-size: 14px; line-height: 1.45; }
 .va-ask-arca.danger { border-color: color-mix(in srgb, #d64559 55%, var(--vc-line)); }

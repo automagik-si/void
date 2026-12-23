@@ -81,6 +81,7 @@ import { createApprovals } from "./approvals.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createThings } from "./things.mjs";
 import { createPractice } from "./practice.mjs";
 import { currentVersion } from "./version.mjs";
 
@@ -158,6 +159,8 @@ const purposeManager = createPurposeManager({
   spot: (w, h, near) => canvas.spot(w, h, near),
   onNews: (text) => copilotManager.tell("purposes", text),
 });
+
+const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt) => broadcastMatrixEvent(evt) });
 
 const pluginHost = await createPluginHost({
   pluginsDir: path.join(REPO_ROOT, "plugins"),
@@ -1798,7 +1801,9 @@ if (process.argv.includes("--stdio")) {
         const rel = url.pathname.slice("/matrix/".length).replace(/\.\./g, "");
         const full = path.join(MATRIX_DIR, rel);
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store" } });
+          // The frame every face is drawn in belongs to nobody, even when somebody opens it by its address.
+          const alone = full === path.join(MATRIX_DIR, "dist/face.html") && { "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer" };
+          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store", ...alone } });
         }
       }
       if (url.pathname.startsWith("/ds/")) {
@@ -1971,6 +1976,8 @@ if (process.argv.includes("--stdio")) {
       if (purposeResp) return purposeResp;
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });
       if (canvasResp) return canvasResp;
+      const thingResp = await things.handleHttp(req, url, { corsHeaders, human });
+      if (thingResp) return thingResp;
       const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });
       if (approvalResp) return approvalResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));

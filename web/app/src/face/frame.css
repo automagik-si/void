@@ -1,0 +1,10 @@
+*, ::before, ::after { box-sizing: border-box; }
+html { background: transparent; color-scheme: normal; }
+body { margin: 0; font: 15px/1.45 var(--sans, system-ui, sans-serif); color: var(--ink); overflow: hidden; -webkit-font-smoothing: antialiased; user-select: none; } /* a drag moves the canvas; `user-select: text` gives a part of a face back to the selection */
+input, textarea { user-select: text; }
+button, input, textarea, select { font: inherit; color: inherit; }
+.face { display: flow-root; }
+.void-thing { display: block; width: 100%; height: 0; border: 0; background: transparent; color-scheme: normal; }
+.note { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.plain { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--paper); font-size: 14px; }
+.plain dt { color: var(--muted); } .plain dd { margin: 0; overflow-wrap: anywhere; } .plain .name { color: var(--ink); font-weight: 600; } .plain .name + dd { color: var(--muted); }
