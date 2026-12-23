@@ -7,6 +7,7 @@ import { createWorld } from "../web/app/checks/world.mjs";
 import { cards as rule } from "../plugins/work-board/cards.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createProofs } from "./proofs.mjs";
 import { createThings } from "./things.mjs";
 
 const cards = (given) => rule(given).slice(0, -1), lineOf = (given) => rule(given).at(-1).line; // the queue is the last word
@@ -36,12 +37,13 @@ const done = (at, report) => ({ state: "done", ended_at: iso(at), report });
 // ---- The bridge makes it so ----
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-cards-test-"));
 try {
-  const world = createWorld(), crew = [], theirs = [], told = [];
+  const world = createWorld(), crew = [], theirs = [], told = [], dead = new Set();
   let clock = T0;
   const boot = async () => {
     let things = null;
     const canvas = createCanvas({ stateDir: dir, now: () => iso(clock), hidden: (id) => things.hidden(id), onEvent: (_, others) => others && theirs.push(others) });
-    things = createThings({ kernelUrl: "http://world", fetch: world, canvas, onEvent: (_, others) => others && theirs.push(others), onAnswer: (_, { text }, thing) => { told.push([thing.id, text]); return { ok: true }; } });
+    const proofs = createProofs({ dir: path.join(dir, "proofs"), fetch: async (url) => new Response("", { status: dead.has(url) ? 404 : 200 }) });
+    things = createThings({ kernelUrl: "http://world", fetch: world, canvas, proofs, onEvent: (_, others) => others && theirs.push(others), onAnswer: (_, { text }, thing) => { told.push([thing.id, text]); return { ok: true }; } });
     const host = await createPluginHost({ pluginsDir: path.resolve(import.meta.dir, "..", "plugins"), stateDir: dir });
     await host.bring({ things, crew: { list: async () => structuredClone(crew), copilot: async () => null, async *past() {} }, now: () => clock });
     const pass = async () => { await host.refresh(); await host.refresh(); };
@@ -84,6 +86,7 @@ try {
   await void1.pass();
   assert.equal(places(), had);
 
+  const PAGE = "https://made.example/there", prove = (id, url = PAGE, label = "See it") => void1.things.tool("proof", { id, label, url }, "copilot");
   const press = (id, args = { happy: true }, more) => void1.things.act({ id, name: "verdict", args, ...more }, { role: "owner" });
   // It ends: the card says so, asks nothing, and leaves by itself after ten minutes. One that failed stays.
   clock = T0 + 2 * MIN;
@@ -154,10 +157,12 @@ try {
   // A written task that is done waits for the answer; the record stays. Not done any more: it is back.
   Object.assign(crew.find((a) => a.id === "a4"), done(clock, "Done."));
   await void1.things.tool("thing_put", { id: "w2", data: { state: "done", done_at: iso(clock), report: "It is all there." } }, "copilot");
+  assert.equal((await press("w2")).error, "not_now", "without a proof it is not presented as finished");
+  assert.equal((await prove("w2")).ok, true);
   clock += 90 * MIN;
   await void1.pass();
   assert.ok(at("w2"));
-  await press("w2");
+  assert.equal((await press("w2")).ok, true);
   await void1.pass();
   assert.deepEqual([at("w2"), data("w2").state, data("w2").report], [null, "done", "It is all there."]);
   await void1.things.tool("thing_put", { id: "w2", data: { state: "now", done_at: null } }, "copilot");
@@ -220,6 +225,7 @@ try {
 
   // Only the page's own button, never a face, and nobody else.
   await void1.things.tool("thing_put", { id: "one", data: { results: left(0, 4) }, face: 'export default function Face() { return null; }' }, "copilot");
+  await prove("one");
   assert.equal((await press("one", undefined, { from: "one" })).error, "not_for_this_face");
   const guestAct = await void1.things.handleHttp(new Request("http://v/api/things/act", { method: "POST", body: JSON.stringify({ id: "one", name: "verdict", args: { happy: true } }) }), new URL("http://v/api/things/act"), { human: { role: "guest" } });
   assert.equal(guestAct.status, 404);
@@ -229,6 +235,8 @@ try {
 
   // ---- Not happy: it is open again, with what is missing, and whoever works on it hears it ----
   await put("two", { results: left(0, 2), report: "Both are there." });
+  await prove("two");
+  await void1.pass();
   assert.equal(line()[0], "two");
   for (const words of [undefined, "  ", "x".repeat(401)]) assert.equal((await press("two", { happy: false, words })).error, "bad_words");
   assert.equal((await press("two", { happy: "yes" })).error, "bad_words");
@@ -236,6 +244,7 @@ try {
   assert.equal((await press("two", { happy: false, words: " It is not blue " })).ok, true);
   await void1.pass();
   assert.ok(at("two"));
+  assert.equal(data("two").proof, undefined, "what it showed was not enough");
   assert.deepEqual([data("two").state, data("two").problem, data("two").report, data("two").results.map((r) => r.state)], ["now", "It is not blue", undefined, ["checked", "checked", "open"]]);
   assert.deepEqual(told, [["two", "Not yet. What is missing: It is not blue"]]);
   assert.equal((await press("two")).error, "not_now", "it is not finished now");
@@ -246,12 +255,14 @@ try {
   assert.equal(data("two").note, undefined);
   await void1.things.tool("result", { id: "two", n: 3, state: "checked" }, "copilot");
   clock = Date.now() + MIN;
+  await prove("two");
   assert.equal((await press("two")).ok, true);
   await void1.pass();
   assert.deepEqual([at("two"), data("two").verdicts.map((v) => [v.happy, v.words])], [null, [[false, "It is not blue"], [true, undefined]]], "both answers are kept");
   // However often something is missing, there is one line for it.
   await put("nine", { results: left(0, 7) });
   for (const words of ["a", "b", "c"]) {
+    await prove("nine");
     assert.equal((await press("nine", { happy: false, words })).ok, true);
     assert.deepEqual([data("nine").results.length, data("nine").results.at(-1).state], [8, "open"]);
     await void1.things.tool("result", { id: "nine", n: 8, state: "checked" }, "copilot");
@@ -259,11 +270,32 @@ try {
   // What the bridge worked out a moment earlier does not go over what the person just said.
   crew.push(agent("a8", "Hang the lamp", { started_at: iso(clock), ...done(clock + 1, "It hangs."), cost_usd: 1.5 }));
   await put("lamp", { state: "done", done_at: iso(clock + 2), agent: "a8" });
+  await prove("lamp");
   assert.deepEqual(data("lamp").spent, { ms: 1, cost_usd: 1.5 });
   crew.at(-1).cost_usd = 2;
   const working = void1.pass(), [saidNo] = await Promise.all([press("lamp", { happy: false, words: "It is dark" }), working]);
   await void1.pass();
   assert.deepEqual([saidNo.ok, data("lamp").state, data("lamp").problem], [true, "now", "It is dark"]);
+  // ---- A proof: whoever finishes something hears what is wrong with it ----
+  const tool = (op, params, by = "copilot") => void1.things.tool(op, params, by);
+  await put("seen", { results: left(1, 2) });
+  assert.match((await tool("result", { id: "seen", n: 2, state: "checked" })).proof, /^No proof yet/);
+  await void1.pass();
+  assert.ok((await tool("thing_get", { id: "work" })).live.stale.some((s) => s.id === "seen" && /no proof/.test(s.why)));
+  assert.equal((await prove("seen")).ok, true);
+  assert.equal((await tool("thing_put", { id: "seen", data: { note: "x" } })).proof, undefined);
+  dead.add(PAGE);
+  assert.match((await tool("thing_put", { id: "seen", data: { note: "y" } })).proof, /"See it" does not answer/);
+  const asked = async (id, role = "owner") => (await void1.things.handleHttp(new Request("http://v/"), new URL(`http://v/api/things/proof?id=${id}`), { human: { role } })).json();
+  assert.deepEqual((await asked("seen")).urls, [], "a dead page is not shown");
+  dead.clear();
+  assert.deepEqual([(await asked("seen")).urls, (await asked("seen", "guest")).urls, (await asked("nothing")).urls], [[PAGE], [], []]);
+  assert.equal((await tool("thing_put", { id: "seen", data: { proof: [{ label: "x", image: "../../x" }] } })).error, "proof_by_op");
+  assert.equal((await tool("proof", { id: "seen", label: "See it", url: PAGE }, null)).error, "not_your_copilot");
+  for (const label of ["", "x".repeat(61), 7]) assert.equal((await prove("seen", PAGE, label)).error, "bad_label");
+  assert.deepEqual([(await prove("seen", `${PAGE}/2`)).proof, (await prove("seen", PAGE, "b")).ok, (await prove("seen", PAGE, "c")).ok, (await prove("seen", PAGE, "d")).error], [[{ label: "See it", url: `${PAGE}/2` }], true, true, "enough"]);
+  assert.equal((await tool("proof", { id: "charts-none", label: "x", url: PAGE })).error, "not_found");
+
   // Nothing happened: nothing is written, though the world gives names back in an order of its own.
   await void1.things.tool("result", { id: "lamp", n: 1, state: "checked" }, "copilot");
   await void1.pass();

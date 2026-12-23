@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test";
-import { inOrder, isFinished, isRead, QUEUE, stack, whyOf } from "./queue";
+import { inOrder, isDone, isFinished, isRead, QUEUE, stack, whyOf } from "./queue";
 
 const at = (min: number) => new Date(Date.UTC(2026, 0, 5, 10, min)).toISOString();
 /** "c" checked, "s" shown, "o" open; the results came one minute after the other, from minute `from`. */
 const results = (states: string, from = 1) => [...states].map((s, i) => ({ text: `r${i}`, state: { c: "checked", s: "shown", o: "open" }[s], ...(s !== "o" && { shown_at: at(from + i) }), ...(s === "c" && { checked_at: at(from + i) }) }));
 const task = (id: string, states: string, more: object = {}, since = at(0)) => ({ id, since, data: { state: "now", ...(states && { results: results(states) }), ...more } });
 
+const proof = [{ label: "How it looks", image: "a.png" }];
+
 test.each([
   ["the fewest results left first", [task("three", "ooo"), task("one", "cco"), task("two", "coo")], "one two three"],
   ["what waits for the person before them", [task("one", "co"), task("asks", "ooooo", { ask: { text: "Blue?" } }), task("you", "oooooo", { state: "you" })], "asks you one"],
-  ["a finished one before everything", [task("you", "o", { state: "you" }), task("done", "cc"), task("said", "", { state: "done", done_at: at(9) })], "done said you"],
-  ["reports in the order they came", [task("later", "ccc"), task("sooner", "c")], "sooner later"],
+  ["a finished one before everything", [task("you", "o", { state: "you" }), task("done", "cc", { proof }), task("said", "", { state: "done", done_at: at(9), proof })], "done said you"],
+  ["done without a proof: it waits for the copilot, not for the person", [task("you", "o", { state: "you" }), task("done", "cc"), task("said", "", { state: "done", done_at: at(9) }), task("two", "oo")], "you done said two"],
+  ["reports in the order they came", [task("later", "ccc", { proof }), task("sooner", "c", { proof })], "sooner later"],
   ["important counts like one result left, behind those that have it", [task("two", "oo"), task("big", "oooo", { important: true }), task("one", "o")], "one big two"],
   ["of the important ones the nearer first", [task("far", "ooo", { important: true }), task("near", "oo", { important: true })], "near far"],
   ["a result nobody checked yet is there, but behind a checked one", [task("shown", "so"), task("checked", "co")], "checked shown"],
@@ -27,12 +30,13 @@ test.each([
 
 test.each([
   [task("", "cco"), "One result left"], [task("", "ooo"), "3 results left"], [task("", "ooo", { important: true }), "Important, 3 left"], [task("", "co", { important: true }), "Important, one left"],
-  [task("", "cs"), "Being checked"], [task("", "oo", { state: "you" }), "Waiting for you"], [task("", "cc"), "Done"], [task("", "", { auto: true }), ""], [task("", "o", { state: "next" }), "Next"], [task("", "", { important: true }), "Important"],
+  [task("", "cs"), "Being checked"], [task("", "oo", { state: "you" }), "Waiting for you"], [task("", "cc", { proof }), "Done"], [task("", "cc"), "No proof yet"], [task("", "", { state: "done", proof: [{ label: "x" }] }), "No proof yet"], [task("", "", { auto: true, state: "done" }), "Done"], [task("", "", { auto: true }), ""], [task("", "o", { state: "next" }), "Next"], [task("", "", { important: true }), "Important"],
 ] as const)("why it stands there: %#", ({ data }, want) => expect(whyOf(data)).toBe(want));
 
 test("a report that was read is gone until there is a new one", () => {
   const read = { ...task("", "cc").data, state: "done", done_at: at(5), verdicts: [{ happy: true, at: at(6) }] };
-  expect([isFinished(read), isRead(read), isRead({ ...read, state: "now", results: results("co") }), isRead({ ...read, done_at: at(8) }), isRead({ ...read, verdicts: [...read.verdicts, { happy: false, at: at(7), words: "x" }] })]).toEqual([true, true, false, false, false]);
+  expect([isDone(read), isFinished(read), isFinished({ ...read, proof })]).toEqual([true, false, true]);
+  expect([isRead(read), isRead({ ...read, state: "now", results: results("co") }), isRead({ ...read, done_at: at(8) }), isRead({ ...read, verdicts: [...read.verdicts, { happy: false, at: at(7), words: "x" }] })]).toEqual([true, false, false, false]);
 });
 
 const on = (a: { x: number; y: number; h: number; w?: number }, b: { x: number; y: number; h: number; w?: number }) => a.x < b.x + (b.w ?? QUEUE.w) && b.x < a.x + (a.w ?? QUEUE.w) && a.y < b.y + b.h && b.y < a.y + a.h;

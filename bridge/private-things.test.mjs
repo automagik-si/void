@@ -231,6 +231,17 @@ try {
   assert.equal((await choose({ history_days: null })).ok, true);
   // Whether the owner is happy with something only their own press says: no tool, no script, no guest, no face.
   await copilot("void_view", { op: "thing_put", params: { id: "t-agent", data: { state: "done", report: "It is there." } } });
+  // A proof: the bridge keeps the picture, only the owner gets it, and no script writes one.
+  const picture = path.join(dir, "seen.png"), hand = (params, who = copilot) => who("void_view", { op: "proof", params: { id: "t-agent", label: "How it looks", ...params } });
+  fs.writeFileSync(picture, Buffer.from("89504e470d0a1a0a00", "hex"));
+  assert.equal((await send("/api/things/act", owner, { id: "t-agent", name: "verdict", args: { happy: true } })).error, "not_now", "without a proof nobody is asked");
+  assert.equal((await hand({ file: picture }, guest)).ok, false);
+  const { image } = (await hand({ file: picture })).proof[0], fetched = (headers) => fetch(`${here}/api/things/proof/${image}`, { headers });
+  assert.deepEqual([(await fetched(owner)).status, (await fetched(owner)).headers.get("content-type"), (await fetched(visitor)).status, (await fetched({})).ok], [200, "image/png", 404, false]);
+  assert.equal((await hand({ label: "This Void", url: "/matrix" })).ok, true, "a page of this Void");
+  assert.equal((await hand({ label: "Nothing", url: "/healthz" })).ok, false, "and one it does not have");
+  assert.equal((await hand({ label: "Mine", url: "http://127.0.0.1:1/" })).error, "bad_proof");
+  assert.equal((await copilot("void_script", { code: `return world.upsertObject({ id: "t-agent", data: { title: "x", state: "done", proof: [] } });` })).result.error, "results_by_void_view");
   const says = { id: "t-agent", data: { title: "x", verdicts: [{ happy: true, at: new Date().toISOString() }] } }, happy = { id: "t-agent", name: "verdict", args: { happy: true } };
   assert.equal((await copilot("void_view", { op: "thing_put", params: says })).error, "not_yours_to_say");
   assert.equal((await copilot("void_script", { code: `return world.upsertObject(${JSON.stringify(says)});` })).result.error, "not_yours_to_say");

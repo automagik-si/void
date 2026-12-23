@@ -14,17 +14,22 @@ export type Queued = { id: string; data: Data; since?: string | null };
 const resultsOf = (data: Data) => (Array.isArray(data.results) ? data.results.filter((r): r is Result => Boolean(r && typeof r === "object" && (r as Result).text)) : []);
 const time = (at: unknown) => (typeof at === "string" && Date.parse(at)) || 0;
 export const waitsForYou = (data: Data) => data.state === "you" || Boolean((data.ask as { text?: unknown } | undefined)?.text);
+/** One thing a person can look at or try: a picture or video the bridge keeps (bridge/proofs.mjs), or a page. */
+export type Proof = { label: string; image?: string; video?: string; url?: string };
+export const proofOf = (data?: Data) => (Array.isArray(data?.proof) ? data.proof.filter((p): p is Proof => Boolean(typeof p?.label === "string" && [p.image, p.video, p.url].some((v) => typeof v === "string" && v))) : []);
 /** All that was promised is checked, or whoever wrote the card says that it is done. */
-export function isFinished(data: Data) {
+export function isDone(data: Data) {
   const all = resultsOf(data);
   return data.state === "done" || (all.length > 0 && all.every((r) => r.state === "checked"));
 }
+/** Done, and there is something to see it by. Nobody promised anything on an automatic card. */
+export const isFinished = (data: Data) => isDone(data) && (Boolean(data.auto) || proofOf(data).length > 0);
 export const finishedAt = (data: Data) => time(data.done_at) || Math.max(0, ...resultsOf(data).map((r) => time(r.checked_at)));
 export type Verdict = { happy: boolean; at: string; words?: string };
 /** The person was happy with it: until it is worked on again it is gone. */
 export function isRead(data: Data) {
   const last = (data.verdicts as Verdict[] | undefined)?.at(-1);
-  return isFinished(data) && Boolean(last?.happy) && time(last!.at) >= finishedAt(data);
+  return isDone(data) && Boolean(last?.happy) && time(last!.at) >= finishedAt(data);
 }
 
 /** How many results are not there yet, or null when none were promised. */
@@ -36,7 +41,7 @@ function group(data: Data) {
   if (isFinished(data)) return data.auto ? 7 : 0; // nobody waits for an answer on an automatic card
   if (waitsForYou(data)) return 1;
   if (!data.important && notBegun(data)) return 6;
-  if (left !== null && left <= 1) return 2;
+  if (isDone(data) || (left !== null && left <= 1)) return 2;
   if (data.important) return 3;
   return left !== null ? 4 : data.auto ? 7 : 5;
 }
@@ -63,7 +68,7 @@ export function inOrder(tasks: Queued[]): string[] {
 /** Why a card is where it is, in a few words. Empty when there is nothing to say. */
 export function whyOf(data: Data): string {
   const left = leftOf(data);
-  if (isFinished(data)) return "Done";
+  if (isDone(data)) return isFinished(data) ? "Done" : "No proof yet";
   if (waitsForYou(data)) return "Waiting for you";
   if (!data.important && notBegun(data)) return data.state === "next" ? "Next" : "Later";
   const far = left === null ? "" : left === 0 ? "being checked" : left === 1 ? "one result left" : `${left} results left`;

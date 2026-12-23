@@ -90,6 +90,10 @@ const lookAgain = (about: (q: Past["q"]) => boolean) => { for (const f of frames
 async function post(action: string, body: object) {
   try { return (await (await fetch(`/api/things/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as { ok: boolean; message?: string }; } catch { return { ok: false, message: "Void did not answer. Try again." }; }
 }
+/** The proofs of a thing that are pages, those that answer now (bridge/proofs.mjs). */
+export async function pagesThatAnswer(id: string): Promise<string[]> {
+  try { return (await (await fetch(`/api/things/proof?id=${encodeURIComponent(id)}`)).json()).urls ?? []; } catch { return []; }
+}
 /** The page's own buttons on a card. A face can not do this: its words always come with the thing it draws (`act`, below). */
 export const press = (id: string, name: string, args?: object) => post("act", { id, name, args });
 function codeOf(hash: string) {

@@ -283,8 +283,11 @@ try {
 
   // ---- A task is finished: are they happy with it? ----
   await task("key", { title: "Somebody else", agent: "b2", state: "done", done_at: new Date().toISOString(), report: "The key is found." });
+  const picture = path.join(dir, "seen.png");
+  await chrome.shot(picture);
+  await view("proof", { id: "key", label: "The key", file: picture });
   const finished = await until(() => reads("key"), (t) => /happy/.test(t));
-  await check("a finished task says what they have now, and asks", /^Done .*Somebody else The key is found\. Are you happy with it\? Yes Not yet$/.test(finished), finished);
+  await check("a finished task says what they have now, and asks", /^Done .*Somebody else The key The key is found\. Are you happy with it\? Yes Not yet$/.test(finished), finished);
   await chrome.run(`document.getElementById("btn-term-close").click(); window.VoidField.show({ card: "key" })`);
   await still();
   await shot("report");
@@ -300,6 +303,7 @@ try {
   const opened = await until(() => reads("key"), (t) => /Which door/.test(t));
   await check("and the card is open again, with it", /Which door is it for\?.*What was missing is there/.test(opened) && !/happy/.test(opened) && (await verdicts())?.[0]?.words === "Which door is it for?", opened);
   await view("result", { id: "key", n: 1, state: "checked" });
+  await view("proof", { id: "key", label: "The door", file: picture });
   await until(() => reads("key"), (t) => /happy/.test(t));
   // By hand, as a person does it: the chat is on this card, and "Yes" takes both away.
   const tabs = () => js(`[...document.querySelectorAll('.un-tab [role="tab"]')].map((t) => t.title)`);

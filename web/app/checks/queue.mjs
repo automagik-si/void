@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createCanvas } from "../../../bridge/canvas.mjs";
 import { createPluginHost } from "../../../bridge/plugins.mjs";
+import { createProofs } from "../../../bridge/proofs.mjs";
 import { createThings } from "../../../bridge/things.mjs";
 import { CHROME, openChrome } from "./chrome.mjs";
 import { createWorld } from "./world.mjs";
@@ -18,7 +19,8 @@ if (!fs.existsSync(path.join(web, "matrix/dist/chat.js"))) { console.log("run bu
 const human = { id: "ada", role: "owner", name: "Ada" }, claude = { id: "claude", name: "Claude", role: "builder", color: "#E08462" }, listeners = new Set(), measured = [];
 const push = (e) => { for (const tell of listeners) tell(e); };
 const canvas = createCanvas({ stateDir: dir, onEvent: push, author: () => claude, onBack: () => void host.refresh() });
-const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: push, canvas, onAnswer: async () => ({ ok: true }) });
+const gone = new Set(), proofs = createProofs({ dir: path.join(dir, "proofs"), fetch: async (url) => new Response("", { status: gone.has(url) ? 404 : 200 }) });
+const things = createThings({ proofs, kernelUrl: "http://world", fetch: createWorld(), onEvent: push, canvas, onAnswer: async () => ({ ok: true }) });
 const host = await createPluginHost({ pluginsDir: path.join(root, "plugins"), stateDir: dir });
 await host.bring({ things, crew: { list: async () => [], copilot: async () => null, past: async function* () {} }, watched: () => true });
 const types = { js: "text/javascript", css: "text/css", woff2: "font/woff2" };
@@ -54,6 +56,7 @@ const until = async (get, ok = Boolean, ms = 8000) => { for (const stop = Date.n
 const js = (code) => chrome.run(`JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
 
 const put = async (id, data, more) => { await things.tool("thing_put", { id, kind: "task", data: { title: id, ...data }, ...more }, "copilot"); await host.refresh(); };
+const prove = async (id, label, what) => { const out = await things.tool("proof", { id, label, ...what }, "copilot"); if (!out.ok) throw new Error(out.message); await host.refresh(); };
 const results = (checked, all) => Array.from({ length: all }, (_, i) => ({ text: `Part ${i + 1} is there`, state: i < checked ? "checked" : "open" }));
 const card = (id) => `.va[aria-label="${id}"]`;
 const middle = (selector) => js(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`);
@@ -148,12 +151,33 @@ try {
 
   // ---- The report, the question, and back into the void ----
   await put("photos", { results: results(3, 3), report: "All the photos are in one place, by day." });
+  const without = await until(() => js(`document.querySelector('${card("photos")}').innerText`), (t) => /No proof yet/.test(t));
+  await check("done without a proof it is not presented as finished", /No proof yet/.test(without) && !/happy/.test(without) && !(await js(`Boolean(document.querySelector('${card("photos")} .vt-report'))`)), without);
+  // The picture is this page, the video is drawn and recorded in it.
+  const picture = path.join(dir, "seen.png"), video = path.join(dir, "seen.webm");
+  await chrome.shot(picture);
+  await chrome.run(`(() => { const c = Object.assign(document.createElement("canvas"), { width: 320, height: 200 }), g = c.getContext("2d"), r = new MediaRecorder(c.captureStream(20), { mimeType: "video/webm" }), parts = []; let n = 0; const t = setInterval(() => { g.fillStyle = "#cfe8dd"; g.fillRect(0, 0, 320, 200); g.fillStyle = "#1c7a55"; g.fillRect((n += 6) % 320, 80, 40, 40); }, 50); r.ondataavailable = (e) => parts.push(e.data); r.onstop = async () => { clearInterval(t); const f = new FileReader(); f.onload = () => { window.film = f.result.split(",")[1]; }; f.readAsDataURL(new Blob(parts)); }; r.start(); setTimeout(() => r.stop(), 1500); })()`);
+  fs.writeFileSync(video, Buffer.from(await until(() => js("window.film"), Boolean, 15_000), "base64"));
+  await prove("photos", "The new album", { file: picture });
   await put("train", { results: results(3, 3), report: "The 9:12 has your seat." });
+  await prove("train", "How the seat is chosen", { file: video });
+  await prove("train", "The ticket", { url: "https://made.example/ticket" });
+  await prove("train", "The old page", { url: "https://made.example/old" });
+  gone.add("https://made.example/old");
   await until(names, (n) => n.startsWith("photos train"));
   await still();
   await check("finished, it stands in front with its report", (await js(`document.querySelector('${card("photos")} .vt-report')?.innerText ?? ""`)).includes("All the photos are in one place, by day.") && (await names()).startsWith("photos train"), await names());
   await check("and asks one thing", /Are you happy with it\?\s+Yes\s+Not yet$/.test((await js(`document.querySelector('${card("photos")} .vt-report').innerText`)).trim()), await js(`document.querySelector('${card("photos")} .vt-report').innerText`));
+  const pictured = `(() => { const i = document.querySelector('${card("photos")} .vt-shots img'); return Boolean(i?.complete && i.naturalWidth); })()`;
+  await check("the proof is the first thing under the title", (await until(() => js(pictured))) && /photos\s+The new album\s+All the photos/.test(await js(`document.querySelector('${card("photos")} .vt-report').innerText`)), await js(`document.querySelector('${card("photos")} .vt-report').innerText`));
   await shot("report");
+  await press(`${card("photos")} .vt-shots button`);
+  const big = await until(() => js(`document.querySelector("dialog.vt-big[open] img")?.getBoundingClientRect().width ?? 0`));
+  await check("pressed, the picture stands large over the canvas", big > 2 * (await js(`document.querySelector('${card("photos")} .vt-shots img').getBoundingClientRect().width`)), big);
+  await later(300);
+  await shot("proof-large");
+  await chrome.key("Escape", "Escape");
+  await check("and Escape closes it, and nothing else", (await until(() => js(`!document.querySelector("dialog[open]")`))) && (await names()).startsWith("photos train"), await names());
   // Every frame: how far what is left of the card reaches from the point, who else moved, and where the ground leans to.
   await chrome.run(`window.gone = []; window.leans = []; window.reach = []; window.drawn = 0;
     addEventListener("void-poof", (e) => gone.push(e.detail.card));
@@ -177,6 +201,13 @@ try {
   await check("the rest closed up", (await names()) === "train garden bills shop" && !onOther(await look()).length, await look());
   await check("the answer is written down", things.get("photos").data.verdicts?.length === 1 && things.get("photos").data.verdicts[0].happy === true, things.get("photos").data);
 
+  // ---- A video plays by itself without sound; a page is one button, and a dead one is not there ----
+  const played = await until(() => js(`(() => { const v = document.querySelector('${card("train")} .vt-shots video'); return v && [v.muted, v.paused, v.currentTime > 0]; })()`), (v) => v?.[2]);
+  await check("the video plays, and is silent", played?.join() === "true,false,true", played);
+  const tries = await until(() => js(`[...document.querySelectorAll('${card("train")} .vt-try')].map((p) => [p.innerText.replace(/\\s+/g, " "), p.querySelector("a").href, p.querySelector("a").rel])`), (t) => t?.length);
+  await check("a page that answers is one button, and the dead one is hidden", JSON.stringify(tries) === '[["The ticket Try it","https://made.example/ticket","noopener noreferrer"]]', tries);
+  await shot("proofs");
+
   // ---- Not yet ----
   await js(`[...document.querySelectorAll('${card("train")} .vt-happy button')].find((b) => b.innerText === "Not yet").click()`);
   await until(() => js(`document.activeElement.matches(".vt-happy input")`));
@@ -186,6 +217,7 @@ try {
   await until(() => things.get("train").data.verdicts);
   await still();
   await check("not yet: it is open again, with what is missing", things.get("train").data.state === "now" && (await js(`document.querySelector('${card("train")}').innerText`)).includes("The seat is by the door") && (await names()) === "train garden bills shop", await names());
+  await prove("train", "The new ticket", { url: "https://made.example/ticket" });
   await put("train", { results: [...results(3, 3), { text: "What was missing is there", state: "checked" }], report: "Your seat is at the window.", state: "done", done_at: new Date().toISOString() });
   await still();
   await press(`${card("train")} .vt-got`);
@@ -206,6 +238,7 @@ try {
   await put("shop", { results: results(4, 5) });
   by = paths(await filming());
   await check("with less motion the cards are simply there", new Set(by.shop.map((c) => `${c.x} ${c.y}`)).size <= 2 && (await names()) === "shop garden bills", [await names(), new Set(by.shop.map((c) => `${c.x} ${c.y}`)).size]);
+  await prove("shop", "The list", { url: "https://made.example/list" });
   await put("shop", { results: results(5, 5) });
   await still();
   await press(`${card("shop")} .vt-got`);

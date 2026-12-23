@@ -39,7 +39,7 @@ function picture(paper: HTMLElement, sharp: number, z: number, edge: number, wit
     if (el !== paper || edge) { pen.fillStyle = s.backgroundColor; shape(r, s); pen.fill(); }
     const line = parseFloat(s.borderTopWidth) * z;
     if (line) { pen.lineWidth = line; pen.strokeStyle = s.borderTopColor; shape(r, s, line / 2); pen.stroke(); }
-    if (el instanceof HTMLCanvasElement || el instanceof HTMLImageElement) try { pen.drawImage(el, r.left, r.top, r.width, r.height); } catch { /* a broken picture stays empty */ }
+    if (el instanceof HTMLCanvasElement || el instanceof HTMLImageElement || el instanceof HTMLVideoElement) try { pen.drawImage(el, r.left, r.top, r.width, r.height); } catch { /* a broken picture stays empty */ }
     if (s.overflow !== "visible") { shape(r, s); pen.clip(); }
     pen.fillStyle = s.color; pen.font = `${s.fontWeight} ${parseFloat(s.fontSize) * z}px ${s.fontFamily}`;
     pen.letterSpacing = `${(parseFloat(s.letterSpacing) || 0) * z}px`;

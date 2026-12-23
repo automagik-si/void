@@ -13,6 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
 import { settingOf } from "./settings.mjs";
+import { isDone, proofOf } from "../web/app/src/queue.ts";
 
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 const MAX_KEPT = 300; // compiled faces
@@ -34,7 +35,7 @@ function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, onAnswer = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, onAnswer = null, proofs = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
@@ -248,7 +249,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   /** What the person chose, or what holds when they said nothing (settings.mjs). */
   const setting = (name) => settingOf(things.get("settings")?.data, name);
   /** For good: what happened before `before` (ms). Things stay as they are. */
-  const forget = (before) => kernel("/history/forget", { before: Math.floor(before), actor_id: "owner" });
+  async function forget(before) {
+    const out = await kernel("/history/forget", { before: Math.floor(before), actor_id: "owner" });
+    if (out.ok) proofs?.forget(before, new Set([...things.values()].flatMap((t) => proofOf(t.data).map((p) => p.image ?? p.video))));
+    return out;
+  }
 
   /** Milliseconds or a date as text; less than zero is that long ago. */
   function moment(v) {
@@ -387,9 +392,21 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   });
   const keepsResults = (kind) => Boolean(kinds.get(kind)?.schema?.properties?.results);
 
+  const keepsProof = (kind) => Boolean(kinds.get(kind)?.schema?.properties?.proof);
+  /** For who finished something: what is wrong with its proof, or nothing. */
+  async function unproven({ kind, data }) {
+    if (!keepsProof(kind) || data.auto || !isDone(data)) return {};
+    const all = proofOf(data);
+    if (!all.length) return { proof: "No proof yet, so it is not presented as finished. Hand one in with op proof." };
+    for (const { label, url } of all) if (url && !(await proofs?.answers(url))) return { proof: `"${label}" does not answer: ${url}. Hand in another one.` };
+    return {};
+  }
+
   async function putOne(params, by) {
-    const { changes, t, ...out } = await inTurn(() => write(params, by));
-    if (!out.ok || !changes) return out;
+    if (params.data?.proof) return fail(400, "proof_by_op", "Hand in a proof with op proof: { id, label, file or url }.");
+    const { changes, t, ...rest } = await inTurn(() => write(params, by));
+    if (!rest.ok || !changes) return rest;
+    const out = { ...rest, ...(await unproven(t)) };
     // Inside another thing it is drawn by that one's face: only a face of its own is worth waiting for.
     if (out.card || (out.shown_by && params.face?.trim())) return answer(t, out);
     return out.shown_by ? out : { ...out, drawn: false, note: "It has no card of its own on the canvas. Give a place to make one." };
@@ -448,7 +465,22 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const { note: _, ...kept } = list[n - 1];
         return write({ id, data: { results: list.with(n - 1, { ...kept, state, ...(note && { note }) }) } }, by);
       });
-      return out.ok ? { ok: true, id, results: things.get(id).data.results } : out;
+      return out.ok ? { ok: true, id, results: things.get(id).data.results, ...(await unproven(out.t)) } : out;
+    },
+
+    /** What shows a person that it is really there: a picture, a short video or a page. The same label again takes its place. */
+    async proof({ id, label, file, url }, by) {
+      const its = things.get(id);
+      if (!its) return fail(404, "not_found", "There is no such thing.");
+      if (!proofs || !keepsProof(its.kind)) return fail(400, "no_proof", `A ${its.kind} takes no proof.`);
+      if (typeof label !== "string" || !label.trim() || label.length > 60) return fail(400, "bad_label", "label says what one sees, in 1 to 60 letters.");
+      const { ok, ...made } = await proofs.take({ file, url });
+      if (!ok) return { ok, ...made };
+      const out = await inTurn(() => {
+        const list = proofOf(things.get(id)?.data).filter((p) => p.label !== label.trim());
+        return list.length < 3 ? write({ id, data: { proof: [...list, { label: label.trim(), ...made }] } }, by) : fail(400, "enough", "It has three proofs. Use one of their labels to replace it.");
+      });
+      return out.ok ? { ok: true, id, proof: things.get(id).data.proof } : out;
     },
 
     async thing_remove({ id }, by) {
@@ -528,7 +560,9 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     tell: async (thing, text, human) => onAnswer?.("answer", { text }, thing, human),
     /** The /api/things routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
-      const route = /^\/api\/things(?:\/(face|act|said|history))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
+      const file = /^\/api\/things\/proof\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (file && proofs && req.method === "GET") return human?.role === "owner" ? proofs.serve(file, req) : new Response("Not here", { status: 404 });
+      const route = /^\/api\/things(?:\/(face|act|said|history|proof))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
       if (!route || req.method !== (route === "act" || route === "said" ? "POST" : "GET")) return null;
       let out;
       const owner = human?.role === "owner";
@@ -542,6 +576,10 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const theirs = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);
         // As data, never as a script: nothing in Void may run it by its address.
         out = { ok: true, ...((theirs && (await code(hash))) || { error: "This face is not here any more." }) };
+      } else if (route === "proof") { // which of its pages answer now
+        const pages = owner ? proofOf(things.get(url.searchParams.get("id"))?.data).flatMap((p) => p.url ?? []) : [];
+        const there = await Promise.all(pages.map((page) => proofs?.answers(page)));
+        out = { ok: true, urls: pages.filter((_, i) => there[i]) };
       } else if (route === "history") {
         const { fields, ...q } = Object.fromEntries(url.searchParams);
         await load();

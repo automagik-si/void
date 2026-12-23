@@ -9,7 +9,8 @@ import { duration } from "./crew";
 import { Dash } from "./dash";
 import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
-import { isFinished, waitsForYou, whyOf, type Form } from "./queue";
+import { Proof } from "./proof";
+import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
 import { drawnBare, isTerminal, lookAt, press, showWork, type ThingData, type Worker } from "./things";
 
 /** How a card stands: in the queue whole, short or as one line, or by itself. main.tsx says it. */
@@ -134,6 +135,7 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
     <div className="vt-card vt-report">
       <p className="vt-top"><b data-tone="good">Done</b><span className="vt-numbers">{total(thing.data, workers)}</span></p>
       <h2>{String(thing.data.title ?? thing.id)}</h2>
+      {!thing.data.auto && <Proof thing={thing} />}
       {words && <p className="vt-words">{words}</p>}
       {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div>{r.text}</div></li>)}</ul></section>}
       {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
@@ -163,7 +165,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   const lead = workers.find((w) => w.now && !w.now.ended_at) ?? workers.find((w) => w.now), now = lead?.now;
   const question = typeof ask?.text === "string" ? ask.text : "";
   const page = workers.find((w) => w.now?.preview_url && !w.now.ended_at)?.now, [answers, setAnswers] = useState(false), name = String(title ?? thing.id);
-  const [word, tone] = stands(now, promised, { state: question ? "you" : state, auto: Boolean(auto), unknown: workers.some((w) => isTerminal(w.name)) });
+  const [word, tone] = isDone(thing.data) && !isFinished(thing.data) ? ["No proof yet", "wait"] : stands(now, promised, { state: question ? "you" : state, auto: Boolean(auto), unknown: workers.some((w) => isTerminal(w.name)) });
   const ways = linksOf(links);
   // How an automatic card says its agent ended, unless the dashboard has it already as its last words.
   const last = now?.now ?? "", ended = Boolean(auto && now?.ended_at && typeof note === "string" && note.length > last.length && !(last && note.endsWith(last)));

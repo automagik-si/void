@@ -8,7 +8,7 @@
  *   live.work   { agents: the copilot's subagents at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
-import { finishedAt, isFinished } from "../../web/app/src/queue.ts";
+import { finishedAt, isDone, isFinished, isRead } from "../../web/app/src/queue.ts";
 import { cards } from "./cards.mjs";
 
 const STATES = ["you", "now", "waiting", "next", "later", "done"];
@@ -70,6 +70,7 @@ export function createLive({ now = Date.now } = {}) {
         else doubts.push(terminal ? `terminal ${name} is ${terminal.state}` : `terminal ${name} is closed`);
       }
       if (its.length) out[task.id] = { agents: its };
+      if (isDone(task.data) && !isFinished(task.data) && !isRead(task.data)) stale.push({ id: task.id, why: "it is done, but there is no proof yet" });
       if (state === "now" && !names.length) stale.push({ id: task.id, why: "no agent is named" });
       else if (state === "now" && !atWork) stale.push({ id: task.id, why: doubts.join("; ") });
     }
@@ -85,7 +86,7 @@ function verdict({ data }, now, { happy, words }) {
   if (happy === true) return { data: { state: "done", done_at: new Date(finishedAt(data) || now).toISOString(), verdicts: [...verdicts, { happy, at }] } };
   if (happy !== false || !said || said.length > WORDS) return { wrong: `Say what is missing, in at most ${WORDS} letters.` };
   return {
-    data: { state: "now", done_at: null, report: null, note: null, spent: null, problem: said, results: [...(data.results ?? []).filter((r) => r.text !== MISSING).slice(-7), { text: MISSING, state: "open" }], verdicts: [...verdicts, { happy, at, words: said }] },
+    data: { state: "now", done_at: null, proof: null, report: null, note: null, spent: null, problem: said, results: [...(data.results ?? []).filter((r) => r.text !== MISSING).slice(-7), { text: MISSING, state: "open" }], verdicts: [...verdicts, { happy, at, words: said }] },
     say: `Not yet. What is missing: ${said}`,
   };
 }
@@ -114,6 +115,8 @@ export default {
           title: text, project: text, state: { enum: STATES }, order: { type: "number" }, note: text, results, agent: {}, // one name or a list
           important: { type: "boolean" }, // it stands further in front in the queue (web/app/src/queue.ts)
           report: { type: "string", maxLength: 280 }, // what the person has now that it is finished
+          // What shows that it is really there. Only op proof writes it (bridge/proofs.mjs).
+          proof: { type: "array", maxItems: 3, items: { type: "object", required: ["label"], properties: { label: { type: "string", maxLength: 60 }, image: text, video: text, url: text } } },
           problem: { type: "string", maxLength: WORDS }, // what it solves, as the person would say it
           // What the person said of it, oldest first.
           verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS } } } },

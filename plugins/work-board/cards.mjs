@@ -12,7 +12,7 @@
  * from. Last { line: ids }, the queue (web/app/src/queue.ts), front first.
  */
 import { humanSentence } from "../../bridge/crew.mjs";
-import { finishedAt, inOrder, isFinished, isRead } from "../../web/app/src/queue.ts";
+import { finishedAt, inOrder, isDone, isRead } from "../../web/app/src/queue.ts";
 
 const LEAVES_AFTER = 10 * 60_000; // how long an automatic card stands when its agent is done
 const AT_WORK = new Set(["working", "quiet"]);
@@ -37,7 +37,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
   const boardUp = shown("task"); // the board lists the agents itself, so no card is added beside it
   const names = (task, a) => namesOf(task.data).some((n) => n === a.id || n === a.title);
   // A task finished before this agent started is about an earlier one of the same name.
-  const covering = (a) => written.find((t) => names(t, a) && (!isFinished(t.data) || doneAt(t) >= Date.parse(a.started_at)));
+  const covering = (a) => written.find((t) => names(t, a) && (!isDone(t.data) || doneAt(t) >= Date.parse(a.started_at)));
   const out = [], taken = new Map(); // written task id -> the automatic card it takes over from
 
   for (const task of own) {
@@ -67,7 +67,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
   }
 
   for (const task of written) {
-    const its = agents.filter((a) => names(task, a)), working = its.some((a) => AT_WORK.has(a.state)), finished = isFinished(task.data);
+    const its = agents.filter((a) => names(task, a)), working = its.some((a) => AT_WORK.has(a.state)), finished = isDone(task.data);
     const over = taken.get(task.id), own = task.placed && task.card?.queue === undefined; // out of the queue: its writer said where it stands
     const at = !task.card?.loose && (own ? task.card && { ...task.card, loose: true } : over?.loose && over) || undefined;
     const data = finished && !working && !isRead(task.data) ? spent(its) : {}, more = Object.keys(data).length ? { kind: "task", data } : {};

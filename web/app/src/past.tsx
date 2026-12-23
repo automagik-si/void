@@ -1,7 +1,7 @@
 /** What was finished and read: one quiet line at the end of the queue, and behind it a plain list, newest first. */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { finishedAt, isFinished } from "./queue";
+import { finishedAt, isDone } from "./queue";
 import { allThings, isWork, watchThings } from "./things";
 import { reportOf, totalOf } from "./worker";
 
@@ -11,7 +11,7 @@ export function Past({ at, standing }: { at: { x: number; y: number }; standing:
   const [open, setOpen] = useState(false), [, again] = useState(0), dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   useEffect(() => { if (open) dialog.current!.showModal(); }, [open]);
-  const past = allThings().filter((t) => isWork(t) && !t.data.auto && isFinished(t.data) && !standing.includes(t.id)).sort((a, b) => finishedAt(b.data) - finishedAt(a.data));
+  const past = allThings().filter((t) => isWork(t) && !t.data.auto && isDone(t.data) && !standing.includes(t.id)).sort((a, b) => finishedAt(b.data) - finishedAt(a.data));
   if (!past.length) return null;
   const close = () => dialog.current?.close();
   return <>

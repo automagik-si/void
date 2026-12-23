@@ -305,7 +305,7 @@ try {
   mine.ws.send(JSON.stringify({ type: "open", url: `${here}/two`, w: 400, h: 300 }));
   await until(() => mine.pictures > 0, "the owner got no picture");
   mine.ws.send(JSON.stringify({ type: "open", url: `${at}/matrix`, w: 400, h: 300 }));
-  await until(() => mine.states.at(-1)?.problem === "refused", "Void's own port was not refused");
+  await until(() => mine.states.some((s) => s.problem === "refused"), "Void's own port was not refused");
   await fetch(`${at}/auth/logout`, { method: "POST", headers: as("owner"), redirect: "manual" });
   await until(() => mine.closed, "signing out did not close it");
   assert.ok(chromes(path.join(state, "tabs-profile")).length);

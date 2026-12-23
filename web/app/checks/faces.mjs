@@ -159,7 +159,7 @@ try {
       return <p>{past.loading ? "loading" : "points"} {past.points.map((p) => p.id + JSON.stringify(p.data)).join(" ")} {past.error} own {own.points.map((p) => p.data.title).join()} {past.from === past.points[0]?.at ? "true start" : ""} drawn {n}</p>;`) });
     await put(null, { id: "chart", kind: "chart", shows: ["point"] });
     await open("chart");
-    t = await says('points p1{"v":1} p1{"v":2}');
+    t = await says(/points p1\{"v":1\} p1\{"v":2\}[^]*own chart/); // two questions, two answers
     await check("a face sees what the things it shows were", t.includes('points p1{"v":1} p1{"v":2}') && t.includes("own chart") && t.includes("true start"), t);
     t = await says(/drawn \d\d/);
     await check("drawing again asks nothing again", looks.length === 2, looks);
