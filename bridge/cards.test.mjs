@@ -1,4 +1,5 @@
 /** Cards that appear by themselves: the pure rule, and the bridge making the canvas so with a made-up crew. */
+import { areaOf, QUEUE } from "../web/app/src/queue.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -313,6 +314,52 @@ try {
   assert.ok(line().length > 2);
   for (const c of void1.canvas.list().filter((c) => c.queue !== undefined)) assert.ok(c.x >= 40, `${c.id} is at ${c.x}, ${c.y}`);
   apart();
+
+  // ---- A place for each project ----
+  {
+    const places = () => Object.fromEntries((state().queue?.projects ?? []).map((p) => [p.name, p])), state = () => JSON.parse(fs.readFileSync(path.join(dir, "canvas.json"), "utf8"));
+    const inside = (id, name) => { const c = cardOf(id), p = areaOf(places()[name]); return c.x >= p.x && c.x + c.w <= p.x + p.w && c.y >= p.y && c.y < p.y + p.h; };
+    const old = state().queue;
+    await put("plain", { results: left(1, 3) });
+    await put("bread", { project: "Bakery", results: left(2, 3) });
+    await put("song", { project: "Choir", agent: "mac/t11s4", results: left(2, 3) });
+    await put("oven", { project: "bakery", results: left(1, 3) });
+    assert.deepEqual([old.x, old.y], [state().queue.x, state().queue.y], "where the queue was, the places begin");
+    assert.deepEqual(Object.keys(places()), ["Other", "Bakery", "Choir"]);
+    assert.ok(inside("bread", "Bakery") && inside("oven", "Bakery") && inside("song", "Choir") && inside("plain", "Other"));
+    assert.ok(cardOf("oven").y < cardOf("bread").y, "each queue has its own order");
+    const before = places();
+    await put("song", { project: "Choir", state: "you", results: left(2, 3) });
+    assert.deepEqual(places(), before, "no place moves because somebody waits");
+    // Something else that names the project stands in its free room, not on the home of its ships.
+    await void1.things.tool("thing_put", { id: "sales", kind: "sales", face: "export default function Face() { return null; }", data: { title: "Sales", project: "BAKERY" } }, "copilot");
+    assert.ok(inside("sales", "Bakery") && cardOf("sales").x > cardOf("bread").x + cardOf("bread").w && cardOf("sales").y >= places().Bakery.y + QUEUE.name - QUEUE.aside);
+    apart();
+    // Put down on its queue again a card goes back into it.
+    const spot = { ...cardOf("oven") };
+    assert.equal((await post("move", { id: spot.id, x: spot.x + 20, y: spot.y + 10 })).card.queue !== undefined, true);
+    assert.deepEqual([cardOf("oven").x, cardOf("oven").y], [spot.x, spot.y]);
+    // Dragged by its name it goes with all its cards, and stays.
+    const from = { ...cardOf("sales") };
+    assert.equal((await post("move", { project: "Bakery", x: before.Bakery.x + 300, y: 9000 })).ok, true);
+    assert.deepEqual([cardOf("sales").x - from.x, cardOf("bread").x - before.Bakery.x], [300, 300]);
+    assert.ok(inside("sales", "Bakery") && inside("bread", "Bakery"));
+    await void1.pass();
+    void1 = await boot();
+    await void1.pass();
+    assert.equal(places().Bakery.y, 9000);
+    await post("move", { project: "Choir", x: places().Bakery.x + 50, y: 9100 });
+    const [c1, c2] = [places().Bakery, places().Choir].map(areaOf);
+    assert.ok(c1.x + c1.w <= c2.x || c2.x + c2.w <= c1.x || c1.y + c1.h <= c2.y || c2.y + c2.h <= c1.y, "put down on another it stands beside it");
+    apart();
+    // Without cards a place is gone. What the projects are called is the owner's.
+    await person("song");
+    assert.deepEqual(Object.keys(places()).sort(), ["Bakery", "Other"]);
+    const asSeen = async (role) => (await void1.canvas.handleHttp(new Request("http://v/api/canvas"), new URL("http://v/api/canvas"), { human: { role } })).json();
+    assert.ok((await asSeen("owner")).queue.projects.length === 2 && (await asSeen("guest")).queue.projects === undefined && !JSON.stringify(theirs).includes("Choir"));
+    const guest = await void1.canvas.handleHttp(new Request("http://v/api/canvas/move", { method: "POST", body: JSON.stringify({ project: "Bakery", x: 0, y: 0 }) }), new URL("http://v/api/canvas/move"), { human: { role: "guest" } });
+    assert.equal(guest.status, 404);
+  }
 
   console.log("ALL CARD TESTS PASSED");
 } finally {

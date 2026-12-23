@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inOrder, isDone, isFinished, isRead, QUEUE, stack, whyOf } from "./queue";
+import { areaOf, countOf, formOf, inOrder, isDone, isFinished, isRead, PLACE, placesFor, projectOf, QUEUE, stack, whyOf } from "./queue";
 
 const at = (min: number) => new Date(Date.UTC(2026, 0, 5, 10, min)).toISOString();
 /** "c" checked, "s" shown, "o" open; the results came one minute after the other, from minute `from`. */
@@ -40,19 +40,52 @@ test("a report that was read is gone until there is a new one", () => {
 });
 
 const on = (a: { x: number; y: number; h: number; w?: number }, b: { x: number; y: number; h: number; w?: number }) => a.x < b.x + (b.w ?? QUEUE.w) && b.x < a.x + (a.w ?? QUEUE.w) && a.y < b.y + b.h && b.y < a.y + a.h;
+const places = (names: string[], others: { x: number; y: number; w: number; h: number }[] = [], projects = placesFor({ x: 0, y: 0 }, [])) => placesFor({ x: 0, y: 0, projects }, names, others);
+const area = (p: { x: number; y: number }) => areaOf(p);
 test("no two stand on each other, nor on what was there before, however tall they are", () => {
   let seed = 7;
   const roll = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
   for (let round = 0; round < 300; round++) {
     const cards = Array.from({ length: 1 + roll(14) }, (_, i) => ({ id: `${i}`, h: 30 + roll(700) }));
     const others = Array.from({ length: roll(5) }, () => ({ x: roll(1400) - 100, y: roll(1600), w: 100 + roll(500), h: 50 + roll(500) }));
-    const { spots, end } = stack(cards, { x: 0, y: 0 }, others);
-    const all = [...cards.map((c) => ({ ...spots.get(c.id)!, h: c.h })), { ...end, h: 40 }];
+    const { spots, names } = stack(cards, { x: 0, y: 0, projects: places(["Other"]) }, others);
+    const all = [{ ...names[0]!, h: QUEUE.name }, ...cards.map((c) => ({ ...spots.get(c.id)!, h: c.h }))];
     all.forEach((a, i) => { expect(others.some((o) => on(a, o))).toBe(false); expect(all.slice(i + 1).some((b) => on(a, b))).toBe(false); });
-    expect(all.slice(1).every((a, i) => !i || a.y > all[i]!.y)).toBe(true); // one under the other
+    expect(all.slice(1).every((a, i) => a.y > all[i]!.y || a.x > all[i]!.x)).toBe(true); // one under the other, or on in the free room
   }
 });
-test("they get shorter the further back they are", () => {
-  const cards = Array.from({ length: 5 }, (_, i) => ({ id: `${i}`, h: 50 }));
-  expect([...stack(cards, { x: 0, y: 0 }).spots.values()].map((s) => s.form)).toEqual(["whole", "short", "short", "line", "line"]);
+test("a queue that is too long for its place goes on beside itself, inside the place", () => {
+  const cards = Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, h: 120 })), [place] = places(["Other"]);
+  const spots = [...stack(cards, { x: 0, y: 0, projects: [place!] }).spots.values()], a = area(place!);
+  expect(new Set(spots.map((s) => s.x)).size).toBe(2);
+  expect(spots.every((s) => s.x >= a.x && s.x + QUEUE.w <= a.x + a.w && s.y >= a.y && s.y + 120 <= a.y + a.h)).toBe(true);
 });
+test("each stands in the place of its project, however that is written", () => {
+  const { spots } = stack([{ id: "a", h: 90, project: "Choir" }, { id: "b", h: 90, project: "choir" }, { id: "c", h: 90 }], { x: 0, y: 0, projects: places(["Choir", "Other"]) });
+  expect([spots.get("a")!.n, spots.get("b")!.n, spots.get("c")!.n]).toEqual([0, 1, 0]);
+  expect(spots.get("b")!.x).toBe(spots.get("a")!.x);
+  expect(spots.get("c")!.x).toBeGreaterThan(spots.get("a")!.x + PLACE.w - QUEUE.aside);
+});
+test("a place stays where it is when others come and go, and a new one takes the first free one", () => {
+  const was = places(["A", "B", "C", "D"]);
+  expect(was.every((p, i) => !was.slice(i + 1).some((q) => p.hue === q.hue || (Math.abs(p.x - q.x) < PLACE.w && Math.abs(p.y - q.y) < PLACE.h)))).toBe(true);
+  const less = places(["D", "C", "A"], [], was);
+  expect(less).toEqual(was.filter((p) => p.name !== "B"));
+  expect(places(["A", "C", "D", "New"], [], less).find((p) => p.name === "New")).toMatchObject({ x: was[1]!.x, y: was[1]!.y });
+});
+test("a new place is not put on one that was dragged there, nor on another card", () => {
+  const [a, b] = places(["A", "B"]), away = { ...a!, x: b!.x + 200, y: b!.y + 100 }, note = { x: a!.x + 40, y: a!.y + 900, w: 300, h: 80 };
+  const next = places(["A", "New"], [note], [away]).find((p) => p.name === "New")!;
+  for (const other of [area(away), note]) expect(on({ ...area(next) }, other)).toBe(false);
+});
+test("whole is only the first, and only where that helps; they get shorter the further back they are", () => {
+  expect([0, 1, 2, 3, 4].map((n) => formOf(n, true))).toEqual(["whole", "short", "short", "line", "line"]);
+  expect([0, 1].map((n) => formOf(n, false))).toEqual(["short", "short"]);
+});
+test.each([
+  ["2 need you, 1 at work, 1 waiting", [task("", "o", { state: "you" }), task("", "c", { proof }), task("", "o"), task("", "o", { state: "later" })]],
+  ["1 needs you", [task("", "o", { ask: { text: "Blue?" } })]],
+  ["1 at work", [task("", "c")]], // done without a proof: the copilot looks at it
+  ["", []],
+])("%s", (words, all) => { expect(countOf(all.map((t) => t.data))).toBe(words); });
+test("a task without a project is of Other", () => { expect([{ project: " Choir " }, { project: " " }, {}].map(projectOf)).toEqual(["Choir", "Other", "Other"]); });

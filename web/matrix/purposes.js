@@ -7,7 +7,7 @@
 (() => {
   // ---- Pure: camera, time words, arrow motion. Screen = world * z + {x, y}. ----
   const CARD = { w: 360, h: 300 }; // unless Void says another size (bridge/purposes.mjs)
-  const ZOOM = { min: 0.2, max: 2 };
+  const ZOOM = { min: 0.06, max: 2 };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const clampZoom = (z) => (Number.isFinite(z) ? clamp(z, ZOOM.min, ZOOM.max) : 1);
   const num = (v) => (Number.isFinite(v) ? v : 0);
@@ -158,6 +158,8 @@
   const FAR = 0.55;
   const STEP_ROWS = 6, FILE_ROWS = 3;
   const CAMERA_KEY = "void.canvas.camera";
+  let known = false; // this device was here before: its view stays
+  try { known = localStorage.getItem(CAMERA_KEY) !== null; } catch {}
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const cardsDrawn = new Map(); // id -> { el, x, y, w, h }: what web/app drew, by top left corner
   const watchers = new Set(); // told whenever the camera or what stands on the canvas changes
@@ -210,7 +212,7 @@
   const world = el("div", "pf-world");
   const layer = el("div", "pf-arrows");
   layer.setAttribute("aria-hidden", "true");
-  const fitButton = button("Show all", () => { touched = true; showAll(); }, "pf-fit");
+  const fitButton = button("Show all", () => { hands(); showAll(); }, "pf-fit");
   fitButton.setAttribute("aria-label", "Show everything on the canvas");
   const announce = el("div", "pf-sr");
   announce.setAttribute("aria-live", "polite");
@@ -636,13 +638,15 @@
     ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h, color: c.el?.style?.getPropertyValue?.("--agent"), agent: Boolean(c.el?.dataset?.agent) })),
   ];
   const changed = () => { for (const tell of watchers) tell(); };
-  let keep = null;
+  let keep = null, zoomed = "";
   function applyCamera() {
     // A layer of its own only while the view moves: Chrome and others draw such a layer once, at its first scale.
     deck.style.willChange = "transform";
     world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
     clearTimeout(keep); // The next visit starts where this one ended.
     keep = setTimeout(() => { deck.style.willChange = ""; try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
+    const zoom = cam.z.toFixed(2); // names of projects stay readable from far away
+    if (zoom !== zoomed) world.style.setProperty("--zoom", (zoomed = zoom));
     const far = cam.z < FAR;
     if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(false); }
     if (far) world.style.setProperty("--far-text", `${Math.min(46, 11.5 / cam.z)}px`);
@@ -738,13 +742,22 @@
     return cam.z >= 0.6 && left >= 0 && top >= TOP - 8 && left + b.w * cam.z <= size.w && top + b.h * cam.z <= size.h - lower() + 8;
   }
   const bring = (box) => { if (!inSight(box)) fly(framing([box])); };
-  const showAll = () => fly(framing(cards()));
+  let places = [], column = { x: 0, y: 0, w: 1 }; // the places of the projects, and where the queue is in one (web/app/src/queue.ts)
+  const framed = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, w: b.w, h: b.h });
+  const everything = () => framing([...cards(), ...places.map(framed)]);
+  const showAll = () => fly(everything());
+  /** A place fills the view. On a small screen its queue does. */
+  function inside(place) {
+    const all = framing([framed(place)]), z = Math.min(0.85, (size.w - 32) / column.w);
+    return all.z >= 0.5 ? all : { z, x: size.w / 2 - (place.x + column.x + column.w / 2) * z, y: TOP - (place.y + column.y) * z };
+  }
   function fitOnce() {
     if (touched || !size.w || !size.h) return;
     fitted = true;
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(CAMERA_KEY)); } catch {}
-    cam = saved && [saved.x, saved.y, saved.z].every(Number.isFinite) ? centred(saved.x, saved.y, clampZoom(saved.z)) : framing(cards());
+    if (known) try { saved = JSON.parse(localStorage.getItem(CAMERA_KEY)); } catch {}
+    cam = saved && [saved.x, saved.y, saved.z].every(Number.isFinite) ? centred(saved.x, saved.y, clampZoom(saved.z)) : everything();
+    if (!saved && places.length && size.w < 780) cam = inside(places[0]);
     applyCamera();
   }
   function reveal(id) {
@@ -774,7 +787,7 @@
   viewport.addEventListener("pointerdown", (e) => {
     // A live page without the focus does not hold the pointer: a drag over it moves the canvas like anywhere else.
     const page = e.target.closest(".lp-screen:not(:focus-within)");
-    if (e.button > 0 || (!page && e.target.closest("button, input, .pu-head, .va-head, .va-body") && !fingers.size)) return;
+    if (e.button > 0 || (!page && e.target.closest("button, input, .pu-head, .va-head, .va-body, .vq-name") && !fingers.size)) return;
     moving?.end();
     fingers.set(e.pointerId, local(e));
     viewport.setPointerCapture(e.pointerId);
@@ -1329,6 +1342,9 @@
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     view: () => (size.w && size.h ? inWindow() : null),
     middle, cards, fly, show, deploy, build, tow, showAll, pan,
+    /** Where the projects are. A new device sees them all, a small one the first. */
+    setPlaces(all, at) { const first = !places.length && all.length; places = all; column = at; if (first) fitOnce(); },
+    enter: (place) => { hands(); fly(inside(place)); },
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
     arrows: () => [...arrows.values()].filter((a) => !a.gone && (!crews.size || a.id === COPILOT)).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
     /** How the ship floats over its hand, for dock.js. */

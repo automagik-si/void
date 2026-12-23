@@ -77,10 +77,22 @@ const open = async (...ids) => { await chrome.go(`${server.url}?things=${ids.joi
 const text = async () => (await chrome.frames("document.body.innerText")).join("\n---\n");
 const says = (what, ms) => until(text, (t) => (what instanceof RegExp ? what.test(t) : t.includes(what)), ms);
 const alive = async () => { const n = async () => Number(/alive (\d+)/.exec(await text())?.[1] ?? -1), a = await n(); await later(350); return (await n()) > a && a >= 0; };
-const spot = async (id, selector) => { // where an element of a thing's frame is on the page
+const find = async (id, selector) => { // where an element of a thing's frame is on the page, by the layout
   const r = JSON.parse(await chrome.run(`JSON.stringify(document.querySelector('[data-id="${id}"] iframe').getBoundingClientRect())`));
   const [at] = (await chrome.frames(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return undefined; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`)).filter(Boolean);
   return at && { x: r.x + at[0], y: r.y + at[1] };
+};
+// Chrome gives the pointer by the picture it drew last, which on a busy computer can be seconds older than the layout: a
+// press then lands in what stood there before. So a place is given only once the element there feels the pointer.
+const spot = async (id, selector) => {
+  let at;
+  await until(async () => {
+    at = await find(id, selector);
+    if (!at) return false;
+    await chrome.mouse("mouseMoved", at.x, at.y);
+    return (await chrome.frames(`document.querySelector(${JSON.stringify(selector)})?.matches(":hover")`)).includes(true);
+  }, Boolean, 30_000);
+  return at;
 };
 
 try {
@@ -222,11 +234,12 @@ try {
     t = await says("Line 5");
     await check("one that does not compile, too, with the line", t.includes("first version") && t.includes("Line 5"), t);
     await check("whoever wrote it can be told why", /Line 5/.test(things.trouble(bad)?.why ?? ""), things.trouble(bad));
-    await things.put({ id: bad, data: { title: "bad", face: face(`const [go, set] = useState(false); if (go) for (;;) {} return <button onClick={() => set(true)}>loop now</button>;`), face_by: "agent" } });
+    await things.put({ id: bad, data: { title: "bad", face: face(`const [go, set] = useState(false); if (go) { console.log("the loop begins"); for (;;) {} } return <button onClick={() => set(true)}>loop now</button>;`), face_by: "agent" } });
     await says("loop now");
     const loop = await spot("bad", "button");
     await chrome.click(loop.x, loop.y);
-    await later(300);
+    const logged = await until(() => chrome.logged, (l) => l.includes("the loop begins"), 30_000);
+    await check("a press starts the loop", logged.includes("the loop begins"), await text());
     await check("while one loops, the next one goes on", await alive());
     t = await says("did not answer", 12_000);
     await check("one that loops is stopped, and its last picture stays", t.includes("loop now") && t.includes("did not answer"), t);

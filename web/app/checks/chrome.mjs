@@ -6,14 +6,29 @@ import path from "node:path";
 
 export const CHROME = process.env.CHROME || ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map((n) => Bun.which(n)).find(Boolean) || null;
 
+/** Ends what is left of the Chrome that writes into `dir`, and only then removes: its helpers write on after it has ended. */
+function sweep(dir, remove = []) {
+  const theirs = () => { try { return fs.readdirSync("/proc").filter((p) => { try { return /^\d+$/.test(p) && fs.readFileSync(`/proc/${p}/cmdline`, "utf8").includes(`--user-data-dir=${dir}`); } catch { return false; } }); } catch { return []; } };
+  for (let left = theirs(), i = 0; left.length && i < 200; left = theirs(), i++) {
+    for (const pid of left) try { process.kill(Number(pid), "SIGKILL"); } catch { /* it has ended */ }
+    Bun.sleepSync(25);
+  }
+  for (const path of [dir, ...remove]) try { fs.rmSync(path, { recursive: true, force: true }); } catch { /* the next one still goes */ }
+}
+// Run by itself, this file waits for the check that started it to end, however it ends, and then sweeps.
+if (import.meta.main) {
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => {});
+  await Bun.stdin.text();
+  sweep(process.argv[2], process.argv.slice(3));
+}
+
 export async function openChrome({ width = 1200, height = 900, args = [], remove = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-chrome-"));
+  // Another program sweeps: one that is killed or hung up on runs nothing more of its own. Its input closes either way.
+  const sweeper = spawn(process.execPath, [import.meta.path, dir, ...remove], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+  sweeper.unref();
+  sweeper.stdin.unref?.();
   const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars", `--window-size=${width},${height}`, ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  process.once("exit", () => { // however this ends, no browser is left, nor what it wrote
-    chrome.kill("SIGKILL");
-    for (const left of [dir, ...remove]) try { fs.rmSync(left, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* it still ends */ }
-  });
-  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => process.exit(1));
   const address = await new Promise((done, failed) => {
     let said = "";
     chrome.stderr.on("data", (d) => { const m = /ws:\/\/\S+/.exec((said += d)); if (m) done(m[0]); });
@@ -22,7 +37,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
   const ws = new WebSocket(address);
   await new Promise((done) => { ws.onopen = done; });
   let n = 0;
-  const asked = new Map(), sessions = new Map(), errors = [];
+  const asked = new Map(), sessions = new Map(), errors = [], logged = []; // logged: what frames and workers wrote to the console
   const send = (method, params = {}, sessionId) => new Promise((done) => { const id = ++n; asked.set(id, done); ws.send(JSON.stringify({ id, method, params, sessionId })); });
   const follow = (sessionId) => Promise.all([send("Runtime.enable", {}, sessionId), send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)]);
   ws.onmessage = ({ data }) => {
@@ -33,6 +48,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
     else if (d.method === "Runtime.executionContextCreated") sessions.get(d.sessionId)?.contexts.set(d.params.context.id, d.params.context);
     else if (d.method === "Runtime.executionContextDestroyed") sessions.get(d.sessionId)?.contexts.delete(d.params.executionContextId);
     else if (d.method === "Runtime.executionContextsCleared") sessions.get(d.sessionId)?.contexts.clear();
+    else if (d.method === "Runtime.consoleAPICalled") logged.push(String(d.params.args[0]?.value));
     else if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
   };
   const { result: { targetInfos } } = await send("Target.getTargets");
@@ -46,7 +62,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
     return r.result?.result?.value;
   };
   return {
-    errors, run,
+    errors, logged, run,
     /** For who looks for a fault: which frames answer, and which threads of the browser are busy. */
     where: async () => {
       const seen = [];
@@ -83,7 +99,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
       const gone = new Promise((done) => chrome.once("exit", done));
       chrome.kill();
       await gone;
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      sweep(dir);
     },
   };
 }

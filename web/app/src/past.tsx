@@ -1,7 +1,7 @@
 /** What was finished and read: one quiet line at the end of the queue, and behind it a plain list, newest first. */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { finishedAt, isDone } from "./queue";
+import { finishedAt, isDone, projectOf } from "./queue";
 import { allThings, isWork, watchThings } from "./things";
 import { reportOf, totalOf } from "./worker";
 
@@ -22,7 +22,7 @@ export function Past({ at, standing }: { at: { x: number; y: number }; standing:
           <button type="button" className="cr-close" aria-label="Close" onClick={close}>×</button>
           <h2>{past.length} finished</h2>
           <ol className="vt-reports">{past.map((t) => (
-            <li key={t.id}><h3>{String(t.data.title ?? t.id)}</h3>{reportOf(t.data) && <p>{reportOf(t.data)}</p>}<small>{[when(finishedAt(t.data)), totalOf(t.data, [])].filter(Boolean).join(" · ")}</small></li>
+            <li key={t.id}><h3>{String(t.data.title ?? t.id)}</h3>{reportOf(t.data) && <p>{reportOf(t.data)}</p>}<small>{[projectOf(t.data), when(finishedAt(t.data)), totalOf(t.data, [])].filter(Boolean).join(" · ")}</small></li>
           ))}</ol>
         </aside></div>
       </dialog>, document.body)}

@@ -372,7 +372,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     }
     const t = things.get(id), shown = shownBy(t.kind);
     // What something on the canvas already shows needs no card of its own.
-    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, make: place !== undefined || (!old && !shown.length) }) ?? null;
+    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, project: typeof next.project === "string" ? next.project.trim() : undefined, make: place !== undefined || (!old && !shown.length) }) ?? null;
     return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
   }
 
@@ -518,12 +518,12 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     placed: (id) => placed.has(id),
     shown: (kind) => shownBy(kind).length > 0,
     /** Gives it a card at the end of the queue, or at `at`. One that has a card is moved to `at`. */
-    stand(id, { title, at } = {}) {
-      if (!canvas.showing(id)) canvas.stand(id, { title, make: true, queue: !at });
+    stand(id, { title, project, at } = {}) {
+      if (!canvas.showing(id)) canvas.stand(id, { title, make: true, queue: at ? undefined : project });
       if (at) canvas.move(canvas.showing(id).id, at);
     },
-    /** The queue: the cards of these things, front first. */
-    line: (ids) => canvas.line(ids),
+    /** The queues: the cards of these things, front first, and which project each is of. */
+    line: (want) => canvas.line(want),
     take: (id) => { placed.delete(id); canvas.unstand(id, "self"); },
     remove: (id) => drop(id, "owner", "self"),
   };

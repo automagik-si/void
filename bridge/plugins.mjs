@@ -228,7 +228,7 @@ export async function createPluginHost({
       const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id), placed: has.placed(t.id) }));
       const before = new Map(Object.keys(plugin.kinds ?? {}).flatMap((kind) => things.list(kind)).map(({ id }) => [id, things.get(id).version]));
       for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
-        if (want.line) { has.line(want.line); continue; }
+        if (want.line) { has.line(want); continue; }
         const { id, kind, data, show, remove, ...where } = want;
         // Somebody wrote it meanwhile, as the person who just said "Not yet": the next round looks at it as it is now.
         if (things.get(id)?.version !== before.get(id)) continue;

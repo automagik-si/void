@@ -18,7 +18,8 @@ import { registry, reply } from "./registry";
 import { Past } from "./past";
 import { assign, type Assigned } from "./places";
 import { poof } from "./poof";
-import { isRead, ROOM, stack, type Spot } from "./queue";
+import { Ground, Project } from "./project";
+import { areaOf, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
 import { thingOf, watchThings } from "./things";
 import { turnsOf } from "./tabs";
 import { Unit, useOpenTab } from "./unit";
@@ -30,7 +31,7 @@ type Message = { id: string; from: "human" | "copilot"; author?: string; text: s
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot. */
 type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
 /** `queue`: its number in the queue of work. `loose`: somebody took it out of there. */
-type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; loose?: boolean };
+type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; project?: string; loose?: boolean };
 type Placed = Box & { el: HTMLElement; title: string };
 type Drawn = { x: number; y: number; h: number };
 type Field = {
@@ -41,6 +42,8 @@ type Field = {
   camera(): { x: number; y: number; z: number };
   fly(to: { x: number; y: number; z: number }): void;
   setCard(id: string, card: Placed | null): void;
+  setPlaces(all: Box[], queue: { x: number; y: number; w: number }): void;
+  enter(place: Box): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
   build(id: string, pieces: HTMLElement[]): void;
@@ -76,7 +79,7 @@ async function send(action: string, body: object): Promise<{ ok: boolean; card?:
 }
 
 /** What Void keeps on the canvas. `ready` is false until it was read once: what was there before is not drawn anew. */
-type Kept = { cards: Stored[]; queue: { x: number; y: number } | null; ready: boolean; revision: number };
+type Kept = { cards: Stored[]; queue: Places | null; ready: boolean; revision: number };
 let kept: Kept = { cards: [], queue: null, ready: false, revision: 0 };
 let born = 0; // while the page still finds out what is there, nothing glides
 const looks = new Set<(look: Look) => void>();
@@ -101,7 +104,7 @@ addEventListener("void-sse-event", (e) => {
     if (i >= 0 && d.towed?.includes(c.id)) towing.set(c.id, { x: cards[i].x, y: cards[i].y });
     if (i < 0) cards.push(c); else cards[i] = c;
   }
-  if (d.changed.length || d.removed.length) setKept({ cards, queue: d.queue ?? kept.queue });
+  if (d.changed.length || d.removed.length || d.queue) setKept({ cards, queue: d.queue ?? kept.queue });
   if (d.look) looks.forEach((f) => f(d.look));
 });
 void load();
@@ -132,7 +135,7 @@ function useCanvas(streaming: string) {
   const start = useRef<{ writing: boolean; view: Box | null }>({ writing: false, view: null });
   if (Boolean(streaming) !== start.current.writing) start.current = { writing: Boolean(streaming), view: streaming ? window.VoidField?.view() ?? null : start.current.view };
   const drawn = useMemo(() => {
-    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, [...(window.VoidPurposes?.boxes?.() ?? []), ...(base.queue ? [{ ...base.queue, x: base.queue.x - ROOM.left, w: ROOM.w, h: ROOM.h }] : [])], { view: start.current.view });
+    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, [...(window.VoidPurposes?.boxes?.() ?? []), ...(base.queue?.projects ?? []).map(areaOf)], { view: start.current.view });
     return { cards: cards as Stored[], queue: base.queue, look, ready: base.ready, pen: streaming ? current : null };
   }, [text, base, streaming]);
   const chosen = streaming ? JSON.stringify(drawn.cards.filter((c) => !base.cards.some((b) => b.id === c.id)).map(({ id, x, y }) => ({ id, x, y }))) : "[]";
@@ -140,7 +143,7 @@ function useCanvas(streaming: string) {
   return drawn;
 }
 
-type Place = Partial<Spot> & { opened?: boolean; onOpen: (id: string | null) => void; onTall: (id: string, h: number) => void };
+type Place = { x?: number; y?: number; form?: Form; opened?: boolean; onOpen: (id: string | null) => void; onTall: (id: string, h: number) => void };
 const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = card.x, y: toY = card.y, form, opened = false, onOpen, onTall }: { card: Stored; writing: boolean; fresh: boolean } & Place) {
   const el = useRef<HTMLElement>(null);
   const head = useRef<HTMLElement>(null);
@@ -256,20 +259,31 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
   const wanted = look ? JSON.stringify(look) : "";
   useEffect(() => { if (wanted) fly(JSON.parse(wanted), "reply"); }, [wanted]);
   useEffect(() => { const said = (to: Look) => fly(to, "void"); looks.add(said); return () => { looks.delete(said); }; }, []);
-  // The queue: Void says the order, this page knows how tall each card really is and says where it stands.
+  // The queues: Void says the order and where each project is, this page knows how tall each card really is and says where it stands.
   const tall = useRef(new Map<string, number>()), [, again] = useState(0), [opened, onOpen] = useState<string | null>(null);
   const [onTall] = useState(() => (id: string, h: number) => { if (tall.current.get(id) !== h) { tall.current.set(id, h); again((n) => n + 1); } });
   const boxOf = (c: Stored) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: tall.current.get(c.id) ?? c.h });
   const line = cards.filter((c) => c.queue !== undefined).sort((a, b) => a.queue! - b.queue!);
-  const { spots, end } = stack(queue ? line.map(boxOf) : [], queue ?? { x: 0, y: 0 }, [...(window.VoidPurposes?.boxes?.() ?? []), ...cards.filter((c) => c.queue === undefined).map(boxOf)]);
+  useEffect(() => watchThings(() => again((n) => n + 1)), []);
+  const { spots, names } = stack(line.map((c) => ({ ...boxOf(c), project: c.project })), queue ?? { x: 0, y: 0 }, [...(window.VoidPurposes?.boxes?.() ?? []), ...cards.filter((c) => c.queue === undefined).map(boxOf)]);
+  useEffect(() => window.VoidField?.setPlaces((queue?.projects ?? []).map(areaOf), { x: QUEUE.aside, y: 70, w: QUEUE.w }), [queue]);
   const world = window.VoidField?.world;
   if (!world) return null;
+  const placeOf = (c: Stored): Pick<Place, "x" | "y" | "form"> => {
+    const spot = spots.get(c.id), data = spot && dataOf(c);
+    return spot ? { x: spot.x, y: spot.y, form: formOf(spot.n, names.length === 1 || Boolean(data && needsYou(data))) } : {};
+  };
   return createPortal(
     <>
-      {cards.map((c) => (
-        <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...spots.get(c.id)} opened={c.id === opened && c.queue !== 0} onOpen={onOpen} onTall={onTall} />
+      {queue?.projects?.map((p) => <Ground key={p.name} {...p} />)}
+      {names.map((p) => (
+        <Project key={p.name.toLowerCase()} {...p} all={line.filter((c) => same(c.project, p.name)).map((c) => dataOf(c) ?? {})} onMove={(to) => send("move", { project: p.name, ...to })} />
       ))}
-      {queue && <Past at={end} standing={cards.map((c) => thingIn(c)?.id)} />}
+      {cards.map((c) => {
+        const place = placeOf(c);
+        return <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...place} opened={c.id === opened && Boolean(place.form) && place.form !== "whole"} onOpen={onOpen} onTall={onTall} />;
+      })}
+      {queue && <Past at={{ x: queue.x, y: queue.y - 60 }} standing={cards.map((c) => thingIn(c)?.id)} />}
     </>, world);
 }
 

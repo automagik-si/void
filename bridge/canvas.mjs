@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { applyPatches, CARD_WIDTH, FAR_AWAY, freeSpot, readReply, START, titleOf } from "../web/app/src/protocol.ts";
-import { QUEUE, ROOM, stack } from "../web/app/src/queue.ts";
+import { areaOf, headOf, PLACE, placesFor, QUEUE, roomIn, same, stack } from "../web/app/src/queue.ts";
 
 const MAX_CARDS = 400;
 const MAX_CARD_BYTES = 400_000;
@@ -33,10 +33,10 @@ function wordsOf(spec, max = 280) {
 export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString(), hidden = () => false, onBack = () => {} }) {
   const file = path.join(stateDir, "canvas.json");
   const removedFile = path.join(stateDir, "canvas-removed.jsonl");
-  let state = { cards: [], current: null, queue: null }; // queue: where the queue of work stands, once there was one
+  let state = { cards: [], current: null, queue: null }; // queue: where the places of the projects begin, once there was one, and where each is
   try {
     const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (Array.isArray(saved.cards)) state = { cards: saved.cards, current: saved.current || null, queue: isPlace(saved.queue?.x) && isPlace(saved.queue?.y) ? saved.queue : null };
+    if (Array.isArray(saved.cards)) state = { cards: saved.cards, current: saved.current || null, queue: isPlace(saved.queue?.x) && isPlace(saved.queue?.y) ? { ...saved.queue, projects: saved.queue.projects ?? [] } : null };
   } catch (err) {
     // A file that cannot be read is kept: starting empty must never overwrite what was deployed.
     if (err.code !== "ENOENT") try { fs.renameSync(file, `${file}.unreadable-${Date.now()}`); } catch {}
@@ -48,6 +48,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   const titled = (c) => ({ ...c, title: c.title || titleOf(c.id, c.spec) });
   /** A card that shows a thing only the owner may know of (`hidden` says which): nobody else gets it or touches it. */
   const secret = (c) => Object.values(c?.spec.elements ?? {}).some((e) => e?.type === "Thing" && hidden(e.props?.id));
+  const open = (queue) => queue && { x: queue.x, y: queue.y }; // what the projects are called is the owner's
   /** Events go out twice: as they are, and without a word of those cards. `gone` are the cards taken away. */
   const emit = (evt, gone = []) => {
     const theirs = new Set([...gone, ...state.cards].filter(secret).map((c) => c.id));
@@ -56,6 +57,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       changed: evt.changed.filter((c) => !theirs.has(c.id)),
       removed: evt.removed.filter((id) => !theirs.has(id)),
       look: theirs.has(evt.look?.card) ? null : evt.look,
+      ...(evt.queue && { queue: open(evt.queue) }),
       ...(evt.towed && { towed: evt.towed.filter((id) => !theirs.has(id)) }),
     });
   };
@@ -66,39 +68,60 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     fs.renameSync(`${file}.next`, file);
   }
 
-  // ---- The queue of work (web/app/src/queue.ts). A card in it has its number there as `queue`. One that somebody took
+  // ---- The queues of work (web/app/src/queue.ts). A card in one has its number among all of them as `queue`, and its `project`. One that somebody took
   // out is `loose`: it stays where it was put. ----
   const inLine = () => state.cards.filter((c) => c.queue !== undefined).sort((a, b) => a.queue - b.queue);
   const around = () => [...avoid(), ...state.cards.filter((c) => c.queue === undefined)];
   /** What no new card may cover. */
-  const kept = () => (state.queue ? [...avoid(), { x: state.queue.x - ROOM.left, y: state.queue.y, w: ROOM.w, h: ROOM.h }] : avoid());
-  /** Makes a change and closes the queue up behind it. The pages hear once of all that moved, and of `also`. */
+  const kept = () => (state.queue ? [...avoid(), ...state.queue.projects.map(areaOf)] : avoid());
+  const nameOf = (c) => c.project ?? "Other";
+  /** Where each project is that has a card here, also `more`; those in front of the queue first. */
+  function placesNow(more = []) {
+    const names = [...new Set([...inLine().map(nameOf), ...state.cards.flatMap((c) => c.project ?? []), ...more])];
+    let at = state.queue;
+    if (!at && names.length) { // in sight when there is room, with its upper edge
+      const { x, y } = freeSpot(around(), PLACE.w, Math.min(PLACE.h, view?.h ?? PLACE.h), view);
+      at = { x: x + QUEUE.aside, y, projects: [] };
+    }
+    return at && { ...at, projects: placesFor(at, names, [...avoid(), ...state.cards.filter((c) => c.queue === undefined && !c.project)]) };
+  }
+  /** Makes a change and closes the queues up behind it. The pages hear once of all that moved, and of `also`. */
   function settle(make, { also = [], towed = [], removed = [] } = {}) {
-    const place = (c) => `${c.x} ${c.y} ${c.w} ${c.queue}`, before = new Map(state.cards.map((c) => [c.id, place(c)]));
+    const place = (c) => `${c.x} ${c.y} ${c.w} ${c.queue} ${c.project}`, before = new Map(state.cards.map((c) => [c.id, place(c)])), row = JSON.stringify(state.queue);
     make();
     const line = inLine();
+    state.queue = placesNow();
     if (line.length) {
-      if (!state.queue) { // in sight when there is room, with the front card's top edge
-        const { x, y } = freeSpot(around(), ROOM.w, Math.min(ROOM.h, view?.h ?? ROOM.h), view);
-        state.queue = { x: x + ROOM.left, y };
-      }
       const { spots } = stack(line, state.queue, around());
       line.forEach((c, n) => { const { x, y } = spots.get(c.id); Object.assign(c, { x, y, w: QUEUE.w, queue: n }); });
     }
     const changed = state.cards.filter((c) => also.includes(c.id) || before.get(c.id) !== place(c));
-    if (!changed.length && !removed.length) return;
+    if (!changed.length && !removed.length && row === JSON.stringify(state.queue)) return;
     save();
     emit({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look: null, queue: state.queue, ...(also.length && { towed }) }, removed);
   }
-  /** These things' cards are the queue now, front first. */
-  function line(things) {
+  /** These things' cards are the queues now, front first. */
+  function line({ line: things, projects }) {
     const cards = things.map(cardOf).filter((c) => c && !c.loose);
+    for (const id of things) { const c = cardOf(id); if (c) c.project = projects[id]; }
     settle(() => { for (const c of state.cards) { const n = cards.indexOf(c); if (n < 0) delete c.queue; else c.queue = n; } });
   }
-  /** Whether the middle of a card is among those of the queue: put down there it belongs to it. */
-  function amongThem({ x, y, w, h }) {
-    const all = inLine(), midX = x + w / 2, midY = y + h / 2;
-    return all.length > 0 && midX > Math.min(...all.map((c) => c.x)) && midX < Math.max(...all.map((c) => c.x + c.w)) && midY > Math.min(...all.map((c) => c.y)) && midY < Math.max(...all.map((c) => c.y + c.h));
+  /** Whether the middle of a card is on the queue of its project: put down there it goes back into it. */
+  function amongThem({ x, y, w, h, project }) {
+    const at = state.queue?.projects.find((p) => same(p.name, project)), midX = x + w / 2, midY = y + h / 2;
+    return Boolean(at) && midX > at.x && midX < at.x + QUEUE.w && midY > at.y && midY < Math.max(at.y + QUEUE.name + 200, ...inLine().filter((c) => same(c.project, project) && c.x === at.x).map((c) => c.y + c.h));
+  }
+  /** Somebody drags a project by its name: it stands there with all its cards, beside another when that is in the way. */
+  function moveProject({ project, x, y }) {
+    const was = state.queue?.projects.find((p) => p.name === project);
+    if (!was || ![x, y].every(isPlace)) return fail(404, "not_found", "There is no such project on the canvas.");
+    const others = state.queue.projects.filter((p) => p !== was), want = areaOf({ x: Math.round(x), y: Math.round(y) }), areas = others.map(areaOf);
+    const to = areas.some((b) => covers(want, b)) ? freeSpot(areas, PLACE.w, PLACE.h, want) : want, next = { ...was, x: to.x + QUEUE.aside, y: to.y };
+    settle(() => {
+      for (const c of state.cards) if (c.project && same(c.project, project) && c.queue === undefined && covers(c, areaOf(was))) Object.assign(c, { x: c.x + next.x - was.x, y: c.y + next.y - was.y });
+      state.queue = { ...state.queue, projects: [...others, next] };
+    });
+    return { ok: true, queue: state.queue };
   }
 
   let gone = null; // thing id -> who took its card away last: "self" (Void, by itself) or "person" (anybody else)
@@ -266,19 +289,25 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   // ---- Things of the world (things.mjs): each stands on a card of its own, drawn by its face ----
   const cardOf = (thing) => state.cards.find((c) => c.spec.elements[c.spec.root]?.type === "Thing" && c.spec.elements[c.spec.root].props?.id === thing);
   const placed = (c) => (c ? { id: c.id, x: c.x, y: c.y, w: c.w, ...(c.loose && { loose: true }), ...(c.queue !== undefined && { queue: c.queue }) } : null);
-  /** Its card, named and moved as asked. With `make` it gets one when it has none, with `queue` at the end of the queue. */
-  function stand(thing, { title, place, make, queue } = {}) {
+  /** Its card, named and moved as asked. With `make` it gets one when it has none, with `queue` at the end of the queue of that project, with `project` in the free room of its place. */
+  function stand(thing, { title, place, make, queue, project } = {}) {
     const card = cardOf(thing);
     if (!card && !make) return null;
     const id = card?.id ?? (find(thing) ? `thing:${thing}`.slice(0, 64) : thing);
     const patches = card ? [{ op: "add", path: "/card", value: id }]
       : [{ op: "add", path: "/root", value: id }, { op: "add", path: `/elements/${id}`, value: { type: "Thing", props: { id: thing }, children: [] } }];
     if (title) patches.push({ op: "add", path: "/title", value: title });
-    const last = queue && !card ? { queue: MAX_CARDS } : {};
-    if (queue && !card && state.queue) place = { ...stack([...inLine(), { id: "", h: 60 }], state.queue, around()).spots.get(""), w: QUEUE.w };
+    const last = { ...(queue && { queue: MAX_CARDS }), ...((queue || project) && { project: queue || project }) };
+    if (last.project && !card && !place) {
+      const at = placesNow([last.project]), own = at.projects.find((p) => same(p.name, last.project));
+      const { x, y } = queue ? stack([...inLine(), { id: "", h: 60, project: queue }], at, around()).spots.get("")
+        : freeSpot([...state.cards, ...at.projects.filter((p) => p !== own).map(areaOf), headOf(own)], QUEUE.w, 400, roomIn(own));
+      place = { x, y, w: QUEUE.w };
+    }
     if (place && card?.queue === undefined) patches.push({ op: "add", path: "/place", value: place });
     const was = state.current;
     put(patches, author(), false, last);
+    if (card && project && card.queue === undefined && card.project !== project) settle(() => { cardOf(thing).project = project; });
     state.current = was; // a reply that goes on drawing stays with its own card
     save();
     return placed(cardOf(thing));
@@ -339,11 +368,11 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       let out;
       if (!action[1]) {
         if (req.method !== "GET") return null;
-        out = { ok: true, cards: state.cards.filter((c) => owner || !secret(c)).map(titled), queue: state.queue };
+        out = { ok: true, cards: state.cards.filter((c) => owner || !secret(c)).map(titled), queue: owner ? state.queue : open(state.queue) };
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => move(b), measure, remove: (b) => remove(b), view: look, place: choose }[action[1]](body);
+        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => (b.project === undefined ? move(b) : owner ? moveProject(b) : NONE()), measure, remove: (b) => remove(b), view: look, place: choose }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });

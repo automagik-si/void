@@ -74,7 +74,7 @@ async function film(ms = 6000) {
   return () => until(() => js("window.shots"), Boolean, ms + 4000);
 }
 const paths = (shots) => Object.groupBy(shots.flatMap(({ at, all }) => all.map((c) => ({ at, ...c }))), (c) => c.id);
-const still = () => until(async () => { const a = await js(`[VoidField.camera(), ${LOOK}]`); await later(350); return !(await js(`document.querySelector("canvas.va-poof")`)) && JSON.stringify(a) === JSON.stringify(await js(`[VoidField.camera(), ${LOOK}]`)); });
+const still = () => until(async () => { const a = await js(`[VoidField.camera(), ${LOOK}]`); await later(350); return !(await js(`document.querySelector("canvas.va-poof") || [...document.querySelectorAll(".va")].some((e) => VoidField.sliding(e.dataset.id))`)) && JSON.stringify(a) === JSON.stringify(await js(`[VoidField.camera(), ${LOOK}]`)); });
 
 await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: 'const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : get.call(this, kind, ...a); };' });
 
@@ -269,7 +269,8 @@ try {
     const all = await until(() => js("window.pairs"), Boolean, ms + 6000);
     return Object.groupBy(all.flatMap(({ at, now }) => now.map((s) => ({ at, ...s }))), (s) => s.id);
   };
-  const leaps = (all) => Math.max(...all.slice(1).map((s, i) => (s.at - all[i].at < 60 ? Math.hypot(s.x - all[i].x, s.y - all[i].y) : 0)));
+  /** The farthest in 16 ms: a busy machine draws fewer frames, and that is no leap. */
+  const leaps = (all) => Math.max(...all.slice(1).map((s, i) => (s.at - all[i].at < 60 ? Math.hypot(s.x - all[i].x, s.y - all[i].y) * 16 / Math.max(16, s.at - all[i].at) : 0)));
   const first = (all, moved) => all.find((s) => moved(s, all[0]))?.at ?? Infinity;
   const shipMoved = (s, was) => Math.hypot(s.x - was.x, s.y - was.y) > 4, cardMoved = (s, was) => !s.card || Math.abs(s.card.y - was.card.y) + Math.abs(s.card.x - was.card.x) + Math.abs(s.card.h - was.card.h) > 0.5;
   const covered = () => js(`(() => { const over = [...document.querySelectorAll(".fl-ship.out, .fl-ship.out .fl-mark")].map((n) => n.getBoundingClientRect()).filter((r) => r.width), hit = new Set(), walk = document.createTreeWalker(document.querySelector(".va").parentElement, NodeFilter.SHOW_TEXT);
@@ -284,7 +285,7 @@ try {
   rides = await follow(() => put("lamp", { state: "you" }));
   const lamp = rides.lamp.at(-1), garden = rides.garden.at(-1);
   await check("with a card that comes to the front it flies over it, and down beside one that goes back", (await names()).startsWith("lamp garden") && lamp.y < lamp.card.y + 40 && lamp.x > lamp.card.x + 100 && beside(garden), [lamp, garden]);
-  await check("without a leap, and not before the card", ["lamp", "garden"].every((id) => leaps(rides[id]) < 140 && first(rides[id], shipMoved) >= first(rides[id], cardMoved)), [leaps(rides.lamp), leaps(rides.garden), ...["lamp", "garden"].map((id) => [first(rides[id], shipMoved), first(rides[id], cardMoved)])]);
+  await check("without a leap, and not before the card", ["lamp", "garden"].every((id) => leaps(rides[id]) < 120 && first(rides[id], shipMoved) >= first(rides[id], cardMoved)), [leaps(rides.lamp), leaps(rides.garden), ...["lamp", "garden"].map((id) => [first(rides[id], shipMoved), first(rides[id], cardMoved)])]);
   await check("still no words are covered", !(await covered()).length, await covered());
   await shot("ships-front");
   const rest = await follow(async () => {}, 900);
@@ -297,7 +298,7 @@ try {
   const left = await js("[window.leftAt - window.wentAt, window.leftAt]");
   await check("when its card goes into the void it leaves at once", left[1] > 0 && left[0] < 200, left);
   const berth = await js(`(() => { const r = document.querySelector('.fl-berth[aria-label^="At lamp"]')?.getBoundingClientRect(); return r && [r.x + r.width / 2, r.y + r.height / 2]; })()`), last = rides.lamp.at(-1);
-  await check("and flies home, though it is still at work", berth && !last.out && Math.hypot(last.x - berth[0], last.y - berth[1]) < 3 && leaps(rides.lamp) < 160, [berth, last, leaps(rides.lamp)]);
+  await check("and flies home, though it is still at work", berth && !last.out && Math.hypot(last.x - berth[0], last.y - berth[1]) < 3 && leaps(rides.lamp) < 120, [berth, last, leaps(rides.lamp)]);
   const heir = (await names()).split(" ")[0];
   await check("the ship of the next card waits until that card moves", first(rides[heir], shipMoved) >= first(rides[heir], cardMoved) && rides[heir].at(-1).x > rides[heir].at(-1).card.x + 100, [first(rides[heir], shipMoved), first(rides[heir], cardMoved)]);
   await shot("ships-home");
@@ -364,6 +365,45 @@ try {
   for (const id of ids) await put(id, { agent: `At ${id}`, state: "you", results: shown });
   words = await until(said, all4(["Waiting for you", "Waiting for you"]));
   await check("one that waits for the person says so, whole, short and as one line", all4(["Waiting for you", "Waiting for you"])(words), words);
+
+  // ---- A place for each project ----
+  await put("bread", { project: "Bakery", state: "you", results: results(1, 3) });
+  await put("song", { project: "Choir", state: "now", results: results(1, 3) });
+  await put("oven", { project: "Bakery", state: "now", results: results(0, 3) });
+  const signs = () => js(`[...document.querySelectorAll(".vq")].map((n) => { const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }; return { name: n.dataset.project, words: n.querySelector("p").innerText, sign: box(n.querySelector(".vq-name")), ships: box(n.querySelector(".vq-ship")), letters: parseFloat(getComputedStyle(n.querySelector("h2")).fontSize) * VoidField.camera().z }; })`);
+  await until(signs, (all) => all?.length === 3);
+  await until(() => js("!VoidField.busy()")); // the ship has shown the new cards
+  await still();
+  await check("only a card that needs the person stands whole", (await look()).filter((c) => ["bread", "oven", "song"].includes(c.id)).map((c) => `${c.id} ${c.form}`).sort().join() === "bread whole,oven short,song short", await look());
+  await js(`[...document.querySelectorAll("button")].find((b) => b.innerText === "Show all").click()`);
+  await still();
+  const seen = (b) => b.x >= 0 && b.y >= 0 && b.x + b.w <= 1196 && b.y + b.h <= 1100;
+  let all = await until(signs, (now) => now?.every((p) => seen(p.sign)));
+  await still();
+  all = await signs();
+  await check("Show all shows every project, with a name that can be read", all.every((p) => seen(p.sign) && p.letters >= 13) && all.map((p) => `${p.name}: ${p.words}`).join() === "Other: 4 need you,Bakery: 1 needs you, 1 at work,Choir: 1 at work", all);
+  await shot("places");
+  const apart = (a, b) => a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h;
+  const boxes = await js(`[...document.querySelectorAll(".va")].map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })`);
+  await check("nothing covers a name, nor the home of its ships", all.every((p) => p.ships.w > 0 && boxes.every((b) => apart(b, p.sign) && apart(b, p.ships))), [all, boxes]);
+  await press('.vq[data-project="Bakery"] .vq-name');
+  await until(() => js("VoidField.camera()"), (c) => c?.z > 0.5 && !c.flying);
+  await still();
+  const bakery = (await signs()).find((p) => p.name === "Bakery");
+  await check("a press on a name goes there: its place fills the view", (await js("VoidField.camera().z")) > 0.5 && seen(bakery.sign) && seen(bakery.ships) && !seen((await signs()).find((p) => p.name === "Other").sign) && !seen((await signs()).find((p) => p.name === "Choir").ships), await signs());
+  await shot("place");
+  const was = await look(), [nx, ny] = await middle('.vq[data-project="Bakery"] .vq-name');
+  await chrome.mouse("mouseMoved", nx, ny);
+  await chrome.mouse("mousePressed", nx, ny, { button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 6; i++) await chrome.mouse("mouseMoved", nx, ny + 40 * i, { button: "left", buttons: 1 });
+  const z2 = await js("VoidField.camera().z");
+  await chrome.mouse("mouseReleased", nx, ny + 240, { button: "left", clickCount: 1 });
+  await until(async () => (await look()).find((c) => c.id === "bread").y !== was.find((c) => c.id === "bread").y);
+  await still();
+  const moved = await look(), by2 = (id) => Math.round(moved.find((c) => c.id === id).y - was.find((c) => c.id === id).y);
+  await check("dragged by its name a project goes with its cards, the others stay, and the view does too", Math.abs(by2("bread") - 240 / z2) < 3 && by2("oven") === by2("bread") && by2("song") === 0 && by2("bills") === 0 && (await js("VoidField.camera().z")) === z2, [by2("bread"), by2("oven"), by2("song"), z2]);
+  for (const id of ["bread", "oven"]) await things.tool("canvas_remove", { id: canvas.showing(id).id }, "copilot") ?? canvas.tool("canvas_remove", { id: canvas.showing(id).id });
+  await check("a project without cards leaves", (await until(signs, (left) => left.length === 2)).map((p) => p.name).join() === "Other,Choir", await signs());
   const errors = chrome.errors.filter((e) => !/WebGL|jsdelivr/.test(e));
   await check("the page had no errors", !errors.length, errors);
 } finally {

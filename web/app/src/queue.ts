@@ -1,6 +1,6 @@
 /**
- * The queue of work: which card is in front, and why. bridge/ and the page use this same file. A place changes only when a
- * result, a state or importance does: nothing here knows what time it is.
+ * The queues of work, one for each project a task names: which card is in front, and why. bridge/ and the page use this same
+ * file. A place changes only when a result, a state or importance does: nothing here knows what time it is.
  *
  *   finished, then what waits for the person, then what has one result left, then what is important, then the rest with
  *   the fewest results left first; then what was not begun, and last the cards nobody promised anything for.
@@ -17,6 +17,10 @@ export const waitsForYou = (data: Data) => data.state === "you" || Boolean((data
 /** One thing a person can look at or try: a picture or video the bridge keeps (bridge/proofs.mjs), or a page. */
 export type Proof = { label: string; image?: string; video?: string; url?: string };
 export const proofOf = (data?: Data) => (Array.isArray(data?.proof) ? data.proof.filter((p): p is Proof => Boolean(typeof p?.label === "string" && [p.image, p.video, p.url].some((v) => typeof v === "string" && v))) : []);
+const OTHER = "Other";
+export const projectOf = (data: Data) => (typeof data.project === "string" && data.project.trim()) || OTHER;
+/** Two agents may write the name of a project a little differently. */
+export const same = (a = OTHER, b = OTHER) => a.toLowerCase() === b.toLowerCase();
 /** All that was promised is checked, or whoever wrote the card says that it is done. */
 export function isDone(data: Data) {
   const all = resultsOf(data);
@@ -30,6 +34,14 @@ export type Verdict = { happy: boolean; at: string; words?: string };
 export function isRead(data: Data) {
   const last = (data.verdicts as Verdict[] | undefined)?.at(-1);
   return isDone(data) && Boolean(last?.happy) && time(last!.at) >= finishedAt(data);
+}
+
+/** The person has something to do here: a question, or finished work to say yes to. */
+export const needsYou = (data: Data) => (isFinished(data) && !data.auto) || (!isDone(data) && waitsForYou(data));
+/** What goes on in a project, in a few words. */
+export function countOf(all: Data[]) {
+  const needs = all.filter(needsYou).length, work = all.filter((d) => !needsYou(d) && !notBegun(d) && d.state !== "waiting").length, rest = all.length - needs - work;
+  return [needs && `${needs} ${needs > 1 ? "need" : "needs"} you`, work && `${work} at work`, rest && `${rest} waiting`].filter(Boolean).join(", ");
 }
 
 /** How many results are not there yet, or null when none were promised. */
@@ -76,27 +88,55 @@ export function whyOf(data: Data): string {
   return words.filter(Boolean).join(", ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
-/** The card in front stands whole at the left. The others wait beside it, one under the other, shorter the further back. */
-export const QUEUE = { w: 530, aside: 62, gap: 10, head: 34 };
-/** How much of the canvas is kept free for it: nothing new is put there. The ships stand at the left of the cards. */
-export const ROOM = { w: 2 * QUEUE.w + QUEUE.aside + 60, h: 940, left: 60 };
-export type Form = "whole" | "short" | "line";
-const formOf = (n: number): Form => (n === 0 ? "whole" : n < 3 ? "short" : "line");
-export type Spot = { x: number; y: number; form: Form };
+/** Each project has a place of its own on the canvas. In it stand its name, with a home for the ships of whoever leads it, its queue under
+ * that, and at the right free room for its other cards. All places are equally large, so that none pushes another when it gets more work.
+ * `aside` is free at the left of each card, for its ship; `name` is from the top of the place to the first card. */
+export const QUEUE = { w: 530, aside: 62, gap: 10, name: 280 };
+export const PLACE = { w: 2 * QUEUE.w + 3 * QUEUE.aside, h: 1200, gap: 90, beside: 3 };
+const PITCH = QUEUE.w + QUEUE.aside;
+/** `x`, `y`: where its name and its first card begin at the left, and its top. `hue`: the colour of its light. */
+export type Place = { name: string; x: number; y: number; hue: number };
+/** Where the places begin, and which there are. */
+export type Places = { x: number; y: number; projects?: Place[] };
+export const areaOf = ({ x, y }: { x: number; y: number }): Box => ({ x: x - QUEUE.aside, y, w: PLACE.w, h: PLACE.h });
+/** Where the free room of a place begins, and what stays free of cards for its name and its ships. */
+export const roomIn = ({ x, y }: { x: number; y: number }): Box => ({ x: x + PITCH, y: y + QUEUE.name, w: QUEUE.w, h: 400 });
+export const headOf = (place: { x: number; y: number }): Box => ({ ...areaOf(place), h: QUEUE.name - QUEUE.aside });
+const covers = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Where each one stands. What is already there (`others`) stays: a card goes under it. `end` is the place after the last. */
-export function stack(cards: { id: string; h: number }[], at: { x: number; y: number }, others: Box[] = []): { spots: Map<string, Spot>; end: { x: number; y: number } } {
+/** The places for these projects. Who has one keeps it; a new one takes the first free one, row by row; one without cards leaves. */
+export function placesFor({ x, y, projects = [] }: Places, names: string[], others: Box[] = []): Place[] {
+  const all = projects.filter((p) => names.some((n) => same(n, p.name)));
+  const hue = () => { let n = 0; while (all.some((p) => p.hue === (n * 137) % 360)) n++; return (n * 137) % 360; }; // each far from the ones before it
+  for (const name of names) for (let n = 0; !all.some((p) => same(p.name, name)); n++) {
+    const next = { name, x: x + (n % PLACE.beside) * (PLACE.w + PLACE.gap), y: y + Math.floor(n / PLACE.beside) * (PLACE.h + PLACE.gap), hue: hue() };
+    if (![...all.map(areaOf), ...others].some((b) => covers(areaOf(next), b))) all.push(next);
+  }
+  return all;
+}
+
+export type Form = "whole" | "short" | "line";
+/** Whole is only the first card of a project, and only when the person has something to do on it, or nothing else is there. */
+export const formOf = (n: number, whole: boolean): Form => (n === 0 && whole ? "whole" : n < 3 ? "short" : "line");
+type Standing = { id: string; h: number; project?: string };
+
+/** Where each card and each name stands. What is already there (`others`) stays: a queue goes around it, and goes on in the free room when its place ends. */
+export function stack(cards: Standing[], { projects = [] }: Places, others: Box[] = []) {
   const free = (x: number, y: number, h: number) => {
-    for (let hit; (hit = others.find((b) => x < b.x + b.w && b.x < x + QUEUE.w && y < b.y + b.h && b.y < y + h)); ) y = hit.y + hit.h + QUEUE.gap;
+    for (let hit; (hit = others.find((b) => covers({ x, y, w: QUEUE.w, h }, b))); ) y = hit.y + hit.h + QUEUE.gap;
     return y;
   };
-  const spots = new Map<string, Spot>(), x = at.x + QUEUE.w + QUEUE.aside;
-  let next = at.y + QUEUE.head; // level with the paper of the one in front, which has its handle above it
-  cards.forEach(({ id, h }, n) => {
-    if (!n) return spots.set(id, { x: at.x, y: free(at.x, at.y, h), form: formOf(0) });
-    const y = free(x, next, h);
-    spots.set(id, { x, y, form: formOf(n) });
-    next = y + h + QUEUE.gap;
+  const spots = new Map<string, { x: number; y: number; n: number }>();
+  const names = projects.map((p) => {
+    const own = cards.filter((c) => same(c.project, p.name)), y = free(p.x, p.y, QUEUE.name), start = y + QUEUE.name, bottom = p.y + PLACE.h;
+    let x = p.x, next = start;
+    own.forEach(({ id, h }, n) => {
+      let top = free(x, next, h);
+      if (n && x === p.x && top + h > bottom && free(x + PITCH, start, h) + h <= bottom) top = free((x += PITCH), start, h);
+      spots.set(id, { x, y: top, n });
+      next = top + h + QUEUE.gap;
+    });
+    return { ...p, y };
   });
-  return { spots, end: { x, y: free(x, next, 40) } };
+  return { spots, names };
 }
