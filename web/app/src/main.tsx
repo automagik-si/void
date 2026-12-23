@@ -9,11 +9,14 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
+import { useAgents } from "./agent-log";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
 import { registry, reply } from "./registry";
+import { assign, type Assigned } from "./places";
+import { thingOf, watchThings } from "./things";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string } };
 type ChatState = { host: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
@@ -31,7 +34,7 @@ type Field = {
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: { openTab(id: string): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: { openTab(id: string): void }; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -196,6 +199,20 @@ function Canvas({ cards: all, look, ready, pen }: ReturnType<typeof useCanvas>) 
     )), world);
 }
 
+/** Tells the fleet (web/matrix/fleet.js) who is there and which card each agent works on. */
+function Fleet({ cards }: { cards: Stored[] }) {
+  const { agents } = useAgents();
+  const [, again] = useState(0);
+  useEffect(() => watchThings(() => again((n) => n + 1)), []);
+  useEffect(() => {
+    window.VoidShips?.tell(assign(agents, cards.flatMap(({ id, spec }) => {
+      const root = spec.elements[spec.root], thing = root?.type === "Thing" ? thingOf(String(root.props?.id)) : null;
+      return thing ? [{ id, data: thing.data }] : [];
+    })));
+  });
+  return null;
+}
+
 const Line = memo(function Line({ from, author, text, to, streaming = false }: { from: string; author: string; text: string; to?: string; streaming?: boolean }) {
   // What was written for one of the agents says so.
   if (from === "human") return <div className="vc-line human">{to && <span className="vc-to">To {to}</span>}{text}</div>;
@@ -279,6 +296,7 @@ function App() {
   return (
     <>
       <Canvas {...canvas} />
+      <Fleet cards={canvas.cards} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
           {first > 0 && (

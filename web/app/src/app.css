@@ -146,24 +146,64 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .cr-steps li[data-step="done"] span { color: #178a62; font-weight: 700; }
 .cr-steps li[data-step="active"] { font-weight: 650; }
 .cr-open .vc-prose ul { list-style: disc; padding-left: 20px; } .cr-open .vc-prose ol { list-style: decimal; padding-left: 22px; }
-.cr-talk ol { list-style: none; padding: 0; }
-.cr-talk li { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; scroll-margin-bottom: 96px; }
+/* An agent's panel is its terminal: a head, the stream, and the field under it. */
+.cr-peek.words.term { height: min(1500px, 100vh - 40px); max-height: none; }
+.cr-open.words.term { height: 100%; max-height: none; overflow: hidden; }
+.cr-open.term:not(.words) { grid-template-columns: minmax(0, 1fr) 480px; }
+.cr-open.term aside { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
+.cr-open.term summary { margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--space-muted); cursor: pointer; }
+.cr-open.term details ol { max-height: 22vh; overflow-y: auto; }
+.cr-open.term section { margin-top: 0; }
+.cr-log { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 12px; padding: 10px 2px 12px; border-block: 1px solid var(--vc-line); }
+.cr-log > ol { list-style: none; padding: 0; }
+.cr-log li { min-width: 0; margin-bottom: 4px; overflow-wrap: anywhere; }
+.cr-log li[data-kind="say"], .cr-log li[data-kind="heard"] { margin-block: 12px; }
+.cr-log li[data-failed], .cr-tool em { color: color-mix(in srgb, #d64559 75%, var(--space-ink)); }
+.cr-log button { max-width: 100%; border: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.cr-log .cr-tool { display: block; width: 100%; padding: 1px 4px; border-radius: 6px; background: transparent; font: 400 12.5px/1.6 ui-monospace, SFMono-Regular, monospace; color: var(--space-muted); }
+.cr-log .cr-tool:hover, .cr-log .cr-tool[aria-expanded="true"] { background: var(--vc-soft); color: var(--space-ink); }
+.cr-tool b { color: var(--space-ink); font-weight: 600; margin-right: 4px; }
+.cr-tool em { font-style: normal; font-weight: 600; }
 .cr-words { align-self: flex-start; max-width: 100%; white-space: pre-wrap; padding: 6px 12px; border-radius: 12px; background: var(--vc-soft); }
-.cr-talk form { position: sticky; bottom: 0; display: flex; align-items: flex-end; gap: 8px; padding: 8px 0; background: var(--vc-panel); }
-.cr-talk label { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--space-muted); }
-.cr-talk input { min-width: 0; min-height: 36px; padding: 6px 11px; border: 1px solid var(--vc-line); border-radius: 10px; background: transparent; color: var(--space-ink); font: 400 14.5px/1.4 "DM Sans", system-ui, sans-serif; }
-.cr-talk button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--vc-line); border-radius: 10px; background: var(--vc-soft); color: var(--space-ink); font: inherit; font-weight: 600; cursor: pointer; }
-.cr-talk button:disabled { opacity: .5; cursor: default; }
-.cr-failed { color: color-mix(in srgb, #d64559 75%, var(--space-ink)); }
+button.cr-words[aria-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.cr-more { margin: 4px 0 8px; color: var(--space-ink); }
+.cr-more pre { margin: 4px 0 0; max-height: 280px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--vc-soft); white-space: pre-wrap; font: 400 12px/1.5 ui-monospace, SFMono-Regular, monospace; }
+.cr-deep { align-self: flex-start; margin-top: 10px; padding: 3px 12px; border: 1px solid var(--vc-line); border-radius: 999px; background: transparent; color: var(--space-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.cr-deep[aria-pressed="true"] { background: var(--vc-soft); color: var(--space-ink); }
+.cr-chat { flex: 1 1 0; display: flex; min-height: 0; margin-top: 12px; }
+.cr-chat.deep { flex: none; margin-top: 0; } .cr-chat.deep .ac-log { display: none; }
+
+/* The chat with one agent (agent-chat.tsx), in its panel and in a card. Like writing to a colleague: quiet, no boxes in boxes. */
+.ac { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; font: 400 14.5px/1.5 "DM Sans", system-ui, sans-serif; color: var(--space-ink); text-align: left; user-select: text; cursor: auto; }
+.ac :is(p, ol) { margin: 0; }
+.ac-log { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.ac.compact .ac-log { flex: none; max-height: 190px; }
+.ac.compact[data-used] .ac-log { max-height: 340px; }
+.ac-log ol { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ac-log li { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+.ac-log li > div { max-width: 100%; }
+.ac-log li[data-from="you"] { align-items: flex-end; }
+.ac-log li[data-from="you"] p { max-width: 85%; padding: 6px 13px; border-radius: 16px 16px 4px 16px; background: var(--vc-soft); white-space: pre-wrap; }
+.ac-log small, .ac-log li[data-from="work"] p, .ac-quiet, .ac-typing { font-size: 12.5px; color: var(--space-muted); }
+.ac-log li[data-from="work"] { align-items: center; }
+.ac-typing { margin-top: 10px; font-style: italic; }
+.ac-more { padding: 2px 0; border: 0; background: transparent; color: var(--space-muted); font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+.ac form { display: flex; gap: 8px; }
+.ac input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--vc-line); border-radius: 999px; background: transparent; color: var(--space-ink); font: inherit; }
+.ac form button { min-height: 36px; padding: 6px 16px; border: 1px solid var(--vc-line); border-radius: 999px; background: var(--vc-soft); color: var(--space-ink); font: inherit; font-weight: 600; cursor: pointer; }
+.ac form button:disabled { opacity: .5; cursor: default; }
+.ac :is(input, button, .ac-log):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
+.ac-failed { color: color-mix(in srgb, #d64559 75%, var(--space-ink)); }
 .cr-close { position: absolute; right: 12px; top: 14px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--space-muted); font-size: 20px; line-height: 1; cursor: pointer; }
 .cr-close:hover { background: var(--vc-soft); color: var(--space-ink); }
-.cr-peek :is(.cr-close, .pf-btn, input, .cr-talk button):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
+.cr-peek :is(.cr-close, .cr-deep, .pf-btn, summary, .cr-log, .cr-log button):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
 .cr-controls { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; --ink: var(--space-ink); --soft: var(--vc-soft); --edge: var(--vc-line); }
 .cr-controls [hidden], .cr-controls .pu-more { display: none !important; } /* its report is here in full */
 .cr-controls .pu-answer input { min-height: 32px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 10px; background: transparent; color: var(--ink); font: inherit; }
 @media (max-width: 860px) {
   .cr-open { grid-template: "page" 55% "side" minmax(0, 1fr) / minmax(0, 1fr); }
   .cr-open aside { border-left: 0; border-top: 1px solid var(--vc-line); }
+  .cr-open.term:not(.words) { grid-template: "page" 40% "side" minmax(0, 1fr) / minmax(0, 1fr); }
 }
 
 /* Mission control (fleet.tsx). Blue is the processor, orange is memory; yellow and red only mean that something is wrong. */

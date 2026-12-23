@@ -87,7 +87,7 @@ try {
   // Words for one of the crew go to the copilot as such, and stay the person's words in the chat.
   const agent = { id: "a1b2", title: "Fix [the] sign-in (web)]:\nnow" };
   const forIt = mgr.sendHumanMessage("/stop and tell me", { ownerName: "Captain", agent });
-  assert.equal(fake.turns.at(-1), "[Void · Captain → agent Fix the sign-in web : now (a1b2)]: /stop and tell me");
+  assert.equal(fake.turns.at(-1), "[Void · Captain → agent Fix the sign-in web : now (a1b2)]: /stop and tell me\n(Answer in one to three plain sentences, in their language: they read this in a small chat and do not code.)");
   assert.deepEqual([forIt.message.text, forIt.message.to], ["/stop and tell me", agent]);
   assert.deepEqual(mgr.getState().messages.at(-1).to, agent);
 

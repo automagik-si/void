@@ -79,6 +79,7 @@ export default {
     task: {
       label: "Task",
       private: true,
+      face: "task.tsx",
       schema: {
         type: "object",
         required: ["title", "state"],

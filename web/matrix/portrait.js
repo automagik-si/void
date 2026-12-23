@@ -12,17 +12,20 @@ const NAME = /^\/matrix\/ships\/([a-z]+)\.png$/;
 const made = new Map();
 let studio;
 
+function open() {
+  if (studio) return studio;
+  const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.setSize(SIZE, SIZE, false);
+  const scene = new T.Scene();
+  lightFleet(scene);
+  return (studio = { renderer, scene });
+}
+
 /** The pet of this profile as a data: address. */
 export function portrait(key) {
   if (made.has(key)) return made.get(key);
-  if (!studio) {
-    const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.outputColorSpace = T.SRGBColorSpace;
-    renderer.setSize(SIZE, SIZE, false);
-    const scene = new T.Scene();
-    lightFleet(scene);
-    studio = { renderer, scene };
-  }
+  open();
   const { model } = buildShip(key);
   for (const part of model.children) if (!part.name) part.visible = false; // the pieces have names, the flames do not
   model.quaternion.setFromRotationMatrix(lay); // back on its feet
@@ -37,6 +40,36 @@ export function portrait(key) {
   studio.scene.remove(model);
   return made.get(key);
 }
+
+/**
+ * A small ship from several sides, for who moves many of them (fleet.js): one picture per turn, beside each other, each
+ * `side` px large. The upper row rests, the lower one burns. Its star has a colour of its own.
+ */
+export function poses(key, light, turns, side) {
+  const { renderer, scene } = open();
+  const { model, thrust } = buildShip(key);
+  const star = model.getObjectByName("star"), own = new T.MeshBasicMaterial({ color: light });
+  star.scale.setScalar(1.55);
+  star.traverse((part) => { if (part.isMesh) part.material = own; });
+  const camera = new T.OrthographicCamera(-POSE.half, POSE.half, POSE.up + POSE.half, POSE.up - POSE.half, .1, 100);
+  camera.position.z = 20;
+  const sheet = document.createElement("canvas");
+  Object.assign(sheet, { width: side * turns.length, height: side * 2 });
+  const pen = sheet.getContext("2d");
+  pen.imageSmoothingQuality = "high";
+  scene.add(model);
+  turns.forEach((turn, i) => [0, 1.5].forEach((power, row) => {
+    model.quaternion.setFromRotationMatrix(lay).premultiply(new T.Quaternion().setFromEuler(new T.Euler(.16, turn, 0)));
+    thrust(power, light);
+    renderer.render(scene, camera);
+    pen.drawImage(renderer.domElement, i * side, row * side, side, side);
+  }));
+  scene.remove(model);
+  own.dispose();
+  return sheet;
+}
+/** What a pose shows, in the units of the pets: `half` a side, around a point `up` from the middle of its body. */
+export const POSE = { half: 2.2, up: .25 };
 
 /** Gives every image under `root` that names a pet its drawing, now and as they appear. */
 export function dressPictures(root, draw = portrait) {

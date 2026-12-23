@@ -1,0 +1,60 @@
+/** The copilot's agents and what each one's transcript holds, for every part of the page that shows them. */
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Agent } from "./crew";
+
+/** One line of an agent's transcript. `n` stays while its result comes in. */
+export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot" };
+export type Log = { entries: Entry[]; waiting: { at: string; words: string }[]; note?: string };
+export const empty: Log = { entries: [], waiting: [] };
+
+// Read when somebody looks, and again when Void says they changed.
+type Feed = { agents: Agent[]; note: string };
+let feed: Feed = { agents: [], note: "" };
+const watchers = new Set<() => void>();
+let reading = false, again = false;
+export async function readAgents() {
+  if (reading) { again = true; return; }
+  reading = true;
+  try {
+    const r = await fetch("/api/crew", { cache: "no-store" });
+    const d = await r.json();
+    feed = d.ok ? { agents: d.agents, note: "" } : { agents: [], note: r.status === 403 ? "Only the owner of this Void sees its agents." : "Void cannot read the agents right now." };
+  } catch { feed = { ...feed, note: "Void does not answer. It tries again with the next news." }; }
+  reading = false;
+  watchers.forEach((f) => f());
+  if (again) { again = false; void readAgents(); }
+}
+const heard = (e: Event) => { const type = (e as CustomEvent).detail?.type; if (type === "crew" || type === "init") void readAgents(); };
+function subscribe(f: () => void) {
+  watchers.add(f);
+  if (watchers.size === 1) { addEventListener("void-sse-event", heard); void readAgents(); }
+  return () => { watchers.delete(f); if (!watchers.size) removeEventListener("void-sse-event", heard); };
+}
+export const useAgents = () => useSyncExternalStore(subscribe, () => feed, () => feed);
+
+/** What moved in one agent's transcript, asked for again only when its `news` does. */
+export function useLog(id: string, news: string) {
+  const [log, setLog] = useState<Log>(empty);
+  const read = useRef({ id, at: 0, busy: false, again: false, entries: new Map<number, Entry>() });
+  useEffect(() => {
+    if (!id) return;
+    if (read.current.id !== id) { read.current = { id, at: 0, busy: false, again: false, entries: new Map() }; setLog(empty); }
+    const r = read.current;
+    void (async function next() {
+      if (r.busy) { r.again = true; return; }
+      r.busy = true;
+      try {
+        const d = await (await fetch(`/api/crew/${id}/log?after=${r.at}`, { cache: "no-store" })).json();
+        if (!d.ok) throw new Error(d.message);
+        if (d.reset) r.entries.clear();
+        for (const e of d.entries as Entry[]) r.entries.set(e.n, e);
+        for (const n of r.entries.keys()) { if (r.entries.size <= 600) break; r.entries.delete(n); }
+        r.at = d.at;
+        if (read.current === r) setLog({ entries: [...r.entries.values()].sort((a, b) => a.n - b.n), waiting: d.waiting });
+      } catch { setLog((old) => ({ ...old, note: "Void cannot read this agent right now." })); }
+      r.busy = false;
+      if (r.again) { r.again = false; void next(); }
+    })();
+  }, [id, news]);
+  return log;
+}

@@ -15,13 +15,16 @@ const QUIET = 5 * 60_000; // working, but nothing written for this long
 const AGAIN = 1000; // never read more often
 const TICK = 10_000; // another session, a new folder, an agent going quiet: nothing on disk says these
 const MAX_REPORT = 8000;
-const TALK = 5; // exchanges a panel shows
+const KEEP = 300; // entries of each agent a panel can show
 const HEARD = 20; // messages remembered, so that what the person wrote is found again
-const WORDS = 2000; // of each message, and of each thing said after it
+const WORDS = 8000; // of each thing said or heard
+const INPUT = 4000, OUTPUT = 8000; // of a command and of what it gave back, read only on a press
 const ACTS = 12, FILES = 12, TESTS = 8; // what a card can draw from
 // Claude Code puts its own words around a message that reaches an agent.
 const WRAP = /^The coordinator sent a message[^\n]*\n|\n\nAddress this before completing your current task\.\s*$/g;
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** Goes with the owner's words to an agent (copilot.mjs), and is not shown back to them. */
+export const SHORT = "(Answer in one to three plain sentences, in their language: they read this in a small chat and do not code.)";
 
 // A command that runs tests or checks, where a command starts: reading a test file is not one.
 const CHECK = /(?:^|[;&|(\n]|\b(?:bunx|npx|timeout \d+)\b|\b[A-Z_]+=\S*)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:test|typecheck)\b|(?:bun|node)(?: run| test)? +[^;&|\n]*?(?:\.test\.[cm]?[jt]sx?|checks\/\S+\.mjs)|cargo (?:test|clippy|check)\b|tsc\b|pytest\b|go test\b|(?:(?:ba)?sh )?\S*(?:chk|pii-check)\.sh\b)/;
@@ -36,6 +39,19 @@ const PATH = /(?<![\w.@-])(?:~|\.{1,2})?\/[\w.@+/-]+|[\w.@+-]+(?:\/[\w.@+-]+){2,
 const baseOf = (path) => String(path ?? "").split("/").filter(Boolean).pop() || "";
 const fileIn = (path) => { const name = baseOf(path); return /[^.]\.[a-z]\w{0,4}$/i.test(name) ? name : "a folder"; };
 const plain = (text) => clip(String(text ?? "").slice(0, 1000).replace(SECRET, "…").replace(ADDRESS, "an address").replace(PATH, fileIn), 90);
+// What only somebody who codes would read: code, paths, file names, flags, programs.
+const TECHNICAL = /[`\\/_={}<>$|]|\w\(|\b[\w-]+\.(?:[cm]?[jt]sx?|json|md|css|html|rs|py|sh|toml|yml)\b|(?:^|\s)--?[a-z]|\b[a-z]+[A-Z]\w*|\b(?:git|bun|npm|pnpm|yarn|cargo|grep|sed|curl|tsc|bash)\b/;
+/** The first sentence of what it said that anybody can read, or null. */
+function humanSentence(text) {
+  for (const line of String(text ?? "").slice(0, 4000).replace(/```[\s\S]*?(?:```|$)/g, "\n").split("\n")) {
+    const clean = line.replace(/^\s*(?:#+|>|[-*]\s|\d+\.\s)\s*/, "").replace(/\*\*/g, "").trim();
+    for (const sentence of clean.split(/(?<=[.!?:])\s+/)) {
+      const one = sentence.replace(/[:;,]$/, ".");
+      if (one.split(/\s+/).length >= 3 && !TECHNICAL.test(one) && one.search(SECRET) < 0 && one.search(ADDRESS) < 0) return clip(one, 140);
+    }
+  }
+  return null;
+}
 // What may stand before the program of a command.
 const BEFORE = /^(?:(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\$\([^)]*\)|\S*)|time|nohup|env|sudo|exec|timeout(?:\s+-\S+)*\s+[\d.]+[smhd]?)(?:\s+|$)|\(\s*)+/;
 
@@ -88,6 +104,12 @@ function changed(name, input) {
   return { added, removed };
 }
 
+// A copy, so that a small part kept in memory does not hold the whole record.
+const cut = (s, n) => {
+  const all = String(s ?? "");
+  return all.length > n ? `${Buffer.from(all.slice(0, n * 0.75))}\n… cut …\n${Buffer.from(all.slice(-n * 0.25))}` : all;
+};
+const outputOf = (content) => cut(typeof content === "string" ? content : (content || []).map((c) => c.text ?? `(${c.type})`).join("\n"), OUTPUT);
 const STATES = { pending: "todo", in_progress: "active", completed: "done" };
 
 /** The address in the last `Preview:` line: http on this computer, with a port of its own. Anything else is ignored. */
@@ -126,18 +148,25 @@ function spentBy(replies) {
   return { tokens, cost_usd: cost === null ? null : Math.round(cost * 1e4) / 1e4 };
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
   const { type, timestamp: at, message, attachment } = record;
   const goOn = () => { a.end = null; a.report = null; a.reopened = true; };
+  // `v` moves when an entry is new or changes: a panel asks for what moved.
+  const add = (entry) => {
+    const e = { n: ++a.count, v: ++a.seq, at, ...entry };
+    if (a.log.push(e) > KEEP) a.log.shift();
+    return e;
+  };
   // Sent by SendMessage: while it works as an attachment, and otherwise as a record of its own.
   const sent = type === "attachment" && attachment?.type === "queued_command" && attachment.origin?.kind === "coordinator" ? attachment.prompt
     : type === "user" && record.origin?.kind === "coordinator" ? message?.content : null;
   if (sent) {
     const text = typeof sent === "string" ? sent : sent.map((b) => b.text || "").join("");
-    a.heard = [...a.heard, { at, words: text.replace(WRAP, "").slice(0, WORDS), said: [] }].slice(-HEARD);
+    const words = cut(text.replace(WRAP, ""), WORDS);
+    a.heard = [...a.heard, { at, words, n: add({ kind: "heard", text: words }).n }].slice(-HEARD);
     a.last_at = at || a.last_at;
     if (a.end) goOn(); // it was given more to do
     return;
@@ -154,15 +183,19 @@ function take(a, record, ownPorts) {
     if (a.recent.push(one) > ACTS) a.recent.shift();
     return one;
   };
-  const say = (text) => {
-    const line = String(text ?? "").split("\n").map((l) => l.replace(/^[#>*\-\s]+|[*`]/g, "").trim()).find(Boolean);
+  const say = (text, failed) => {
+    if (!String(text ?? "").trim()) return;
+    add({ kind: "say", text: cut(text, WORDS), failed });
+    a.now = humanSentence(text) ?? a.now;
+    const line = String(text).split("\n").map((l) => l.replace(/^[#>*\-\s]+|[*`]/g, "").trim()).find(Boolean);
     if (line) did("say", plain(line));
   };
   // A call that has its answer: whether it failed, what it changed, how the check went.
-  const settle = (id, failed) => {
+  const settle = (id, failed, content) => {
     const call = a.pending.get(id);
     if (!call) return;
     a.pending.delete(id);
+    Object.assign(call.line, { output: outputOf(content), failed, v: ++a.seq });
     if (failed) call.one.failed = true;
     else if (call.file) {
       const had = a.files.get(call.file) || { added: 0, removed: 0 };
@@ -172,17 +205,10 @@ function take(a, record, ownPorts) {
     }
     if (call.check && a.tests.push({ what: call.one.what, ok: !failed, at }) > TESTS) a.tests.shift();
   };
-  // What it says after a message: the first words, which answer it, and the latest.
-  const answer = (text) => {
-    const said = a.heard.at(-1)?.said;
-    if (!said || !String(text ?? "").trim()) return;
-    said.push(String(text).slice(0, WORDS));
-    if (said.length > 3) said.splice(1, 1);
-  };
   if (type === "user") {
     for (const b of blocks) {
       if (b.type === "tool_result") {
-        settle(b.tool_use_id, Boolean(b.is_error));
+        settle(b.tool_use_id, Boolean(b.is_error), b.content);
         if (a.checking.delete(b.tool_use_id)) {
           a.checks.run++;
           a.checks.last_failed = Boolean(b.is_error);
@@ -192,8 +218,13 @@ function take(a, record, ownPorts) {
         const id = step && /#(\d+)/.exec(JSON.stringify(b.content ?? ""))?.[1];
         if (id) step.id = id;
       } else if (b.type === "text") {
-        if (b.text.startsWith("[Request interrupted")) end("failed");
-        else if (a.end) goOn(); // it was given more to do
+        if (b.text.startsWith("[Request interrupted")) {
+          add({ kind: "note", text: "Stopped", failed: true });
+          end("failed");
+          continue;
+        }
+        add({ kind: "heard", text: cut(b.text, WORDS) });
+        if (a.end) goOn(); // it was given more to do
       }
     }
     return;
@@ -207,8 +238,7 @@ function take(a, record, ownPorts) {
     if (b.type === "text" && b.text?.trim()) {
       a.words = b.text;
       said(b.text);
-      answer(b.text);
-      say(b.text);
+      say(b.text, record.isApiErrorMessage);
       if (record.isApiErrorMessage) end("failed");
       else if (message.stop_reason === "end_turn") end("done");
     } else if (b.type === "tool_use") {
@@ -216,7 +246,6 @@ function take(a, record, ownPorts) {
       if (b.name === "SubagentHandback") { // its last words, handed to whoever sent it
         a.report = String(input.message ?? "");
         said(a.report);
-        answer(a.report);
         say(a.report);
         end("done");
         continue;
@@ -225,14 +254,15 @@ function take(a, record, ownPorts) {
       a.tool_calls++;
       const check = b.name === "Bash" && !input.run_in_background && CHECK.test(String(input.command ?? ""));
       if (b.name === "SendMessage") {
-        answer(input.message);
         say(input.message);
         a.doing = "Sends word";
       } else {
         const { kind, what } = act(b.name, input);
         a.doing = what;
         const file = kind === "write" && (input.file_path || input.notebook_path);
-        a.pending.set(b.id, { one: did(kind, what), check, file, lines: file && changed(b.name, input) });
+        const line = add({ kind: "tool", tool: b.name.replace(/^mcp__.+?__/, ""), text: what.replace(/^(?:Reads|Edits|Writes) /, ""),
+          input: cut(b.name === "Bash" ? input.command : JSON.stringify(input, null, 2), INPUT) });
+        a.pending.set(b.id, { one: did(kind, what), line, check, file, lines: file && changed(b.name, input) });
       }
       if (check) a.checking.add(b.id);
       if (b.name === "TodoWrite" && Array.isArray(input.todos)) a.steps = input.todos.map((t) => ({ title: clip(t.content, 120), state: STATES[t.status] || "todo" }));
@@ -266,18 +296,24 @@ async function readAdded(file, a, ownPorts) {
   } finally { await handle.close(); }
 }
 
-/** The last exchanges: what reached it, and what the person wrote that has not reached it yet. */
-function talkOf(heard, wrote) {
-  const talk = heard.map((h) => ({ at: h.at, words: h.words, said: h.said.join("\n\n"), from: "copilot", delivered: true }));
-  const full = heard.length >= HEARD;
+/**
+ * What moved in one agent's transcript since `after`, and what the person wrote that has not reached it yet.
+ * What a command gave back is not here: that is read one line at a time, on a press.
+ */
+function logOf(a, wrote, after) {
+  const yours = new Map(); // entry number -> the words as the person typed them
+  const waiting = [];
   for (const { text, ts } of wrote) {
     const words = oneLine(text).slice(0, WORDS);
-    const found = talk.find((t) => t.from === "copilot" && t.delivered && Date.parse(t.at) >= Date.parse(ts) - 1000
-      && (oneLine(t.words) === words || oneLine(t.words).endsWith(`]: ${words}`)));
-    if (found) Object.assign(found, { from: "you", words: text.slice(0, WORDS) });
-    else if (!full || Date.parse(ts) >= Date.parse(heard[0].at)) talk.push({ at: ts, words: text.slice(0, WORDS), said: "", from: "you", delivered: false });
+    const heard = (h) => oneLine(h.words.replace(SHORT, ""));
+    const found = a.heard.find((h) => !yours.has(h.n) && Date.parse(h.at) >= Date.parse(ts) - 1000 && (heard(h) === words || heard(h).endsWith(`]: ${words}`)));
+    if (found) yours.set(found.n, text);
+    else if (a.heard.length < HEARD || Date.parse(ts) >= Date.parse(a.heard[0].at)) waiting.push({ at: ts, words: text.slice(0, WORDS) });
   }
-  return talk.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-TALK);
+  const reset = !(after > 0 && after <= a.seq);
+  const entries = a.log.filter((e) => reset || e.v > after).map(({ n, at, kind, tool, text, failed }) =>
+    ({ n, at, kind, tool, text: yours.get(n) ?? text, failed, ...(kind === "heard" && { from: yours.has(n) ? "you" : "copilot" }) }));
+  return { at: a.seq, reset, entries, waiting };
 }
 
 export function createCrew({
@@ -328,9 +364,9 @@ export function createCrew({
     const one = {
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
-      doing: end ? "" : a.doing, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
+      doing: end ? "" : a.doing, now: a.now, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
-      preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], talk: talkOf(a.heard, wrote(id)), estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
+      preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active }) ?? null; } catch {}
@@ -388,13 +424,21 @@ export function createCrew({
   return {
     list,
     watch,
-    /** GET /api/crew, for the owner only. Watching starts when somebody first looks. */
+    /** GET /api/crew, /api/crew/<id>/log?after= and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
-      if (url.pathname !== "/api/crew" || req.method !== "GET") return null;
+      const route = /^\/api\/crew(?:\/([\w-]+)\/log(?:\/(\d+))?)?$/.exec(url.pathname);
+      if (!route || req.method !== "GET") return null;
+      const [, id, entry] = route;
       const headers = { ...corsHeaders, "Cache-Control": "no-store" };
       if (human?.role !== "owner") return Response.json({ ok: false, error: "owner_only", message: "Only the owner of this Void sees the crew." }, { status: 403, headers });
       watch();
-      return Response.json({ ok: true, agents: await list() }, { headers });
+      const all = await list();
+      if (!id) return Response.json({ ok: true, agents: all }, { headers });
+      const a = all.some((one) => one.id === id) ? current?.records.get(id) : null;
+      const line = a && entry ? a.log.find((e) => e.n === Number(entry) && e.kind === "tool") : null;
+      if (!a || (entry && !line)) return Response.json({ ok: false, error: "not_found", message: "This is not kept any more." }, { status: 404, headers });
+      if (line) return Response.json({ ok: true, input: line.input, output: line.output ?? null }, { headers });
+      return Response.json({ ok: true, ...logOf(a, wrote(id), Number(url.searchParams.get("after"))) }, { headers });
     },
     close() {
       clearInterval(tick);

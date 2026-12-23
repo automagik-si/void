@@ -10,6 +10,7 @@
  */
 
 import fs from "node:fs";
+import { SHORT } from "./crew.mjs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -708,7 +709,7 @@ export function createCopilotManager({
     // A title is free text: it must not end the header early.
     const who = agent ? `${ownerName} → agent ${agent.title.replace(/[[\]()\s]+/g, " ").trim()} (${agent.id})` : ownerName;
     // The config lets a restarted bridge attach to, or resume, this conversation.
-    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}`, streamConfig(cur));
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 

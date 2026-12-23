@@ -1260,6 +1260,7 @@
           const e = ease(t);
           trip.at = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
           c.el.style.transform = `translate(${trip.at.x}px, ${trip.at.y}px)`;
+          changed(); // who works on it goes along
           Object.assign(a, held(trip.at), { hop: null });
           return t >= 1 || trip.to !== to;
         });
@@ -1276,6 +1277,16 @@
 
   window.VoidField = {
     field, world, viewport, deck,
+    /** Where a deployed card stands now, also while it is carried. */
+    card(id) { const c = cardsDrawn.get(id); return c ? { ...c, ...tows.get(id)?.at } : null; },
+    /** Takes the person to a card, with `room` px beside it for who works there. */
+    visit(id, room = 0) {
+      const c = cardsDrawn.get(id);
+      if (!c) return;
+      touched = true;
+      bring({ x: c.x + (c.w - room) / 2, y: c.y + c.h / 2, w: c.w + room, h: c.h });
+      glow(c.el);
+    },
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     view: () => (size.w && size.h ? inWindow() : null),
     middle, cards, fly, show, deploy, build, tow, showAll, pan,

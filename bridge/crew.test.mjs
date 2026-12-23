@@ -43,7 +43,7 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null, files: [], tests: [],
+    doing: "Run the tests", tool_calls: 3, now: "", steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, news: "6 ", estimate: "about a minute", report: null, files: [], tests: [],
     recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
@@ -140,48 +140,112 @@ try {
   fs.rmSync(at, { recursive: true, force: true });
 }
 
-// ---- Talk: what reached it by SendMessage, what it said after, and what the person wrote ----
+// ---- The terminal: what it says, hears and does, and what the person wrote ----
 {
-  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-talk-"));
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-log-"));
   const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
   fs.mkdirSync(sub, { recursive: true });
   fs.writeFileSync(path.join(sub, "agent-t.meta.json"), JSON.stringify({ description: "Talk" }));
-  const add = (rec) => fs.appendFileSync(path.join(sub, "agent-t.jsonl"), `${JSON.stringify(rec)}\n`);
+  const file = path.join(sub, "agent-t.jsonl");
+  const add = (rec) => fs.appendFileSync(file, `${JSON.stringify(rec)}\n`);
+  const result = (s, id, content, is_error) => add(hears(s, [{ type: "tool_result", tool_use_id: id, content, is_error }]));
   const origin = { kind: "coordinator" };
   // The two shapes Claude Code writes: a record of its own, and while the agent works an attachment.
   const woken = (s, words) => add({ ...hears(s, `The coordinator sent a message while you were working:\n${words}\n\nAddress this before completing your current task.`), isMeta: true, origin });
   const queued = (s, words) => add({ type: "attachment", timestamp: stamp(s), attachment: { type: "queued_command", prompt: words, origin, isMeta: true } });
   let wrote = [];
   const its = createCrew({ session: () => "s1", claudeDir: at, wrote: (id) => (id === "t" ? wrote : []) });
-  const agent = async () => (await its.list())[0];
+  const get = async (route, role = "owner") => {
+    const url = new URL(`http://x/api/crew/${route}`);
+    const res = await its.handleHttp(new Request(url), url, { human: role && { role } });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const log = (after = "") => get(`t/log?after=${after}`);
+  const lines = (entries) => entries.map((e) => [e.kind, e.tool ?? e.from ?? "", e.text, e.failed]);
   const wrote_at = (s, text) => wrote.push({ text, ts: stamp(s) });
 
   add(hears(0, "Do the thing."));
-  add(says(1, [{ type: "text", text: "All done." }], { stop_reason: "end_turn" }));
-  assert.equal((await agent()).state, "done");
-  wrote_at(2, "which  colour?");
-  assert.deepEqual((await agent()).talk, [{ at: stamp(2), words: "which  colour?", said: "", from: "you", delivered: false }], "on its way");
-  woken(3, "which colour?");
-  let a = await agent();
-  assert.deepEqual([a.state, a.report], ["working", null], "a message wakes an ended agent");
-  assert.deepEqual(a.talk, [{ at: stamp(3), words: "which  colour?", said: "", from: "you", delivered: true }]);
-  add(says(4, [{ type: "text", text: "Blue." }]));
-  assert.equal((await agent()).talk[0].said, "Blue.");
-  queued(5, "Also check the tests.");
-  add({ type: "attachment", timestamp: stamp(5), attachment: { type: "queued_command", prompt: "a task ended", origin: { kind: "task-notification" } } });
-  add(says(6, [{ type: "text", text: "Checking." }]));
-  for (let i = 0; i < 5; i++) add(says(7 + i, [{ type: "text", text: `step ${i}` }]));
-  add(says(20, [use("SubagentHandback", { message: "Tests pass." })]));
-  a = await agent();
-  assert.deepEqual(a.talk.map((t) => [t.from, t.words, t.said]), [["you", "which  colour?", "Blue."], ["copilot", "Also check the tests.", "Checking.\n\nstep 4\n\nTests pass."]]);
+  add(says(1, [{ type: "text", text: "Looking first." }]));
+  add(says(2, [use("Bash", { command: "cat secrets.env", description: "Read the settings" }, "b1")]));
+  let first = await log();
+  assert.deepEqual([first.status, first.reset, lines(first.entries)], [200, true, [["heard", "copilot", "Do the thing.", undefined], ["say", "", "Looking first.", undefined], ["tool", "Bash", "Read the settings", undefined]]]);
+  assert.deepEqual(await log(first.at), { status: 200, ok: true, at: first.at, reset: false, entries: [], waiting: [] }, "nothing new");
 
-  // Only the last few, each cut short. The same words again count only once they arrive again.
+  result(3, "b1", "TOKEN=made-up-secret", true);
+  const next = await log(first.at);
+  assert.deepEqual([next.reset, lines(next.entries), next.entries[0].n], [false, [["tool", "Bash", "Read the settings", true]], first.entries[2].n], "the same line, now with its end");
+  assert.ok(!JSON.stringify([next, await log(), await its.list()]).match(/made-up-secret|cat secrets/), "neither the command nor what came back is in the stream");
+  assert.deepEqual(await get(`t/log/${first.entries[2].n}`), { status: 200, ok: true, input: "cat secrets.env", output: "TOKEN=made-up-secret" });
+  for (const route of ["t/log", `t/log/${first.entries[2].n}`]) for (const role of ["member", null]) {
+    const no = await get(route, role);
+    assert.deepEqual([no.status, no.ok, JSON.stringify(no).includes("made-up-secret")], [403, false, false], `${route} ${role}`);
+  }
+  assert.equal((await get("nobody/log")).status, 404);
+  assert.equal((await get("t/log/999")).status, 404);
+
+  add(says(4, [use("Read", { file_path: "/made/up/page.tsx" }, "r1")]));
+  result(5, "r1", [{ type: "text", text: `start ${"y".repeat(50_000)} end` }, { type: "image" }]);
+  const read = (await log(next.at)).entries[0];
+  assert.deepEqual([read.text, read.failed], ["page.tsx", false]);
+  const big = (await get(`t/log/${read.n}`)).output;
+  assert.ok(big.length < 8100 && big.startsWith("start ") && big.endsWith("(image)") && big.includes("… cut …"), "a long output keeps both ends");
+
+  wrote_at(6, "which  colour?");
+  assert.deepEqual((await log()).waiting, [{ at: stamp(6), words: "which  colour?" }], "on its way");
+  const before = (await log()).at;
+  woken(7, "[Void · Owner → agent Talk (t)]: which colour?\n(Answer in one to three plain sentences, in their language: they read this in a small chat and do not code.)");
+  let now = await log(before);
+  assert.deepEqual([lines(now.entries), now.waiting], [[["heard", "you", "which  colour?", undefined]], []], "delivered, in the person's own words");
+  add(says(8, [{ type: "text", text: "Blue." }]));
+  queued(9, "Also check the tests.");
+  add({ type: "attachment", timestamp: stamp(9), attachment: { type: "queued_command", prompt: "a task ended", origin: { kind: "task-notification" } } });
+  add(says(10, [use("SendMessage", { to: "main", message: "Checking." }, "s1")]));
+  add(says(11, [use("SubagentHandback", { message: "Tests pass." }, "h1")]));
+  now = await log(now.at);
+  assert.deepEqual(lines(now.entries), [["say", "", "Blue.", undefined], ["heard", "copilot", "Also check the tests.", undefined], ["say", "", "Checking.", undefined], ["say", "", "Tests pass.", undefined]]);
   wrote_at(30, "which colour?");
-  assert.deepEqual((await agent()).talk.at(-1), { at: stamp(30), words: "which colour?", said: "", from: "you", delivered: false });
-  for (let i = 0; i < 8; i++) queued(40 + i, `${i} ${"x".repeat(9000)}`);
-  a = await agent();
-  assert.equal(a.talk.length, 5);
-  assert.ok(a.talk.every((t) => t.words.length <= 2000));
+  assert.equal((await log()).waiting.length, 1, "the same words again count only once they arrive again");
+  add(hears(31, [{ type: "text", text: "[Request interrupted by user]" }]));
+  assert.deepEqual(lines((await log(now.at)).entries), [["note", "", "Stopped", true]]);
+
+  // Only the last few hundred are kept, each cut short.
+  for (let i = 0; i < 400; i++) add(says(40 + i, [{ type: "text", text: i === 399 ? "z".repeat(20_000) : `step ${i}` }]));
+  const all = await log();
+  assert.deepEqual([all.entries.length, all.entries[0].text], [300, "step 100"]);
+  assert.ok(all.entries.at(-1).text.length < 8100);
+  assert.equal((await get(`t/log/${first.entries[2].n}`)).status, 404, "an old line is let go");
+  // Written anew, a position from before is worth nothing.
+  fs.writeFileSync(file, "");
+  add(hears(500, "Again."));
+  const anew = await log(all.at);
+  assert.deepEqual([anew.reset, anew.entries.length], [true, 1]);
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- A large transcript opens at once ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-big-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-big.meta.json"), JSON.stringify({ description: "Big" }));
+  const file = path.join(sub, "agent-big.jsonl");
+  const fd = fs.openSync(file, "w");
+  for (let i = 0, size = 0; size < 20 * 1024 * 1024; i++) {
+    size += fs.writeSync(fd, [says(i, [use("Bash", { command: `echo ${i}` }, `b${i}`)]), hears(i, [{ type: "tool_result", tool_use_id: `b${i}`, content: "o".repeat(4000) }]), says(i, [{ type: "text", text: `made ${i}` }])].map((r) => `${JSON.stringify(r)}\n`).join(""));
+  }
+  fs.closeSync(fd);
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  const url = new URL("http://x/api/crew/big/log");
+  const open = async () => {
+    const from = performance.now();
+    const body = await (await its.handleHttp(new Request(url), url, { human: { role: "owner" } })).json();
+    return [performance.now() - from, body.entries.length];
+  };
+  const [cold, count] = await open();
+  const [warm] = await open();
+  console.log(`a ${Math.round(fs.statSync(file).size / 1024 / 1024)} MB transcript: first open ${Math.round(cold)} ms, again ${Math.round(warm)} ms`);
+  assert.deepEqual([count, cold < 2000, warm < 200], [300, true, true]);
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }
@@ -270,6 +334,28 @@ try {
   fs.writeFileSync(path.join(sub, "agent-c.jsonl"), "");
   reply("f", "claude-opus-5-6", usage(10, 0, 0, 0, 10, { speed: "fast" }));
   assert.equal((await agent()).cost_usd, null, "another speed has another price");
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- Now: what it is doing, in its own words, for somebody who does not code ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-now-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-n.meta.json"), JSON.stringify({ description: "Now" }));
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  let s = 0;
+  const now = async (text) => {
+    fs.appendFileSync(path.join(sub, "agent-n.jsonl"), `${JSON.stringify(says(++s, [{ type: "text", text }]))}\n`);
+    return (await its.list())[0].now;
+  };
+  assert.equal(await now("I am reading how the sign-in works today. Then I change it."), "I am reading how the sign-in works today.");
+  for (const technical of ["Run `bun test` now.", "Now crew.mjs and the rest of it.", "Look in web/app for the button.", "git status is clean now.", "Let me use readLog for that.", "Token is sk-abcdefghijklmnop, keep it.", "Done.", "```\nI would say this to anybody.\n```", "See http://127.0.0.1:5/x for the page."]) {
+    assert.equal(await now(technical), "I am reading how the sign-in works today.", `kept: ${technical}`);
+  }
+  assert.equal(await now("## Result\nI edited `a.ts` first. **The button works again**, on every screen:\n- one"), "The button works again, on every screen.");
+  assert.equal((await now(`The page ${"is very long ".repeat(30)}now.`)).length, 140);
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }
