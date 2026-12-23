@@ -72,7 +72,7 @@ export const canvasPrompt = () =>
     catalog.prompt({ mode: "inline", system: "You can generate UI on the canvas with the components below." }),
   ].join("\n");
 
-/** For the brief of a purpose's agent. `{{file}}` is where it draws: bridge/purposes.mjs says which file that is. */
+/** For the brief of a purpose's agent. bridge/purposes.mjs fills in `{{file}}`, where it draws, and `{{draw}}`, with which of its tools. */
 export function previewPrompt() {
   const list = /AVAILABLE COMPONENTS[^\n]*\n+((?:- .*\n)+)/.exec(previewCatalog.prompt())?.[1];
   if (!list) throw new Error("the catalog does not list its components");
@@ -88,7 +88,7 @@ export function previewPrompt() {
 Your card shows what is in {{file}}, drawn piece by piece as you write it. Draw what the person will get: the page or screen itself in miniature, a sample of the output, a before and after. Nobody can click it.
 
 - Start it when your plan is written: the outline first, then each part once it is real. Show only what you made, and say so where something is still missing.
-- Write it with the Write tool, and add to it with Edit: replace the last line with itself and the new lines. Void does not see what the shell writes there.
+- {{draw}} Void does not see what the shell writes there.
 - It is not part of your work: never commit it, and do not spend more than a few moments on it.
 - Every line is one JSON patch (RFC 6902). \`/root\` comes first, then a parent before its children. A child that is named but not there yet shows once its line arrives. Every element has type, props and children.
 - To change a piece, add a line that replaces it, such as {"op":"replace","path":"/elements/title/props/text","value":"New words"}.

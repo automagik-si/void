@@ -78,6 +78,7 @@ const git = (cwd, args) => new Promise((resolve, reject) => {
 });
 
 function brief(p, picture) {
+  const { tools } = AGENTS[p.agent.id];
   const modules = p.modules.length ? `\n- The packages in ${p.modules.join(" and ")} are there, read-only, so tests can run. Nothing can be installed.` : "";
   return `You are working on one purpose in Void, on your own.
 
@@ -93,8 +94,8 @@ Your time ends at ${new Date(p.ends_at).toString()}. Neither the goal nor that t
 
 The person sees a card about your work while you do it. It is made from what your tools do, so:
 
-- Before you start, write your plan with TodoWrite: 3 to 8 steps of about the same size, named in plain words. Mark each one done as soon as it is done, not later: the time left is worked out from that.
-- Change files with Edit and Write, not through the shell: only those show.
+- Before you start, write your plan with ${tools.plan}: 3 to 8 steps of about the same size, named in plain words. Mark each one done as soon as it is done, not later: the time left is worked out from that.
+- Change files with ${tools.change}, not through the shell: only those show.
 ${picture ? `
 ${picture.trim()}
 ` : ""}`;
@@ -305,11 +306,12 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
 
   function onRecord(p, rec) {
     const e = entry(p);
-    const drawing = rec.tool_input?.file_path === PREVIEW_FILE;
-    const { changed: worked, preview } = readWork(p.own.work, rec, { roots: [host.copy(spec(p)), spec(p).copy], now: now(), preview: () => previewOf(p) });
+    const { changed: worked, preview, as } = readWork(p.own.work, rec, { roots: [host.copy(spec(p)), spec(p).copy], now: now(), preview: () => previewOf(p) });
     if (preview !== undefined) Object.assign(e, { preview, redrawn: true });
     if (worked) changed();
+    const drawing = (as?.params || rec.tool_input)?.file_path === PREVIEW_FILE;
     for (const a of e.reader.read(rec)) {
+      if (as && a.kind === "tool_start") Object.assign(a, as);
       if (!live(p)) return;
       // A turn goes on only with a prompt or a new tool: other lines can be logged after it ended.
       if (a.kind === "prompt" || a.kind === "tool_start") {
@@ -362,8 +364,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   }
 
   // Void runs without its page built, too: then nobody would see a preview, and the agent is not asked for one.
-  function picturePrompt() {
-    try { return fs.readFileSync(previewPrompt, "utf8").replaceAll("{{file}}", PREVIEW_FILE); } catch { return ""; }
+  function picturePrompt(p) {
+    try { return fs.readFileSync(previewPrompt, "utf8").replaceAll("{{file}}", PREVIEW_FILE).replaceAll("{{draw}}", agentOf(p).tools.draw); } catch { return ""; }
   }
 
   async function begin(p) {
@@ -380,7 +382,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       p.own.base = await git(s.copy, ["rev-parse", "HEAD"]);
       if (!live(p)) return;
       const modules = MODULES.filter((m) => fs.existsSync(path.join(repoRoot, m)));
-      fs.writeFileSync(s.briefPath, brief({ ...p, copy: host.copy(s), modules }, picturePrompt()), { mode: 0o600 });
+      fs.writeFileSync(s.briefPath, brief({ ...p, copy: host.copy(s), modules }, picturePrompt(p)), { mode: 0o600 });
       await host.prepare(s);
       if (!live(p)) return;
       const terminal = follow(p);

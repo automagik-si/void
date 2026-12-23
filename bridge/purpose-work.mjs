@@ -1,7 +1,8 @@
 /**
- * What a purpose's agent is working on, read from its hook log and from nothing else:
+ * What a purpose's agent is working on, read from its log and from nothing else: Claude Code's hooks, or Codex's
+ * own session records (codex-records.mjs says what is in those).
  *
- *   steps    its own list (TodoWrite), and how fast it gets through it
+ *   steps    its own list (TodoWrite, update_plan), and how fast it gets through it
  *   files    what it edits in its copy, with the lines that came and went
  *   preview  the canvas patches it writes to PREVIEW_FILE, a picture of what it makes
  *
@@ -9,6 +10,7 @@
  */
 
 import path from "node:path";
+import { applyChange, createCodexRecords } from "./codex-records.mjs";
 
 /** Outside the copy, so that it is never committed and never counts as unsaved work. */
 export const PREVIEW_FILE = "/tmp/void-preview.jsonl";
@@ -66,10 +68,24 @@ function lines(response, input) {
   return [text ? text.replace(/\n$/, "").split("\n").length : 0, 0];
 }
 
-function touch(w, file, [added, removed]) {
-  const old = w.files.find((f) => f.path === file);
+/** `was` is the name it had, when it was moved. */
+function touch(w, file, [added, removed], was = file) {
+  const old = w.files.filter((f) => f.path === file || f.path === was);
+  const sum = (key, more) => old.reduce((n, f) => n + f[key], more);
   // The last one is the one it shaped last.
-  w.files = [...w.files.filter((f) => f !== old), { path: file, added: (old?.added || 0) + added, removed: (old?.removed || 0) + removed }].slice(-MAX_FILES);
+  w.files = [...w.files.filter((f) => !old.includes(f)), { path: file, added: sum("added", added), removed: sum("removed", removed) }].slice(-MAX_FILES);
+}
+
+function inCopy(at, roots) {
+  const root = at && roots.find((r) => at.startsWith(`${r}/`));
+  return root ? at.slice(root.length + 1).slice(0, 300) : null;
+}
+
+function goTo(w, where, file = null) {
+  if (w.at === where && w.file === file) return false;
+  w.at = where;
+  w.file = file;
+  return true;
 }
 
 function redraw(text, input, response) {
@@ -85,26 +101,69 @@ function redraw(text, input, response) {
   return base.length + (parts.length - 1) * (to.length - from.length) > MAX_PREVIEW ? text : parts.join(to);
 }
 
+/* ---------- Codex ---------- */
+
+// Calls that have not ended yet. Not kept with `w`, which goes to disk: a restart forgets them, and the next plan or patch is whole again.
+const codexReaders = new WeakMap();
+
+function readCodexWork(w, rec, { roots, now, preview }) {
+  if (!codexReaders.has(w)) codexReaders.set(w, createCodexRecords());
+  const out = { changed: false };
+  // Its patches can name a file from where it works, and that is the top of its copy.
+  const place = (file) => path.posix.resolve(roots[0] || "/", file);
+  const go = (changes) => {
+    const at = changes.map((c) => place(c.move || c.path)).filter((f) => f === PREVIEW_FILE || inCopy(f, roots)).at(-1);
+    const moved = at === PREVIEW_FILE ? goTo(w, "preview") : at ? goTo(w, "file", inCopy(at, roots)) : goTo(w, "step");
+    out.changed = moved || out.changed;
+    return at;
+  };
+  for (const act of codexReaders.get(w)(rec)) {
+    if (act.kind === "call") {
+      if (act.plan) out.as = { name: "TodoWrite", params: {} }; // keeping its list is not a place to be
+      else {
+        const at = go(act.changes);
+        if (at) out.as = { name: "Edit", params: { file_path: at } };
+      }
+    } else if (act.kind === "plan") {
+      const todos = act.steps.map((s) => ({ content: s?.step, status: s?.status }));
+      out.changed = setSteps(w, todos, now) || out.changed;
+    } else {
+      go(act.changes);
+      for (const c of act.changes) {
+        const at = place(c.move || c.path);
+        if (at === PREVIEW_FILE) {
+          const was = out.preview ?? preview();
+          const text = applyChange(was, c);
+          if (text === null || text === was || text.length > MAX_PREVIEW) continue;
+          w.preview++;
+          Object.assign(out, { changed: true, preview: text });
+        } else if (inCopy(at, roots)) {
+          touch(w, inCopy(at, roots), [c.added, c.removed], inCopy(place(c.path), roots) || undefined);
+          out.changed = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * One record of the hook log. Changes `w`, and returns { changed, preview }: `preview` is the picture's new text,
- * when there is one. `roots` are the names the agent's copy goes by.
+ * One record of the agent's log. Changes `w`, and returns { changed, preview, as }: `preview` is the picture's new
+ * text, when there is one. `as` is what a Codex call amounts to, as the Claude tool that does the same. `roots` are
+ * the names the agent's copy goes by, first the one the agent sees.
  */
 export function readWork(w, rec, { roots = [], now = Date.now(), preview = () => "" } = {}) {
   const none = { changed: false };
+  if (!rec.hook_event_name) return readCodexWork(w, rec, { roots, now, preview });
   if (rec.agent_id) return none;
   const input = rec.tool_input || {};
   const shapes = rec.tool_name === "Edit" || rec.tool_name === "Write";
   const at = typeof input.file_path === "string" && shapes ? path.posix.normalize(input.file_path) : null;
-  const root = at && roots.find((r) => at.startsWith(`${r}/`));
-  const file = root ? at.slice(root.length + 1).slice(0, 300) : null;
+  const file = inCopy(at, roots);
 
   if (rec.hook_event_name === "PreToolUse") {
     if (rec.tool_name === "TodoWrite") return none; // keeping its list is not a place to be
-    const [where, on] = at === PREVIEW_FILE ? ["preview", null] : file ? ["file", file] : ["step", null];
-    if (w.at === where && w.file === on) return none;
-    w.at = where;
-    w.file = on;
-    return { changed: true };
+    return { changed: at === PREVIEW_FILE ? goTo(w, "preview") : file ? goTo(w, "file", file) : goTo(w, "step") };
   }
   if (rec.hook_event_name !== "PostToolUse") return none;
   if (rec.tool_name === "TodoWrite") return { changed: Array.isArray(input.todos) && setSteps(w, input.todos, now) };

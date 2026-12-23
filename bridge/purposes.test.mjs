@@ -679,6 +679,27 @@ esac
     assert.equal((await u.api("/api/purposes/dismiss", { id: t.id })).ok, true);
     assert.ok(!fs.existsSync(kept));
 
+    // Codex: the same card from its own records, and a brief that names its own tools
+    fs.writeFileSync(previewPrompt, "Draw in {{file}}. {{draw}}\n");
+    const claudes = fs.readFileSync((await started({ previewPrompt })).term.s.briefPath, "utf8");
+    assert.ok(claudes.includes("your plan with TodoWrite: 3") && claudes.includes("Change files with Edit and Write, not") && claudes.includes("Write it with the Write tool") && !claudes.includes("apply_patch"));
+    const x = await started({ previewPrompt }, { goal: "g", agent: "codex" });
+    const codexs = fs.readFileSync(x.term.s.briefPath, "utf8");
+    assert.ok(codexs.includes("your own plan tool, update_plan: 3") && codexs.includes("Change files with apply_patch, not"));
+    assert.doesNotMatch(codexs, /TodoWrite|Write tool|\{\{|Edit and Write/);
+    const log = (type, payload) => { x.term.on.onRecord({ timestamp: "2026-12-22T22:00:00.000Z", type, payload }); return x.one().doing; };
+    assert.equal(log("response_item", { type: "function_call", name: "update_plan", arguments: '{"plan":[{"step":"Read","status":"in_progress"}]}', call_id: "p" }), "Updating its steps");
+    log("response_item", { type: "function_call_output", call_id: "p", output: "Plan updated" });
+    const patch = (id, file, content) => {
+      const doing = log("response_item", { type: "custom_tool_call", status: "completed", call_id: id, name: "apply_patch", input: `*** Begin Patch\n*** Add File: ${file}\n+${content}\n*** End Patch` });
+      log("event_msg", { type: "patch_apply_end", call_id: id, turn_id: "t", stdout: "", stderr: "", success: true, status: "completed", changes: { [path.resolve(x.copy(), file)]: { type: "add", content: `${content}\n` } } });
+      return doing;
+    };
+    assert.equal(patch("c1", "b.txt", "b"), "Editing b.txt");
+    assert.equal(patch("c2", PREVIEW, "one"), "Drawing the preview");
+    assert.deepEqual([x.one().work.steps, x.one().work.files, x.one().work.at], [[{ title: "Read", state: "active" }], [{ path: "b.txt", added: 1, removed: 0 }], "preview"]);
+    assert.equal((await x.api(`/api/purposes/preview?id=${x.id}`)).text, "one\n");
+
     // Without a picture an ended card is small; without the page built, the agent is not asked for one
     const v = await started({ previewPrompt: path.join(root, "nowhere.md") });
     assert.ok(!fs.readFileSync(v.term.s.briefPath, "utf8").includes("preview"));

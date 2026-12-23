@@ -33,6 +33,12 @@ const claude = {
   program: "Claude Code",
   configName: ".claude",
   signInFile: ".credentials.json",
+  /** For its brief: the tools that show on its card. */
+  tools: {
+    plan: "TodoWrite",
+    change: "Edit and Write",
+    draw: "Write it with the Write tool, and add to it with Edit: replace the last line with itself and the new lines.",
+  },
   settings: { permissions: { allow: TOOLS }, autoMemoryEnabled: false },
   dir: ({ env, home }) => env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"),
   /** { root, bin }: what must be there for it to run, and the program in it. Null when it is not installed. */
@@ -123,6 +129,11 @@ const codex = {
   program: "Codex",
   configName: ".codex",
   signInFile: "auth.json",
+  tools: {
+    plan: "your own plan tool, update_plan",
+    change: "apply_patch",
+    draw: "Write it with apply_patch, by its full path: first `*** Add File`, then `*** Update File` with the last line as context and the new lines after it.",
+  },
   settings: {},
   dir: ({ env, home }) => env.CODEX_HOME || path.join(home, ".codex"),
   find: findCodex,
