@@ -232,8 +232,11 @@ function remoteSeat(actor) {
 }
 
 const activityLabels = { blocked: "Needs your attention", error: "Error" };
+// What hc says the actor's terminal is at; "unknown" when the newest word is about another terminal.
 function activityOf(actor) {
-  return VoidClay.activity(actor, state.activity);
+  if (!actor.hc_id || actor.kind === "human") return "";
+  const seat = state.activity.get(actor.id);
+  return seat?.hc_id === actor.hc_id ? seat.activity : "unknown";
 }
 
 function updateAttention() {
@@ -252,7 +255,7 @@ function applyActivity(seats) {
   state.activity = new Map(seats.map(s => [s.id,s]));
   updateConversationPopover();
   updateAttention();
-  if (seats.length) activityExpiry = setTimeout(()=>applyActivity([]), VoidClay.expiry);
+  if (seats.length) activityExpiry = setTimeout(()=>applyActivity([]), 8000);
 }
 
 function updateTargetChip() {

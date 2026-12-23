@@ -1,4 +1,4 @@
-// The pets in the sky: the ones to choose from, and the ones of whoever is flying.
+// The pets in the sky: the ones to choose from.
 import * as T from "three";
 import { lightFleet, buildShip } from "./ships.js";
 import { dressPictures } from "./portrait.js";
@@ -11,7 +11,6 @@ const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
 camera.position.z = 2000;
 lightFleet(scene);
 
-const ships = new Map();
 const hangarShips = new Map(); // 4 selectable ships cruising in formation during onboarding
 
 const HANGAR_LAYOUT = [
@@ -136,45 +135,9 @@ function drawHangar(now) {
   window.VoidHangarScreen = positions;
 }
 
-function draw(items, cam) {
-  const now = performance.now();
-  const hangarActive = hangar.mode === "select" || hangar.mode === "hero";
-
-  for (const [, h] of hangarShips) {
-    if (!hangarActive) h.model.visible = false;
-  }
-  if (hangarActive) {
-    for (const [, s] of ships) s.model.visible = false;
-    drawHangar(now);
-    renderer.render(scene, camera);
-    return;
-  }
-
-  for (const [id, ship] of ships) {
-    if (items.get(id)?.el.dataset.profile !== ship.key) {
-      scene.remove(ship.model);
-      ships.delete(id);
-    }
-  }
-  for (const [id, rp] of items) {
-    const key = rp.el.dataset.profile;
-    if (!ships.has(id)) {
-      const ship = buildShip(key);
-      scene.add(ship.model);
-      ships.set(id, { ...ship, key });
-    }
-    const { model, thrust } = ships.get(id);
-    model.visible = rp.visible;
-    if (!model.visible) continue;
-    const roleScale = Number(rp.el.dataset.roleScale || 1);
-    const activity = rp.el.dataset.activity || "";
-    const postureScale = activity === "working" ? 1.05 : (activity === "unknown" || activity === "closed") ? 0.90 : 1.0;
-    const powerScale = activity === "working" ? Math.max(rp.power, 0.72) : (activity === "unknown" || activity === "closed") ? rp.power * 0.25 : rp.power;
-    model.position.set(rp.sx - innerWidth / 2, innerHeight / 2 - rp.sy, rp.layer);
-    model.scale.setScalar(rp.scale * roleScale * postureScale);
-    model.rotation.set(rp.pitch + (activity === "working" ? 0.14 : 0), rp.yaw, rp.roll, "ZXY");
-    thrust(powerScale, rp.seam);
-  }
+function draw() {
+  if (hangar.mode === "select" || hangar.mode === "hero") drawHangar(performance.now());
+  else for (const [, h] of hangarShips) h.model.visible = false;
   renderer.render(scene, camera);
 }
 

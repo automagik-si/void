@@ -8,7 +8,6 @@
   "kind": "agent",
   "pet": "antigravity",
   "color": "#6AD2F8",
-  "office_zone": "World Simulation Lab",
   "default_room": "world-sim",
   "home_pos": [180, -30]
 }

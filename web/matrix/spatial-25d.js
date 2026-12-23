@@ -2,7 +2,7 @@
 (() => {
   const canvas = document.getElementById("dust");
   const ctx = canvas.getContext("2d");
-  const reduced = VoidClay.reduced;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const motes = Array.from({length:900}, () => ({
     x:Math.random(), y:Math.random(), depth:.09+.88*Math.random()**2,
     hue:Math.random(), radius:.6+Math.random()**4*3.3,

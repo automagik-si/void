@@ -8,5 +8,4 @@ Void blends the calm editorial legibility of **Unfold** with **Automagik** brand
   - Antique Gold (`#D9B45A`) — mentorship, highlights, primary actions
   - Cyan (`#6AD2F8`) — live spatial focus, WebXR, active agent presence
 - **Typography:** Editorial serif display (`Spectral`), clean UI sans (`DM Sans`), and crisp Nerd/monospace typography for live terminals and telemetry.
-- **Anti-Desert-Fog Invariants:** Always preserve spatial orientation (room pills, office framing bookmarks, semantic zoom legibility, and non-blocking focus).
 - **Automagik Brand Rules:** Never redraw Automagik's triskle or product wordmarks; never use pet characters as brand logos; always pair status dots with explicit labels.

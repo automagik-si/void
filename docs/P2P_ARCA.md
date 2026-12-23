@@ -18,7 +18,7 @@ Every person, team, or community runs their own World Node (`void-kernel serve`)
 | Sovereign World Log & Dynamic Ontology | `void-kernel` (`kernel/`) append-only event log + runtime types | Node owner / Arca volume |
 | Composable Governance Constitution | `kernel/src/federation.rs` (`Solo`, `Council`, `Quorum`, proposals, votes) | Node stewards / members |
 | Portable Being Identities | `~/.agents/beings/<id>/card.json` | Actor's own host |
-| Spatial Artifacts & Script Traces | `~/.local/state/void/{world_artifacts.json,script_traces.jsonl}` | Local host |
+| Script Traces | `~/.local/state/void/script_traces.jsonl` | Local host |
 | Human & Agent Auth | Automagik ID OIDC (EdDSA JWKS) + signed capability invites | Verifiable without a central DB |
 
 ---
@@ -63,4 +63,4 @@ When a World Node grows or hosts untrusted collaborators:
 
 - **One Person / One World Node = One Arca Firecracker MicroVM:** Millisecond boot, isolated Linux kernel, isolated network namespace, and encrypted block volume.
 - **Zero-Trust Guest Collaboration:** Inviting another human or agent federates their isolated microVM World Node into your sky — they can fly across the border, chat, vote in council proposals, and run scripts under your treaty without ever gaining shell access to your host machine.
-- **Bare-Metal `arca-os` Kiosk Parity:** The same single WebGPU/Three.js + WebXR Void client boots full-screen via `cage` with native `Super+Space` command palette, connecting seamlessly to local and remote World Nodes.
+- **Bare-Metal `arca-os` Kiosk Parity:** The same single WebGPU/Three.js Void client boots full-screen via `cage` with native `Super+Space` command palette, connecting seamlessly to local and remote World Nodes.

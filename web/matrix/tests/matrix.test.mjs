@@ -56,7 +56,7 @@ function page(query = "") {
     },
   };
   env.window = env;
-  runInNewContext(read("actors.js") + "\n" + read("matrix.js"), env);
+  runInNewContext(read("matrix.js"), env);
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
   return { get, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };
@@ -74,6 +74,15 @@ test("a room receives live messages and activity without a background renderer",
   assert.equal(events.at(-1).detail.id, "card");
   assert.equal(frames.length, 0);
   assert.equal(requests.length, 0);
+});
+
+test("a seat of another terminal says nothing about this one", () => {
+  const { get, emit } = page("?dm=alex");
+  emit({ type: "activity", seats: [{ id: "alex", hc_id: "t01", activity: "working" }] });
+  assert.equal(get("conv-title").dataset.activity, "working");
+  emit({ type: "activity", seats: [{ id: "alex", hc_id: "old", activity: "blocked" }] });
+  assert.equal(get("conv-title").dataset.activity, "unknown");
+  assert.equal(get("room-attention").textContent, "");
 });
 
 test("a DM link opens the right thread, keeps receipts and accepts unsent drafts", () => {

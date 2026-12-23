@@ -61,7 +61,6 @@ import {
   postMatrixMessage,
   clearActiveConversation,
   createMatrixSseResponse,
-  listHcTerminals,
   readHcTerminalStates,
   readRunningHcTerminals,
   ptyWebsocketHandlers,
@@ -1904,7 +1903,6 @@ if (process.argv.includes("--stdio")) {
           actors: listActors(),
           ...(human ? listRoomsSummary() : {rooms:[],threads:[]}),
           messages: human ? readThreadMessages({ room: qRoom, thread: qThread, limit: 60 }).messages : [],
-          hc_terminals: human?.role === "owner" ? listHcTerminals() : [],
           paired_agents: listPairedAgents(),
           oidc_issuer: OIDC_ISSUER,
         };
@@ -2049,18 +2047,6 @@ if (process.argv.includes("--stdio")) {
           vibes: spaceManager.vibes,
         }, { headers: corsHeaders });
       }
-      if (url.pathname === "/api/spaces" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const out = await spaceManager.createSpace({
-          name: body.name,
-          vibe: body.vibe || "clean",
-          folder: body.folder || "",
-          tagline: body.tagline || "",
-          createdBy: human?.id || OWNER_ID,
-        });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
       if (url.pathname === "/api/spaces/select" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
@@ -2075,28 +2061,6 @@ if (process.argv.includes("--stdio")) {
           options: copilotManager.catalog,
           history: copilotManager.getHistory(null, 12),
         }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/copilot/history" && req.method === "GET") {
-        const cid = url.searchParams.get("id") || null;
-        const limit = Number(url.searchParams.get("limit") || 12);
-        return Response.json({
-          ok: true,
-          copilot_id: cid,
-          history: copilotManager.getHistory(cid, limit),
-          latest_predecessor: cid ? copilotManager.getLatestPredecessor(cid) : null,
-        }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/copilot/eject" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const out = copilotManager.eject({
-          reason: body.reason || "user_requested_switch",
-          handoffNote: body.handoff_note || body.handoffNote || null,
-          deferStopMs: Number.isFinite(Number(body.defer_stop_ms)) ? Number(body.defer_stop_ms) : 800,
-        });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/copilot/activity" && req.method === "GET") {
-        return Response.json({ ok: true, activity: copilotManager.getActivity() }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot/stats" && req.method === "GET") {
         return Response.json({ ok: true, stats: copilotManager.getStats({ mine: human?.role === "owner" }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
@@ -2137,11 +2101,6 @@ if (process.argv.includes("--stdio")) {
           ownerName: human?.name || OWNER_NAME,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
         });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/copilot/say" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const out = copilotManager.recordCopilotSay(body.text, body.copilot_id || body.id || null);
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot" && req.method === "DELETE") {

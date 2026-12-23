@@ -95,14 +95,19 @@ try {
   const mine = await get("/api/hc/terminals", as("owner"));
   assert.deepEqual(await mine.json(), { ok: true, terminals: [{ id: "t01", label: "Watch the logs" }, { id: "t02", label: "build" },
     { id: "t05", label: "bash · site" }, { id: "t06", label: "bash · api" }] }); // equal names: their folder tells them apart
-  assert.equal((await (await get("/api/matrix/world", as("owner"))).json()).hc_terminals.terminals.length, rows.terminals.length);
+  // The terminals are listed by that route alone, and these ways in are gone.
+  assert.ok(!("hc_terminals" in (await (await get("/api/matrix/world", as("owner"))).json())));
+  for (const [method, route] of [["GET", "/api/copilot/history"], ["GET", "/api/copilot/activity"], ["POST", "/api/copilot/eject"],
+    ["POST", "/api/copilot/say"], ["POST", "/api/spaces"]]) {
+    assert.equal((await fetch(here + route, { method, headers: as("owner"), body: method === "POST" ? "{}" : undefined })).status, 404, `${method} ${route}`);
+  }
 
   // Nobody else gets it, by either way.
   for (const [who, headers, status] of [["guest", as("guest"), 403], ["agent", agent, 401], ["no login", {}, 401]]) {
     const res = await get("/api/hc/terminals", headers);
     assert.equal(res.status, status, who);
     assert.doesNotMatch(await res.text(), /t01|Watch/, who);
-    assert.deepEqual((await (await get("/api/matrix/world", headers)).json()).hc_terminals, [], who);
+    assert.doesNotMatch(await (await get("/api/matrix/world", headers)).text(), /t01|Watch/, who);
   }
 
   // Nor a PTY: `hc attach` is never run for them.

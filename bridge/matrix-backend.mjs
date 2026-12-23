@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile, spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
@@ -1205,16 +1205,6 @@ if (process.env.ARCA_VOID_DISABLE_WATCH !== "1") {
 }
 
 /* -------------------- Live `hc` Terminal Registry & WebSocket PTY Bridge -------------------- */
-
-export function listHcTerminals() {
-  try {
-    const r = spawnSync("hc", ["ls", "--json"], { env: HC_ENV, encoding: "utf8", timeout: 2500 });
-    if (r.status === 0 && r.stdout.trim()) {
-      return JSON.parse(r.stdout);
-    }
-  } catch {}
-  return [];
-}
 
 /** The running terminals in `hc ls` rows, as [{ id, label }] and nothing else about them. */
 export function runningHcTerminals(data) {

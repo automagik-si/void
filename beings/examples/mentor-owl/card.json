@@ -8,7 +8,6 @@
   "kind": "agent",
   "pet": "owl-mentor",
   "color": "#D9B45A",
-  "office_zone": "The Garden · Commons",
   "default_room": "void",
   "home_pos": [-190, -40]
 }

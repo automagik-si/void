@@ -13,7 +13,6 @@
     "kind": { "enum": ["human", "agent"] },
     "pet": { "type": "string" },
     "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
-    "office_zone": { "type": "string" },
     "default_room": { "type": "string" },
     "home_pos": {
       "type": "array",

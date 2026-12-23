@@ -50,7 +50,7 @@ test("the still picture is the flying pet on its feet, without its flames, drawn
   assert.deepEqual(drawn[0].children.filter((c) => c.visible).map((c) => c.name), ["hull", "eyes", "star"]);
 });
 
-test("the sky draws the pets to choose from and the ones of whoever is flying", () => {
+test("the sky draws the pets to choose from, and no other", () => {
   const scene = [];
   const sky = {
     ...T,
@@ -64,24 +64,12 @@ test("the sky draws the pets to choose from and the ones of whoever is flying", 
     sky, () => {}, buildShip, () => {}, window, document, 1200, 800, 1, () => {});
   assert.ok(classes.has("has-fleet"));
   window.VoidFleet.setHangar({ mode: "select" });
-  window.VoidFleet.draw(new Map(), {});
+  window.VoidFleet.draw();
   assert.deepEqual(Object.keys(window.VoidHangarScreen), ["alex", "antigravity", "claude", "codex"]);
   assert.equal(scene.length, 4);
   window.VoidFleet.setHangar({ mode: "off" });
-  const rp = { el: { dataset: { profile: "codex" } }, visible: true, power: 1, sx: 1, sy: 1, layer: 1, scale: 30, pitch: 0, yaw: 0, roll: 0 };
-  window.VoidFleet.draw(new Map([["a", rp]]), {});
-  assert.equal(scene.length, 5);
-  window.VoidFleet.draw(new Map(), {});
+  window.VoidFleet.draw();
   assert.equal(scene.length, 4);
-});
-
-test("each actor's colour is a colour of its pet", () => {
-  const window = {};
-  runInNewContext(read("actors.js"), { window, matchMedia: () => ({ matches: false }) });
-  assert.deepEqual(Object.keys(window.VoidClay.profiles).sort(), Object.keys(PETS).sort());
-  for (const [key, { color }] of Object.entries(window.VoidClay.profiles)) {
-    assert.ok(PETS[key].pieces.some((p) => p.blocks.some(([tint]) => tint === color)), key);
-  }
 });
 
 test("the pages load only scripts that are there", () => {
