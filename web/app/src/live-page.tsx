@@ -33,17 +33,17 @@ export function tabHref(url: string, voidHost: string): string | null {
 }
 
 type State = { url: string; title: string; loading: boolean; problem: string | null; canBack: boolean };
-type Props = { url: string | null; title?: string; interactive?: boolean };
+type Props = { url: string | null; title?: string; interactive?: boolean; bar?: boolean };
 
 const bits = (e: MouseEvent | KeyboardEvent) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
-/** `interactive: false` shows the page and takes nothing from the person. */
-export function LivePage({ url, title, interactive = true }: Props) {
+/** `interactive: false` shows the page and takes nothing from the person; `bar: false` leaves out the line with its address. */
+export function LivePage({ url, title, interactive = true, bar = interactive }: Props) {
   if (!url) return <p className="vc lp-none">Nothing to look at yet.</p>;
-  return <Page url={url} title={title || "Web page"} interactive={interactive} />;
+  return <Page url={url} title={title || "Web page"} interactive={interactive} bar={bar} />;
 }
 
-function Page({ url, title, interactive }: { url: string; title: string; interactive: boolean }) {
+function Page({ url, title, interactive, bar }: { url: string; title: string; interactive: boolean; bar: boolean }) {
   const screen = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -71,7 +71,7 @@ function Page({ url, title, interactive }: { url: string; title: string; interac
       if (socket.current?.readyState !== 1 || !el.clientWidth) return;
       const zoom = el.offsetWidth ? box.width / el.offsetWidth : 1;
       const size = { w: el.clientWidth, h: el.clientHeight, scale: Math.round(devicePixelRatio * zoom * 4) / 4 };
-      const visible = inView && !document.hidden && box.width >= 80 && box.height >= 50;
+      const visible = inView && !document.hidden && box.width >= 80 && box.height >= 50 && !el.closest(".far"); // from far away nobody reads it
       const now = `${size.w} ${size.h} ${size.scale}`;
       if (seen === null) send({ type: "open", url: at, ...size, dpr: devicePixelRatio, visible });
       else {
@@ -232,7 +232,7 @@ function Page({ url, title, interactive }: { url: string; title: string; interac
 
   return (
     <section className="vc lp" aria-label={title}>
-      {interactive && (
+      {bar && (
         <header className="lp-bar">
           <button type="button" onClick={() => send({ type: "back" })} disabled={!state?.canBack}>Back</button>
           <button type="button" onClick={() => send({ type: "reload" })}>Reload</button>

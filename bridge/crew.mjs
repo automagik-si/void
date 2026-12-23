@@ -41,7 +41,35 @@ const baseOf = (path) => String(path ?? "").split("/").filter(Boolean).pop() || 
 const fileIn = (path) => { const name = baseOf(path); return /[^.]\.[a-z]\w{0,4}$/i.test(name) ? name : "a folder"; };
 const plain = (text) => clip(String(text ?? "").slice(0, 1000).replace(SECRET, "…").replace(ADDRESS, "an address").replace(PATH, fileIn), 90);
 // What only somebody who codes would read: code, paths, file names, flags, programs.
-const TECHNICAL = /[`\\/_={}<>$|]|\w\(|\b[\w-]+\.(?:[cm]?[jt]sx?|json|md|css|html|rs|py|sh|toml|yml)\b|(?:^|\s)--?[a-z]|\b[a-z]+[A-Z]\w*|\b(?:git|bun|npm|pnpm|yarn|cargo|grep|sed|curl|tsc|bash)\b/;
+const TECHNICAL = /[`\\/_={}<>$|]|\w\(|\b[\w-]+\.(?:[cm]?[jt]sx?|json|md|css|html|rs|py|sh|toml|ya?ml|txt|csv|log|xml|sql|lock)\b|(?:^|\s)--?[a-z]|\b[a-z]+[A-Z]\w*|\b(?:git|bun|npm|pnpm|yarn|cargo|grep|sed|curl|tsc|bash)\b/;
+// `Now: <sentence>` and `Number: <value> | <label>`, a line each: what an agent says about its own card.
+const OWN = /^[^\w\n`]{0,6}(Now|Number)\b[*_]*:(.*)$/i;
+const OWN_HOLDS = 3; // later readable messages without `Now:` after which the sentence found in them counts again
+const NUMBERS = 3;
+// Whole or not at all.
+const fits = (s, n) => Boolean(s) && s.length <= n && !TECHNICAL.test(s) && s.search(SECRET) < 0 && s.search(ADDRESS) < 0;
+
+/** Takes those lines out of what was said: { rest, now, numbers }. A number with value null is taken away. */
+export function ownWords(text) {
+  const rest = [], numbers = [];
+  let now = null, fenced = false;
+  for (const line of String(text ?? "").split("\n")) {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    const own = !fenced && OWN.exec(line);
+    if (!own) { rest.push(line); continue; }
+    const said = own[2].replace(/^[*_\s]+|[*_\s]+$/g, "");
+    if (own[1].toLowerCase() === "now") {
+      if (fits(said, 160) && /\p{L}/u.test(said)) now = said;
+      continue;
+    }
+    const [value, label, more] = said.split("|").map((s) => s.trim());
+    if (more !== undefined || !fits(label, 28) || !/\p{L}/u.test(label)) continue;
+    if (value === "-") numbers.push({ value: null, label });
+    else if (fits(value, 16) && /[\p{L}\p{N}]/u.test(value) && `${label}: ${value}`.search(SECRET) < 0) numbers.push({ value, label });
+  }
+  return { rest: rest.join("\n").trim(), now, numbers };
+}
+
 /** The first sentence of what it said that anybody can read, or null. */
 export function humanSentence(text) {
   for (const line of String(text ?? "").slice(0, 4000).replace(/```[\s\S]*?(?:```|$)/g, "\n").split("\n")) {
@@ -149,7 +177,7 @@ function spentBy(replies) {
   return { tokens, cost_usd: cost === null ? null : Math.round(cost * 1e4) / 1e4 };
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -178,16 +206,33 @@ function take(a, record, ownPorts) {
   a.last_at = at || a.last_at;
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
   const said = (text) => { a.preview_url = previewOf(text, ownPorts) || a.preview_url; };
-  const end = (state) => { a.end = { state, at }; a.doing = ""; };
+  const end = (state) => {
+    a.end = { state, at };
+    a.doing = "";
+    // Its last words say more than what it was doing before them, unless they carry a `Now:` of their own.
+    if (a.closing) Object.assign(a, { now: a.closing, now_at: at });
+    a.own = 0;
+  };
   const did = (kind, what) => {
     const one = { n: ++a.acts, at, kind, what };
     if (a.recent.push(one) > ACTS) a.recent.shift();
     return one;
   };
-  const say = (text, failed) => {
-    if (!String(text ?? "").trim()) return;
+  const count = ({ value, label }) => {
+    const key = label.toLowerCase();
+    if (value === null) return a.numbers.delete(key);
+    a.numbers.set(key, { value, label, said: ++a.said }); // a label known already keeps its place
+    if (a.numbers.size > NUMBERS) a.numbers.delete([...a.numbers].sort((x, y) => x[1].said - y[1].said)[0][0]);
+  };
+  const say = (said, failed) => {
+    const { rest: text, now, numbers } = ownWords(said);
+    numbers.forEach(count);
+    const found = humanSentence(text);
+    a.closing = now ? null : found;
+    if (now) Object.assign(a, { now, now_at: at, own: OWN_HOLDS });
+    else if (found && (!a.own || !--a.own)) Object.assign(a, { now: found, now_at: at });
+    if (!text) return;
     add({ kind: "say", text: cut(text, WORDS), failed });
-    a.now = humanSentence(text) ?? a.now;
     const line = String(text).split("\n").map((l) => l.replace(/^[#>*\-\s]+|[*`]/g, "").trim()).find(Boolean);
     if (line) did("say", plain(line));
   };
@@ -237,7 +282,7 @@ function take(a, record, ownPorts) {
   }
   for (const b of blocks) {
     if (b.type === "text" && b.text?.trim()) {
-      a.words = b.text;
+      a.words = ownWords(b.text).rest || a.words;
       said(b.text);
       say(b.text, record.isApiErrorMessage);
       if (record.isApiErrorMessage) end("failed");
@@ -245,9 +290,9 @@ function take(a, record, ownPorts) {
     } else if (b.type === "tool_use") {
       const input = b.input || {};
       if (b.name === "SubagentHandback") { // its last words, handed to whoever sent it
-        a.report = String(input.message ?? "");
-        said(a.report);
-        say(a.report);
+        a.report = ownWords(input.message).rest;
+        said(input.message);
+        say(input.message);
         end("done");
         continue;
       }
@@ -366,7 +411,7 @@ export function createCrew({
     const one = {
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
-      doing: end ? "" : a.doing, now: a.now, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
+      doing: end ? "" : a.doing, now: a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
       preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
@@ -431,6 +476,8 @@ export function createCrew({
   return {
     list,
     watch,
+    /** What the person wrote to this agent and has not reached it yet; null when nothing is known of the agent. */
+    waiting(id) { const a = current?.records.get(id); return a ? logOf(a, wrote(id), a.seq).waiting : null; },
     /** GET /api/crew, /api/crew/<id>/log?after= and /api/crew/<id>/log/<entry>, for the owner only. Watching starts when somebody first looks. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
       const route = /^\/api\/crew(?:\/([\w-]+)\/log(?:\/(\d+))?)?$/.exec(url.pathname);

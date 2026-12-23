@@ -445,7 +445,8 @@ export function createCopilotStream({
     const fresh = !session.conversationId && !session.opened;
     session.opened = true;
     if (waits) session.awaitPickup();
-    session.terminal.send(text, session.conversationId, fresh).then((r) => {
+    const sent = session.terminal.send(text, session.conversationId, fresh);
+    void sent.then((r) => {
       if (r.ok || active !== session) return;
       if (/dialog/.test(r.error || "")) {
         // The program is asking something, so hc did not type over it. The turn is still open.
@@ -460,7 +461,7 @@ export function createCopilotStream({
       activity.last_error = r.error || activity.label;
       emitNow();
     });
-    return { ok: true };
+    return { ok: true, sent };
   }
 
   function start(cfg) {

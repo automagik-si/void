@@ -5,7 +5,9 @@
   "scripts": {
     "build": "bun build.mjs",
     "test": "bun test src",
-    "check:faces": "bun checks/faces.mjs"
+    "check:faces": "bun checks/faces.mjs",
+    "check:card": "bun checks/card.mjs",
+    "check:dash": "bun checks/dash.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

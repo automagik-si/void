@@ -144,7 +144,8 @@ export default function Face() {
   const laterLines = groups.reduce((n, [, some]) => n + Math.min(few + 1, some.length) * 1.4, 0), brief = wall && laterLines > lines * 0.6;
   const dones = Math.max(2, Math.min(wall ? 8 : 6, Math.floor((lines - (brief ? 3 : laterLines)) / 1.6)));
 
-  const press = (t: Task) => ({ "aria-expanded": open === t.id, onClick: () => setOpen(open === t.id ? null : t.id) });
+  // Work that has no task of its own is its agent: there is nothing more to unfold, so its name opens that agent.
+  const press = (t: Task) => (free.includes(t) ? { onClick: () => act("look", { agent: t.id }) } : { "aria-expanded": open === t.id, onClick: () => setOpen(open === t.id ? null : t.id) });
   const tint = (t: Task) => (hue(t.project) === null ? {} : { "--h": hue(t.project), "--glow": 0.16 }) as object;
   const project = (t: Task) => t.project && <b className="project">{t.project}</b>;
   const more = (n: number) => n > 0 && <p className="more">and {n} more</p>;

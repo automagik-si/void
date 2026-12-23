@@ -27,9 +27,9 @@ const FIND_LOG_MS = 500;
 
 const quote = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 
-export function hookSettings(logPath, script = HOOK_SCRIPT, bun = process.execPath) {
+export function hookSettings(logPath, script = HOOK_SCRIPT, bun = process.execPath, events = HOOK_EVENTS) {
   const command = [script, logPath, bun].map(quote).join(" ");
-  return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
+  return { hooks: Object.fromEntries(events.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
 }
 
 /** Void's status line keeps the numbers the ship shows. The person's own status line still prints below it. */
@@ -85,7 +85,9 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   if (program.hooks) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.closeSync(fs.openSync(logPath, "a", 0o600));
-    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
+    // Only the copilot's own subagents have a card, so only they are told what to write on it.
+    const events = cfg.program ? HOOK_EVENTS : [...HOOK_EVENTS, "SubagentStart"];
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath, HOOK_SCRIPT, process.execPath, events), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
   }
 
   function readLog() {

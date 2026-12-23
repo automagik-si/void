@@ -63,7 +63,7 @@ try {
     assert.ok(a.id === b.id || a.x + (a.w ?? 420) <= b.x || b.x + (b.w ?? 420) <= a.x || a.y + h(a) <= b.y || b.y + h(b) <= a.y, `${a.id} lies on ${b.id}`);
   }
   assert.deepEqual([note().x, note().y], [before.x, before.y], "nothing that was there moved");
-  assert.equal(void1.things.kind("task").face.includes("useThing"), true);
+  assert.equal(void1.things.kind("task").face, undefined, "the page draws it");
   assert.equal(void1.things.isPrivate("task"), true);
 
   // A guest gets nothing of it, by any event or read.
@@ -123,6 +123,13 @@ try {
   await void1.things.tool("thing_put", { id: "w2", kind: "task", data: { title: "Written later", state: "now", agent: "a4" } }, "copilot");
   await void1.pass();
   assert.deepEqual([at("agent-a4"), void1.things.get("agent-a4"), at("w2").x, at("w2").y], [null, null, spot.x, spot.y]);
+
+  // One written with a place of its own stays there.
+  crew.push(agent("a5", "Fifth", { started_at: iso(clock) }));
+  await void1.pass();
+  await void1.things.tool("thing_put", { id: "w3", kind: "task", data: { title: "Its own place", state: "now", agent: "a5" }, place: { x: 3000, y: 2000, w: 400 } }, "copilot");
+  await void1.pass();
+  assert.deepEqual([void1.things.get("agent-a5"), at("w3").x, at("w3").y], [null, 3000, 2000]);
 
   // A written task that is done: its card leaves after ten minutes, the record stays. Not done any more: it is back.
   Object.assign(crew.find((a) => a.id === "a4"), done(clock, "Done."));

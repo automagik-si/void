@@ -20,25 +20,26 @@ const STAYS = new Set(["focus", "blur", "pointerenter", "pointerleave", "mouseen
 
 type Listener = (this: Node, e: unknown) => void;
 class Node {
-  id = ids++;
+  no = ids++; // not `id`: Preact would set that one for a face's own id="…"
   parentNode: Node | null = null;
   childNodes: Node[] = [];
   heard: Record<string, Set<Listener>> = {};
   kept: { value: unknown; checked: unknown } = { value: "", checked: false };
   drawing?: OffscreenCanvas; // of a <canvas>, once the frame has handed it over
-  style = styleOf(this.id);
+  side: { width?: number; height?: number } = {}; // of a <canvas>, as last asked for
+  style = styleOf(this.no);
   constructor(readonly nodeType: number, readonly localName: string, readonly namespaceURI: string, private words = "") {}
   get ownerDocument() { return doc; }
   get firstChild() { return this.childNodes[0] ?? null; }
   get nextSibling(): Node | null { const all = this.parentNode?.childNodes; return all?.[all.indexOf(this) + 1] ?? null; }
   get data() { return this.words; }
-  set data(text: string) { this.words = String(text); tell("d", this.id, this.words); }
+  set data(text: string) { this.words = String(text); tell("d", this.no, this.words); }
   insertBefore(node: Node, before: Node | null) {
     const from = node.parentNode?.childNodes;
     from?.splice(from.indexOf(node), 1);
     node.parentNode = this;
     this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, node);
-    tell("i", this.id, node.id, before?.id ?? null);
+    tell("i", this.no, node.no, before?.no ?? null);
     return node;
   }
   moveBefore(node: Node, before: Node | null) { this.insertBefore(node, before); }
@@ -50,33 +51,36 @@ class Node {
     all.splice(all.indexOf(this), 1);
     this.parentNode = null;
     empty(this);
-    tell("r", this.id);
+    tell("r", this.no);
   }
   contains(node: Node | null): boolean { return !!node && (node === this || this.contains(node.parentNode)); }
   setAttribute(name: string, value: unknown) {
-    if (this.drawing && (name === "width" || name === "height")) this.drawing[name] = Number(value); // worker.ts holds it to what is allowed
-    tell("a", this.id, name, String(value));
+    if (name === "width" || name === "height") {
+      this.side[name] = Number(value);
+      if (this.drawing) this.drawing[name] = Number(value); // worker.ts holds it to what is allowed
+    }
+    tell("a", this.no, name, String(value));
   }
   getContext(type: string) { return this.drawing?.getContext(type as "2d") ?? null; }
-  removeAttribute(name: string) { tell("a", this.id, name, null); }
+  removeAttribute(name: string) { tell("a", this.no, name, null); }
   addEventListener(type: string, listener: Listener) {
-    if (!this.heard[type]?.size) tell("e", this.id, type, true);
+    if (!this.heard[type]?.size) tell("e", this.no, type, true);
     (this.heard[type] ??= new Set()).add(listener);
   }
   removeEventListener(type: string, listener: Listener) {
-    if (this.heard[type]?.delete(listener) && !this.heard[type].size) tell("e", this.id, type, false);
+    if (this.heard[type]?.delete(listener) && !this.heard[type].size) tell("e", this.no, type, false);
   }
   get value() { return this.kept.value; }
-  set value(v) { this.kept.value = v; tell("p", this.id, "value", String(v ?? "")); }
+  set value(v) { this.kept.value = v; tell("p", this.no, "value", String(v ?? "")); }
   get checked() { return this.kept.checked; }
-  set checked(v) { this.kept.checked = Boolean(v); tell("p", this.id, "checked", Boolean(v)); }
-  focus() { tell("f", this.id, "focus"); }
-  blur() { tell("f", this.id, "blur"); }
-  select() { tell("f", this.id, "select"); }
-  scrollIntoView() { tell("f", this.id, "scrollIntoView"); }
-  setPointerCapture(pointer: number) { tell("f", this.id, "setPointerCapture", pointer); }
-  releasePointerCapture(pointer: number) { tell("f", this.id, "releasePointerCapture", pointer); }
-  animate(keyframes: unknown, options: unknown) { tell("m", this.id, keyframes, options); }
+  set checked(v) { this.kept.checked = Boolean(v); tell("p", this.no, "checked", Boolean(v)); }
+  focus() { tell("f", this.no, "focus"); }
+  blur() { tell("f", this.no, "blur"); }
+  select() { tell("f", this.no, "select"); }
+  scrollIntoView() { tell("f", this.no, "scrollIntoView"); }
+  setPointerCapture(pointer: number) { tell("f", this.no, "setPointerCapture", pointer); }
+  releasePointerCapture(pointer: number) { tell("f", this.no, "releasePointerCapture", pointer); }
+  animate(keyframes: unknown, options: unknown) { tell("m", this.no, keyframes, options); }
 }
 for (const type of EVENTS) (Node.prototype as unknown as Record<string, unknown>)[`on${type}`] = null; // so that Preact knows their names
 
@@ -86,9 +90,9 @@ function styleOf(id: number) {
 }
 
 export const doc = {
-  createElementNS(ns: string, tag: string) { const n = new Node(1, tag, ns); tell("c", n.id, tag, ns.endsWith("svg")); return n; },
+  createElementNS(ns: string, tag: string) { const n = new Node(1, tag, ns); tell("c", n.no, tag, ns.endsWith("svg")); return n; },
   createElement: (tag: string) => doc.createElementNS("http://www.w3.org/1999/xhtml", tag),
-  createTextNode(text: string) { const n = new Node(3, "", "", String(text)); tell("t", n.id, n.data); return n; },
+  createTextNode(text: string) { const n = new Node(3, "", "", String(text)); tell("t", n.no, n.data); return n; },
 };
 (globalThis as { document?: unknown }).document = doc;
 
@@ -106,10 +110,11 @@ export function canvas(id: number, drawing: OffscreenCanvas) {
   const node = find(id);
   if (!node) return;
   node.drawing = drawing;
+  Object.assign(drawing, node.side); // what was asked while it was on its way
   happened("ready", id, {});
 }
 
-const find = (id: number, at = root): Node | null => { if (at.id === id) return at; for (const c of at.childNodes) { const n = find(id, c); if (n) return n; } return null; };
+const find = (id: number, at = root): Node | null => { if (at.no === id) return at; for (const c of at.childNodes) { const n = find(id, c); if (n) return n; } return null; };
 
 /** What the person did, told by the frame: it goes up through the elements as it would in a page. */
 export function happened(type: string, id: number, said: Record<string, unknown>) {

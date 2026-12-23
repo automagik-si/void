@@ -694,8 +694,8 @@ export function createCopilotManager({
     return { ok: true, message: msg, session: cur };
   }
 
-  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. */
-  function sendHumanMessage(text, { ownerName = "Captain", agent = null } = {}) {
+  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `sent` hears whether its terminal took them. */
+  function sendHumanMessage(text, { ownerName = "Captain", agent = null, sent = () => {} } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
@@ -710,6 +710,7 @@ export function createCopilotManager({
     const who = agent ? `${ownerName} → agent ${agent.title.replace(/[[\]()\s]+/g, " ").trim()} (${agent.id})` : ownerName;
     // The config lets a restarted bridge attach to, or resume, this conversation.
     const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur));
+    void r.sent?.then((t) => sent(Boolean(t.ok)));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 

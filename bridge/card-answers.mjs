@@ -1,0 +1,52 @@
+/**
+ * The owner's answer on a card goes to whoever works on it, by the way words in an agent's panel take: a turn of the
+ * copilot, which passes them on. The card sees how far it got as `live.answer`: { text, at, state }.
+ */
+const MAX_ANSWER = 4000;
+const fail = (status, error, message) => ({ ok: false, status, error, message });
+
+/** The names in a thing's `agent`: one or a list, each a text or { id, as }. */
+const namesOf = (agent) => [agent].flat().map((n) => n?.id ?? n).filter((n) => typeof n === "string" && n);
+
+export function createCardAnswers({
+  agents, // () => the crew as it is now
+  waiting, // (agent id) => [{ words }] that have not reached it yet, or null when nothing is known of it
+  send, // (words, { human, agent, sent }) => what sendHumanMessage answers; sent(ok): whether the copilot's terminal took them
+  show, // (thing id, answer) => the card gets it
+}) {
+  const last = new Map(); // thing id -> its last answer: { to, words, answer }
+  function move(id, one, state) {
+    if (last.get(id) !== one || one.answer.state === state) return; // answered again meanwhile
+    one.answer = { ...one.answer, state };
+    show(id, one.answer);
+  }
+
+  return {
+    async act(_name, { text }, thing, human) {
+      if (human?.role !== "owner") return fail(403, "owner_only", "Only the owner of this Void can answer.");
+      const said = typeof text === "string" ? text.trim() : "";
+      if (!said) return fail(400, "text_required", "There was nothing to send.");
+      if (said.length > MAX_ANSWER) return fail(400, "too_long", `An answer has at most ${MAX_ANSWER} letters.`);
+      const crew = await agents();
+      const its = namesOf(thing.data?.agent).map((n) => crew.find((a) => a.id === n || a.title === n)).filter(Boolean);
+      const agent = its.find((a) => !a.ended_at) ?? its[0] ?? null;
+      const title = String(thing.data?.title ?? thing.id).replace(/\s+/g, " ").trim().slice(0, 120);
+      const words = `Answer on the card “${title}”: ${said}`;
+      const one = { to: agent?.id ?? null, words, answer: { text: said, at: new Date().toISOString(), state: "on its way" } };
+      const out = send(words, { human, agent, sent: (ok) => { if (!ok) move(thing.id, one, "not sent"); else if (!agent) move(thing.id, one, "delivered"); } });
+      if (!out.ok || !out.delivered) return fail(503, "not_sent", "Your copilot is not there, so nobody got it.");
+      last.set(thing.id, one);
+      show(thing.id, one.answer);
+      if (agent) await agents(); // its panel hears that the words are on their way
+      return { ok: true };
+    },
+    /** The crew changed: an answer is delivered once it no longer waits for its agent. */
+    arrived() {
+      for (const [id, one] of last) {
+        if (!one.to || one.answer.state !== "on its way") continue;
+        const left = waiting(one.to);
+        if (left && !left.some((w) => one.words.startsWith(w.words))) move(id, one, "delivered");
+      }
+    },
+  };
+}

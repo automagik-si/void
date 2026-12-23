@@ -43,7 +43,7 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, now: "", steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, news: "6 ", estimate: "about a minute", report: null, files: [], tests: [],
+    doing: "Run the tests", tool_calls: 3, now: "", now_at: null, numbers: [], steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, news: "6 ", estimate: "about a minute", report: null, files: [], tests: [],
     recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
@@ -233,6 +233,63 @@ try {
   fs.rmSync(at, { recursive: true, force: true });
 }
 
+// ---- What an agent says about its own card ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-own-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-o.meta.json"), JSON.stringify({ description: "Own words" }));
+  const add = (rec) => fs.appendFileSync(path.join(sub, "agent-o.jsonl"), `${JSON.stringify(rec)}\n`);
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  const say = (s, text, more) => add(says(s, [{ type: "text", text }], more));
+  const card = async () => (await its.list())[0];
+  const now = async () => { const a = await card(); return [a.now, a.now_at]; };
+
+  say(1, "Let me look around first.");
+  assert.deepEqual(await now(), ["Let me look around first.", stamp(1)], "the found sentence has its time too");
+  say(2, "**Now:** Reading the old pages, so nothing gets lost.\nI will open them one by one.");
+  assert.deepEqual(await now(), ["Reading the old pages, so nothing gets lost.", stamp(2)]);
+  say(3, "The first one is open now.");
+  say(4, "Ok.");
+  say(5, "The second one is open now.");
+  assert.deepEqual(await now(), ["Reading the old pages, so nothing gets lost.", stamp(2)], "two readable messages do not take over");
+  say(6, "The third one is open now.");
+  assert.deepEqual(await now(), ["The third one is open now.", stamp(6)], "the third does");
+
+  // Refused whole: too long, technical, a secret, an address, or only shown as an example.
+  say(7, "Now: Checking that the pages still open.");
+  for (const bad of [`${"word ".repeat(40)}end`, "Running git status on the branch.", "Editing bridge/crew.mjs for you.", "Trying token: abcdef12345 on it.", "Asking someone@example.com about it.", "…", ""]) say(8, `Now: ${bad}`);
+  say(8, "```\nNow: This is only an example.\n```");
+  say(8, "I would write Now: something there.");
+  assert.equal((await card()).now, "Checking that the pages still open.");
+
+  say(9, "Now: Counting what was read.\nNumber: 12 of 40 | pages read\nNumber: 3 | pages left out");
+  say(10, "Number: 15 of 40 | Pages read\nNumber: 1 | broken links");
+  assert.deepEqual((await card()).numbers, [{ value: "15 of 40", label: "Pages read" }, { value: "3", label: "pages left out" }, { value: "1", label: "broken links" }]);
+  say(11, "Number: 2 | pictures");
+  assert.deepEqual((await card()).numbers.map((n) => n.label), ["Pages read", "broken links", "pictures"], "the one said longest ago goes");
+  say(12, "Number: - | broken links\nNumber: - | never said");
+  say(12, `Number: ${"9".repeat(17)} | too long\nNumber: 1 | ${"a".repeat(29)}\nNumber: 1 | two | three\nNumber: 5\nNumber: 1 | src/pages\nNumber: hunter2 | password\nNumber: … | …`);
+  assert.deepEqual((await card()).numbers, [{ value: "15 of 40", label: "Pages read" }, { value: "2", label: "pictures" }]);
+
+  // The lines are for the card: they are not chat, nor part of its report.
+  const url = new URL("http://x/api/crew/o/log");
+  const { entries } = await (await its.handleHttp(new Request(url), url, { human: { role: "owner" } })).json();
+  assert.ok(entries.every((e) => !/^\W*(?:Number:|Now: (?!This))/m.test(e.text)), "no own line in the panel");
+  assert.ok((await card()).recent.every((one) => !/^(?:Number:|Now: (?!This))/.test(one.what)));
+
+  // Its last words count at once, whatever it said before them.
+  say(20, "Now: Writing the summary for you.");
+  say(21, "All forty pages were read and two need work.", { stop_reason: "end_turn" });
+  assert.deepEqual(await now(), ["All forty pages were read and two need work.", stamp(21)]);
+  add(hears(22, "Once more."));
+  add(says(23, [use("SubagentHandback", { message: "Now: Done, and the list is ready for you.\nBoth were fixed as asked." })]));
+  const a = await card();
+  assert.deepEqual([a.now, a.report], ["Done, and the list is ready for you.", "Both were fixed as asked."]);
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
 // ---- A large transcript opens at once ----
 {
   const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-big-"));
@@ -361,7 +418,7 @@ try {
     return (await its.list())[0].now;
   };
   assert.equal(await now("I am reading how the sign-in works today. Then I change it."), "I am reading how the sign-in works today.");
-  for (const technical of ["Run `bun test` now.", "Now crew.mjs and the rest of it.", "Look in web/app for the button.", "git status is clean now.", "Let me use readLog for that.", "Token is sk-abcdefghijklmnop, keep it.", "Done.", "```\nI would say this to anybody.\n```", "See http://127.0.0.1:5/x for the page."]) {
+  for (const technical of ["Run `bun test` now.", "Now crew.mjs and the rest of it.", "I read page3.txt (21 lines).", "Look in web/app for the button.", "git status is clean now.", "Let me use readLog for that.", "Token is sk-abcdefghijklmnop, keep it.", "Done.", "```\nI would say this to anybody.\n```", "See http://127.0.0.1:5/x for the page."]) {
     assert.equal(await now(technical), "I am reading how the sign-in works today.", `kept: ${technical}`);
   }
   assert.equal(await now("## Result\nI edited `a.ts` first. **The button works again**, on every screen:\n- one"), "The button works again, on every screen.");

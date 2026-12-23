@@ -2,7 +2,8 @@
  * Which cards stand on the canvas: one for every agent, made by itself. A pure function; bridge/plugins.mjs makes the
  * world so. An automatic card is a `task` with `auto: true`. A task somebody wrote that names the agent takes its place.
  *
- * In: `things` (kind => [{ id, data, updated_at_ms, card: { id, x, y, since } | null, dropped: "self" | "person" | null }]),
+ * In: `things` (kind => [{ id, data, updated_at_ms, card: { id, x, y, since } | null, dropped: "self" | "person" | null,
+ * placed: whether its writer said where it stands }]),
  * `agents` (the crew), `now`, `since` (when the bridge started) and `shown(kind)` (something on the canvas shows these).
  * Out, one for each thing to act on: { id, remove: true }, or { id, kind, data?, show?, title?, near?, at? }. `data` is
  * laid over what is there, `show` says whether it has a card, and `at` is the card whose place it takes.
@@ -29,7 +30,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
     const a = agents.find((one) => one.id === name);
     const other = a ? covering(a) : written.find((t) => namesOf(t.data).includes(name));
     if (other) {
-      if (task.card) place.set(other.id, task.card);
+      if (task.card && !other.placed) place.set(other.id, task.card);
       out.push({ id: task.id, remove: true });
       continue;
     }

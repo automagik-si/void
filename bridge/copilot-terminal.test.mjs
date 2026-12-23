@@ -311,6 +311,28 @@ esac
     assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 14, "every event is still logged");
   }
 
+  // 16c. A subagent of the copilot is told at its start how to speak on its card; a purpose's agent is not
+  {
+    const none = () => {};
+    const on = { onRecord: none, onSession: none, onStatus: none, onOpen: none, onGone: none };
+    const written = (more) => {
+      const settingsPath = path.join(dir, "card-settings.json");
+      createCopilotTerminal({ copilotId: "claude", termName: "card", cwd: dir, settingsPath, logPath: path.join(dir, "card.jsonl"), ...more }, on).close();
+      return JSON.parse(fs.readFileSync(settingsPath, "utf8")).hooks;
+    };
+    assert.equal(written({ program: COPILOT_PROGRAMS.claude, single: true }).SubagentStart, undefined);
+    const [hook] = written({}).SubagentStart?.[0].hooks ?? [];
+    assert.ok(hook, "the copilot's settings ask for it");
+    const event = JSON.stringify({ hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "general-purpose" });
+    const out = JSON.parse(execFileSync("sh", ["-c", hook.command], { input: event, encoding: "utf8" })).hookSpecificOutput;
+    assert.equal(out.hookEventName, "SubagentStart");
+    for (const needed of [/`Now: /, /`Number: .+ \| /, /`Preview: http:\/\/127\.0\.0\.1:<port>\/`/, /does not code/, /never a guess/]) assert.match(out.additionalContext, needed);
+    assert.ok(out.additionalContext.split(/\s+/).length <= 90);
+    // A log that cannot be written does not stop the agent, nor the words.
+    const broken = hookSettings(path.join(dir, "no", "log"), undefined, undefined, ["SubagentStart"]).hooks.SubagentStart[0].hooks[0].command;
+    assert.match(execFileSync("sh", ["-c", broken], { input: event, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }), /additionalContext/);
+  }
+
   // 17. A caller's own program: its label and settings, and a single one is never started twice
   {
     const bin = path.join(dir, "bin17");

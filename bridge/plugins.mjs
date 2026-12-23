@@ -155,11 +155,11 @@ export async function createPluginHost({
     let rows = null, readAt = -Infinity, done = true;
 
     async function define(plugin, kind, { face: file, ...spec }) {
-      let face;
+      let face = file === null ? "" : undefined; // null: the page draws it, also where an older version gave it a face
       if (file) try { face = fs.readFileSync(path.join(folders.get(plugin.id), file), "utf8"); } catch {}
       const want = { label: spec.label ?? kind, schema: spec.schema ?? {}, actions: spec.actions ?? [], private: Boolean(spec.private) };
       const has = things.kind(kind);
-      if (has && has.registered_by === "owner" && (face === undefined || has.face === face)
+      if (has && has.registered_by === "owner" && (face === undefined || (has.face ?? "") === face)
         && isDeepStrictEqual(want, { label: has.label, schema: has.schema, actions: has.actions ?? [], private: Boolean(has.private) })) return true;
       let out = await things.define({ kind, ...want, face });
       if (!out.ok && out.error === "face_does_not_work") {
@@ -201,7 +201,7 @@ export async function createPluginHost({
     async function arrange(plugin, agents) {
       const has = things.cards;
       if (!has || !(await things.load()).ok || Object.keys(plugin.kinds ?? {}).some((kind) => !things.kind(kind))) return;
-      const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id) }));
+      const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id), placed: has.placed(t.id) }));
       for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
         const { id, kind, data, show, remove, ...where } = want;
         if (remove) { await has.remove(id); continue; }

@@ -2,6 +2,8 @@
  * The things the canvas draws, and the talk with the frames they are drawn in (face/frame.ts). A frame is known by its
  * window, never by what it says: a message counts only for the thing that window was given.
  */
+import type { Agent } from "./crew";
+
 export type Face = { hash: string; by?: string } | null;
 export type ThingData = { id: string; kind: string; version: number; status: string; owner: string | null; data: Record<string, unknown>; face: Face };
 type Kind = { kind: string; label: string; actions: string[]; face: Face };
@@ -85,6 +87,35 @@ function look(light: unknown) {
     "--light": /^#[0-9a-f]{3,8}$/i.test(String(light)) ? String(light) : "#8a8f9e",
     "--sans": '"DM Sans", system-ui, sans-serif', "--mono": 'ui-monospace, "IBM Plex Mono", monospace',
   };
+}
+
+/** Who works on a thing: the names its `agent` gives, one or a list, each a text or { id, as }, and what is known of each now. */
+export type Worker = { name: string; as?: string; now?: Known };
+/** What the crew knows of an agent. `now` is one sentence of its own on what it does. Of a terminal only id, title and state are known. */
+type Known = Agent & { terminal?: boolean; recent?: { at: string; kind: string; what: string }[]; cost_usd?: number | null };
+export function workersOf(t: ThingData, crew: Agent[] = []): Worker[] {
+  const now: Known[] = [...((live.get(t.id) as { agents?: Known[] } | undefined)?.agents ?? []), ...crew];
+  return [t.data.agent].flat().flatMap((n) => {
+    const { id: name, as } = (typeof n === "string" ? { id: n } : n ?? {}) as { id?: unknown; as?: unknown };
+    return typeof name === "string" && name ? [{ name, ...(typeof as === "string" && as && { as }), now: now.find((a) => a.id === name || a.title === name) }] : [];
+  });
+}
+/** Whether things of its kind take an answer: then they are work, also while nobody is on it. */
+export const isWork = (t: ThingData) => Boolean(kinds.get(t.kind)?.actions?.includes("answer"));
+export const hasFace = (t: ThingData) => Boolean(t.face ?? kinds.get(t.kind)?.face);
+/** A thing without a face was drawn by the page itself: whoever wrote it waits to hear so. */
+export const drawnBare = (t: ThingData) => void post("said", { id: t.id, face: "", version: t.version });
+export const isTerminal = (name: string) => TERMINAL.test(name);
+/** Opens an agent: the crew's large panel, or the Workbench for a terminal, which only the owner can attach. */
+export function lookAt(name: string) {
+  if (isTerminal(name)) window.VoidWorkbench?.openTab(name);
+  else dispatchEvent(new CustomEvent("void-look", { detail: { agent: name } }));
+}
+/** What it does, as it does it: a terminal of this computer in its sheet (web/matrix/matrix.js), a subagent's panel in its terminal view. */
+export function showWork(name: string, title: string) {
+  if (!isTerminal(name)) dispatchEvent(new CustomEvent("void-look", { detail: { agent: name, work: true } }));
+  else if (name.includes("/")) lookAt(name);
+  else window.openHcTerminal?.(name, title);
 }
 
 const plain = ({ id, kind, version, status, data }: ThingData) => ({ id, kind, version, status, data });
@@ -213,12 +244,14 @@ async function act(f: Drawn, m: { name: string; args: Record<string, unknown>; h
     for (const g of frames.values()) if ((g === f && id === f.id) || (g.above === f && g.id === id)) { g.open = m.name === "open"; void tell(g); }
     return;
   }
-  if (m.name === "look") { // never for a face that an agent made
+  if (m.name === "look") { // a face that an agent made opens only who works on its own thing
     const t = things.get(f.id);
-    if (!t || (t.face ?? kinds.get(t.kind)?.face)?.by === "agent" || typeof args.agent !== "string") return;
-    // A terminal opens itself, in the Workbench; only the owner's can attach one. An agent opens the crew's large panel.
-    if (TERMINAL.test(args.agent)) window.VoidWorkbench?.openTab(args.agent);
-    else dispatchEvent(new CustomEvent("void-look", { detail: { agent: args.agent } }));
+    if (!t) return;
+    const own = workersOf(t), asked = args.agent, mine = asked === undefined ? own[0] : own.find((w) => w.name === asked || w.now?.id === asked);
+    const made = (t.face ?? kinds.get(t.kind)?.face)?.by === "agent";
+    const agent = mine ? mine.now?.id ?? mine.name : made ? null : asked;
+    if (typeof agent === "string") lookAt(agent);
+    else f.win.postMessage({ t: "refused", why: "This card can open only the agents that work on it." }, "*");
     return;
   }
   const d = await post("act", { from: f.id, id, name: m.name, args });

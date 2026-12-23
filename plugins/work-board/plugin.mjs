@@ -89,12 +89,15 @@ export default {
     task: {
       label: "Task",
       private: true,
-      face: "task.tsx",
+      face: null, // the page draws it (web/app/src/worker.tsx)
+      actions: ["answer"], // the owner's words, to whoever works on it (bridge/card-answers.mjs)
       schema: {
         type: "object",
         required: ["title", "state"],
         properties: {
           title: text, project: text, state: { enum: STATES }, order: { type: "number" }, note: text, results, agent: {}, // one name or a list
+          problem: { type: "string", maxLength: 160 }, // what it solves, as the person would say it
+          links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" } } },
         },
       },

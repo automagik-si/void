@@ -93,7 +93,7 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: (e) => events.push(e) });
   await things.define({ kind: "note", actions: ["keep", "answer"], face: face("return <p>kind</p>;") });
   await things.define({ kind: "shelf", actions: ["sort"] });
-  things.onAct("note", (name, args, thing, who) => { did.push([thing.id, name, args, who]); return { ok: true }; });
+  things.onAct("note", (name, args, thing, human) => { did.push([thing.id, name, args, human.id]); return { ok: true }; });
   await things.put({ id: "a", kind: "note", data: { title: "A" } });
   await things.put({ id: "mine", kind: "note", data: { title: "M", face: face("return <p>own</p>;"), face_by: "agent", shows: ["note"] } });
   await things.put({ id: "shelf", kind: "shelf", data: { shows: ["note"] } });

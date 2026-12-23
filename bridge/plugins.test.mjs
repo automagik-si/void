@@ -111,6 +111,19 @@ try {
   host.toggle({ id: "shelf", enabled: true });
   await until(() => things.kind("shelf").face === face("four") && lives.get("top"), "it did not come back");
   assert.equal(things.get("top").data.title, "Mine");
+
+  // A newer version that says "no face" takes away the one the world still has, and defines it only once.
+  fs.mkdirSync(path.join(at, "next"));
+  fs.cpSync(folder, path.join(at, "next", "shelf"), { recursive: true });
+  const file = path.join(at, "next", "shelf", "plugin.mjs");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('face: "face.tsx"', "face: null"));
+  const next = await createPluginHost({ pluginsDir: path.join(at, "next"), stateDir: at });
+  const bring = () => next.bring({ things, watched: () => false, every: 60_000, settle: 20 });
+  await bring();
+  assert.equal(things.kind("shelf").face, undefined);
+  const bare = things.kind("shelf").version;
+  await bring();
+  assert.equal(things.kind("shelf").version, bare);
   fs.rmSync(at, { recursive: true, force: true });
 }
 

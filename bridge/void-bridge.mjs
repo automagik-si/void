@@ -84,6 +84,7 @@ import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createThings } from "./things.mjs";
+import { createCardAnswers } from "./card-answers.mjs";
 import { createPractice } from "./practice.mjs";
 import { currentVersion } from "./version.mjs";
 
@@ -129,7 +130,11 @@ const crew = createCrew({
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
   progress: (agent) => progressOf(things.list("task"), agent),
   ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
-  onEvent: (evt) => { broadcastMatrixEvent(evt); void pluginHost?.refresh(); },
+  onEvent: (evt) => {
+    broadcastMatrixEvent(evt);
+    void pluginHost?.refresh();
+    cardAnswers.arrived();
+  },
 });
 
 // Web pages shown on the canvas are real tabs of a headless Chrome, which never opens a port of Void's own.
@@ -169,7 +174,13 @@ const purposeManager = createPurposeManager({
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
-const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, watched: () => listConnectedUiClients().length > 0 });
+const cardAnswers = createCardAnswers({
+  agents: () => crew.list(),
+  waiting: (id) => crew.waiting(id),
+  send: (words, { human, agent, sent }) => copilotManager.sendHumanMessage(words, { ownerName: human?.name || OWNER_NAME, agent, sent }),
+  show: (id, answer) => things.setAnswer(id, answer),
+});
+const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: () => listConnectedUiClients().length > 0 });
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   const copilot = copilotManager.getState();

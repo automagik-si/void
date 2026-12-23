@@ -35,6 +35,10 @@ try {
   await press(`[...document.querySelectorAll(".agent")].find((b) => b.innerText.includes("bench-2"))`);
   const looked = await until(() => chrome.run(`JSON.stringify(window.looked)`), (x) => x !== "[]", 3000);
   check("a press on an agent asks Void to open that one", looked === '["b3"]', looked);
+  const free = await inside(`[...document.querySelectorAll("button:not([aria-expanded], .agent)")].find((b) => b.querySelector(".name"))?.innerText ?? ""`);
+  if (free) await press(`[...document.querySelectorAll("button:not([aria-expanded], .agent)")].find((b) => b.querySelector(".name"))`);
+  const opened = await until(() => chrome.run(`JSON.stringify(window.looked)`), (x) => x !== '["b3"]', 3000);
+  check("a press on work without a task opens its agent", opened === '["b3","f1"]', [free, opened]);
   check("a check that ran is one band of light", await until(() => inside(`Boolean(document.querySelector(".band"))`), Boolean, 40_000));
   check("and the light goes away", !(await until(() => inside(`Boolean(document.querySelector(".band"))`), (b) => !b, 4000)));
 

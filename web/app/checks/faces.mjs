@@ -81,7 +81,7 @@ try {
   let t;
   // ---- It draws ----
   const own = await put(face(`const { me, live, view } = useThing(); const [n, set] = useState(0);
-    return <div><style>{".big { font-size: 20px }"}</style><h1 className="big">{me.data.title} v{me.version}</h1><p>{live.doing ?? "quiet"} · {view.w} px</p><button onClick={() => set(n + 1)}>pressed {n}</button></div>;`), { id: "own" });
+    return <div><style>{".big { font-size: 20px }"}</style><h1 className="big">{me.data.title} v{me.version}</h1><p>{live.doing ?? "quiet"} · {view.w} px</p><p id="mark">marked</p><button onClick={() => set(n + 1)}>pressed {n}</button></div>;`), { id: "own" });
   const none = await put(null, { id: "none", goal: "A list of what is known" });
   await things.define({ kind: "box", actions: ["stop"], face: face(`const { world, me } = useThing(); return <section><b>{me.data.title} holds {world.length}</b>{world.map((t) => <Thing key={t.id} id={t.id} />)}</section>;`) });
   await things.define({ kind: "twin", actions: [] });
@@ -100,6 +100,8 @@ try {
     await chrome.click(at.x, at.y);
     t = await says("pressed 1");
     await check("a press reaches it", t.includes("pressed 1"), t);
+    const kept = (await chrome.frames(`document.getElementById("mark")?.innerText`)).join();
+    await check("an element keeps its id, and is drawn", /^marked/.test(kept), kept);
     things.setLive("own", { doing: "Reading the code" });
     t = await says("Reading the code");
     await check("what happens now reaches it", t.includes("Reading the code"), t);
@@ -354,6 +356,16 @@ try {
     t = await says("painted");
     const on = await until(shown, (v) => v[0]?.[1] === 255);
     await check("a face draws on a canvas, and it is seen", t.includes("painted 100x50 255") && on[0]?.[0] === 100 && on[0]?.[1] === 255 && on[0]?.[2] === 0, { t, on });
+  });
+
+  await part("drawing resized", async () => {
+    // The width of a card is known a moment after its first drawing, while its canvas is on its way.
+    const id = await put(face(`const [w, set] = useState(100), [said, say] = useState("waiting"); useEffect(() => set(300), []);
+      return <div><canvas width={w} height={50} onReady={(e) => { const c = (e.target as any).getContext("2d"); c.fillRect(0, 0, c.canvas.width, 50); say("ready " + c.canvas.width); }} /><p>{said}</p></div>;`));
+    await open(id);
+    t = await says("ready");
+    const wide = await until(async () => (await shown())[0]?.[0], (v) => v === 300);
+    await check("a canvas that grows while it is handed over has its new size", wide === 300, { t, wide });
   });
 
   await part("drawing broken", async () => {
