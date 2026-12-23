@@ -43,7 +43,7 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, estimate: "about a minute", report: null,
+    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null,
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
   assert.deepEqual(events, [{ type: "crew" }], "the event carries no words");
@@ -135,6 +135,52 @@ try {
     answered(`n${i}`, true);
   }
   assert.deepEqual(await checks(), { run: 7, failed: 1, last_failed: false });
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- Talk: what reached it by SendMessage, what it said after, and what the person wrote ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-talk-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-t.meta.json"), JSON.stringify({ description: "Talk" }));
+  const add = (rec) => fs.appendFileSync(path.join(sub, "agent-t.jsonl"), `${JSON.stringify(rec)}\n`);
+  const origin = { kind: "coordinator" };
+  // The two shapes Claude Code writes: a record of its own, and while the agent works an attachment.
+  const woken = (s, words) => add({ ...hears(s, `The coordinator sent a message while you were working:\n${words}\n\nAddress this before completing your current task.`), isMeta: true, origin });
+  const queued = (s, words) => add({ type: "attachment", timestamp: stamp(s), attachment: { type: "queued_command", prompt: words, origin, isMeta: true } });
+  let wrote = [];
+  const its = createCrew({ session: () => "s1", claudeDir: at, wrote: (id) => (id === "t" ? wrote : []) });
+  const agent = async () => (await its.list())[0];
+  const wrote_at = (s, text) => wrote.push({ text, ts: stamp(s) });
+
+  add(hears(0, "Do the thing."));
+  add(says(1, [{ type: "text", text: "All done." }], { stop_reason: "end_turn" }));
+  assert.equal((await agent()).state, "done");
+  wrote_at(2, "which  colour?");
+  assert.deepEqual((await agent()).talk, [{ at: stamp(2), words: "which  colour?", said: "", from: "you", delivered: false }], "on its way");
+  woken(3, "which colour?");
+  let a = await agent();
+  assert.deepEqual([a.state, a.report], ["working", null], "a message wakes an ended agent");
+  assert.deepEqual(a.talk, [{ at: stamp(3), words: "which  colour?", said: "", from: "you", delivered: true }]);
+  add(says(4, [{ type: "text", text: "Blue." }]));
+  assert.equal((await agent()).talk[0].said, "Blue.");
+  queued(5, "Also check the tests.");
+  add({ type: "attachment", timestamp: stamp(5), attachment: { type: "queued_command", prompt: "a task ended", origin: { kind: "task-notification" } } });
+  add(says(6, [{ type: "text", text: "Checking." }]));
+  for (let i = 0; i < 5; i++) add(says(7 + i, [{ type: "text", text: `step ${i}` }]));
+  add(says(20, [use("SubagentHandback", { message: "Tests pass." })]));
+  a = await agent();
+  assert.deepEqual(a.talk.map((t) => [t.from, t.words, t.said]), [["you", "which  colour?", "Blue."], ["copilot", "Also check the tests.", "Checking.\n\nstep 4\n\nTests pass."]]);
+
+  // Only the last few, each cut short. The same words again count only once they arrive again.
+  wrote_at(30, "which colour?");
+  assert.deepEqual((await agent()).talk.at(-1), { at: stamp(30), words: "which colour?", said: "", from: "you", delivered: false });
+  for (let i = 0; i < 8; i++) queued(40 + i, `${i} ${"x".repeat(9000)}`);
+  a = await agent();
+  assert.equal(a.talk.length, 5);
+  assert.ok(a.talk.every((t) => t.words.length <= 2000));
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }

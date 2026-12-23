@@ -23,7 +23,7 @@ const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelP
 const expiresAt = Date.now() + 600_000;
 const person = (id, role) => ({ id, name: id, role, kind: "human", auth: "automagik-id", expiresAt });
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner"), ["b".repeat(32)]: person("visitor", "collaborator") }));
-fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [], conversation_id: "s1", hc_id: "t0c" }));
+fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [], conversation_id: "s1" }));
 const owner = { cookie: `void_session=${"a".repeat(32)}` }, visitor = { cookie: `void_session=${"b".repeat(32)}` };
 
 // A crew of one, with a secret in its words, and an `hc` that knows one terminal.
@@ -34,7 +34,7 @@ fs.writeFileSync(path.join(sub, "agent-a1.meta.json"), JSON.stringify({ descript
 fs.writeFileSync(path.join(sub, "agent-a1.jsonl"), `${JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { stop_reason: "tool_use", content: [{ type: "text", text: SECRET }] } })}\n`);
 const bin = path.join(dir, ".local", "bin");
 fs.mkdirSync(bin, { recursive: true });
-fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\n[ "$1" = ls ] && echo '${JSON.stringify({ terminals: [{ address: "t01", name: `term ${SECRET}`, state: "live", status: "working", cwd: "/made/up/site" }, { address: "t0c", name: "void-copilot-claude", state: "live", status: "working" }] })}' && exit 0\nexit 1\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\n[ "$1" = ls ] && echo '${JSON.stringify({ terminals: [{ address: "t01", name: `term ${SECRET}`, state: "live", status: "working", cwd: "/made/up/site" }] })}' && exit 0\nexit 1\n`, { mode: 0o755 });
 
 const running = [];
 async function until(what, get, ms = 15_000) {
@@ -160,8 +160,6 @@ try {
   const board = await copilot("void_view", { op: "thing_get", params: { kind: "task" } });
   assert.equal(board.things.find((t) => t.id === "t-agent").live.agents[0].id, "a1");
   assert.ok(Array.isArray(board.shown_by[0].live.stale));
-  const free = await until("the terminals on no task", async () => (await get("/api/things", owner)).live.work?.agents.some((a) => a.id === "t01") && (await get("/api/things", owner)).live.work.agents);
-  assert.ok(!free.some((a) => a.id === "t0c"), "the copilot's own terminal stands as other work");
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);
   assert.equal((await get("/api/plugins", owner)).plugins.find((p) => p.id === "work-board").enabled, true);

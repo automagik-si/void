@@ -125,6 +125,7 @@ const crew = createCrew({
   session: () => { const s = copilotManager.getState(); return s?.id === "claude" ? s.conversation_id || null : null; },
   claudeDir: CLAUDE_DIR,
   estimates,
+  wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
   ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
   onEvent: (evt) => { broadcastMatrixEvent(evt); void pluginHost?.refresh(); },
 });
@@ -178,13 +179,8 @@ pluginHost = await createPluginHost({
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
-/** hc's terminals, with the copilot's own marked: it is the one who looks, not other work. */
-async function terminalStates() {
-  const own = copilotManager.getState()?.hc_id, rows = await readHcTerminalStates();
-  return rows?.map((t) => (t.id === own ? { ...t, own: true } : t)) ?? null;
-}
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, terminals: terminalStates, watched: () => listConnectedUiClients().length > 0 });
+if (!practice) void pluginHost.bring({ things, crew, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
 
 function kernelSyncGet(endpoint) {
   try {
@@ -2097,10 +2093,18 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/api/copilot/message" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
+        let agent = null;
+        if (body.agent != null) { // words for one of the crew: the owner's only
+          if (!isOwner) return ownerOnly();
+          agent = (await crew.list()).find((a) => a.id === body.agent);
+          if (!agent) return Response.json({ ok: false, error: "no_such_agent", message: "This agent is not in the list any more." }, { status: 404, headers: corsHeaders });
+        }
         const out = copilotManager.sendHumanMessage(body.text, {
           ownerName: human?.name || OWNER_NAME,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
+          agent,
         });
+        if (agent) await crew.list(); // the panels hear that the words are on their way
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot" && req.method === "DELETE") {

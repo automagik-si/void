@@ -184,12 +184,11 @@ export default function Face() {
     );
   };
 
-  const nextList = (large: number) => (next.length > 0 || large === 0) && (
+  const nextList = (large: number) => next.length > 0 && (
     <section>
       <h2>Next</h2>
       {large > 0 && <ol className="list">{next.slice(0, large).map((t, i) => <li key={t.id} className="big" style={tint(t)}><p className="by">{project(t)}<Crew t={t} /></p><button {...press(t)}><Name text={t.title} size={sizeOf(t.title, main, [54, 40, 32][i]!)} /></button>{open === t.id && <Details t={t} />}</li>)}</ol>}
       <ol className="list">{next.slice(large, nexts).map((t, i) => row(t, { lead: i + 1 + large }))}</ol>
-      {!next.length && <p className="more">Nothing is planned.</p>}
       {more(next.length - nexts)}
     </section>
   );
@@ -204,7 +203,7 @@ export default function Face() {
             return (
               <li key={t.id} className="ask" style={tint(t)}>
                 <p className="by">{project(t)}{text !== t.title && <span>{t.title}</span>}<Crew t={t} /></p>
-                <button {...press(t)}><Name text={text} size={sizeOf(text, askWide, first.length === 1 ? 58 : first.length < 3 ? (wall ? 34 : 42) : wall ? 30 : 31, wall ? 24 : 26)} /></button>
+                <button {...press(t)}><Name text={text} size={sizeOf(text, askWide, first.length === 1 ? (w >= 1240 ? 58 : 44) : first.length < 3 ? (wall ? 34 : 42) : wall ? 30 : 31, wall ? 24 : 26)} /></button>
                 {recommend && <p className="advice"><span>I would say</span> {recommend}</p>}
                 {others.length > 0 && <p className="others">{recommend ? "Or: " : ""}{others.join(" / ")}</p>}
                 {open === t.id && <Details t={t} />}
@@ -214,9 +213,26 @@ export default function Face() {
           {calm.length > 0 && <><h2 className="calm">No hurry, {calm.length}</h2><ul className={!wall && w >= 1000 ? "list half" : "list"}>{calm.map((t) => row(t, { under: t.ask?.recommend && <em>I would say {t.ask.recommend}</em> }))}</ul></>}
         </section>
       );
-  const held = (stuck.length > 0 || side === 3) && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em>{t.state === "now" ? t.note || `Its agent ${t.live!.state === "failed" ? "stopped with an error" : "stopped"}${ago(t.live!.ended_at)}` : t.note ? `Waits for ${t.note.replace(/^(waits?|waiting) for /i, "")}` : "Waits, and nobody wrote down for what"}</em> }))}</ul>{!stuck.length && <p className="more">Nothing is stuck.</p>}</section>;
-  const laters = <section><h2>Later{later.length > 0 && `, ${later.length}`}</h2>{brief ? <p className="brief">{groups.map(([name, some]) => <span key={name} style={{ "--h": hue(name) ?? undefined } as object}><b className="project">{name || "Others"}</b>{some.length}</span>)}</p> : groups.map(([name, some]) => <ul key={name} className="list small">{some.slice(0, few).map((t, i) => row(t, { above: some[i - 1] }))}{some.length > few && <li><span className="row"><b className="project same">{name}</b><span className="more">and {some.length - few} more</span></span></li>}</ul>)}{!later.length && <p className="more">No ideas are waiting.</p>}</section>;
-  const finished = <section><h2>{fresh.length || !past.length ? `Done today${fresh.length ? `, ${fresh.length}` : ""}` : "Done before today"}</h2><ul className="list small done">{past.slice(0, dones).map((t, i, some) => row(t, { above: some[i - 1], lead: !t.done_at ? "" : isToday(t) ? clock(t.done_at) : new Date(t.done_at).toLocaleDateString([], { weekday: "short" }) }))}</ul>{past.length ? more(past.length - dones) : <p className="more">Nothing yet.</p>}</section>;
+  const held = stuck.length > 0 && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em>{t.state === "now" ? t.note || `Its agent ${t.live!.state === "failed" ? "stopped with an error" : "stopped"}${ago(t.live!.ended_at)}` : t.note ? `Waits for ${t.note.replace(/^(waits?|waiting) for /i, "")}` : "Waits, and nobody wrote down for what"}</em> }))}</ul></section>;
+  const laters = later.length > 0 && <section><h2>Later, {later.length}</h2>{brief ? <p className="brief">{groups.map(([name, some]) => <span key={name} style={{ "--h": hue(name) ?? undefined } as object}><b className="project">{name || "Others"}</b>{some.length}</span>)}</p> : groups.map(([name, some]) => <ul key={name} className="list small">{some.slice(0, few).map((t, i) => row(t, { above: some[i - 1] }))}{some.length > few && <li><span className="row"><b className="project same">{name}</b><span className="more">and {some.length - few} more</span></span></li>}</ul>)}</section>;
+  const finished = past.length > 0 && <section><h2>{fresh.length ? `Done today, ${fresh.length}` : "Done before today"}</h2><ul className="list small done">{past.slice(0, dones).map((t, i, some) => row(t, { above: some[i - 1], lead: !t.done_at ? "" : isToday(t) ? clock(t.done_at) : new Date(t.done_at).toLocaleDateString([], { weekday: "short" }) }))}</ul>{more(past.length - dones)}</section>;
+
+  // A column with nothing in it is left out, so that it takes no room.
+  const lead = [
+    side === 1 && working,
+    idle && all.length > 0 && <p key="nobody" className="nobody">Nobody is working right now.</p>,
+    !all.length && idle && <section key="empty"><Name text="Nothing on the board" size={sizeOf("Nothing on the board", main, 62)} /><p className="doing">Say in the chat what you want done, and it will stand here.</p></section>,
+    idle && nextList(you.length ? 1 : 3),
+    held,
+    !idle && cols < 3 && nextList(0),
+  ];
+  const middle = !idle && cols === 3 && nextList(0), split = (idle || side > 1) && cols === 3;
+  const [one, two, three] = side === 3 ? [1.15, 1.15, 2] : cols === 3 ? [48, 27, split ? 52 : 25] : [1.5, 1, 1];
+  const columns = [
+    { fr: one, column: lead.some(Boolean) && <div key="lead">{lead}</div> },
+    { fr: two, column: middle && <div key="next">{middle}</div> },
+    { fr: three, column: (laters || finished) && <div key="past" className={split ? "split" : ""}>{laters}{finished}</div> },
+  ].filter((c) => c.column);
 
   return (
     <main className={`${view.day ? "day" : "night"}${view.still ? " still" : ""}`} style={{ "--gap": `${gap}px`, "--col": `${Math.min(6.5, Math.max(2, ...all.map((t) => (t.project ?? "").length * 0.56 + 0.2)))}em`, padding: `20px ${pad}px 28px` } as object} aria-label={me.data.title ?? "Work"}>
@@ -224,21 +240,7 @@ export default function Face() {
       {!wall && asks}
       {wall && <div className="wall">{asks}{working || <p className="nobody">Nobody is working right now.</p>}<div>{held}{nextList(0)}{laters}{finished}</div></div>}
       {side > 1 && working}
-      {!wall && <div className={`cols c${side === 3 ? "4" : cols}`}>
-        <div>
-          {side === 1 && working}
-          {idle && all.length > 0 && <p className="nobody">Nobody is working right now.</p>}
-          {!all.length && idle && <section><Name text="Nothing on the board" size={sizeOf("Nothing on the board", main, 62)} /><p className="doing">Say in the chat what you want done, and it will stand here.</p></section>}
-          {idle && nextList(you.length ? 1 : 3)}
-          {held}
-          {!idle && cols < 3 && nextList(0)}
-        </div>
-        {!idle && cols === 3 && <div>{nextList(0)}</div>}
-        {all.length > 0 && <div className={(idle || side > 1) && cols === 3 ? "split" : ""}>
-          {laters}
-          {finished}
-        </div>}
-      </div>}
+      {!wall && <div className={`cols c${side === 3 ? "4" : cols}`} style={cols > 1 ? { gridTemplateColumns: columns.map((c) => `minmax(0, ${c.fr}fr)`).join(" ") } : undefined}>{columns.map((c) => c.column)}</div>}
     </main>
   );
 }
@@ -254,9 +256,8 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 5px; borde
 .list { list-style: none; margin: 0; padding: 0; }
 .cols { display: grid; gap: 44px var(--gap); align-items: start; }
 .cols > div { min-width: 0; }
-.c2 { grid-template-columns: 1.5fr 1fr; } .c3 { grid-template-columns: 48fr 27fr 25fr; }
-.c4 { grid-template-columns: 1.15fr 1.15fr 2fr; column-gap: 40px; } .c4 .row { font-size: 17px; }
-.c3 > .split { grid-column: 2 / 4; } .split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; } .split > section + section { margin: 0; }
+.c4 { column-gap: 40px; } .c4 .row { font-size: 17px; }
+.split { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 40px; } .split > section + section { margin: 0; }
 
 .name { position: relative; display: grid; width: fit-content; max-width: 100%; font-weight: 640; line-height: 1.06; letter-spacing: -.026em; }
 .name > span { grid-area: 1 / 1; padding: .12em .14em .16em; margin: -.12em -.14em -.08em; }

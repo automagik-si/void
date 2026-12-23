@@ -69,4 +69,20 @@ describe("the crew card", () => {
     const [asks] = crewOf([], [purpose("c", "waiting", { question: "Which one?" })], now);
     expect(renderToStaticMarkup(createElement(PeekView, { ship: asks!, onClose: () => {} }))).toContain("cr-controls");
   });
+
+  test("the panel has a conversation with an agent: a named field, what is on its way, what came back", () => {
+    const talk = [
+      { at: ago(3), words: "which <colour>?", said: "**Blue**. <script>x()</script>", from: "you" as const, delivered: true },
+      { at: ago(2), words: "Check it", said: "", from: "copilot" as const, delivered: true },
+      { at: ago(1), words: "and now?", said: "", from: "you" as const, delivered: false },
+    ];
+    const html = renderToStaticMarkup(createElement(PeekView, { ship: crewOf([agent("a", "working", { talk })], [], now)[0]!, onClose: () => {} }));
+    for (const part of ["Talk to Agent a<input", ">Send</button>", "You · delivered", "Your copilot · delivered", "You · on its way", "which &lt;colour&gt;?", "Blue"]) expect(html).toContain(part);
+    expect(html).not.toContain("<script>x()");
+    // An answer that is also the report is shown once, in the conversation.
+    const answered = crewOf([agent("b", "done", { report: "Blue it is.", talk: [{ ...talk[0]!, said: "Blue it is." }] })], [], now)[0]!;
+    expect(renderToStaticMarkup(createElement(PeekView, { ship: answered, onClose: () => {} }))).not.toContain("Its report");
+    const [p] = crewOf([], [purpose("c", "working")], now);
+    expect(renderToStaticMarkup(createElement(PeekView, { ship: p!, onClose: () => {} }))).not.toContain("Talk to");
+  });
 });

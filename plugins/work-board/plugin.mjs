@@ -5,7 +5,7 @@
  * Live, never written to the world:
  *   live[task]  { agents }: the crew agents and `hc` terminals its `agent` names, one or a list (id, exact title or
  *               terminal address, or { id, as } to give it a short name)
- *   live.work   { agents: at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
+ *   live.work   { agents: the copilot's subagents at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
 const STATES = ["you", "now", "waiting", "next", "later", "done"];
@@ -60,13 +60,7 @@ export function createLive({ now = Date.now } = {}) {
       if (state === "now" && !names.length) stale.push({ id: task.id, why: "no agent is named" });
       else if (state === "now" && !atWork) stale.push({ id: task.id, why: doubts.join("; ") });
     }
-    out.work = {
-      agents: [
-        ...agents.filter((a) => AT_WORK.has(a.state) && !named.has(a.id)).map(ofAgent),
-        ...(terminals ?? []).filter((t) => t.state === "working" && !t.own && !named.has(t.id)).map(ofTerminal),
-      ],
-      stale,
-    };
+    out.work = { agents: agents.filter((a) => AT_WORK.has(a.state) && !named.has(a.id)).map(ofAgent), stale };
     return out;
   };
 }

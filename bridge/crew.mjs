@@ -15,6 +15,12 @@ const QUIET = 5 * 60_000; // working, but nothing written for this long
 const AGAIN = 1000; // never read more often
 const TICK = 10_000; // another session, a new folder, an agent going quiet: nothing on disk says these
 const MAX_REPORT = 8000;
+const TALK = 5; // exchanges a panel shows
+const HEARD = 20; // messages remembered, so that what the person wrote is found again
+const WORDS = 2000; // of each message, and of each thing said after it
+// Claude Code puts its own words around a message that reaches an agent.
+const WRAP = /^The coordinator sent a message[^\n]*\n|\n\nAddress this before completing your current task\.\s*$/g;
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 // A command that runs tests or checks, where a command starts: reading a test file is not one.
 const CHECK = /(?:^|[;&|(\n]|\b(?:bunx|npx|timeout \d+)\b|\b[A-Z_]+=\S*)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:test|typecheck)\b|(?:bun|node)(?: run| test)? +[^;&|\n]*?(?:\.test\.[cm]?[jt]sx?|checks\/\S+\.mjs)|cargo (?:test|clippy|check)\b|tsc\b|pytest\b|go test\b|(?:(?:ba)?sh )?\S*(?:chk|pii-check)\.sh\b)/;
@@ -36,11 +42,22 @@ export function previewOf(text, ownPorts = []) {
   return found;
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
-  const { type, timestamp: at, message } = record;
+  const { type, timestamp: at, message, attachment } = record;
+  const goOn = () => { a.end = null; a.report = null; a.reopened = true; };
+  // Sent by SendMessage: while it works as an attachment, and otherwise as a record of its own.
+  const sent = type === "attachment" && attachment?.type === "queued_command" && attachment.origin?.kind === "coordinator" ? attachment.prompt
+    : type === "user" && record.origin?.kind === "coordinator" ? message?.content : null;
+  if (sent) {
+    const text = typeof sent === "string" ? sent : sent.map((b) => b.text || "").join("");
+    a.heard = [...a.heard, { at, words: text.replace(WRAP, "").slice(0, WORDS), said: [] }].slice(-HEARD);
+    a.last_at = at || a.last_at;
+    if (a.end) goOn(); // it was given more to do
+    return;
+  }
   if ((type !== "assistant" && type !== "user") || record.isMeta || !message) return;
   a.started_at ||= at || null;
   if (at && a.last_at) a.active += Math.min(Math.max(0, Date.parse(at) - Date.parse(a.last_at)), GAP_CAP_MS); // as estimate.mjs counts it
@@ -48,7 +65,13 @@ function take(a, record, ownPorts) {
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
   const said = (text) => { a.preview_url = previewOf(text, ownPorts) || a.preview_url; };
   const end = (state) => { a.end = { state, at }; a.doing = ""; };
-  const goOn = () => { a.end = null; a.report = null; a.reopened = true; };
+  // What it says after a message: the first words, which answer it, and the latest.
+  const answer = (text) => {
+    const said = a.heard.at(-1)?.said;
+    if (!said || !String(text ?? "").trim()) return;
+    said.push(String(text).slice(0, WORDS));
+    if (said.length > 3) said.splice(1, 1);
+  };
   if (type === "user") {
     for (const b of blocks) {
       if (b.type === "tool_result") {
@@ -72,6 +95,7 @@ function take(a, record, ownPorts) {
     if (b.type === "text" && b.text?.trim()) {
       a.words = b.text;
       said(b.text);
+      answer(b.text);
       if (record.isApiErrorMessage) end("failed");
       else if (message.stop_reason === "end_turn") end("done");
     } else if (b.type === "tool_use") {
@@ -79,10 +103,12 @@ function take(a, record, ownPorts) {
       if (b.name === "SubagentHandback") { // its last words, handed to whoever sent it
         a.report = String(input.message ?? "");
         said(a.report);
+        answer(a.report);
         end("done");
         continue;
       }
       if (a.end) goOn();
+      if (b.name === "SendMessage") answer(input.message);
       a.tool_calls++;
       a.doing = clip(input.description || formatToolLabel(b.name, input).label, 80);
       if (b.name === "Bash" && !input.run_in_background && CHECK.test(String(input.command ?? ""))) a.checking.add(b.id);
@@ -110,11 +136,25 @@ async function readAdded(file, a, ownPorts) {
       if (end < 0) continue;
       for (const line of data.subarray(0, end).toString("utf8").split("\n")) {
         // Most of the bulk is records of requests: those are not even parsed.
-        if (!line.includes('"type":"assistant"') && !line.includes('"type":"user"')) continue;
+        if (!line.includes('"type":"assistant"') && !line.includes('"type":"user"') && !line.includes('"type":"queued_command"')) continue;
         try { take(a, JSON.parse(line), ownPorts); } catch {} // one odd line must not lose the rest
       }
     }
   } finally { await handle.close(); }
+}
+
+/** The last exchanges: what reached it, and what the person wrote that has not reached it yet. */
+function talkOf(heard, wrote) {
+  const talk = heard.map((h) => ({ at: h.at, words: h.words, said: h.said.join("\n\n"), from: "copilot", delivered: true }));
+  const full = heard.length >= HEARD;
+  for (const { text, ts } of wrote) {
+    const words = oneLine(text).slice(0, WORDS);
+    const found = talk.find((t) => t.from === "copilot" && t.delivered && Date.parse(t.at) >= Date.parse(ts) - 1000
+      && (oneLine(t.words) === words || oneLine(t.words).endsWith(`]: ${words}`)));
+    if (found) Object.assign(found, { from: "you", words: text.slice(0, WORDS) });
+    else if (!full || Date.parse(ts) >= Date.parse(heard[0].at)) talk.push({ at: ts, words: text.slice(0, WORDS), said: "", from: "you", delivered: false });
+  }
+  return talk.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-TALK);
 }
 
 export function createCrew({
@@ -122,6 +162,7 @@ export function createCrew({
   claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
   ownPorts = [], // Void's own: never shown as a preview
   estimates = null, // bridge/estimate.mjs, when there is one
+  wrote = () => [], // (agent id) => what the person wrote to it: [{ text, ts }]
   onEvent = () => {},
   now = Date.now,
 }) {
@@ -165,7 +206,7 @@ export function createCrew({
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
       doing: end ? "" : a.doing, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
-      preview_url: a.preview_url, checks: { ...a.checks }, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
+      preview_url: a.preview_url, checks: { ...a.checks }, talk: talkOf(a.heard, wrote(id)), estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active }) ?? null; } catch {}

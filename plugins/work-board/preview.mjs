@@ -64,6 +64,9 @@ const SETS = {
   day: DAY,
   empty: { tasks: [], agents: [] },
   rest: { agents: [], tasks: [job("Arca", "Install the new machine", "", { ...terminal("r1", "infra / 1", "done"), terminal: true, as: "Installer" }, { ...terminal("r2", "indexer", "working"), terminal: true }, agent("a9", "Notes of the install", { state: "done", ended_at: ago(5) }))] },
+  // As the board mostly is: a handful of tasks on a card about as wide as an upright window.
+  small: { agents: DAY.agents, tasks: DAY.tasks.filter((t) => !(t.state === "later" && t.project === "Void" && !/^(Rooms|Quieter)/.test(t.title))) },
+  few: { agents: [], tasks: DAY.tasks.slice(0, 2).concat(DAY.tasks[4]) },
   one: { tasks: [DAY.tasks[1]], agents: [] },
   idle: { tasks: DAY.tasks.filter((t) => !["now", "you"].includes(t.state)), agents: [] },
   sixty: {

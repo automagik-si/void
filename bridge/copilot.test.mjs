@@ -84,6 +84,13 @@ try {
   mgr.sendHumanMessage("troca pro claude por favor", { ownerName: "Captain" });
   assert.equal(mgr.getState().conversation_id, "agy-session-001");
 
+  // Words for one of the crew go to the copilot as such, and stay the person's words in the chat.
+  const agent = { id: "a1b2", title: "Fix [the] sign-in (web)]:\nnow" };
+  const forIt = mgr.sendHumanMessage("/stop and tell me", { ownerName: "Captain", agent });
+  assert.equal(fake.turns.at(-1), "[Void · Captain → agent Fix the sign-in web : now (a1b2)]: /stop and tell me");
+  assert.deepEqual([forIt.message.text, forIt.message.to], ["/stop and tell me", agent]);
+  assert.deepEqual(mgr.getState().messages.at(-1).to, agent);
+
   // 2. Copilot calls eject (including agy-doctor alias match!)
   assert.equal(mgr.matchesActor(mgr.getState(), "agy-doctor"), true);
   assert.equal(mgr.matchesActor(mgr.getState(), "copilot-antigravity"), true);

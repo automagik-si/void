@@ -14,7 +14,10 @@ export type Agent = {
   id: string; title: string; type: string | null; model: string | null; state: string; started_at: string; ended_at: string | null; last_at: string;
   doing: string; tool_calls: number; steps: Step[]; preview_url: string | null; estimate: Estimate | null; report: string | null;
   checks?: { run: number; failed: number; last_failed: boolean };
+  talk?: Exchange[];
 };
+/** What reached an agent by message, or is on its way, and what it said after. */
+export type Exchange = { at: string; words: string; said: string; from: "you" | "copilot"; delivered: boolean };
 export type Purpose = {
   id: string; goal: string; title?: string; status: string; stage?: string; doing?: string; question?: string; result?: string;
   checks?: { done: number; total: number; failed: number } | null;
@@ -50,12 +53,12 @@ const modelName = (id: string) => {
 type Source = {
   key: string; id: string; purpose: boolean; state: string; name: string; on: string; steps: Step[]; model: string; kind: string; color: string | null;
   program: string; started: string | undefined; ended: string | null | undefined; url: string | null; estimate: Estimate | null; report: string; question: string;
-  checks: Purpose["checks"];
+  checks: Purpose["checks"]; talk: Exchange[];
 };
 const ofAgent = (a: Agent): Source => ({
   key: `agent:${a.id}`, id: a.id, purpose: false, state: a.state, name: a.title, on: a.doing, steps: a.steps, model: modelName(a.model || ""), kind: a.type || "",
   color: null, // the copilot's own crew wears its colours
-  program: "claude", started: a.started_at, ended: a.ended_at, url: a.preview_url, estimate: a.estimate, report: a.report || "", question: "", checks: null,
+  program: "claude", started: a.started_at, ended: a.ended_at, url: a.preview_url, estimate: a.estimate, report: a.report || "", question: "", checks: null, talk: a.talk ?? [],
 });
 function ofPurpose(p: Purpose): Source {
   const state = p.stage === "checking" && !RUNNING.has(p.status) ? "checking" : p.status;
@@ -69,7 +72,7 @@ function ofPurpose(p: Purpose): Source {
     color: /^#[0-9a-f]{3,8}$/i.test(p.agent?.color ?? "") ? p.agent!.color! : "#8a8f9e",
     program: p.agent?.id === "codex" ? "codex" : "claude",
     started: state === "idea" ? undefined : p.started_at || p.created_at, ended: p.ended_at, url: null, estimate: null,
-    report: p.result || "", question: state === "waiting" ? p.question || "" : "", checks: state === "checking" ? p.checks : null,
+    report: p.result || "", question: state === "waiting" ? p.question || "" : "", checks: state === "checking" ? p.checks : null, talk: [],
   };
 }
 
@@ -136,6 +139,58 @@ export function CrewView({ title, crew, note = "", open, onOpen, ref }: {
   );
 }
 
+/** The conversation with one agent. The words go to the copilot, which passes them on. */
+function Talk({ ship }: { ship: Ship }) {
+  const [words, setWords] = useState("");
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState("");
+  const last = useRef<HTMLLIElement>(null);
+  const news = JSON.stringify(ship.talk.at(-1) ?? null);
+  const seen = useRef(news);
+  useEffect(() => {
+    if (seen.current !== news) last.current?.scrollIntoView({ block: "nearest" });
+    seen.current = news;
+  }, [news]);
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const text = words.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setFailed("");
+    try {
+      const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, agent: ship.id }) });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.message || (r.status === 403 ? "Only the owner can talk to agents." : "It was not sent."));
+      setWords("");
+      await readAgents();
+    } catch (err) { setFailed(err instanceof Error && err.message ? err.message : "It was not sent."); }
+    setSending(false);
+  }
+  return (
+    <section className="cr-talk">
+      {ship.talk.length > 0 && (
+        <ol aria-live="polite">
+          {ship.talk.map((t, i) => (
+            <li key={`${t.at}:${i}`} ref={i === ship.talk.length - 1 ? last : null}>
+              <p className="cr-about">{t.from === "you" ? "You" : "Your copilot"} · {t.delivered ? "delivered" : "on its way"}</p>
+              <p className="cr-words">{t.words}</p>
+              {t.said && <div className="vc cr-said"><PlainMarkdown text={t.said} /></div>}
+            </li>
+          ))}
+        </ol>
+      )}
+      <form onSubmit={send}>
+        <label>
+          Talk to {ship.name}
+          <input value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />
+        </label>
+        <button type="submit" disabled={sending || !words.trim()}>Send</button>
+      </form>
+      {failed && <p className="cr-failed" role="alert">{failed}</p>}
+    </section>
+  );
+}
+
 const MARKS: Record<string, [string, string]> = { done: ["✓", "Done"], active: ["●", "In progress"], todo: ["○", "To do"] };
 
 /** The panel's words and page. Everything an agent wrote goes in as text or markdown, never as HTML. */
@@ -160,7 +215,8 @@ export function PeekView({ ship, onClose, controls }: { ship: Ship; onClose: () 
           </section>
         )}
         {ship.on && !ship.question && <section><h3>Now</h3><p>{ship.on}</p></section>}
-        {ship.report && <section><h3>Its report</h3><div className="vc"><PlainMarkdown text={ship.report} /></div></section>}
+        {ship.report && !ship.talk.at(-1)?.said.includes(ship.report) && <section><h3>Its report</h3><div className="vc"><PlainMarkdown text={ship.report} /></div></section>}
+        {!ship.purpose && <Talk key={ship.id} ship={ship} />}
       </aside>
       {ship.url && <div className="cr-stage"><LivePage url={ship.url} title={ship.name} /></div>}
     </div>

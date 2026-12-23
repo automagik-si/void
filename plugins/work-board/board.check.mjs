@@ -38,7 +38,7 @@ try {
   check("a check that ran is one band of light", await until(() => inside(`Boolean(document.querySelector(".band"))`), Boolean, 40_000));
   check("and the light goes away", !(await until(() => inside(`Boolean(document.querySelector(".band"))`), (b) => !b, 4000)));
 
-  for (const set of ["sixty", "full", "one", "empty", "idle"]) for (const w of [560, 900, 1600]) {
+  for (const set of ["sixty", "full", "small", "few", "one", "empty", "idle"]) for (const w of [560, 900, 1050, 1600]) {
     await open(set, w);
     const wrong = await inside(`JSON.stringify({ wide: [...document.querySelectorAll("main *")].filter((e) => !e.matches(".band") && e.getBoundingClientRect().right > innerWidth + 1).length, small: [...document.querySelectorAll("main *")].filter((e) => e.innerText && parseFloat(getComputedStyle(e).fontSize) < 15).length, note: document.querySelector(".note").textContent })`);
     check(`${set} fits in ${w}, with nothing under 15 px`, wrong === '{"wide":0,"small":0,"note":""}', wrong);
@@ -52,6 +52,13 @@ try {
   await open("full", 1700);
   const soft = await inside(`JSON.stringify([...document.querySelectorAll(".soft")].map((e) => e.textContent))`);
   check("only a name with steps or an estimate has a soft end", soft === '["The work board on the canvas","Backups que voltam sozinhos depois de uma queda"]', soft);
+  t = await open("few", 1050);
+  check("an empty part takes no room", !/Stuck|Later|Done|Nothing/.test(t), t);
+  const used = await inside(`(() => { const c = document.querySelector(".cols"); return c.lastElementChild.getBoundingClientRect().right / c.getBoundingClientRect().right; })()`);
+  check("nor does an empty column", used > 0.99, used);
+  await open("small", 1050);
+  const large = await inside(`parseFloat(getComputedStyle(document.querySelector(".you .name")).fontSize)`);
+  check("on a card about 1050 wide one question does not fill the window", large <= 44, large);
   t = await open("rest");
   const said = await inside(`JSON.stringify([...document.querySelectorAll(".agent")].map((b) => [b.innerText.trim(), b.getAttribute("aria-label")]))`);
   check("a terminal is called by its short name and rests; only a subagent finishes", /Installer resting/.test(said) && !/infra/.test(said + t) && /Notes of the install finished/.test(said) && (said.match(/finished/g) ?? []).length === 2 && !/Its agent finished/.test(t), [said, t]);

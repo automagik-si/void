@@ -15,7 +15,7 @@ import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
 import { registry, reply } from "./registry";
 
-type Message = { id: string; from: "human" | "copilot"; author?: string; text: string };
+type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string } };
 type ChatState = { host: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
 type Stored = Card & { by?: { name?: string; color?: string } | null };
 type Placed = Box & { el: HTMLElement; title: string };
@@ -196,8 +196,9 @@ function Canvas({ cards: all, look, ready, pen }: ReturnType<typeof useCanvas>) 
     )), world);
 }
 
-const Line = memo(function Line({ from, author, text, streaming = false }: { from: string; author: string; text: string; streaming?: boolean }) {
-  if (from === "human") return <div className="vc-line human">{text}</div>;
+const Line = memo(function Line({ from, author, text, to, streaming = false }: { from: string; author: string; text: string; to?: string; streaming?: boolean }) {
+  // What was written for one of the agents says so.
+  if (from === "human") return <div className="vc-line human">{to && <span className="vc-to">To {to}</span>}{text}</div>;
   const { prose, patches } = readReply(text, streaming);
   const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
   if (!prose && !drawn.length) return null;
@@ -283,7 +284,7 @@ function App() {
           {first > 0 && (
             <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
           )}
-          {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} />)}
+          {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} to={m.to?.title} />)}
           {chat.streaming && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
         </div>,
         chat.host,

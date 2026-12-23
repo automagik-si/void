@@ -268,8 +268,8 @@ export function createCopilotManager({
     return true;
   }
 
-  function addHumanMessage(cur, { id, text, ownerName }) {
-    const msg = { id, from: "human", author: ownerName, text, ts: new Date().toISOString() };
+  function addHumanMessage(cur, { id, text, ownerName, to = null }) {
+    const msg = { id, from: "human", author: ownerName, text, ts: new Date().toISOString(), ...(to && { to }) };
     cur.messages = [...(cur.messages || []), msg].slice(-60);
     writeState(cur);
     onEvent({ type: "copilot_message", message: msg, session: cur });
@@ -693,19 +693,22 @@ export function createCopilotManager({
     return { ok: true, message: msg, session: cur };
   }
 
-  function sendHumanMessage(text, { ownerName = "Captain" } = {}) {
+  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. */
+  function sendHumanMessage(text, { ownerName = "Captain", agent = null } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
     if (!clean) return { ok: false, status: 400, error: "text_required" };
     if (cur.transport !== "terminal") useTerminal(cur);
     const id = `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const msg = addHumanMessage(cur, { id, text: clean, ownerName });
+    const msg = addHumanMessage(cur, { id, text: clean, ownerName, to: agent && { id: agent.id, title: agent.title } });
 
-    // In a real session a slash command is a command, so it goes in exactly as typed.
-    const isCommand = /^\/[a-z]/i.test(clean);
+    // In a real session a slash command is a command, so it goes in exactly as typed. Not one meant for an agent.
+    const isCommand = !agent && /^\/[a-z]/i.test(clean);
+    // A title is free text: it must not end the header early.
+    const who = agent ? `${ownerName} → agent ${agent.title.replace(/[[\]()\s]+/g, " ").trim()} (${agent.id})` : ownerName;
     // The config lets a restarted bridge attach to, or resume, this conversation.
-    const r = stream.sendTurn(isCommand ? clean : `[Void · ${ownerName}]: ${clean}`, streamConfig(cur));
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}`, streamConfig(cur));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }
 

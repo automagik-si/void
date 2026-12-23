@@ -12,7 +12,9 @@ const port = 27000 + Math.floor(Math.random() * 10000);
 const here = `http://127.0.0.1:${port}`;
 const sid = "accesstest00000000000000000000001";
 const owner = { id: "owner", name: "Captain", role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 };
-fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ [sid]: owner }));
+const guestSid = "accesstest00000000000000000000002";
+const guest = { ...owner, id: "guest", name: "Guest", role: "collaborator" };
+fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ [sid]: owner, [guestSid]: guest }));
 
 const kernel = Bun.serve({
   hostname: "127.0.0.1", port: 0,
@@ -85,12 +87,19 @@ try {
   assert.equal(sent.message.sender_id, owner.id);
   const chat = await (await send("/chat", signedIn, {}, "GET")).json();
   assert.deepEqual(chat.messages, [sent.message]);
-  assert.deepEqual(chat.people.map(person => person.id), [owner.id]);
+  assert.deepEqual(chat.people.map(person => person.id), [owner.id, guest.id]);
   const task = await (await send("/chat", signedIn, { channel: "plans", text: "/task Review notes" })).json();
   const plans = await (await send("/chat?channel=plans", signedIn, {}, "GET")).json();
   assert.deepEqual(plans.messages, [task.message]);
   assert.equal(task.task.title, "Review notes");
   assert.deepEqual(plans.tasks, [task.task]);
+
+  // Only the owner talks to the copilot's agents, and only to one it has
+  const forAgent = { text: "hello", agent: "a1b2" };
+  const refused = await send("/api/copilot/message", { cookie: `void_session=${guestSid}` }, forAgent);
+  assert.deepEqual([refused.status, (await refused.json()).error], [403, "owner_only"]);
+  const unknown = await send("/api/copilot/message", signedIn, forAgent);
+  assert.deepEqual([unknown.status, (await unknown.json()).error], [404, "no_such_agent"]);
 
   // 2. Scripts need a login, and run as the person who signed in
   const code = { code: "return world.me", author: "someone-else" };
