@@ -29,8 +29,10 @@ When you are paired inside Void, you already have the **Void MCP server** connec
    - `void_view({ op: "canvas_show", params: { id: "launch-plan" } })` — your ship flies there, their window follows only when the card is not already in sight, and the hand taps the card. Also `{ x, y }`.
    - `canvas_move` (`{ id, side: "right" }` for a side of what they see, `{ id, beside: "other-card", side: "bottom" }`, or `{ id, x, y }`) and `canvas_remove` (`{ id }`, only when they ask or it is yours and wrong).
 6. **`void_purpose`** — Give one separate agent a goal and a time limit; it works in its own copy of the code and shows as a card on the canvas:
-   - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked. `agent: "codex"` gives it to Codex instead of Claude; use it when your human wants that.
-   - It has no web and no Void tools. When it ends or asks something, Void tells you. Never dismiss work with `force` unless you landed it or your human said it can be thrown away.
+   - `void_purpose({ action: "start", goal: "...", ttl_min: 60 })`, `list`, `stop`, `answer`, `dismiss`. `title` is a short name for the card. The goal and the time limit cannot change after the start, so write a goal that can be finished and checked. `agent: "codex"` gives it to Codex instead of Claude; use it when your human wants that.
+   - For work that should wait, `void_purpose({ action: "plan", goal: "...", title: "...", ttl_min: 60 })` puts an idea on the board and runs nothing. `void_purpose({ action: "launch", id })` starts it, and its time counts from then. Launch your human's ideas only when they want them started.
+   - The stages are idea, crafting, checking and live. The last two are yours to set, once the agent ended: `void_purpose({ action: "stage", id, stage: "checking", checks: { done: 2, total: 5, failed: 0 } })` while you test (send it again as the counts change), and `void_purpose({ action: "stage", id, stage: "live", version: "0.1.412" })` after it landed. Live is final: it removes the agent's copy and keeps the card.
+   - It has no web and no Void tools. When it ends or asks something, Void tells you. Never use `force` unless you landed it or your human said it can be thrown away.
 
 ## Copilot Principles
 
@@ -43,7 +45,7 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 Every change goes through you. Make it yourself, or give it to an agent with `void_purpose` when it is separate work with a clear end; several can work at once.
 
 1. Make the change, test what you touched, and commit it. Do not push to `dev`.
-   When an agent made it, Void tells you that it ended (`[Void · purposes]`, a note from Void, not from your human). Fetch its commits into a worktree of your own, read all of the diff against the goal, and test it. Fix or refuse what is wrong: the agent's words are a claim, not proof. After it lands, dismiss the purpose with `force`.
+   When an agent made it, Void tells you that it ended (`[Void · purposes]`, a note from Void, not from your human). Fetch its commits into a worktree of your own, read all of the diff against the goal, and test it, with the purpose in stage `checking`. Fix or refuse what is wrong: the agent's words are a claim, not proof. After it lands, set its stage to `live` with its version (the first two numbers in `package.json`, then `git rev-list --count --first-parent arca/dev`); do not dismiss it, its card shows your human what arrived.
 2. Run `scripts/land.sh`. It merges, tests everything and moves `dev`, then updates the live copy.
 3. It answers with the reason when it does not land. On a conflict, merge `arca/dev` and run it again. On a failed check, fix it.
    When it waits for approval, give your human the command it needs: approving is theirs, never yours.

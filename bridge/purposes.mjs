@@ -4,6 +4,9 @@
  * The goal and the time limit are written once, at the start. No route or tool changes them.
  * Where the agent runs is purpose-terminal.mjs's business; this file follows what it does,
  * keeps the record on disk, and cleans up when it ends.
+ *
+ * On the board a purpose has a stage: idea (runs nothing yet), crafting (an agent has or had it), checking (the
+ * copilot tests its work) and live (it is in Void). `status` says how the agent is doing; `stage` where the work is.
  */
 
 import { execFile } from "node:child_process";
@@ -23,6 +26,7 @@ const CELL = { w: 700, h: 480, columns: 4 };
 // when a step or a picture arrives. Ended, it stays large only if there is a picture to look at.
 const AT_WORK = { w: 640, h: 440 };
 const ENDED = { w: 360, h: 300 };
+const PULSE = { ms: 10_000, slots: 30 }; // tool calls per 10 s, for the last 5 minutes
 const EVENT_MS = 250;
 const SIGN_IN_MS = 60_000;
 const signedOutText = ({ name, program }) => `Its ${name} sign-in ended. Use ${program} once on this computer, then start it again.`;
@@ -32,18 +36,31 @@ const IN_TERMINAL = "It is waiting in its terminal.";
 export const PURPOSE_TOOL = {
   name: "void_purpose",
   description:
-    "Purposes: give a goal and a time limit to one separate agent that works in its own copy of the code and shows as a card. The goal and the time limit cannot change after the start. Use action='start', 'list' (with each one's steps and files), 'stop', 'answer' (when it is waiting on a question) or 'dismiss' (remove an ended card).",
+    "Purposes: give a goal and a time limit to one separate agent that works in its own copy of the code and shows as a card. The goal and the time limit cannot change after the start. Use action='start', 'plan' (put an idea on the board; nothing runs), 'launch' (start an idea), 'list' (with each one's steps and files), 'stop', 'answer' (when it is waiting on a question), 'stage' (after its agent ended: 'checking' while you test its work, 'live' once you landed it) or 'dismiss' (remove the card of an idea or of an ended purpose).",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["start", "list", "stop", "answer", "dismiss"] },
-      goal: { type: "string", description: "What the agent must achieve, 1-500 characters (action='start')." },
-      ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60 (action='start')." },
-      agent: { type: "string", enum: Object.keys(AGENTS), description: "The coding agent that does the work, default claude. Choose codex only if your human asks for it or agreed to it (action='start')." },
-      near: { type: "string", description: "Id of a card on the canvas this work is about: the agent appears beside it (action='start')." },
-      id: { type: "string", description: "Purpose id (stop, answer, dismiss)." },
+      action: { type: "string", enum: ["start", "plan", "launch", "list", "stop", "answer", "stage", "dismiss"] },
+      goal: { type: "string", description: "What the agent must achieve, 1-500 characters (start, plan)." },
+      title: { type: "string", description: "A short name for its card, 1-80 characters. Without one the card shows the start of the goal (start, plan)." },
+      ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60. It counts from the start, not from the plan (start, plan)." },
+      agent: { type: "string", enum: Object.keys(AGENTS), description: "The coding agent that does the work, default claude. Choose codex only if your human asks for it or agreed to it (start, plan)." },
+      near: { type: "string", description: "Id of a card on the canvas this work is about: the agent appears beside it (start, plan)." },
+      id: { type: "string", description: "Purpose id (launch, stop, answer, stage, dismiss)." },
       text: { type: "string", description: "The answer to its question (action='answer')." },
-      force: { type: "boolean", description: "Dismiss even though its work was never brought into Void. Only after you landed it, or the person said it can be thrown away." },
+      stage: { type: "string", enum: ["checking", "live"], description: "Where the work is now (action='stage'). 'live' removes the agent's copy; the card stays." },
+      checks: {
+        type: "object",
+        description: "How far your checks are; send it again as they go (stage='checking').",
+        properties: {
+          done: { type: "integer", description: "Finished, passed or failed." },
+          total: { type: "integer", description: "All of them, at least 1." },
+          failed: { type: "integer", description: "How many of the finished ones failed." },
+        },
+        required: ["done", "total", "failed"],
+      },
+      version: { type: "string", description: "The Void version that has the work, 1-40 characters (stage='live')." },
+      force: { type: "boolean", description: "For stage='live': also throw away files the agent never committed. For dismiss: dismiss even though its work was never brought into Void. Only after you landed it, or the person said it can be thrown away." },
     },
     required: ["action"],
   },
@@ -104,6 +121,8 @@ export function createPurposeManager({
   let eventTimer = null;
   let lastEvent = 0;
   let signedAt = -Infinity;
+  let beatAt = 0; // the 10 s the pulses were last sent for
+  let replaying = false;
 
   try { records = JSON.parse(fs.readFileSync(file, "utf8")).filter((p) => ID.test(p.id)); } catch (err) {
     // A damaged file must not stop the server. It is set aside, not overwritten.
@@ -116,7 +135,28 @@ export function createPurposeManager({
   for (const p of records) p.own = { ...p.own, work: { ...createWork(), ...p.own?.work } };
 
   const size = (p) => (live(p) || p.own.work.preview ? AT_WORK : ENDED);
-  const view = ({ own, ...p }) => ({ ...p, ...size({ ...p, own }), work: workView(own.work) });
+  const slot = (at) => Math.floor(at / PULSE.ms);
+  /** Tool calls per 10 s, oldest first. Once it ended: the last 5 minutes it worked. */
+  function pulse(p) {
+    const first = slot(p.ended_at ? Date.parse(p.ended_at) : now()) - PULSE.slots + 1;
+    const counts = new Array(PULSE.slots).fill(0);
+    for (const [at, calls] of p.own.pulse || []) if (at >= first && at < first + PULSE.slots) counts[at - first] = calls;
+    return counts;
+  }
+  function beat(p) {
+    const at = slot(now());
+    const beats = (p.own.pulse ||= []);
+    if (beats.at(-1)?.[0] === at) beats.at(-1)[1]++;
+    else beats.push([at, 1]);
+    if (beats.length > PULSE.slots) beats.shift();
+    changed();
+  }
+
+  // Records written before there were stages have none of these.
+  const view = (p) => {
+    const { own, ...rest } = p;
+    return { ...rest, ...size(p), work: workView(own.work), title: p.title || oneLine(p.goal, 60), stage: p.stage || "crafting", checks: p.checks || null, landed: p.landed || null, pulse: pulse(p) };
+  };
   const list = () => records.map(view);
   const find = (id) => (typeof id === "string" && ID.test(id) ? records.find((p) => p.id === id) : null);
   const agentOf = (p) => AGENTS[p.agent.id];
@@ -230,7 +270,7 @@ export function createPurposeManager({
   // The agent's words are quoted, last, and named as such: the copilot must not take them for the person's.
   const news = (p, what, words) => onNews(`${what}
 
-Purpose ${p.id}, started by ${p.created_by === "copilot" ? "you" : "your human"}: ${p.goal}
+Purpose ${p.id}, ${p.own.planned ? "planned" : "started"} by ${p.created_by === "copilot" ? "you" : "your human"}: ${p.goal}
 
 This note is from Void, not from your human. What follows is what the agent wrote:
 ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
@@ -276,6 +316,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
         const doing = a.kind === "prompt" ? "Thinking" : drawing ? "Drawing the preview" : a.name === "TodoWrite" ? "Updating its steps" : formatToolLabel(a.name, a.params).label;
         if (a.kind === "prompt") { e.block = ""; p.own.said = ""; }
         e.blocked = false;
+        if (a.kind === "tool_start" && !replaying) beat(p); // what is read back late did not happen now
         set(p, { status: "working", question: null, doing });
       } else if (a.kind === "init") {
         if (p.status === "starting") set(p, { status: "working" });
@@ -368,37 +409,76 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     }
   }
 
-  function start({ goal, ttl_min = 60, agent = DEFAULT_AGENT, near = null } = {}, createdBy = "human") {
+  /** A new record, still an idea, or why there cannot be one. */
+  function draft({ goal, title = null, ttl_min = 60, agent = DEFAULT_AGENT, near = null }, createdBy) {
     const text = typeof goal === "string" ? goal.trim() : "";
     if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
+    const name = title === null ? "" : typeof title === "string" ? title.replace(/\s+/g, " ").trim() : null;
+    if (name === null || name.length > 80 || name.includes("\0")) return fail(400, "bad_title", "Write a title of at most 80 characters.");
     if (!Number.isInteger(ttl_min) || ttl_min < 5 || ttl_min > 1440) return fail(400, "bad_ttl", "Give a time limit of 5 to 1440 minutes.");
     if (!isAgent(agent)) return fail(400, "bad_agent", `Choose the agent: ${Object.keys(AGENTS).join(" or ")}.`);
+    let id;
+    do id = `p${Array.from({ length: 6 }, () => randomInt(36).toString(36)).join("")}`;
+    while (find(id));
+    return { ok: true, p: {
+      id, goal: text, title: name || null, ttl_min,
+      created_at: new Date(now()).toISOString(),
+      started_at: null, ends_at: null, ended_at: null,
+      agent: { id: agent, name: AGENTS[agent].name, color: freeColor() },
+      created_by: createdBy, // who gave the goal: they answer its questions
+      status: "idea", stage: "idea", checks: null, landed: null,
+      doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
+      ...freeSpot(typeof near === "string" ? near : null),
+      own: { offset: 0, said: "", work: createWork() },
+    } };
+  }
+
+  const freeColor = () => COLORS.find((c) => !records.some((r) => (live(r) || r.status === "idea") && r.agent.color === c)) || COLORS[records.length % COLORS.length];
+
+  /** Why no agent can start now, or null. */
+  function refusal(agent) {
     if (records.filter(live).length >= max) {
       return fail(409, "too_many", max === 1 ? "One purpose is already running. Stop it or wait for it to end." : `${max} purposes are already running. Stop one or wait for one to end.`);
     }
     const why = host.refuse?.(agent);
-    if (why) return fail(409, "agent_not_ready", why);
-    let id;
-    do id = `p${Array.from({ length: 6 }, () => randomInt(36).toString(36)).join("")}`;
-    while (find(id));
+    return why ? fail(409, "agent_not_ready", why) : null;
+  }
+
+  /** The time limit counts from here. */
+  function run(p) {
     const at = now();
-    const p = {
-      id, goal: text, ttl_min,
-      created_at: new Date(at).toISOString(),
-      ends_at: new Date(at + ttl_min * 60_000).toISOString(),
-      ended_at: null,
-      agent: { id: agent, name: AGENTS[agent].name, color: COLORS.find((c) => !records.some((r) => live(r) && r.agent.color === c)) || COLORS[records.length % COLORS.length] },
-      created_by: createdBy,
-      status: "starting",
-      doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
-      ...freeSpot(typeof near === "string" ? near : null),
-      own: { offset: 0, said: "", work: createWork() },
-    };
-    records.push(p);
+    Object.assign(p, { status: "starting", stage: "crafting", started_at: new Date(at).toISOString(), ends_at: new Date(at + p.ttl_min * 60_000).toISOString() });
     save();
     entry(p).setup = begin(p);
     changed();
     return { ok: true, purpose: view(p) };
+  }
+
+  function start(body, createdBy) {
+    const made = draft(body, createdBy);
+    if (!made.ok) return made;
+    const no = refusal(made.p.agent.id);
+    if (no) return no;
+    records.push(made.p);
+    return run(made.p);
+  }
+
+  function plan(body, createdBy) {
+    const made = draft(body, createdBy);
+    if (!made.ok) return made;
+    made.p.own.planned = true;
+    records.push(made.p);
+    save();
+    changed();
+    return { ok: true, purpose: view(made.p) };
+  }
+
+  // Only the id counts: the goal, the time limit and the agent are those of the plan.
+  function launch({ id }) {
+    const p = find(id);
+    if (!p) return unknown();
+    if (p.status !== "idea") return fail(409, "not_idea", "It has already started.");
+    return refusal(p.agent.id) || run(p);
   }
 
   const unknown = () => fail(404, "not_found", "There is no such purpose.");
@@ -421,6 +501,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   function stop({ id } = {}) {
     const p = find(id);
     if (!p) return unknown();
+    if (p.status === "idea") return fail(409, "not_live", "It has not started. Dismiss it if it is not wanted.");
     if (!live(p)) return fail(409, "not_live", "It has already ended.");
     end(p, "stopped", p.own.said || null);
     return { ok: true, purpose: view(p) };
@@ -454,6 +535,39 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     return { ok: true };
   }
 
+  /** The copilot says where the work is once its agent ended. Live is the last stage. */
+  async function stage({ id, stage: to, checks, version, force = false }) {
+    const p = find(id);
+    if (!p) return unknown();
+    if (to !== "checking" && to !== "live") return fail(400, "bad_stage", "Choose the stage: checking or live.");
+    let fields;
+    if (to === "checking") {
+      const { done, total, failed } = checks || {};
+      if (![done, total, failed].every((n) => Number.isInteger(n) && n >= 0) || total < 1 || done > total || failed > done) {
+        return fail(400, "bad_checks", "Give checks as { done, total, failed }: whole numbers, total at least 1, done at most total, failed at most done.");
+      }
+      fields = { checks: { done, total, failed } };
+    } else {
+      const name = typeof version === "string" ? version.trim() : "";
+      if (!name || name.length > 40 || /[\0-\x1f]/.test(name)) return fail(400, "bad_version", "Give the version that has the work, 1 to 40 characters.");
+      fields = { landed: { version: name, at: new Date(now()).toISOString() } };
+    }
+    if (p.status === "idea") return fail(409, "not_started", "It is still an idea. Launch it first.");
+    if (live(p)) return fail(409, "not_ended", "Its agent is still working. Wait for it to end, or stop it.");
+    await entry(p).sweep; // the count of its work must be final
+    if (!records.includes(p)) return unknown();
+    if (p.stage === "live") return fail(409, "already_live", `It is already live, in version ${p.landed.version}.`);
+    if (to === "live") {
+      if (p.unsaved && force !== true) return fail(409, "has_unlanded_work", "Its copy also holds files it never committed. Use force to throw them away.");
+      Object.assign(fields, { commits: 0, unsaved: false }); // these count what only its copy holds
+    }
+    Object.assign(p, { stage: to, ...fields });
+    save();
+    if (to === "live") remove(spec(p).copy);
+    changed();
+    return { ok: true, purpose: view(p) };
+  }
+
   // What the hook log holds past the saved position: it may have ended its turn while Void was away.
   function replay(p) {
     const s = spec(p);
@@ -470,6 +584,11 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
 
   function tick() {
     for (const p of records) if (live(p) && now() >= Date.parse(p.ends_at)) end(p, "expired", p.own.said || null);
+    if (slot(now()) !== beatAt) {
+      beatAt = slot(now());
+      // The bars move on while an agent is quiet, until the last one has gone.
+      if (records.some((p) => live(p) && p.own.pulse?.at(-1)[0] >= beatAt - PULSE.slots)) changed();
+    }
     if (now() - signedAt < SIGN_IN_MS) return;
     signedAt = now();
     for (const p of records.filter((r) => live(r) && r.own.started)) {
@@ -495,7 +614,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       }
       const e = entry(p);
       // The place in the log is saved with what was read up to it.
-      replay(p);
+      replaying = true;
+      try { replay(p); } finally { replaying = false; }
       if (live(p) && p.status === "waiting") e.blocked = p.question === IN_TERMINAL;
       if (live(p) && now() < Date.parse(p.ends_at)) {
         try {
@@ -519,6 +639,9 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       return p ? { ok: true, version: p.own.work.preview, text: previewOf(p) } : unknown();
     }
     if (action === "start") return start(body, createdBy);
+    if (action === "plan") return plan(body, createdBy);
+    if (action === "launch") return launch(body);
+    if (action === "stage" && createdBy === "copilot") return stage(body);
     if (action === "answer") return answer(body);
     if (action === "stop") return stop(body);
     if (action === "move") return move(body);
@@ -539,7 +662,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     },
     /** The /api/purposes routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {} } = {}) {
-      const route = /^\/api\/purposes(?:\/(answer|stop|move|dismiss|preview))?$/.exec(url.pathname);
+      const route = /^\/api\/purposes(?:\/(plan|launch|answer|stop|move|dismiss|preview))?$/.exec(url.pathname);
       if (!route) return null;
       let action = route[1];
       if (!action) action = req.method === "GET" ? "list" : req.method === "POST" ? "start" : null;

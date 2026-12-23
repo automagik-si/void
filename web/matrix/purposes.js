@@ -153,7 +153,7 @@
 
   // ---- The page ----
   const LIVE = new Set(["starting", "working", "waiting"]);
-  const WORDS = { starting: "Starting", working: "Working", waiting: "Needs your answer", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
+  const WORDS = { idea: "Idea", starting: "Starting", working: "Working", waiting: "Needs your answer", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
   const COPILOT = "copilot";
   const FAR = 0.55;
   const STEP_ROWS = 6, FILE_ROWS = 3;
@@ -428,9 +428,9 @@
     parts.question.hidden = parts.answer.hidden = p.status !== "waiting";
     setText(parts.question, p.question || "");
     const lost = [p.commits > 0 ? `${p.commits} ${p.commits === 1 ? "change" : "changes"} not landed` : "", p.unsaved ? "unsaved files" : ""].filter(Boolean).join(", ");
-    parts.how.hidden = live;
-    if (!live) {
-      const ran = duration(Date.parse(p.ended_at) - Date.parse(p.created_at));
+    parts.how.hidden = live || p.status === "idea";
+    if (!parts.how.hidden) {
+      const ran = duration(Date.parse(p.ended_at) - Date.parse(p.started_at || p.created_at));
       setText(parts.how, `${WORDS[p.status] || p.status} after ${ran}${lost ? ` · ${lost}` : ""}`);
     }
     parts.result.hidden = live || !p.result || it.confirm === "dismiss";
@@ -568,7 +568,7 @@
     const { p, parts } = it;
     if (!LIVE.has(p.status)) return;
     const left = Date.parse(p.ends_at) - Date.now();
-    const total = Date.parse(p.ends_at) - Date.parse(p.created_at);
+    const total = Date.parse(p.ends_at) - Date.parse(p.started_at || p.created_at);
     parts.bar.style.transform = `scaleX(${clamp(num(left / total), 0, 1)})`;
     parts.time.classList.toggle("soon", left <= 5 * 60000);
     setText(parts.left, timeLeft(left));

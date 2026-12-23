@@ -138,7 +138,7 @@ try {
     assert.deepEqual([after.x, after.y], [1, 2]);
     assert.equal((await t.api("/api/purposes/stop", { id: "../../etc" })).error, "not_found");
     assert.equal((await t.api("/api/purposes/move", { id: before.id, x: "1", y: 2 })).error, "bad_position");
-    assert.deepEqual(PURPOSE_TOOL.inputSchema.properties.action.enum, ["start", "list", "stop", "answer", "dismiss"]);
+    assert.deepEqual(PURPOSE_TOOL.inputSchema.properties.action.enum, ["start", "plan", "launch", "list", "stop", "answer", "stage", "dismiss"]);
   }
 
   // 3. The limit on how many run at once; new cards take a free spot
@@ -687,7 +687,130 @@ esac
     assert.deepEqual([v.one().w, v.one().h], [360, 300]);
   }
 
-  console.log(canJail ? "purposes.test.mjs: all 15 suites passed" : "purposes.test.mjs: 14 suites passed, SKIPPED the jail: bwrap cannot run here");
+  // 16. An idea runs nothing until it is launched, and then it is the purpose that was planned
+  {
+    const t = setup();
+    assert.equal((await t.api("/api/purposes/plan", { goal: " " })).error, "bad_goal");
+    assert.equal((await t.api("/api/purposes/plan", { goal: "g", ttl_min: 1 })).error, "bad_ttl");
+    assert.equal((await t.api("/api/purposes/plan", { goal: "g", agent: "gemini" })).error, "bad_agent");
+    for (const title of [7, "x".repeat(81), "a\0b"]) assert.equal((await t.api("/api/purposes/plan", { goal: "g", title })).error, "bad_title");
+    const { purpose: idea } = await t.api("/api/purposes/plan", { goal: "Fix the typo", title: " The  typo ", agent: "codex", ttl_min: 30 });
+    assert.deepEqual([idea.status, idea.stage, idea.title, idea.agent.id, idea.ttl_min, idea.started_at, idea.ends_at, idea.checks, idea.landed],
+      ["idea", "idea", "The typo", "codex", 30, null, null, null, null]);
+    assert.deepEqual(idea.pulse, new Array(30).fill(0));
+    assert.deepEqual([idea.w, idea.h, idea.work.steps], [360, 300, []], "small until an agent works on it");
+    const { purpose: other } = await t.m.tool({ action: "plan", goal: "y".repeat(90) });
+    assert.deepEqual([other.created_by, other.title.length], ["copilot", 60], "without a title: the start of the goal");
+    assert.notDeepEqual([other.x, other.y], [idea.x, idea.y]);
+    assert.equal((await t.api("/api/purposes/stop", { id: idea.id })).error, "not_live");
+    assert.equal((await t.api("/api/purposes/answer", { id: idea.id, text: "x" })).error, "not_waiting");
+    assert.equal((await t.m.tool({ action: "stage", id: idea.id, stage: "live", version: "0.1.2" })).error, "not_started");
+    t.clock.at += 48 * 3600_000; // an idea has no end
+    t.m.tick();
+    await t.m.settled();
+    assert.deepEqual([t.host.terminals.length, fs.readdirSync(path.join(t.stateDir, "purposes")).length], [0, 0]);
+
+    const u = restart(t);
+    await u.m.settled();
+    assert.equal(u.one().status, "idea");
+    const r = await u.api("/api/purposes/launch", { id: idea.id, goal: "other", ttl_min: 1440, agent: "claude" });
+    assert.deepEqual([r.purpose.status, r.purpose.stage, r.purpose.goal, r.purpose.ttl_min, r.purpose.agent.id], ["starting", "crafting", "Fix the typo", 30, "codex"]);
+    assert.equal(Date.parse(r.purpose.ends_at), u.clock.at + 30 * 60_000, "the time counts from the start");
+    assert.equal(r.purpose.created_at, idea.created_at);
+    assert.deepEqual([r.purpose.w, r.purpose.h], [640, 440]);
+    assert.equal((await u.api("/api/purposes/launch", { id: idea.id })).error, "not_idea");
+    assert.equal((await u.m.tool({ action: "launch", id: other.id })).error, "too_many");
+    assert.equal((await u.api("/api/purposes/launch", { id: "pzzzzzz" })).error, "not_found");
+    await u.m.settled();
+    assert.deepEqual(u.host.started, [idea.id]);
+    await u.api("/api/purposes/stop", { id: idea.id });
+    u.host.refuse = () => "Claude is not signed in.";
+    assert.equal((await u.api("/api/purposes/launch", { id: other.id })).error, "agent_not_ready");
+    assert.equal(u.m.list()[1].status, "idea", "refused: still an idea");
+    assert.equal((await u.api("/api/purposes/dismiss", { id: other.id })).ok, true);
+  }
+
+  // 17. Checking and live: only the copilot says so, only after the end. A live card outlives its copy
+  {
+    const t = await started();
+    assert.equal(t.one().stage, "crafting");
+    const stage = (fields) => t.m.tool({ action: "stage", id: t.id, ...fields });
+    const checks = { done: 1, total: 3, failed: 0 };
+    assert.equal((await stage({ stage: "checking", checks })).error, "not_ended");
+    commit(t.copy());
+    fs.writeFileSync(path.join(t.copy(), "scratch"), "x");
+    turn(t.term, "Fixed.");
+    assert.equal(await t.api("/api/purposes/stage", { id: t.id, stage: "live", version: "0.1.2" }), null, "no route for the page");
+    for (const to of [undefined, "idea", "crafting", "done"]) assert.equal((await stage({ stage: to, checks, version: "1" })).error, "bad_stage");
+    for (const bad of [undefined, null, {}, { done: 1, total: 3 }, { done: 4, total: 3, failed: 0 }, { done: 1, total: 3, failed: 2 }, { done: -1, total: 3, failed: 0 }, { done: 0, total: 0, failed: 0 }, { done: "1", total: 3, failed: 0 }]) {
+      assert.equal((await stage({ stage: "checking", checks: bad })).error, "bad_checks");
+    }
+    let p = (await stage({ stage: "checking", checks: { ...checks, extra: "no" } })).purpose;
+    assert.deepEqual([p.stage, p.status, p.checks, p.commits, p.landed], ["checking", "done", checks, 1, null]);
+    p = (await stage({ stage: "checking", checks: { done: 3, total: 3, failed: 1 } })).purpose;
+    assert.equal(p.checks.failed, 1);
+
+    for (const version of [undefined, " ", 12, "x".repeat(41)]) assert.equal((await stage({ stage: "live", version })).error, "bad_version");
+    assert.equal((await stage({ stage: "live", version: "0.1.2" })).error, "has_unlanded_work", "files it never committed are not thrown away in silence");
+    assert.deepEqual([t.one().stage, fs.existsSync(t.copy())], ["checking", true]);
+    p = (await stage({ stage: "live", version: " 0.1.2 ", force: true })).purpose;
+    assert.deepEqual([p.stage, p.landed, p.commits, p.unsaved, p.result], ["live", { version: "0.1.2", at: new Date(t.clock.at).toISOString() }, 0, false, "Fixed."]);
+    assert.ok(!fs.existsSync(t.copy()));
+    assert.equal((await stage({ stage: "checking", checks })).error, "already_live");
+    const u = restart(t);
+    await u.m.settled();
+    assert.deepEqual([u.one().stage, u.one().landed], ["live", p.landed]);
+    assert.equal((await u.api("/api/purposes/dismiss", { id: t.id })).ok, true, "nothing left to lose");
+    assert.deepEqual(u.m.list(), []);
+  }
+
+  // 18. The pulse: tool calls per 10 s for the last 5 minutes, oldest first
+  {
+    const t = await started();
+    const call = (term, n) => { for (let i = 0; i < n; i++) term.rec("PreToolUse", { tool_use_id: `u${i}`, tool_name: "Bash", tool_input: { command: "same" } }); };
+    t.m.tick();
+    call(t.term, 3);
+    t.clock.at += 10_000;
+    call(t.term, 1);
+    assert.equal(t.one().pulse.length, 30);
+    assert.deepEqual(t.one().pulse.slice(-3), [0, 3, 1]);
+    await wait(300);
+    const sent = t.events.length;
+    t.m.tick();
+    await wait(300);
+    t.clock.at += 10_000; // it is quiet: the bars still move on
+    t.m.tick();
+    await wait(300);
+    assert.ok(t.events.length > sent);
+    assert.deepEqual(t.events.at(-1).purposes[0].pulse.slice(-3), [3, 1, 0]);
+
+    t.m.close();
+    call({ rec: (name, fields) => fs.appendFileSync(t.term.s.logPath, `${JSON.stringify({ hook_event_name: name, ...fields })}\n`) }, 5);
+    const u = restart(t);
+    await u.m.settled();
+    assert.deepEqual(u.one().pulse.slice(-3), [3, 1, 0], "kept over a restart, and what is read back late is not counted as now");
+    u.clock.at += 280_000;
+    assert.deepEqual([u.one().pulse[0], u.one().pulse.reduce((a, b) => a + b)], [1, 1]);
+    call(u.host.last(), 2);
+    await u.api("/api/purposes/stop", { id: t.id });
+    u.clock.at += 3600_000;
+    assert.equal(u.one().pulse.at(-1), 2, "after the end it stands still");
+  }
+
+  // 18. A record from before there were stages
+  {
+    const t = await started();
+    turn(t.term, "Fixed.");
+    await t.m.settled();
+    t.m.close();
+    const file = path.join(t.stateDir, "purposes.json");
+    const [{ title, stage, checks, landed, started_at, ...old }] = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify([old]));
+    const p = setup({ stateDir: t.stateDir, host: t.host, clock: t.clock }).one();
+    assert.deepEqual([p.title, p.stage, p.checks, p.landed, p.pulse.length], ["Fix the typo", "crafting", null, null, 30]);
+  }
+
+  console.log(canJail ? "purposes.test.mjs: all 19 suites passed" : "purposes.test.mjs: 18 suites passed, SKIPPED the jail: bwrap cannot run here");
 } finally {
   for (const m of managers) m.close();
   fs.rmSync(root, { recursive: true, force: true });

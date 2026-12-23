@@ -91,6 +91,17 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 **New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
 
+A purpose moves through four stages:
+
+| Stage | What it means | Who moves it there |
+|---|---|---|
+| `idea` | Planned. Nothing runs and no time passes. | you or your copilot (`plan`) |
+| `crafting` | An agent has it. The time limit counts from here. | you or your copilot (`launch`, or `start` without a plan) |
+| `checking` | The agent ended and the copilot tests its work: `checks` is `{ done, total, failed }`. | only your copilot (`stage`) |
+| `live` | It is in Void: `landed` is `{ version, at }`. Its copy is removed and its card stays until you dismiss it. | only your copilot (`stage`) |
+
+How the agent itself is doing (working, waiting, done, failed…) is its `status`. `POST /api/purposes/plan` takes `goal`, `title`, `agent` and `ttl_min`; `POST /api/purposes/launch` takes `id`. `GET /api/purposes` lists every purpose with its `title`, `stage`, `checks`, `landed` and `pulse`: its tool calls per 10 seconds, the last 30 counts, oldest first.
+
 - Each agent runs in its own Firecracker microVM, with its own disk, 4 GB of memory and no network card. It sees nothing of this computer or of other agents, and reaches only its own model's hosts (Anthropic's for Claude, `chatgpt.com` for Codex). It cannot browse the web or download anything.
 - `scripts/vm-setup.sh` makes the files the microVMs start from, without root. Until you run it, or without `/dev/kvm`, an agent runs in a bubblewrap jail instead: it writes only in its copy and does not see your home folder, but it can read this computer's system files.
 - It signs in with a copy of your Claude Code or Codex sign-in that cannot be renewed: it never gets the refresh token. A long purpose needs another session of the same program on the computer, such as your copilot, to keep that fresh.
