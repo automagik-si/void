@@ -35,7 +35,7 @@ Void replaces scattered chat tabs, hidden terminals, and static windows with one
 | [`kernel/`](./kernel) | Standalone Rust World Kernel (`void-kernel`): versioned objects, capability enforcement, actor-scoped projections, and order-invariant counterfactual branch forks (`[A,B,C] ≡ [C,B,A]`). |
 | [`world-model/`](./world-model) | Pluggable JEPA / Foresight interface + calibrated failure-inclusive baseline + strict rule-supremacy gate. |
 | [`bridge/`](./bridge) | Bun HTTP/HTTPS + Streamable HTTP MCP gateway (`void_view` screen-action bus with split `screen:*` vs `api_read:*` telemetry, reliable DM delivery, Automagik ID OIDC PKCE/EdDSA, native PTY WebSocket bridge). |
-| [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, 3-Future Fork Bench, live terminals, `<50ms` HMR). |
+| [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, Ctrl+K Workbench search, live terminals, `<50ms` HMR). |
 | [`web/app/`](./web/app) | The copilot chat and canvas: Streamdown for markdown, json-render for UI a copilot draws from its reply. `npm run web:build` writes it to `web/matrix/dist`. |
 | [`beings/`](./beings) | Portable Being card schema (`card.json` + ephemeral `runtime.json`) so agent identities outlive individual terminal sessions. |
 

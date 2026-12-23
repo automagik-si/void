@@ -23,7 +23,7 @@ const PRELUDE = `(() => {
   };
   let tick = null;
   const world = { me: op("me")() };
-  for (const name of ["sense", "fly", "follow", "dock", "talk", "dropArtifact", "fork", "defineType", "upsertObject",
+  for (const name of ["sense", "fly", "follow", "dock", "talk", "defineType", "upsertObject",
     "node", "setAppearance", "postMessage", "propose", "vote", "linkPeer"]) world[name] = op(name);
   world.on = (event, fn, opts) => {
     if (event !== "tick" || typeof fn !== "function") throw new Error("world.on supports ('tick', fn, { interval_ms })");

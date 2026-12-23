@@ -75,7 +75,7 @@ export interface GovernanceProposalSpec {
 
 export interface VoidWorldSDK {
   readonly me: string;
-  /** Read current world snapshot (`"world" | "actors" | "stations" | "artifacts" | "locks"`). */
+  /** Read current world snapshot (`"world" | "actors"`). */
   sense(scope?: string): Record<string, unknown>;
   /** Read the local Rust World Node manifest (identity, appearance, constitution, peers, objects, messages). */
   node(): Record<string, unknown>;
@@ -97,14 +97,10 @@ export interface VoidWorldSDK {
   fly(x: number, y: number, opts?: { pose?: string; status?: string; teleport?: boolean }): Record<string, unknown>;
   /** Follow another actor at an offset. */
   follow(targetActor: string, opts?: { dx?: number; dy?: number; pose?: string; status?: string }): Record<string, unknown>;
-  /** Dock at a named space/station. */
-  dock(stationId: string, opts?: { pose?: string; status?: string }): Record<string, unknown>;
+  /** Dock at a room anchor. */
+  dock(roomId: string, opts?: { pose?: string; status?: string }): Record<string, unknown>;
   /** Speak into the room or a DM thread. */
   talk(text: string, opts?: { room?: string; thread?: string; to?: string }): Record<string, unknown>;
-  /** Drop a spatial artifact beacon in the sky. */
-  dropArtifact(spec: { kind?: string; title: string; summary?: string; status?: string; url?: string }): Record<string, unknown>;
-  /** Run a zero-side-effect counterfactual decision fork in Rust `void-kernel`. */
-  fork(opts?: { decision?: string; seed?: number; dirty_files?: number; active_editors?: number; ci_green?: boolean }): Record<string, unknown>;
   /** Register a bounded reactive tick loop (`interval_ms >= 350`). */
   on(event: "tick", handler: (ctx: { tick: number; elapsed_ms: number }) => void, opts?: { interval_ms?: number }): void;
   /** Emit a structured log line into the script trace. */

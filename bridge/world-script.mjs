@@ -2,7 +2,7 @@
  * "Free the Model" — Sandboxed Reactive World Scripting Engine (`void_script`) + Replayable Traces
  *
  * Lets any agent or human script creative, reactive spatial behaviors inside Void
- * (wingman follow, patrol scouts, CI alerts, artifact beacons, counterfactual forks)
+ * (wingman follow, patrol scouts, CI alerts)
  * while logging every script execution + world delta as a structured JSONL trace
  * for World Simulator & JEPA analysis.
  *
@@ -100,8 +100,6 @@ export function createScriptEngine({
   flyActor,
   dockActor,
   talk,
-  dropArtifact,
-  runFork,
   defineType = () => ({ ok: false, error: "ontology_unavailable" }),
   upsertObject = () => ({ ok: false, error: "kernel_unavailable" }),
   getNodeInfo = () => ({ ok: false, error: "kernel_unavailable" }),
@@ -210,21 +208,13 @@ export function createScriptEngine({
           status: opts.status || `following ${target.name || targetActor}`,
         });
       },
-      dock: (stationId, opts = {}) => {
-        guardOp("dock", stationId);
-        return dockActor(author, stationId, opts);
+      dock: (roomId, opts = {}) => {
+        guardOp("dock", roomId);
+        return dockActor(author, roomId, opts);
       },
       talk: (text, opts = {}) => {
         guardOp("talk", String(text || "").slice(0, 60));
         return talk(author, String(text || ""), opts);
-      },
-      dropArtifact: (spec = {}) => {
-        guardOp("dropArtifact", spec.title || "");
-        return dropArtifact({ ...spec, author });
-      },
-      fork: (opts = {}) => {
-        guardOp("fork", opts.decision || "interrupt_human");
-        return runFork({ ...opts, actor_id: author });
       },
       defineType: (spec = {}) => {
         guardOp("defineType", spec.kind || "");

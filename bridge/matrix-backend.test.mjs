@@ -2,8 +2,7 @@
  * Isolated Void Bridge Backend Verification Suite (13/13)
  * - Uses an ephemeral tmpdir for VOID_STATE_DIR & VOID_BEINGS_DIR
  * - Mocks hc ping execution (zero real terminal calls, zero writes to live state)
- * - Verifies reliable DM delivery, room separation, attribution guards, activity snapshots,
- *   and standalone Rust `void-kernel` counterfactual fork integration.
+ * - Verifies reliable DM delivery, room separation, attribution guards and activity snapshots.
  */
 
 import assert from "node:assert/strict";
@@ -309,14 +308,7 @@ try {
     );
   }
 
-  // 13. Counterfactual fork bridges directly to standalone Rust `void-kernel`
-  const forkOut = backend.runThreeFutureFork({ seed: 20261220, stale: true, tight: true });
-  assert.equal(forkOut.ok, true);
-  assert.equal(forkOut.engine, "rust:void-kernel");
-  assert.equal(forkOut.order_invariant_check, true);
-  assert.equal(forkOut.branches.length, 3);
-
-  // 14. Per-session scoped MCP join/leave never touches global configs and removes ephemeral MCP guests
+  // 13. Per-session scoped MCP join/leave never touches global configs and removes ephemeral MCP guests
   const codexLaunch = backend.buildScopedMcpLaunch("codex", { actorId: "guest-1", mcpUrl: "http://127.0.0.1:7777/mcp" });
   assert.equal(codexLaunch.global_config_modified, false);
   assert.ok(codexLaunch.args.some((a) => a.includes("mcp_servers.void.url=")));
@@ -339,7 +331,7 @@ try {
   assert.equal(leftAlex.removed, false);
   assert.equal(leftAlex.actor.mcp_connected, false);
 
-  console.log("ALL VOID BRIDGE BACKEND TESTS PASSED (14/14)");
+  console.log("ALL VOID BRIDGE BACKEND TESTS PASSED (13/13)");
 } finally {
   unsub();
   backend.clearPendingTimersForTests();

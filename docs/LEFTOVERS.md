@@ -36,8 +36,6 @@ These rules win over the verdict in a row.
 **Decisions that affect several rows**
 
 - **DM support.** The bridge still writes Matrix messages after recording copilot replies. Two generated prompts name the hidden `void_chat` alias. Keep reply capture, identity checks and events if rooms go.
-- **Stations and forks.** The loaded command palette shares a file with Workbench shortcuts. It loads artifacts, polls stations and can request a kernel fork. Decide on these controls separately from Rust simulation.
-- **XR and federation.** The bridge routes have been removed. Kernel integration tests call the kernel directly.
 - **MCP compatibility.** Normal discovery lists seven tools. Dispatch also recognizes three compatibility aliases and five retired names that return an error. Practice exposes three tools separately. Check external clients before retiring public names or routes.
 
 ### Scope and method
@@ -60,9 +58,9 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 | `bridge/void-bridge.mjs:767-774,808-856,1596-1661` | Being lookup, client pet guesses, session identity and Matrix presence | B:1061 tool dispatch, 1610 initialize, 2844 kernel join. Copilot eject still matches actor.pet at 1155. | 123 | **keep** |
 | `bridge/auth.mjs:388,465,496,563,602,616,633,684,714,734` | Pet metadata in login, pairing and agent records | B:838,1614,1943 and M:138,162 read it. Migrate identity fallbacks first. | 10 | **keep** |
 | `bridge/matrix-backend.mjs:28,58-77,123-182,231-317` | Disk reader, paired identities, human presence and actor registry | B:169,770,1610,2027. Reads ~/.agents/beings or override, never automatically loads the repo examples. | 168 | **keep** |
-| `bridge/matrix-backend.mjs:78-82,85-122,318-324` | Seed and reload cards with pet, office_zone, runtime and home | M:121 startup and M:319 reload, B:2095, station-context.mjs:84. Check installed cards before changing fields. | 50 | **ask** |
+| `bridge/matrix-backend.mjs:78-82,85-122,318-324` | Seed and reload cards with pet, runtime and home | M:121 startup and M:319 reload, B:2095. Check installed cards before changing fields. | 50 | **ask** |
 | `bridge/void-bridge.mjs:2092-2097` | /api/beings and POST /api/beings/reload | No repo client. Confirm external card management. | 6 | **ask** |
-| `bridge/matrix-backend.mjs:183-230,327-332` | Office anchors, movement and default rooms including metal-river | B:263,1103,1218 and bridge/void-mcp-v2.test.mjs:62. Distinguish room IDs from metal sampling. | 54 | **ask** |
+| `bridge/matrix-backend.mjs:183-230,327-332` | Room anchors, movement and default rooms including metal-river | B:263,1103,1218 and bridge/void-mcp-v2.test.mjs:62. Distinguish room IDs from metal sampling. | 54 | **ask** |
 | `bridge/matrix-backend.mjs:1267-1299` | Scoped harness MCP launch options | scripts/void-join.mjs:40, M:1308,1319, B:2090 and matrix-backend.test.mjs:318. Check CLI users. | 33 | **ask** |
 | `bridge/void-bridge.mjs:2081-2091` | POST /api/matrix/leave and /api/mcp/join-config | scripts/void-join.mjs:48 calls leave but builds config locally. No join-config client found. | 11 | **ask** |
 | `bridge/matrix-backend.mjs:31,334-357,373-377,379-546,572-715,717-769,860-920` | Room and DM persistence, pair IDs, reply timers, hc prompts and unfocus | B:279,1330,1342,1505,2029,2037,2059. M:494,805 instruct agents to reply via void_chat. Decouple from copilot delivery first. | 456 | **ask** |
@@ -83,21 +81,18 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 | `bridge/void-bridge.mjs:785-806,891,1045,1061-1066,1676-1683,2752-2781,2785-2885` | GET, POST and DELETE /mcp, auth, SSE, dispatch and kernel registration | bridge/copilot.mjs:549 supplies the URL. B:1681 dispatches by name even for unlisted cases. | 169 | **keep** |
 | `bridge/void-bridge.mjs:1788-1805` | --stdio transport to the same dispatcher | No tracked launch found. Confirm locally configured clients. | 18 | **ask** |
 | `bridge/void-bridge.mjs:1672` | Initialization instructions lead with pilot movement and panels | B:1596 sends to normal MCP clients. Align with final tool list. | 1 | **ask** |
-| `bridge/void-bridge.mjs:892-918,1070-1095,1105-1136` | void_sense world, actors, viewport, screenshot and clients | bridge/copilot.mjs:515 and skills/void/SKILL.md:18–19. World embeds stations and artifacts at 1129–30. | 85 | **keep** |
-| `bridge/void-bridge.mjs:1096-1104` | void_sense stations, artifacts and rooms | B:901 advertises scopes. No explicit client for these scopes found. Coordinate default world output. | 9 | **ask** |
+| `bridge/void-bridge.mjs:892-918,1070-1095,1105-1136` | void_sense world, actors, viewport, screenshot and clients | bridge/copilot.mjs:515 and skills/void/SKILL.md:18–19. | 85 | **keep** |
 | `bridge/void-bridge.mjs:596-764` | X11 screenshot and window lookup | B:1076,1542. Separate capture path with no rpcVoid dependency. | 169 | **ask** |
 | `bridge/void-bridge.mjs:919-944,1137-1163` | void_pilot schema, inference and eject with handoff | bridge/copilot.mjs:518,567 and copilot.test.mjs:80. Retain eject when narrowing schema. | 53 | **keep** |
 | `bridge/void-bridge.mjs:1165-1278` | void_pilot where, follow, dock, fly_to and emote | skills/void/SKILL.md:20–21, B:1672. Confirm whether agent motion remains supported. | 114 | **ask** |
 | `bridge/void-bridge.mjs:945-969,1279-1281,1301-1328` | void_talk say and speak, copilot reply capture and voice | bridge/copilot.mjs:515, copilot-stream.mjs:395 and B:125. Matrix thread work split above. | 56 | **keep** |
 | `bridge/void-bridge.mjs:970-991,1345-1347` | void_view canvas, canvas_draw, canvas_show, canvas_move and canvas_remove | web/app/src/catalog.ts:60,67 and skills/void/SKILL.md:27–29. Canvas handles these before UI dispatch. | 25 | **keep** |
-| `bridge/void-bridge.mjs:1348-1366` | void_view read_state, frame_office, open_dm, close_dm, toggle_25d and drafts | B:979 schema and Matrix:1279–1320. World:292 still frames stations. Decide which operations to expose. | 19 | **ask** |
-| `bridge/matrix-backend.mjs:937` | toggle_fork allowed command | B:979 also lists it. Matrix:1281–90 targets absent cards. Drop corresponding enum entries and fake fixtures together. | 1 | **remove** |
+| `bridge/void-bridge.mjs:1348-1366` | void_view read_state, open_dm, close_dm, toggle_25d and drafts | B:979 schema and Matrix:1279–1320. | 19 | **keep** |
 | `bridge/matrix-backend.mjs:927-935,938-1102` | UI clients, command dispatch and acknowledgment timers | B:1079,1289,1350,1547,2002. Preserve for viewport reads and drafts while those remain. | 174 | **keep** |
 | `bridge/void-bridge.mjs:1995-1999` | POST /api/matrix/ui/ack | Matrix:1351 responds to commands. | 5 | **keep** |
 | `bridge/void-bridge.mjs:1992-1994,2000-2018` | GET /api/matrix/ui/clients and POST /api/matrix/ui | docs/ARCHITECTURE.md:52 documents POST. No direct app caller for either. MCP uses dispatchUiCommand directly. | 22 | **ask** |
 | `bridge/void-bridge.mjs:992-1023,1368-1410,1424-1426` | void_admin invites, people, pairing, spaces and telemetry | skills/void/SKILL.md:25 and bridge/copilot-stream.mjs:39. Separate task and simulator actions below. | 78 | **keep** |
 | `bridge/void-bridge.mjs:1411-1423,1519-1531` | task_add and task_done in void_admin and void_chat | B:1001 exposes tasks. No explicit tool consumer found. Same store as /chat, separate from purposes. | 26 | **ask** |
-| `bridge/void-bridge.mjs:1427-1440` | void_admin artifact_drop, artifact_list, artifact_resolve and fork | B:1001 advertises them. World:128,193 uses HTTP instead. Check MCP clients. | 14 | **ask** |
 | `bridge/void-bridge.mjs:1024-1043,1442-1455` | void_script run, list, stop and traces | bridge/copilot.mjs:515, skills/void/SKILL.md:23, bridge/access.test.mjs:83 and copilot-stream.mjs:38 label. Public SDK exists. | 34 | **ask** |
 | `bridge/void-bridge.mjs:1044,1067-1068` | void_purpose schema registration and call | bridge/purposes.mjs:38,307,666 and README.md:92. Used for purpose control and answers. | 3 | **keep** |
 | `bridge/void-bridge.mjs:888-889,1456-1469` | Unlisted void_state, void_scene, void_term, void_run and void_decide return retired_native_socket | No active caller found. B:1681 accepts old names. Cheap migration hint with zero socket I/O. | 16 | **keep** |
@@ -121,19 +116,13 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 
 | File and lines | What it does | Caller evidence and decision | Lines | Verdict |
 | --- | --- | --- | ---: | --- |
-| `bridge/station-context.mjs:1-148` | Group cards by room and office, sample Git status and compute collision radar | B:169 and bridge/world-sim-v2.test.mjs:36. Line 91 requires office data and home coordinates. | 148 | **ask** |
-| `bridge/void-bridge.mjs:167-170,2437-2439` | GET /api/world/stations and getLiveStations | World:365,417,420 refresh on mount and timer. B:226,1097,1129,1220,1428 use snapshots even without UI. | 7 | **ask** |
-| `bridge/world-artifacts.mjs:1-122` | Persist station beacons including fork summaries | B:183,281,1100,1428 and bridge/world-sim-v2.test.mjs:14. Separate from canvas cards. | 122 | **ask** |
-| `bridge/void-bridge.mjs:183-186,2440-2463` | GET and POST /api/world/artifacts and POST /api/world/artifacts/resolve | World:375 reads and :193 resolves. No direct POST creator found. B:1428 uses the store directly. | 28 | **ask** |
-| `bridge/void-bridge.mjs:172-181,2485-2496` | Contextual /api/sim/fork with station Git data | World:128 sends POST, X:380 references it, Matrix:1189 guards a missing panel. B:282,1437 also call the wrapper. | 22 | **ask** |
-| `bridge/matrix-backend.mjs:33-37,1558-1757` | runThreeFutureFork calls kernel HTTP then CLI, with a local JS simulation fallback | B:175 and bridge/matrix-backend.test.mjs:311. Confirm bridge simulation support independently of kernel forks. | 205 | **ask** |
 
 ## Federation and world scripts
 
 | File and lines | What it does | Caller evidence and decision | Lines | Verdict |
 | --- | --- | --- | ---: | --- |
 | `bridge/void-bridge.mjs:208-217,2098-2110` | Shared fetchJsonSafe and /api/kernel/* proxy | B:2853 registers beings with the kernel. World:385 fetches ontology. bridge/access.test.mjs:105–110 checks forwarding. | 23 | **keep** |
-| `bridge/void-bridge.mjs:188-206,222-283` | Script bindings for ontology, peer links, governance, flight, DMs, artifacts and forks | createScriptEngine B:222 used at 1445–48 and 2465–83. Removing HTTP federation wrappers leaves these bindings. | 81 | **ask** |
+| `bridge/void-bridge.mjs:188-206,222-283` | Script bindings for ontology, peer links, governance, flight and DMs | createScriptEngine B:222 used at 1445–48 and 2465–83. Removing HTTP federation wrappers leaves these bindings. | 81 | **keep** |
 | `bridge/void-bridge.mjs:2221-2229,2464-2484` | /api/sdk/void.d.ts, GET and POST /api/world/scripts, /api/world/scripts/stop and /api/world/traces | Federation:370,387, sdk/void.d.ts:5 and bridge/access.test.mjs:74–77. No app client for stop or traces found. | 30 | **ask** |
 | `bridge/world-script.mjs:1-352` | Script lifecycle, reactive ticks and trace log | B:222,1448,2469 and bridge/world-sim-v2.test.mjs:76. Confirm SDK and MCP support first. | 352 | **ask** |
 | `bridge/script-sandbox.mjs:1-125` | Isolated QuickJS worker and allowed operations | bridge/world-script.mjs:29,277. Keep isolation as long as scripts run. | 125 | **keep** |
@@ -194,10 +183,6 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 | `docs/DESIGN_SYSTEM.md:11` | Room pills and office framing as design requirements | No inbound reference found. Preserve typography and brand guidance including the pet logo restriction at 12. | 1 | **remove** |
 | `docs/P2P_ARCA.md:1-25` | Kernel node and governance reference | No inbound link found. bridge/federation.test.mjs:32 exercises real kernel nodes. | 25 | **keep** |
 | `docs/P2P_ARCA.md:26-66` | Mesh portals, treaties, governance and per-user VM vision | Reference only. Federation:194 is outside the loaded page and scripts/world-mesh-dev.sh:61 demonstrates direct links. Confirm roadmap. | 41 | **ask** |
-| `web/xr/index.html:114,117-118,143-147,273,283` | Missing /matrix/offices/places.js, signals.js and architecture.js plus scene wiring | B:1968 serves web/matrix, which has no offices directory. Static imports block module startup. Replace ship signal binding too if XR stays. | 10 | **remove** |
-| `web/xr/index.html:175,227-248,371-377,472,474` | Metal panel, mismatched flat fields and three-second polling | X:472,474 call refreshMetal, targeting B:2497. No other consumer of this panel. | 32 | **remove** |
-| `web/xr/index.html:93,176,249-266,378-387,440-443,473` | Fork panel and World Fork button | X:442,473 call refreshFork against B:2485. Resolve with XR support. | 35 | **ask** |
-| `web/xr/index.html:356-370,389-417,448-471` | Matrix world snapshot, event stream and composer | Page boot, SSE and form call B:2019,1991,2037 after imports resolve. None needs native /world or /xr/pose. | 68 | **ask** |
 
 ## Test coverage to carry through cleanup
 
@@ -205,14 +190,12 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 | --- | --- | --- | ---: | --- |
 | `bridge/federation.test.mjs:1-149` | Rust peer border and quorum integration | package.json:17 runs it. Lines 42,46 launch kernels, bypassing bridge federation HTTP. | 149 | **keep** |
 | `bridge/access.test.mjs:1-118` | Route enumeration, sign-in and kernel forwarding checks | package.json:17. Adjust exception list at 47–50 with any retired paths. | 118 | **keep** |
-| `bridge/identity.test.mjs:1-109` | OIDC and redirect coverage including Matrix fallback, Messenger and DM links | package.json:17. Adjust destinations at 87–98 only if those links retire. | 109 | **keep** |
+| `bridge/identity.test.mjs:1-109` | OIDC and redirect coverage including window login, messenger and DM links | package.json:17. Adjust destinations at 87–98 only if those links retire. | 109 | **keep** |
 | `bridge/mcp-auth.test.mjs:1-249` | MCP identity and claim tests | package.json:17. Claims at 185–204 depend on onboarding decision. | 249 | **keep** |
 | `bridge/telemetry.test.mjs:1-25,27-67` | MCP stream and Matrix read accounting | package.json:17. Lines 40,56 exercise live endpoints. | 66 | **keep** |
 | `bridge/practice.test.mjs:1-156` | Kernel-backed tools, DM isolation and rejection of other routes | package.json:17. Negative checks at 70–75,106–110 are not evidence of product traffic. | 156 | **keep** |
-| `bridge/matrix-backend.test.mjs:1-345` | Mixed actor, DM, fork and harness tests | package.json:17. Split DM cases around 141–280 and fork/launch at 311–322 if features retire. | 345 | **ask** |
 | `bridge/avs-01-ui.test.mjs:1-111` | Command timeout, ack and draft tests using viewport and DM commands | package.json:17. | 111 | **keep** |
 | `bridge/void-mcp-v2.test.mjs:11-69` | Pose integration and anchor tests | package.json:17. Retain if pilot motion stays. | 59 | **ask** |
-| `bridge/world-sim-v2.test.mjs:1-75,141-156` | Stations, artifacts and simulated actions | package.json:17. Match fixtures to final station and artifact decision. | 91 | **ask** |
 | `bridge/world-sim-v2.test.mjs:76-140,157-206` | Script isolation, limits, lifecycle and traces | package.json:17. Retain for any remaining script entry point. | 115 | **keep** |
 | `bridge/arca-fleet.test.mjs:1-69` | Arca socket, inspection and proposal helpers | package.json:17. Keep socket coverage at 43 even if proposal UI goes. | 69 | **keep** |
 | `bridge/plugins.test.mjs:1-59` | Plugin discovery and voice capability tests | package.json:17. Update disabled-route test at 31 if speak retires. | 59 | **keep** |
@@ -224,5 +207,4 @@ Static audit of 81 tracked files under `bridge/`, `scripts/`, `plugins/`, `being
 | `bridge/copilot.mjs:490-519,548-550,566-567,603-620,671-694` | Copilot brief, MCP URL, kernel join and reply recording | B:120,1307,2406–19,2428–31. Line 515 names six tools including void_script. Update the prompt with any tool change. | 77 | **keep** |
 | `bridge/copilot-stream.mjs:32-39,395` | Tool labels and void_talk detection | bridge/copilot-stream.test.mjs:6 and bridge/copilot.test.mjs:158. Labels alone do not invoke tools. | 9 | **keep** |
 | `bridge/vm/guest.mjs:72` | Purpose guest socket listener | bridge/vm/init:19 connects to this guest path. Do not remove with host RPC. | 1 | **keep** |
-| `bridge/auth.mjs:291,295` | OIDC destination selection for Messenger plus stored pet and DM state | B:2701, web/matrix/signin.html:31 and bridge/identity.test.mjs:93–94. Preserve /matrix and /window. | 2 | **ask** |
 | `bridge/void-bridge.mjs:1878-1879` | DM forwarding in sign-in | B:2701 passes the DM and pet to A:281. Check saved links before retiring this query. | 2 | **ask** |

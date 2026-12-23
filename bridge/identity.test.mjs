@@ -75,8 +75,8 @@ try {
   assert.doesNotMatch(JSON.stringify(actors), /test-subject|profile.invalid|test@example/);
   await assert.rejects(login({sub:"another"}), /Invitation required/);
   const invite = auth.createInvite({single_use:true});
-  const guest = await login({sub:"another"}, {picture:"file:///invalid"}, {inviteToken:invite.token,returnTo:"/xr"});
-  assert.equal(guest.destination,"/matrix");
+  const guest = await login({sub:"another"}, {picture:"file:///invalid"}, {inviteToken:invite.token,returnTo:"/messenger"});
+  assert.equal(guest.destination,"/messenger");
   assert.equal(guest.person.picture,"");
   assert.notEqual(guest.person.id,viewer.id);
   await assert.rejects(login({sub:"third"}, {}, {inviteToken:invite.token}));
@@ -87,10 +87,11 @@ try {
   for (const [returnTo,dm,destination] of [
     ["/matrix","design-studio","/matrix?dm=design-studio"],
     ["/matrix","//other.invalid","/matrix"],
-    ["/matrix","studio&return_to=xr","/matrix"],
+    ["/matrix","studio&return_to=window","/matrix"],
     ["/matrix","x".repeat(97),"/matrix"],
     ["https://other.invalid","studio","/matrix"],
     ["/xr","studio","/matrix"],
+    ["/window","studio","/auth/window"],
     ["/messenger","studio","/messenger"],
   ]) {
     const flow = await login({}, {}, {returnTo,dm});

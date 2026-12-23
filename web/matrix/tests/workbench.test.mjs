@@ -6,7 +6,7 @@ import {runInNewContext} from "node:vm";
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const core = {};
-for (const file of ["workbench.js", "world-layer.js"]) runInNewContext(read(file), {window: core});
+for (const file of ["workbench.js", "command-palette.js"]) runInNewContext(read(file), {window: core});
 const {EMPTY, running, plan, cut} = core.VoidWorkbenchCore;
 
 const copilot = {name: "Ember", hc_id: "t01"};
@@ -75,11 +75,11 @@ test("the terminals are the copilot's and those of live purposes, named by their
 
 test("the search offers the Workbench and only running terminals", () => {
   const opened = [];
-  const items = core.VoidWorldLayerCore.terminalItems({running: () => running(copilot, purposes), openTab: (id) => opened.push(id), toggleWorkbench: () => opened.push("all")});
+  const items = core.VoidPaletteCore.terminalItems({running: () => running(copilot, purposes), openTab: (id) => opened.push(id), toggleWorkbench: () => opened.push("all")});
   assert.deepEqual(plain(items.map((i) => i.label)), ["▣ Workbench", ...three.map((t) => `>_ Terminal · ${t.title}`)]);
   items.forEach((i) => i.run());
   assert.deepEqual(opened, ["all", "t01", "t02", "t04"]);
-  for (const file of ["workbench.js", "world-layer.js"]) assert.doesNotMatch(read(file), /engine-logs|antigravity|state\.actors[^;]*hc_id/i);
+  for (const file of ["workbench.js", "command-palette.js"]) assert.doesNotMatch(read(file), /engine-logs|antigravity|state\.actors[^;]*hc_id/i);
 });
 
 test("the panel covers neither the chat nor the copilot's terminal, and both stay usable", () => {

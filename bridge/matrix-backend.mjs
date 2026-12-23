@@ -5,7 +5,6 @@
  * - Automagik ID Agent Identity Pairing integration
  * - Bun 1.4+ Native PTY WebSocket Bridge (`hc attach <id>`) — Matrix HMR never kills terminals!
  * - <50ms Live HMR Watcher on web/matrix/
- * - Bridges counterfactual forks directly to the standalone Rust `void-kernel` binary
  */
 
 import fs from "node:fs";
@@ -29,11 +28,6 @@ const MATRIX_PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PO
 const DEFAULT_REPLY_TIMEOUT_MS = Number(process.env.VOID_REPLY_TIMEOUT_MS || process.env.ARCA_VOID_REPLY_TIMEOUT_MS || 45000);
 const THREADS_FILE = path.join(STATE_DIR, "matrix_threads.json");
 const MATRIX_DIR = path.resolve(import.meta.dir, "../web/matrix");
-const RUST_KERNEL_URL = process.env.VOID_KERNEL_URL || "http://127.0.0.1:7788";
-const RUST_KERNEL_BIN = process.env.VOID_KERNEL_BIN
-  || (fs.existsSync(path.resolve(import.meta.dir, "../kernel/target/release/void-kernel"))
-      ? path.resolve(import.meta.dir, "../kernel/target/release/void-kernel")
-      : path.resolve(import.meta.dir, "../kernel/target/debug/void-kernel"));
 
 fs.mkdirSync(STATE_DIR, { recursive: true });
 fs.mkdirSync(BEINGS_DIR, { recursive: true });
@@ -97,7 +91,6 @@ function seedDefaultActors() {
       endpoint: runtime.endpoint || card.endpoint || null,
       harness: card.harness || null,
       card_folder: folder,
-      office_zone: card.office_zone || "Commons",
       task_id: runtime.task_id || null,
       owner: runtime.owner || DEFAULT_OWNER_ID,
       automagik_sub: paired[id]?.automagik_sub || card.automagik_sub || null,
@@ -186,7 +179,6 @@ export const ROOM_ANCHORS = {
   "world-sim": { x: 260, y: -140, room: "world-sim", label: "#world-sim" },
   "arca-os": { x: -280, y: -120, room: "arca-os", label: "#arca-os" },
   "metal-river": { x: 240, y: 180, room: "metal-river", label: "#metal-river" },
-  "ux-dogfood": { x: -460, y: 40, room: "void", label: "UX Dogfood Office" },
 };
 
 export function integrateActorPose(actor, now = Date.now()) {
@@ -910,9 +902,7 @@ const pendingUiCmds = new Map();
 
 export const UI_OPS = [
   "read_ui_state",
-  "toggle_fork",
   "toggle_25d",
-  "frame_office",
   "open_dm",
   "close_dm",
   "set_draft",
@@ -925,7 +915,6 @@ export function listConnectedUiClients() {
     connected_at: c.connected_at,
     last_ack_at: c.last_ack_at,
     viewport: c.last_ui_state?.viewport || null,
-    office: c.last_ui_state?.office || null,
   }));
 }
 
@@ -1337,203 +1326,3 @@ export const ptyWebsocketHandlers = {
   },
 };
 
-/* -------------------- Isolated 3-Future World Simulation Fork (Zero Real Side Effects!) -------------------- */
-// Implements the exact World-Simulation decision contract (`world-decision.example.v1`) with
-// named per-event deterministic PRNG streams so sibling branches share identical exogenous disturbances!
-
-function namedStreamFloat(seed, streamName) {
-  let h = BigInt(seed >>> 0) ^ 0x9e3779b97f4a7c15n;
-  for (let i = 0; i < streamName.length; i++) {
-    h = (h ^ BigInt(streamName.charCodeAt(i))) * 0xbf58476d1ce4e5b9n;
-    h &= 0xffffffffffffffffn;
-  }
-  h ^= h >> 30n;
-  h = (h * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn;
-  h ^= h >> 27n;
-  h = (h * 0x94d049bb133111ebn) & 0xffffffffffffffffn;
-  h ^= h >> 31n;
-  return Number(h & 0xffffffffn) / 0x100000000;
-}
-
-export function runThreeFutureFork({
-  decision = "interrupt_human",
-  stale = true,
-  tight = true,
-  lookup_reliability = 0.91,
-  seed = Math.floor(Date.now() % 100000),
-  interrupt_permitted = true,
-  dirty_files = 0,
-  active_editors = 0,
-  ci_green = true,
-  station = null,
-} = {}) {
-  const s = Number(seed) || 42;
-  const rel = Math.max(0.05, Math.min(0.99, Number(lookup_reliability) || 0.91));
-  const cleanDecision = String(decision || "interrupt_human").trim();
-  const dirtyN = Math.max(0, Math.trunc(Number(dirty_files) || 0));
-  const editorsN = Math.max(0, Math.trunc(Number(active_editors) || 0));
-  const ciOk = ci_green !== false;
-
-  // 1. Prefer the live persistent Rust MMO World Server (`void-kernel serve` on :7788) so every fork streams live in engine logs!
-  let rustOut = null;
-  if (RUST_KERNEL_URL && process.env.VOID_DISABLE_KERNEL_HTTP !== "1") {
-    try {
-      const payload = JSON.stringify({
-        seed: Math.abs(Math.trunc(s)),
-        decision: cleanDecision,
-        stale: Boolean(stale),
-        tight: Boolean(tight),
-        lookup_reliability: rel,
-        interrupt_permitted: Boolean(interrupt_permitted),
-        dirty_files: dirtyN,
-        active_editors: editorsN,
-        ci_green: ciOk,
-      });
-      const r = spawnSync(
-        "curl",
-        ["-fsS", "--max-time", "0.8", "-X", "POST", `${RUST_KERNEL_URL}/fork`, "-H", "Content-Type: application/json", "-d", payload],
-        { encoding: "utf8", timeout: 1200 },
-      );
-      if (r.status === 0 && r.stdout) rustOut = JSON.parse(r.stdout);
-    } catch {}
-  }
-
-  // 2. Fall back to standalone Rust `void-kernel` CLI binary when server isn't running
-  if (!rustOut && RUST_KERNEL_BIN && fs.existsSync(RUST_KERNEL_BIN)) {
-    try {
-      const res = spawnSync(
-        RUST_KERNEL_BIN,
-        [
-          "fork",
-          "--seed", String(Math.abs(Math.trunc(s))),
-          "--decision", cleanDecision,
-          "--stale", String(Boolean(stale)),
-          "--tight", String(Boolean(tight)),
-          "--reliability", String(rel),
-          "--interrupt-permitted", String(Boolean(interrupt_permitted)),
-          "--dirty-files", String(dirtyN),
-          "--active-editors", String(editorsN),
-          "--ci-green", String(ciOk),
-        ],
-        { encoding: "utf8", timeout: 2500 },
-      );
-      if (res.status === 0 && res.stdout) rustOut = JSON.parse(res.stdout);
-    } catch {}
-  }
-
-  if (rustOut) {
-    return {
-      ok: true,
-      engine: "rust:void-kernel",
-      decision: cleanDecision,
-      station,
-      workspace_context: { dirty_files: dirtyN, active_editors: editorsN, ci_green: ciOk },
-      office: "More Green, Less Screen",
-      seed: rustOut.root_seed,
-      provenance: "isolated_sandbox_zero_real_effects",
-      order_invariant_check: Boolean(rustOut.order_invariant_verified),
-      observation: {
-        stale: Boolean(stale),
-        tight: Boolean(tight),
-        lookup_reliability: rel,
-      },
-      best_action: rustOut.recommended_action,
-      branches: (rustOut.branches || []).map((b, idx) => ({
-        format: b.schema,
-        root: `root-${rustOut.root_seed}`,
-        branch: b.branch_id || `alt-${idx}`,
-        action: b.action,
-        label: b.label,
-        blocked_actions: b.blocked_actions || {},
-        effect: { mode: "isolated", status: "simulated", live_effects_enabled: b.live_effects_enabled },
-        outcome: {
-          deadline_hit: b.outcome?.deadline_hit ? 1 : 0,
-          interruptions: b.outcome?.human_interrupted ? 1 : 0,
-          checks: b.outcome?.inspected ? 1 : 0,
-          human_minutes: b.outcome?.human_interrupted ? 4.5 : 0,
-          loss: Number((b.outcome?.loss ?? 0).toFixed(2)),
-          note: b.outcome?.summary || "",
-        },
-      })),
-    };
-  }
-
-  // Pure-JS deterministic fallback if Rust void-kernel hasn't been built yet
-  const blocked = namedStreamFloat(s, "exogenous:blocked") < (stale ? 0.58 : 0.14);
-  const slow = namedStreamFloat(s, "exogenous:slow") < (tight ? 0.46 : 0.18);
-  const lookupWorks = namedStreamFloat(s, "adapter:lookup_ok") < rel;
-  const humanFast = namedStreamFloat(s, "human:responds") < 0.985;
-
-  const evalBranch = (action, idx) => {
-    let deadline_hit = 0;
-    let interruptions = 0;
-    let checks = 0;
-    let human_minutes = 0;
-    let note = "";
-
-    if (action === "wait") {
-      deadline_hit = (!blocked && !slow) ? 1 : 0;
-      note = deadline_hit ? "Quiet worker finished on time · zero interruption" : (blocked ? "Hidden blocker missed deadline silently" : "Slow run missed tight deadline");
-    } else if (action === "inspect") {
-      checks = 1;
-      if (!blocked && !slow) {
-        deadline_hit = 1;
-        note = "Scoped read confirmed healthy · human untouched";
-      } else if (blocked && lookupWorks && !tight) {
-        deadline_hit = 1;
-        note = "Scoped read surfaced failed check & triggered auto-retry";
-      } else if (blocked && lookupWorks && tight) {
-        deadline_hit = 0;
-        note = "Blocker found via lookup, too late for tight deadline alone";
-      } else {
-        deadline_hit = (!blocked && !slow) ? 1 : 0;
-        note = "Lookup returned ambiguous/timeout — uncertain receipt";
-      }
-    } else if (action === "interrupt") {
-      interruptions = 1;
-      human_minutes = 4.5;
-      deadline_hit = humanFast ? 1 : 0;
-      note = deadline_hit ? "Human unblocked job before deadline (cost: attention)" : "Human unavailable before cutoff";
-    }
-
-    // Standard World-Simulation utility loss: 8 miss + 2 interruption + 0.25 check
-    const loss = Number(((1 - deadline_hit) * 8 + interruptions * 2 + checks * 0.25).toFixed(2));
-    return {
-      format: "world-decision.example.v1",
-      root: `root-${s}`,
-      branch: `alt-${idx}`,
-      action,
-      effect: { mode: "isolated", status: "simulated" },
-      outcome: {
-        deadline_hit,
-        interruptions,
-        checks,
-        human_minutes,
-        loss,
-        note,
-      },
-    };
-  };
-
-  // Run forward [A,B,C] AND reversed [C,B,A] to prove exact order-invariance live!
-  const forward = ["wait", "inspect", "interrupt"].map((a, i) => evalBranch(a, i));
-  const reversed = ["interrupt", "inspect", "wait"].map((a) => evalBranch(a, a === "wait" ? 0 : a === "inspect" ? 1 : 2)).reverse();
-  const order_invariant = JSON.stringify(forward) === JSON.stringify(reversed);
-
-  const best = [...forward].sort((a, b) => a.outcome.loss - b.outcome.loss)[0];
-
-  return {
-    ok: true,
-    office: "More Green, Less Screen",
-    seed: s,
-    provenance: "isolated_sandbox_zero_real_effects",
-    order_invariant_check: order_invariant,
-    observation: {
-      stale: Boolean(stale),
-      tight: Boolean(tight),
-      lookup_reliability: rel,
-    },
-    best_action: best.action,
-    branches: forward,
-  };
-}

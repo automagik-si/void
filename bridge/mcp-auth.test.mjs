@@ -152,6 +152,29 @@ try {
   assert.equal(alex.paired, true);
   assert.equal(alex.ephemeral_mcp, false);
 
+  // Room discovery, docking and both chat tools share the authenticated identity.
+  async function callTool(id, name, args) {
+    const response = await mcpPost("", {
+      Authorization: `Bearer ${minted.token}`,
+      "Mcp-Session-Id": sid,
+    }, {
+      jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args },
+    });
+    assert.equal(response.status, 200);
+    const { result } = await response.json();
+    assert.equal(result.structuredContent.ok, true, JSON.stringify(result));
+    return result.structuredContent;
+  }
+  const room = "world-sim";
+  const docked = await callTool("dock", "void_pilot", { action: "dock", room, teleport: true });
+  assert.equal(docked.actor.room, room);
+  await callTool("post", "void_talk", { action: "say", room, text: "Checking in" });
+  const summary = await callTool("summary", "void_sense", { scope: "rooms" });
+  assert.equal(summary.anchors[room].room, room);
+  assert.equal(summary.rooms.find((r) => r.id === room).count, 1);
+  const history = await callTool("history", "void_chat", { action: "read", room });
+  assert.deepEqual(history.messages.map((m) => [m.sender_id, m.text]), [["alex", "Checking in"]]);
+
   // 5. Attempting sender_id spoofing in void_pilot must remain locked to 'alex'
   const rPilot = await mcpPost("", {
     Authorization: `Bearer ${minted.token}`,

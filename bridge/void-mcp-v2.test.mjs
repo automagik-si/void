@@ -63,7 +63,7 @@ try {
   const fetched = backend.getActor("pilot-test");
   assert.equal(fetched?.x, -120);
   assert.ok(backend.ROOM_ANCHORS["world-sim"]);
-  assert.ok(backend.ROOM_ANCHORS["ux-dogfood"]);
+  assert.equal(backend.ROOM_ANCHORS.commons.room, "void");
 
   console.log("ALL VOID MCP v2 DEAD-RECKONING TESTS PASSED (3/3)");
 } finally {

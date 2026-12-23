@@ -63,15 +63,12 @@ import {
   createMatrixSseResponse,
   listHcTerminals,
   ptyWebsocketHandlers,
-  runThreeFutureFork,
   reloadBeingsFromDisk,
   dispatchUiCommand,
   ackUiCommand,
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
-import { buildStationsSnapshot } from "./station-context.mjs";
-import { createArtifactStore } from "./world-artifacts.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
@@ -154,27 +151,6 @@ const pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 
-function getLiveStations() {
-  if (process.env.VOID_EMPTY === "1") return [];
-  return buildStationsSnapshot({ beings: loadBeingsFromDisk(), actors: listActors() });
-}
-
-function runContextualFork(opts = {}) {
-  const stations = getLiveStations();
-  const st = opts.station ? stations.find((s) => s.id === opts.station) : null;
-  return runThreeFutureFork({
-    ...opts,
-    station: st?.id || opts.station || null,
-    dirty_files: opts.dirty_files ?? st?.git?.dirty_count ?? 0,
-    active_editors: opts.active_editors ?? st?.collision_radar?.active_editors ?? 0,
-  });
-}
-
-const artifactStore = createArtifactStore({
-  stateDir: STATE_DIR,
-  onEvent: (evt) => broadcastMatrixEvent(evt),
-});
-
 function kernelSyncGet(endpoint) {
   try {
     const r = spawnSync("curl", ["-fsS", "--max-time", "0.8", `${KERNEL_URL}${endpoint}`], { encoding: "utf8", timeout: 1200 });
@@ -209,13 +185,8 @@ const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
     const actors = listActors();
-    const stations = getLiveStations();
-    const artifacts = artifactStore.list();
     if (scope === "actors") return { actors };
-    if (scope === "stations") return { stations };
-    if (scope === "artifacts") return { artifacts };
-    if (scope === "locks") return { locks: stations.map((s) => ({ station: s.id, ...s.collision_radar })) };
-    return { me: actorId, actors, stations, artifacts, ...listRoomsSummary() };
+    return { me: actorId, actors, ...listRoomsSummary() };
   },
   defineType: (spec) => kernelSyncPost("/ontology/define", spec),
   upsertObject: (spec) => kernelSyncPost("/objects", spec),
@@ -244,17 +215,17 @@ const scriptEngine = createScriptEngine({
       status: pos.status || "scripted flight",
     });
   },
-  dockActor: (actorId, stationId, opts = {}) => {
+  dockActor: (actorId, roomId, opts = {}) => {
     if (isHumanAddress(actorId)) return { ok: false, error: "human_address_reserved" };
-    const st = getLiveStations().find((s) => s.id === stationId) || ROOM_ANCHORS[stationId];
-    if (!st) return { ok: false, error: `unknown station: ${stationId}` };
+    const anchor = Object.hasOwn(ROOM_ANCHORS, roomId) && ROOM_ANCHORS[roomId];
+    if (!anchor) return { ok: false, error: `unknown room: ${roomId}` };
     return upsertActor({
       id: canonicalActorId(actorId),
-      x: st.x,
-      y: st.y + 160,
-      room: st.room || st.id,
+      x: anchor.x,
+      y: anchor.y,
+      room: anchor.room,
       pose: opts.pose || "working",
-      status: opts.status || `docked at ${st.title || st.label || stationId}`,
+      status: opts.status || `docked at ${anchor.label}`,
     });
   },
   talk: (actorId, text, opts = {}) => {
@@ -264,8 +235,6 @@ const scriptEngine = createScriptEngine({
     const thread = opts.thread || (opts.to ? resolveDmThread(canonId, opts.to) : null);
     return postMatrixMessage({ room, thread, sender_id: canonId, text, move_to: null });
   },
-  dropArtifact: (spec) => artifactStore.drop({ ...spec, stations: getLiveStations() }),
-  runFork: (opts) => runContextualFork(opts),
 });
 const TLS_CERT = path.join(STATE_DIR, "tls/cert.pem");
 const TLS_KEY = path.join(STATE_DIR, "tls/key.pem");
@@ -769,8 +738,8 @@ const TOOLS = [
       properties: {
         scope: {
           type: "string",
-          enum: ["world", "viewport", "actors", "stations", "artifacts", "rooms", "screenshot", "clients"],
-          description: "What to sense (default: 'world' — includes live stations, git/collision radar, actors & spatial artifacts).",
+          enum: ["world", "viewport", "actors", "rooms", "screenshot", "clients"],
+          description: "What to sense (default: 'world' — includes actors and rooms).",
         },
         actor_id: {
           type: "string",
@@ -797,12 +766,12 @@ const TOOLS = [
         action: {
           type: "string",
           enum: ["fly_to", "follow", "dock", "emote", "where", "eject"],
-          description: "fly_to(x,y), follow(target_actor), dock(room/office anchor), emote(pose/status/speech), where() for instant position readback, or eject(reason?, handoff_note?) to return the human to ship selection and archive this session ID for the successor. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
+          description: "fly_to(x,y), follow(target_actor), dock(room anchor), emote(pose/status/speech), where() for instant position readback, or eject(reason?, handoff_note?) to return the human to ship selection and archive this session ID for the successor. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
         },
         x: { type: "number", description: "Destination X world coordinate (for action='fly_to')." },
         y: { type: "number", description: "Destination Y world coordinate (for action='fly_to')." },
         target_actor: { type: "string", description: "Actor ID to fly beside (for action='follow', e.g. 'owner', 'antigravity', 'codex')." },
-        room: { type: "string", description: "Room or office anchor to dock at (for action='dock': 'void', 'world-sim', 'arca-os', 'metal-river', 'ux-dogfood')." },
+        room: { type: "string", description: "Room anchor to dock at (for action='dock': 'void', 'world-sim', 'arca-os', 'metal-river')." },
         teleport: { type: "boolean", description: "Snap immediately to destination instead of cruising (default: false)." },
         pose: { type: "string", description: "Avatar pose (e.g. 'idle', 'waving', 'working')." },
         status: { type: "string", description: "Short status line displayed under your nameplate." },
@@ -841,18 +810,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "read_state", "frame_office", "open_dm", "close_dm", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -869,8 +838,8 @@ const TOOLS = [
       properties: {
         action: {
           type: "string",
-          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done", "artifact_drop", "artifact_list", "artifact_resolve", "fork", "create_space", "spaces"],
-          description: "Admin / world-simulator operation to execute.",
+          enum: ["invite_create", "invite_list", "invite_revoke", "people", "pair", "telemetry", "task_add", "task_done", "create_space", "spaces"],
+          description: "Admin operation to execute.",
         },
         role: { type: "string", enum: ["observer", "collaborator", "operator"] },
         label: { type: "string" },
@@ -895,7 +864,7 @@ const TOOLS = [
   {
     name: "void_script",
     description:
-      "Free-the-model sandboxed world scripting: write creative one-shot or reactive JS behaviors using `world` SDK (`world.sense`, `world.fly`, `world.follow`, `world.dock`, `world.dropArtifact`, `world.fork`, `world.talk`, `world.on('tick', fn)`). Every run logs a replayable trace for the World Simulator.",
+      "Free-the-model sandboxed world scripting: write creative one-shot or reactive JS behaviors using `world` SDK (`world.sense`, `world.fly`, `world.follow`, `world.dock`, `world.talk`, `world.on('tick', fn)`). Every run logs a replayable trace for the World Simulator.",
     inputSchema: {
       type: "object",
       properties: {
@@ -963,14 +932,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         });
         return res;
       }
-      if (scope === "stations") {
-        return { ok: true, kind: "api_read", stations: getLiveStations() };
-      }
-      if (scope === "artifacts") {
-        return { ok: true, kind: "api_read", artifacts: artifactStore.list() };
-      }
       if (scope === "rooms") {
-        return { ok: true, kind: "api_read", ...listRoomsSummary(), anchors: ROOM_ANCHORS, stations: getLiveStations() };
+        return { ok: true, kind: "api_read", ...listRoomsSummary(), anchors: ROOM_ANCHORS };
       }
       if (scope === "actors") {
         if (args.actor_id) {
@@ -996,8 +959,6 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         kind: "api_read",
         ...listRoomsSummary(),
         anchors: ROOM_ANCHORS,
-        stations: getLiveStations(),
-        artifacts: artifactStore.list(),
         actors: filteredActors,
         ui_clients: listConnectedUiClients(),
         paired_agents: listPairedAgents(),
@@ -1087,15 +1048,12 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         defaultStatus = `flying beside ${target.name || target.id}`;
       } else if (inferredAction === "dock") {
         const key = String(args.room || "void").toLowerCase();
-        const liveStation = getLiveStations().find((s) => s.id.toLowerCase() === key);
-        const anchor = liveStation
-          ? { x: liveStation.x, y: liveStation.y + 165, room: liveStation.id, label: liveStation.title }
-          : ROOM_ANCHORS[key];
+        const anchor = Object.hasOwn(ROOM_ANCHORS, key) && ROOM_ANCHORS[key];
         if (!anchor) {
           return {
             ok: false,
             error: `unknown_dock_anchor: ${key}`,
-            available_anchors: [...new Set([...getLiveStations().map((s) => s.id), ...Object.keys(ROOM_ANCHORS)])],
+            available_anchors: Object.keys(ROOM_ANCHORS),
           };
         }
         destX = anchor.x;
@@ -1293,18 +1251,6 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       }
       if (action === "telemetry") {
         return { ok: true, telemetry: getTelemetrySummary(args.limit ?? 25) };
-      }
-      if (action === "artifact_drop") {
-        return artifactStore.drop({ ...args, author: canonId, stations: getLiveStations() });
-      }
-      if (action === "artifact_list") {
-        return { ok: true, artifacts: artifactStore.list({ station: args.station || null, includeResolved: Boolean(args.include_resolved) }) };
-      }
-      if (action === "artifact_resolve") {
-        return artifactStore.resolve(args.artifact_id || args.id, { remove: Boolean(args.remove) });
-      }
-      if (action === "fork") {
-        return runContextualFork(args);
       }
       return { ok: false, error: `unknown_admin_action: ${action}` };
     }
@@ -1919,7 +1865,7 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/matrix/walk" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        // The office CLI may position known agents, never a human.
+        // The CLI may position known agents, never a human.
         if (!human && (interactive || !body?.id || isHumanAddress(body.id) ||
             !listActors().some(a => a.id === canonicalActorId(body.id) && a.kind === "agent"))) return loginRequired();
         const actor = upsertActor({
@@ -2109,33 +2055,6 @@ if (process.argv.includes("--stdio")) {
         const out = copilotManager.unpair();
         return Response.json(out, { headers: corsHeaders });
       }
-      if (url.pathname === "/api/world/stations") {
-        return Response.json({ ok: true, stations: getLiveStations() }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/world/artifacts" && req.method === "GET") {
-        return Response.json({
-          ok: true,
-          artifacts: artifactStore.list({
-            station: url.searchParams.get("station") || null,
-            includeResolved: url.searchParams.get("all") === "1",
-          }),
-        }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/world/artifacts" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const out = artifactStore.drop({
-          ...body,
-          author: human?.name || body.author || "agent",
-          stations: getLiveStations(),
-        });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
-      if (url.pathname === "/api/world/artifacts/resolve" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const out = artifactStore.resolve(body.id, { remove: Boolean(body.remove) });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
-      }
       if (url.pathname === "/api/world/scripts" && req.method === "GET") {
         return Response.json({ ok: true, scripts: scriptEngine.listScripts() }, { headers: corsHeaders });
       }
@@ -2156,18 +2075,6 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/world/traces") {
         return Response.json({ ok: true, traces: scriptEngine.readTraces(Number(url.searchParams.get("limit") || 30)) }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/sim/fork") {
-        const body = req.method === "POST" ? await req.json().catch(() => ({})) : {
-          decision: url.searchParams.get("decision") || "interrupt_human",
-          station: url.searchParams.get("station") || null,
-          stale: url.searchParams.get("stale") !== "0",
-          tight: url.searchParams.get("tight") !== "0",
-          ci_green: url.searchParams.get("ci_green") !== "0",
-          lookup_reliability: Number(url.searchParams.get("rel") || 0.91),
-          seed: url.searchParams.get("seed") ? Number(url.searchParams.get("seed")) : undefined,
-        };
-        return Response.json(runContextualFork(body), { headers: corsHeaders });
       }
 
       if (url.pathname === "/api/version") {

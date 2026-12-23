@@ -10,7 +10,7 @@ In the 1683 × 1409 Sand capture (`/tmp/void-current-25d.png`), the most convinc
 
 Look beneath the star. A little dark dash belongs to the sprite, a broad shadow belongs to the badge and a pale oval belongs to the desk. None tells me where the star touches the floor. The room recedes in perspective while every portrait faces the glass. The owls, pixel creatures and the human operator’s initial also disagree on scale, material and light. Removing the dashes alone leaves the same problem.
 
-Quest breaks recognition again. In [the XR scene](../web/xr/index.html), the cylinder is 0.34 m tall, centred at 0.22 m. Its bottom floats **5 cm** above the grid. A coloured ring marks the gap. Walking around it reveals nothing about the Being you met on desktop.
+Quest breaks recognition again. In the retired XR scene, the cylinder is 0.34 m tall, centred at 0.22 m. Its bottom floats **5 cm** above the grid. A coloured ring marks the gap. Walking around it reveals nothing about the Being you met on desktop.
 
 ## Art direction
 
