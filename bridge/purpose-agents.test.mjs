@@ -83,7 +83,7 @@ try {
 
   // 2. In the jail: its own program and way out, no refresh token, nothing asked, no web, none of the person's apps
   {
-    const p = purpose("jailed");
+    const p = { ...purpose("jailed"), model: "gpt-x" };
     await host.prepare(p);
     const config = path.join(p.runDir, "config");
     const toml = checkGiven(config);
@@ -93,8 +93,8 @@ try {
     signIn();
     const net = argv.indexOf(path.join(import.meta.dirname, "purpose-net.mjs"));
     assert.deepEqual(argv.slice(net + 1, net + 4), ["out", "codex", "bwrap"]);
-    assert.deepEqual(argv.slice(-4), [program, "--no-daemon", "--", "--yolo"]);
-    assert.deepEqual(argv.slice(-6, -4), [p.logPath, path.join(p.runDir, "settings.json")]);
+    assert.deepEqual(argv.slice(-6), [program, "--no-daemon", "--model", "gpt-x", "--", "--yolo"]);
+    assert.deepEqual(argv.slice(-8, -6), [p.logPath, path.join(p.runDir, "settings.json")]);
     assert.ok(argv.includes(bundle) && argv.includes("--unshare-net"));
     assert.equal(argv[argv.indexOf("CODEX_HOME") + 1], config);
     assert.equal(argv[argv.indexOf(path.join(home, ".codex")) - 1], "--tmpfs", "the person's Codex folder is hidden");
@@ -130,11 +130,12 @@ try {
       assert.doesNotMatch(everything(p.copy) + everything(p.runDir), /REFRESH-SECRET|API-KEY-SECRET/);
 
       write(path.join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "A", refreshToken: "REFRESH-SECRET", expiresAt: Date.now() + 3600_000 } }));
-      const c = { ...purpose("claude-machine"), agent: "claude" };
+      const c = { ...purpose("claude-machine"), agent: "claude", model: "claude-sonnet-5-6" };
       await h.prepare(c);
       await launch(h, c);
       const m = JSON.parse(fs.readFileSync(path.join(c.copy, "machine.json"), "utf8"));
       assert.deepEqual([m.agent, m.program.argv[0], m.program.env.CLAUDE_CONFIG_DIR], ["claude", "/opt/void/claude", "/data/home/.claude"]);
+      assert.deepEqual(m.program.argv.slice(1, 3), ["--model", "claude-sonnet-5-6"]);
       assert.ok(fs.existsSync(path.join(m.disks[0], "claude")) && !fs.existsSync(path.join(m.disks[0], "codex")));
       assert.doesNotMatch(everything(c.copy), /REFRESH-SECRET/);
     } finally { fs.accessSync = access; process.env.PATH = systemPath; }

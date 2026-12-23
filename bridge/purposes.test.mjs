@@ -572,6 +572,9 @@ esac
 
   // 14. Whoever starts it chooses the agent. One that cannot start is refused with the reason, and leaves nothing behind
   {
+    const m = await started({}, { goal: "g", model: "claude-sonnet-5-6" });
+    assert.deepEqual([m.one().agent.model_name, m.term.s.model], ["Sonnet 5.6", "claude-sonnet-5-6"]);
+    for (const model of ["", "--yolo", "a b", 7, ["x"], "a\nb"]) assert.equal((await m.api("/api/purposes", { goal: "g", model })).error, "bad_model");
     const t = await started({}, { goal: "g", ttl_min: 30, agent: "codex" });
     assert.deepEqual(t.one().agent, { id: "codex", name: "Codex", color: "#FF8754" }); // the card shows this name
     assert.equal(t.term.s.agent, "codex");

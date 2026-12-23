@@ -113,7 +113,7 @@ export function createPurposeHost({ env: inherited = process.env, home = os.home
       ...PROGRAM,
       argv: (cfg, { prompt }) => [
         bun, NET, "out", agent.id, "bwrap", ...args, "--", bun, NET, "in",
-        ...agent.argv({ bin, bun, runner: RUNNER, log: p.logPath, brief: cfg.briefPath, settings: cfg.settingsPath, prompt }),
+        ...agent.argv({ bin, bun, runner: RUNNER, log: p.logPath, brief: cfg.briefPath, settings: cfg.settingsPath, model: p.model, prompt }),
       ],
     };
   }
@@ -163,7 +163,7 @@ export function createPurposeHost({ env: inherited = process.env, home = os.home
         program: {
           argv: agent.argv({
             bin: path.join(IN.tools, agent.id, path.relative(root, bin)), bun: `${IN.tools}/bun`, runner: `${IN.tools}/codex-run.mjs`,
-            log: IN.log, brief: `${IN.home}/brief.md`, settings: `${IN.home}/settings.json`, prompt,
+            log: IN.log, brief: `${IN.home}/brief.md`, settings: `${IN.home}/settings.json`, model: p.model, prompt,
           }),
           env: { ...vmEnv, ...TERM_ENV, ...agent.env(inConfig(agent)), HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: "localhost,127.0.0.1" },
         },

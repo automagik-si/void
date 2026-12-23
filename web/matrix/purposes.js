@@ -417,7 +417,7 @@
     card.style.setProperty("--agent", color(p.agent?.color));
     const at = it.moved || p;
     card.style.transform = `translate(${num(at.x)}px, ${num(at.y)}px) translate(-50%, -50%)`;
-    setText(parts.name, p.agent?.name || "Agent");
+    setText(parts.name, [p.agent?.name || "Agent", p.agent?.model_name].filter(Boolean).join(" · "));
     setText(parts.word, WORDS[p.status] || p.status);
     setText(parts.goal, p.title || p.goal);
     parts.goal.title = p.goal;

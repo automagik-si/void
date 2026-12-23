@@ -69,8 +69,9 @@ const claude = {
   env: (config) => ({
     DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CONFIG_DIR: config,
   }),
-  argv: ({ bin, brief, settings, prompt }) => [
+  argv: ({ bin, brief, settings, model, prompt }) => [
     bin,
+    ...(model ? ["--model", model] : []),
     "--permission-mode", "dontAsk", // anything not allowed below is refused, never asked
     "--tools", TOOLS.join(","),
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
@@ -170,7 +171,7 @@ trust_level = "trusted"
   }),
   env: (config) => ({ CODEX_HOME: config }),
   // codex-run.mjs brings its log out. --no-daemon: see copilot-programs.mjs.
-  argv: ({ bin, bun, runner, log, settings, prompt }) => [bun, runner, log, settings, bin, "--no-daemon", ...(prompt ? ["--", prompt] : [])],
+  argv: ({ bin, bun, runner, log, settings, model, prompt }) => [bun, runner, log, settings, bin, "--no-daemon", ...(model ? ["--model", model] : []), ...(prompt ? ["--", prompt] : [])],
   createReader() {
     const reader = COPILOT_PROGRAMS.codex.createReader();
     return {
@@ -187,6 +188,15 @@ trust_level = "trusted"
 };
 
 export const AGENTS = { claude, codex };
+
+/** A model's name as its program takes it. It becomes a word of a command line, so it never starts with a dash. */
+export const isModel = (id) => typeof id === "string" && /^[a-z0-9][a-z0-9.-]{0,59}$/.test(id);
+
+/** "claude-sonnet-5-6" reads as "Sonnet 5.6"; any other name stays as it is. */
+export function modelName(id) {
+  const m = /^claude-([a-z]+)-(\d+(?:-\d{1,2})*)$/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2].replaceAll("-", ".")}` : id;
+}
 export const isAgent = (id) => typeof id === "string" && Object.hasOwn(AGENTS, id);
 
 /** Where its program is: { root, bin }, or { why } there is none. */

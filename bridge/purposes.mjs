@@ -14,7 +14,7 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { formatToolLabel } from "./copilot-stream.mjs";
-import { AGENTS, DEFAULT_AGENT, isAgent } from "./purpose-agents.mjs";
+import { AGENTS, DEFAULT_AGENT, isAgent, isModel, modelName } from "./purpose-agents.mjs";
 import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
 import { createWork, pause, PREVIEW_FILE, readWork, STEPS_FILE, unpause, workView } from "./purpose-work.mjs";
 
@@ -46,6 +46,7 @@ export const PURPOSE_TOOL = {
       title: { type: "string", description: "A short name for its card, 1-80 characters. Without one the card shows the start of the goal (start, plan)." },
       ttl_min: { type: "integer", description: "Time limit in minutes, 5-1440, default 60. It counts from the start, not from the plan (start, plan)." },
       agent: { type: "string", enum: Object.keys(AGENTS), description: "The coding agent that does the work, default claude. Choose codex only if your human asks for it or agreed to it (start, plan)." },
+      model: { type: "string", description: "The model it works with, by the name its program takes, such as claude-sonnet-5-6. Without one it is the program's own default (start, plan)." },
       near: { type: "string", description: "Id of a card on the canvas this work is about: the agent appears beside it (start, plan)." },
       id: { type: "string", description: "Purpose id (launch, stop, answer, stage, dismiss)." },
       text: { type: "string", description: "The answer to its question (action='answer')." },
@@ -215,6 +216,7 @@ export function createPurposeManager({
   const spec = (p) => ({
     id: p.id,
     agent: p.agent.id,
+    model: p.agent.model,
     repoRoot,
     copy: path.join(workDir, p.id),
     runDir: path.join(workDir, `${p.id}.run`),
@@ -418,13 +420,14 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   }
 
   /** A new record, still an idea, or why there cannot be one. */
-  function draft({ goal, title = null, ttl_min = 60, agent = DEFAULT_AGENT, near = null }, createdBy) {
+  function draft({ goal, title = null, ttl_min = 60, agent = DEFAULT_AGENT, model = null, near = null }, createdBy) {
     const text = typeof goal === "string" ? goal.trim() : "";
     if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
     const name = title === null ? "" : typeof title === "string" ? title.replace(/\s+/g, " ").trim() : null;
     if (name === null || name.length > 80 || name.includes("\0")) return fail(400, "bad_title", "Write a title of at most 80 characters.");
     if (!Number.isInteger(ttl_min) || ttl_min < 5 || ttl_min > 1440) return fail(400, "bad_ttl", "Give a time limit of 5 to 1440 minutes.");
     if (!isAgent(agent)) return fail(400, "bad_agent", `Choose the agent: ${Object.keys(AGENTS).join(" or ")}.`);
+    if (model !== null && !isModel(model)) return fail(400, "bad_model", "Write the model's name as its program takes it, such as claude-sonnet-5-6.");
     let id;
     do id = `p${Array.from({ length: 6 }, () => randomInt(36).toString(36)).join("")}`;
     while (find(id));
@@ -432,7 +435,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       id, goal: text, title: name || null, ttl_min,
       created_at: new Date(now()).toISOString(),
       started_at: null, ends_at: null, ended_at: null,
-      agent: { id: agent, name: AGENTS[agent].name, color: freeColor() },
+      agent: { id: agent, name: AGENTS[agent].name, color: freeColor(), ...(model && { model, model_name: modelName(model) }) },
       created_by: createdBy, // who gave the goal: they answer its questions
       status: "idea", stage: "idea", checks: null, landed: null,
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
