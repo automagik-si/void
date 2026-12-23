@@ -58,7 +58,7 @@ describe("the crew card", () => {
   test("the panel shows the page it builds and its words in full", () => {
     const [working] = crewOf([agent("a", "working", { preview_url: "http://127.0.0.1:5173/", steps: steps("active"), estimate: { low_ms: 1, high_ms: 2, words: "about 5 min", why: "like the last ones" } })], [], now);
     const html = renderToStaticMarkup(createElement(PeekView, { ship: working!, onClose: () => {} }));
-    for (const part of ['src="http://127.0.0.1:5173/"', "about 5 min", "like the last ones", 'aria-label="In progress"', 'aria-label="Close"']) expect(html).toContain(part);
+    for (const part of ['title="http://127.0.0.1:5173/"', "<canvas", "about 5 min", "like the last ones", 'aria-label="In progress"', 'aria-label="Close"']) expect(html).toContain(part);
     expect(html).not.toContain("cr-controls");
     const [done] = crewOf([agent("b", "done", { report: "All **built**. <script>x()</script>" })], [], now);
     const said = renderToStaticMarkup(createElement(PeekView, { ship: done!, onClose: () => {} }));

@@ -75,6 +75,7 @@ import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createCrew } from "./crew.mjs";
+import { createTabs } from "./tabs.mjs";
 import { createEstimates } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
@@ -126,6 +127,9 @@ const crew = createCrew({
   ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
+
+// Web pages shown on the canvas are real tabs of a headless Chrome, which never opens a port of Void's own.
+const tabs = createTabs({ dir: path.join(STATE_DIR, "tabs-profile"), ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)] });
 
 const serverWatch = createServerWatch();
 const fleetWatch = createFleetWatch();
@@ -1743,6 +1747,13 @@ if (process.argv.includes("--stdio")) {
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
+      // A page on the canvas is a browser on this computer: only the owner may look or type in it.
+      if (url.pathname === "/ws/tab") {
+        if (!isOwner) return ownerOnly();
+        if (srv.upgrade(req, { data: { kind: "tab", signedOut: human.disconnect?.signal } })) return;
+        return new Response("WebSocket upgrade required", { status: 426 });
+      }
+
       // Alex Studio Voice v2 (`/v1/live`) Full-Duplex Hands + Mouth + Ears WebSocket Proxy
       if (url.pathname === "/v1/live") {
         if (!pluginHost.isEnabled("alexandria-voice", "voice")) {
@@ -2443,6 +2454,7 @@ if (process.argv.includes("--stdio")) {
         };
         return;
       }
+      if (ws.data?.kind === "tab") return tabs.socket.open(ws);
       return ptyWebsocketHandlers.open?.(ws);
     },
     message(ws, msg) {
@@ -2453,6 +2465,7 @@ if (process.argv.includes("--stdio")) {
         else if (upstream.readyState === WebSocket.CONNECTING) ws.data._queue.push(msg);
         return;
       }
+      if (ws.data?.kind === "tab") return tabs.socket.message(ws, msg);
       return ptyWebsocketHandlers.message?.(ws, msg);
     },
     close(ws, code, reason) {
@@ -2461,6 +2474,7 @@ if (process.argv.includes("--stdio")) {
         ws.data._upstream = null;
         return;
       }
+      if (ws.data?.kind === "tab") return tabs.socket.close(ws);
       return ptyWebsocketHandlers.close?.(ws, code, reason);
     },
   };

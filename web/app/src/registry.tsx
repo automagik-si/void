@@ -4,6 +4,7 @@ import { catalog } from "./catalog";
 import { Markdown } from "./markdown";
 import { plain } from "./plain";
 import { Crew } from "./crew";
+import { LivePage } from "./live-page";
 import { FleetMap, MachineDetail } from "./fleet";
 import { Thing } from "./thing";
 
@@ -24,6 +25,8 @@ export const { registry, handlers } = defineRegistry(catalog, {
     FleetMap: ({ children }) => <FleetMap>{children}</FleetMap>,
     Thing: ({ props }) => <Thing id={props.id} />,
     MachineDetail: () => <MachineDetail ask={reply} />,
+    // An address that is still being written is half an address.
+    Browser: ({ props, loading }) => <LivePage url={loading ? null : props.url} />,
   },
   actions: {
     reply: async (params) => { if (params?.text) await reply(params.text); },

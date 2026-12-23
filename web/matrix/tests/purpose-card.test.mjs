@@ -244,3 +244,25 @@ test("the deck is a layer of its own only while the view moves, so words are dra
   assert.equal(deck.style.willChange, "");
   for (const file of ["cockpit.css", "purposes.css"]) assert.doesNotMatch(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), /\.pf-(deck|world)\b[^{}]*\{[^}]*will-change/, "a layer that is always one keeps its first scale");
 });
+
+test("a live page without the focus moves the canvas when dragged, and taking the focus does not move it", () => {
+  const {part} = page();
+  const viewport = part("pf-viewport"), world = part("pf-world");
+  viewport.setPointerCapture = () => {};
+  // What is pressed on: a live page inside the words of a card, with or without the focus.
+  const screen = (focused) => ({closest(q) { return q.startsWith(".lp-screen") ? (focused ? null : this) : this; }});
+  const press = (focused, pointerId) => {
+    viewport.handlers.pointerdown({button: 0, pointerId, clientX: 0, clientY: 0, target: screen(focused)});
+    const panning = viewport.classList.contains("panning");
+    viewport.handlers.pointerup({pointerId});
+    return panning;
+  };
+  assert.equal(press(false, 1), true);
+  assert.equal(press(true, 2), false);
+  const tabTo = (keys) => viewport.handlers.focusin({target: {closest: () => ({}), matches: (q) => q === ":focus-visible" || (keys && q === ".lp-keys"), getBoundingClientRect: () => ({left: -900, right: -800, top: -900, bottom: -800, width: 100, height: 100})}});
+  const before = world.style.transform;
+  tabTo(true);
+  assert.equal(world.style.transform, before);
+  tabTo(false);
+  assert.notEqual(world.style.transform, before);
+});

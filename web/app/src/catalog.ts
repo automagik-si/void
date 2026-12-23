@@ -45,6 +45,11 @@ export const catalog = defineCatalog(schema, {
       description: "A thing of Void's world, drawn by its own face. Use it as the root of its own card.",
       example: { id: "my-idea" },
     },
+    Browser: {
+      props: z.object({ url: z.string() }),
+      description: "A web page, live and usable on the canvas: a real browser on the human's computer shows it, so any http or https address works, also a site that refuses to be framed and a server you run on this computer (never Void's own address). Make it the root of a card of its own, and give that card a width of 900 or more. No sound, no protected video.",
+      example: { url: "http://127.0.0.1:5173/" },
+    },
     MachineDetail: {
       props: z.object({}),
       description: "The machine picked on the FleetMap, live: the last half hour, its busiest virtual machines, its storage and, for the one Void runs on, its programs. Use it as the child of a FleetMap.",

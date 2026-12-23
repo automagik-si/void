@@ -771,7 +771,9 @@
   // One finger or the mouse pans, two pinch.
   const fingers = new Map();
   viewport.addEventListener("pointerdown", (e) => {
-    if (e.button > 0 || (e.target.closest("button, input, .pu-head, .va-head, .va-body") && !fingers.size)) return;
+    // A live page without the focus does not hold the pointer: a drag over it moves the canvas like anywhere else.
+    const page = e.target.closest(".lp-screen:not(:focus-within)");
+    if (e.button > 0 || (!page && e.target.closest("button, input, .pu-head, .va-head, .va-body") && !fingers.size)) return;
     moving?.end();
     fingers.set(e.pointerId, local(e));
     viewport.setPointerCapture(e.pointerId);
@@ -878,7 +880,8 @@
   // Tabbing to a card out of sight brings it in.
   viewport.addEventListener("focusin", (e) => {
     const card = e.target.closest(".pu, .va");
-    if (!card || !e.target.matches(":focus-visible")) return;
+    // A live page takes its keys through a field in its corner: bringing that into view would move the page under the click.
+    if (!card || !e.target.matches(":focus-visible") || e.target.matches(".lp-keys")) return;
     const r = e.target.getBoundingClientRect(), v = viewport.getBoundingClientRect();
     if (r.left >= v.left && r.right <= v.right && r.top >= v.top && r.bottom <= v.bottom) return;
     pan(v.left + v.width / 2 - (r.left + r.width / 2), v.top + v.height / 2 - (r.top + r.height / 2));

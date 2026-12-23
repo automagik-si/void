@@ -125,7 +125,6 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .cr-peek::backdrop { background: color-mix(in srgb, var(--vc-page) 55%, #0006); }
 .cr-open { display: grid; grid-template: "page side" minmax(0, 1fr) / minmax(0, 1fr) 380px; height: 100%; }
 .cr-stage { grid-area: page; display: flex; min-width: 0; min-height: 0; padding: 10px; background: var(--vc-page); }
-.cr-page { flex: 1; width: 100%; height: 100%; border: 1px solid var(--vc-line); border-radius: 12px; background: #fff; }
 .cr-open aside { grid-area: side; position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 24px; border-left: 1px solid var(--vc-line); user-select: text; }
 /* No page to look at: its words get the room. */
 .cr-peek.words { width: min(820px, 100vw - 40px); height: fit-content; max-height: min(960px, 100vh - 40px); }
@@ -227,3 +226,24 @@ body.chat-open #inspect-author > span:last-child { display: none; }
 .va-ask-arca footer :is(button, a):focus-visible { outline: 2px solid var(--space-accent, #5aa8ff); outline-offset: 2px; }
 .va-ask-arca footer button:disabled { opacity: .6; cursor: default; }
 .va-ask-arca.done { color: var(--space-ink); }
+
+/* A web page shown live (live-page.tsx): a slim line, then the page at the size it is looked at. */
+.lp { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; font-size: 13px; }
+.lp-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 34px; padding: 0 2px 6px; }
+.lp-address { flex: 1 1 8ch; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 12px; color: var(--space-muted); }
+.lp-note:empty { display: none; }
+.vc .lp-bar :is(button, a) { padding: 3px 8px; border-radius: 8px; line-height: 20px; color: var(--space-muted); text-decoration: none; cursor: pointer; }
+.vc .lp-bar :is(button, a):hover { background: var(--vc-soft); color: var(--space-ink); }
+.vc .lp-bar :is(button, a):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 1px; }
+.vc .lp-bar button:disabled { background: none; opacity: .4; cursor: default; }
+.vc .lp-bar button[aria-pressed="true"] { background: var(--vc-soft); color: var(--space-ink); font-weight: 650; }
+.lp-widths { display: flex; gap: 2px; }
+.lp-stage { display: flex; flex: 1; justify-content: center; min-height: 240px; border: 1px solid var(--vc-line); border-radius: 12px; overflow: hidden; background: var(--vc-soft); }
+.lp-stage:focus-within { border-color: var(--space-accent); box-shadow: 0 0 0 1px var(--space-accent); }
+.lp-screen { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #fff; touch-action: none; user-select: none; cursor: default; }
+.lp-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vc .lp-keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; opacity: 0; resize: none; }
+.lp-over { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 24px; text-align: center; background: var(--vc-panel); color: var(--space-muted); }
+.lp-none { margin: auto; color: var(--space-muted); }
+/* On its own card the page keeps a screen's shape, as wide as the card is. */
+.va .lp-stage { flex: none; aspect-ratio: 16 / 10; }

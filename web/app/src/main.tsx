@@ -27,6 +27,7 @@ type Field = {
   build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
   pan(dx: number, dy: number): void;
+  onChange(tell: () => void): () => void;
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };

@@ -89,6 +89,12 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 Ask for a crew card. It shows your copilot's own subagents, read from what Claude Code already writes, and your purposes: one small ship each, with what it is at. A press opens a large panel with the page it builds, live, and its report. An agent shows a page by serving it on this computer and writing a line `Preview: http://127.0.0.1:<port>/`.
 
+### Web pages on the canvas
+
+Ask your copilot to put a page on the canvas, also one that refuses to be framed. It is a tab of a headless Chrome on the computer Void runs on, drawn in the window as pictures: click into it to type, Escape gives the keys back. Only the owner can see or use it, and Void's own ports are never opened (`bridge/tabs.mjs`).
+
+Known limits: no sound and no protected video; no downloads or file uploads; the profile is empty at every start of that Chrome, so sign-ins do not stay; a phone width is a narrow window, not a touch device. Without Chrome or Chromium on the computer (or `VOID_CHROME`), the card says so.
+
 ### Purposes: agents on the canvas
 
 **New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
@@ -144,6 +150,7 @@ Put that example in `~/.config/void/services.env`, `chmod 600` it, make it say w
 | `VOID_PORT` | `7777` | HTTP server port |
 | `VOID_HTTPS_PORT` | `7743` | Optional HTTPS port (when TLS certs exist) |
 | `VOID_STATE_DIR` | `~/.local/state/void` | Local threads, telemetry, invites, and OIDC owner state |
+| `VOID_CHROME` | `google-chrome` or `chromium` found on `PATH` | The browser that shows web pages on the canvas |
 | `VOID_BEINGS_DIR` | `~/.agents/beings` | Directory of portable Being folders (`<id>/card.json`) |
 | `VOID_OWNER_ID` / `VOID_OWNER_NAME` | `owner` / `Owner` | Local host human identity when running unauthenticated |
 | `AUTOMAGIK_ID_ISSUER` | `https://id.automagik.si/api/auth` | OIDC issuer for Automagik ID human login & RFC 8628 agent pairing |
