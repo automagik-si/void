@@ -6,7 +6,7 @@
  *   GET    / | /matrix          2.5D Void Spatial Matrix (WebGPU / Three.js + Unfold DS)
  *   GET    /xr | /void          Meta Quest 2 WebXR & 2.5D floating-plane room
  *   POST   /mcp                 JSON-RPC 2.0 (per-session MMO agent identity & void_ui)
- *   GET    /mcp                 SSE live stream (spatial, presence, messenger notifications)
+ *   GET    /mcp                 SSE live stream (messenger notifications)
  *   DELETE /mcp                 Close MCP session & despawn session's MMO agent pet
  *   GET    /join/<token>        Automagik ID invitation landing page (choose pet -> OIDC login)
  *   GET    /auth/oidc/start     Automagik ID OIDC PKCE (S256) redirect
@@ -299,6 +299,38 @@ fs.mkdirSync(STATE_DIR, { recursive: true });
 const TELEMETRY_RING = [];
 const RING_MAX = 500;
 const opBuckets = new Map();
+const TELEMETRY_MAX_BYTES = 10 * 1024 * 1024;
+
+function trimTelemetry(incomingBytes = 0) {
+  const size = fs.statSync(TELEMETRY_FILE, { throwIfNoEntry: false })?.size ?? 0;
+  if (size + incomingBytes <= TELEMETRY_MAX_BYTES) return;
+
+  // Leave 1 MiB free so a busy bridge doesn't rewrite the file on every event.
+  // Read one extra byte to recognize a record starting exactly at the cutoff.
+  const keep = TELEMETRY_MAX_BYTES - Math.max(1024 * 1024, incomingBytes);
+  const tail = Buffer.alloc(keep + 1);
+  const fd = fs.openSync(TELEMETRY_FILE, "r");
+  try {
+    let offset = 0;
+    while (offset < tail.length) {
+      const n = fs.readSync(fd, tail, offset, tail.length - offset, size - tail.length + offset);
+      if (!n) throw new Error("Unexpected end of telemetry log");
+      offset += n;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const newline = tail.indexOf(10);
+  const temp = `${TELEMETRY_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temp, newline < 0 ? "" : tail.subarray(newline + 1), { mode: 0o600 });
+    fs.renameSync(temp, TELEMETRY_FILE);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+try { trimTelemetry(); } catch {}
 
 function recordTelemetry(entry) {
   const ms = Number(entry?.ms ?? entry?.total_ms ?? 0);
@@ -310,7 +342,13 @@ function recordTelemetry(entry) {
   bucket.push(rec.ms);
   if (bucket.length > 200) bucket.shift();
   opBuckets.set(rec.op, bucket);
-  try { fs.appendFileSync(TELEMETRY_FILE, JSON.stringify(rec) + "\n"); } catch {}
+  try {
+    const line = Buffer.from(JSON.stringify(rec) + "\n");
+    if (line.length <= TELEMETRY_MAX_BYTES) {
+      trimTelemetry(line.length);
+      fs.appendFileSync(TELEMETRY_FILE, line);
+    }
+  } catch {}
   return rec;
 }
 
@@ -1671,10 +1709,9 @@ setInterval(() => {
   }
 }, 60_000).unref?.();
 
-/* -------------------- SSE Live State & Presence Broadcaster -------------------- */
+/* -------------------- SSE Messenger Broadcaster -------------------- */
 
 const sseClients = new Set();
-let lastSpatialHash = "";
 
 function broadcastSse(eventName, dataObj) {
   const payload = `event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
@@ -1682,18 +1719,6 @@ function broadcastSse(eventName, dataObj) {
     try { client.controller.enqueue(client.encoder.encode(payload)); } catch { sseClients.delete(client); }
   }
 }
-
-setInterval(async () => {
-  if (sseClients.size === 0) return;
-  try {
-    const r = await rpcVoid({ cmd: "state" }, 800);
-    const serialized = JSON.stringify(r.spatial);
-    if (serialized !== lastSpatialHash) {
-      lastSpatialHash = serialized;
-      broadcastSse("message", { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "void://state", spatial: r.spatial } });
-    }
-  } catch {}
-}, 400);
 
 /* -------------------- Web Messenger UI for Invited Automagik ID Humans -------------------- */
 
