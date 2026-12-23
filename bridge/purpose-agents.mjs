@@ -25,7 +25,7 @@ const which = (name, env) => {
 
 const CLAUDE_SIGN_IN = ["accessToken", "expiresAt", "scopes", "subscriptionType", "rateLimitTier"];
 // No web, subagent or scheduling tools: nothing that outlives the turn or asks a person.
-const TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite"];
+const TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
 
 const claude = {
   id: "claude",
@@ -35,7 +35,6 @@ const claude = {
   signInFile: ".credentials.json",
   /** For its brief: the tools that show on its card. */
   tools: {
-    plan: "TodoWrite",
     change: "Edit and Write",
     draw: "Write it with the Write tool, and add to it with Edit: replace the last line with itself and the new lines.",
   },
@@ -68,7 +67,6 @@ const claude = {
     };
   },
   env: (config) => ({
-    CLAUDE_CODE_ENABLE_TASKS: "0", // with tasks on, Claude Code leaves TodoWrite out, and a purpose has no steps to show
     DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CONFIG_DIR: config,
   }),
   argv: ({ bin, brief, settings, prompt }) => [
@@ -130,7 +128,6 @@ const codex = {
   configName: ".codex",
   signInFile: "auth.json",
   tools: {
-    plan: "your own plan tool, update_plan",
     change: "apply_patch",
     draw: "Write it with apply_patch, by its full path: first `*** Add File`, then `*** Update File` with the last line as context and the new lines after it.",
   },
@@ -150,7 +147,6 @@ const codex = {
     "AGENTS.md": brief,
     // The microVM or the jail is the wall. Codex's own sandbox cannot be opened inside it.
     // Web search and apps run at OpenAI, past the wall: without these lines it could read the web and the person's connected accounts.
-    // Its plan is what its card shows as steps, and Codex leaves that tool out unless it is asked for.
     "config.toml": `approval_policy = "never"
 sandbox_mode = "danger-full-access"
 web_search = "disabled"
@@ -161,9 +157,6 @@ cli_auth_credentials_store = "file"
 apps = false
 plugins = false
 multi_agent = false
-
-[tools.update_plan]
-enabled = true
 
 [analytics]
 enabled = false

@@ -93,7 +93,7 @@ Void's window then lives at `https://void.localhost:7743`, an address that exist
 
 **On the card**, the ship follows the agent's work. Void reads the agent's log from Claude Code's hooks or Codex's session records.
 
-- **Steps** come from the agent's own plan (`TodoWrite` or `update_plan`). You see what it finished, what it is doing and what comes next.
+- **Steps** come from a list the agent keeps in `/tmp/void-steps.md` on its own machine, Claude and Codex alike: `- [x]` done, `- [>]` doing, `- [ ]` to do. You see what it finished, what it is doing and what comes next.
 - **Files** come from Claude's `Edit` and `Write` calls or Codex's `apply_patch` calls. You see the latest files with lines added and removed. Changes made through the shell do not show.
 - **When it may be done** depends on the agent's pace. Once Void has seen two steps finish, it uses the time they took to estimate the rest. The card shows the time left and warns you if it looks too short.
 - **The preview** is a picture of what the agent is making. The agent draws it piece by piece with canvas patches in `/tmp/void-preview.jsonl` on its own machine. Nothing there runs, takes clicks or loads from outside.

@@ -1,130 +1,10 @@
 /**
- * What Codex's session records (rollout-*.jsonl) say about its plan and its files.
+ * What Codex's session records (rollout-*.jsonl) say about the files it changes.
  *
- * It calls a tool in one of two ways, and both are read:
- *   directly       response_item function_call `update_plan`, custom_tool_call `apply_patch`
- *   from a script  response_item custom_tool_call `exec`, whose input is JavaScript: `await tools.update_plan({…})`
- * A script is only ever read here, never run: what cannot be read as plain values is left out.
- *
- * What a patch did to each file comes in a record of its own (`patch_apply_end`, or `item_completed` with a FileChange).
- * That one is believed. Only a session that has none is read by the text of its patches.
+ * What a patch did to each file comes in a record of its own (`patch_apply_end`, or `item_completed` with a FileChange),
+ * also when a script (`exec`) made the patch. That one is believed. Only a session that has none is read by the text of
+ * its `apply_patch` calls. Scripts are not read: what they pass on can be computed.
  */
-
-const MAX_TEXT = 1_000_000;
-const MAX_VALUES = 20_000;
-
-/* ---------- Values in a script ---------- */
-
-const ESCAPES = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", 0: "\0", "\n": "" };
-
-/** The tools a script calls, in order: [{ name, arg() }]. `arg()` throws when it is not made of plain values. */
-export function scriptCalls(src) {
-  const consts = new Map(); // name -> where its value starts
-  const calls = [];
-  let spent = 0; // for the whole script: a short one can name one long text many times over
-  const spend = (n) => { if ((spent += n) > MAX_TEXT) throw new Error("too large"); };
-  const sticky = (re, i) => { re.lastIndex = i; return re.exec(src); };
-  const blank = (i) => i + sticky(/(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/y, i)[0].length;
-  const no = (i) => { throw new Error(`not a plain value at ${i}`); };
-
-  function string(i, depth, raw = false) {
-    const quote = src[i++];
-    let out = "";
-    for (; src[i] !== quote; i++) {
-      if (i >= src.length || (src[i] === "\n" && quote !== "`")) no(i);
-      if (quote === "`" && src[i] === "$" && src[i + 1] === "{") {
-        const [v, end] = value(i + 2, depth + 1);
-        i = blank(end);
-        if (src[i] !== "}" || typeof v === "object") no(i);
-        out += v;
-      } else if (src[i] !== "\\") out += src[i];
-      else if (raw) out += src[i] + (src[++i] ?? no(i));
-      else {
-        const code = sticky(/\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|u\{([\da-fA-F]{1,6})\})/y, i);
-        if (code) {
-          out += String.fromCodePoint(parseInt(code[1] || code[2] || code[3], 16));
-          i += code[0].length - 1;
-        } else {
-          const c = src[++i] ?? no(i);
-          out += ESCAPES[c] ?? c;
-        }
-      }
-    }
-    spend(out.length);
-    return [out, i + 1];
-  }
-
-  function one(i, depth) {
-    i = blank(i);
-    const c = src[i];
-    if (c === '"' || c === "'" || c === "`") return string(i, depth);
-    if (c === "[" || c === "{") {
-      const close = c === "[" ? "]" : "}";
-      const out = c === "[" ? [] : {};
-      for (i = blank(i + 1); src[i] !== close; ) {
-        let v;
-        if (c === "[") {
-          [v, i] = value(i, depth + 1);
-          out.push(v);
-        } else {
-          const word = sticky(/[\w$]+/y, i)?.[0];
-          const [key, end] = word ? [word, i + word.length] : /["']/.test(src[i]) ? string(i, depth) : no(i);
-          i = blank(end);
-          [v, i] = src[i] === ":" ? value(i + 1, depth + 1) : word ? [value(end - word.length, depth + 1)[0], end] : no(i);
-          Object.defineProperty(out, key, { value: v, enumerable: true, configurable: true, writable: true });
-        }
-        i = blank(i);
-        if (src[i] === ",") i = blank(i + 1);
-        else if (src[i] !== close) no(i);
-      }
-      return [out, i + 1];
-    }
-    const number = sticky(/-?\d+(?:\.\d+)?/y, i);
-    if (number) return [Number(number[0]), i + number[0].length];
-    const raw = sticky(/String\.raw\s*(?=`)/y, i);
-    if (raw) return string(i + raw[0].length, depth, true);
-    const word = sticky(/[A-Za-z_$][\w$]*/y, i)?.[0] ?? no(i);
-    const end = i + word.length;
-    if (word === "true" || word === "false") return [word === "true", end];
-    if (word === "null" || word === "undefined") return [null, end];
-    if (!consts.has(word)) no(i);
-    return [value(consts.get(word), depth + 1)[0], end];
-  }
-
-  /** [the value, where it ends] */
-  function value(i, depth = 0) {
-    spend(MAX_TEXT / MAX_VALUES);
-    if (depth > 50) no(i);
-    let [v, end] = one(i, depth);
-    for (;;) {
-      const at = blank(end);
-      const join = Array.isArray(v) && sticky(/\.\s*join\s*\(/y, at);
-      if (join) {
-        const [by, after] = one(at + join[0].length, depth + 1);
-        end = blank(after);
-        if (typeof by !== "string" || src[end++] !== ")") no(end);
-        spend(v.length * by.length + v.reduce((n, s) => n + String(s).length, 0));
-        v = v.join(by);
-      } else if (src[at] === "+" && typeof v === "string") {
-        const [more, after] = one(at + 1, depth + 1);
-        if (typeof more === "object") no(at);
-        v += more;
-        spend(v.length);
-        end = after;
-      } else return [v, end];
-    }
-  }
-
-  // Texts are stepped over: a patch can itself hold code that calls these tools.
-  // One that never closes counts too: looked for again from each quote in it, a long line would take minutes.
-  const next = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"?|'(?:[^'\\\n]|\\[\s\S])*'?|`(?:[^`\\]|\\[\s\S])*`?|(?<![\w$.])(?:const|let|var)\s+([\w$]+)\s*=(?!=)|(?<![\w$.])tools\s*\.\s*(\w+)\s*\(/g;
-  for (let m; (m = next.exec(src)); ) {
-    const at = next.lastIndex;
-    if (m[1]) consts.set(m[1], at);
-    else if (m[2]) calls.push({ name: m[2], arg: () => value(at)[0] });
-  }
-  return calls;
-}
 
 /* ---------- Patches ---------- */
 
@@ -212,46 +92,28 @@ const said = (out) => (Array.isArray(out) ? out.map((c) => c?.text || "").join("
 
 /**
  * `read(rec)` gives what a record says, in order:
- *   { kind: "call", plan, changes }  a tool starts. `plan`: it only keeps the plan. `changes`: what it is about to change
- *   { kind: "plan", steps }          the plan is now this: [{ step, status }]
- *   { kind: "changes", changes }     these files were changed
+ *   { kind: "call", changes }     a tool starts. `changes`: what it is about to change, as far as that is known
+ *   { kind: "changes", changes }  these files were changed
  */
 export function createCodexRecords() {
-  const calls = new Map(); // call_id -> { script, plans, changes }, until its output says how it went
-  const cells = new Map(); // a script that takes long goes on as a cell, and `wait` brings the rest of its output
+  const calls = new Map(); // call_id -> its changes, until its output says how it went
   const seen = new Set(); // one patch can be logged in both ways
   let tells = false; // this session logs what its patches did
 
-  const keep = (map, key, v) => { map.set(key, v); if (map.size > 50) map.delete(map.keys().next().value); };
-
-  function begin(id, script, used) {
-    const plans = [], changes = [];
-    for (const { name, arg } of used) {
-      if (name !== "update_plan" && name !== "apply_patch") continue;
-      let v;
-      try { v = arg(); } catch { continue; }
-      if (name === "update_plan" && Array.isArray(v?.plan)) plans.push(v.plan);
-      if (name === "apply_patch") changes.push(...readPatch(typeof v === "string" ? v : v?.input ?? ""));
+  function begin(id, name, patch) {
+    const changes = name === "apply_patch" ? readPatch(patch ?? "") : [];
+    if (changes.length) {
+      calls.set(id, changes);
+      if (calls.size > 50) calls.delete(calls.keys().next().value);
     }
-    if (plans.length || changes.length) keep(calls, id, { script, plans, changes });
-    return [{ kind: "call", plan: used.length > 0 && used.every((u) => u.name === "update_plan"), changes }];
+    return [{ kind: "call", changes }];
   }
 
   function finish(id, output) {
-    const call = calls.get(id);
+    const changes = calls.get(id);
     calls.delete(id);
-    if (!call) return [];
-    const text = said(output);
-    const cell = call.script && /^Script running with cell ID (\S+)/.exec(text)?.[1];
-    if (cell) { keep(cells, cell, call); return []; }
-    const ok = call.script ? /^Script completed/.test(text)
-      : call.plans.length ? !/^\W*(failed|error|unsupported|aborted|update_plan is)/i.test(text)
-        : /Success\. Updated|exit[ _]code"?:\s*0\b/i.test(text);
-    if (!ok) return [];
-    return [
-      ...call.plans.map((steps) => ({ kind: "plan", steps })),
-      ...(call.changes.length && !tells ? [{ kind: "changes", changes: call.changes }] : []),
-    ];
+    const ok = changes && !tells && /Success\. Updated|exit[ _]code"?:\s*0\b/i.test(said(output));
+    return ok ? [{ kind: "changes", changes }] : [];
   }
 
   function patched(id, changes, ok) {
@@ -269,18 +131,8 @@ export function createCodexRecords() {
       return it ? patched(it.call_id || it.id, it.changes, it.success !== false && !["failed", "declined"].includes(it.status)) : [];
     }
     if (rec.type !== "response_item") return [];
-    if (p.type === "function_call") {
-      const args = parse(p.arguments);
-      if (p.name === "wait" && cells.has(String(args.cell_id))) {
-        keep(calls, p.call_id, cells.get(String(args.cell_id)));
-        cells.delete(String(args.cell_id));
-      }
-      return begin(p.call_id, false, [{ name: p.name, arg: () => args }]);
-    }
-    if (p.type === "custom_tool_call") {
-      const input = String(p.input ?? "");
-      return p.name === "exec" ? begin(p.call_id, true, scriptCalls(input)) : begin(p.call_id, false, [{ name: p.name, arg: () => input }]);
-    }
+    if (p.type === "function_call") return begin(p.call_id, p.name, parse(p.arguments).input);
+    if (p.type === "custom_tool_call") return begin(p.call_id, p.name, p.input);
     if (p.type === "function_call_output" || p.type === "custom_tool_call_output") return finish(p.call_id, p.output);
     return [];
   };

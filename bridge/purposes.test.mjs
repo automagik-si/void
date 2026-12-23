@@ -447,7 +447,6 @@ esac
     const at = argv.indexOf(path.join(repo, "bridge", "node_modules"));
     assert.deepEqual(argv.slice(at - 2, at), ["--ro-bind", modules], "the packages are there, read-only, links resolved");
 
-    assert.equal(argv[argv.indexOf("CLAUDE_CODE_ENABLE_TASKS") + 1], "0", "without this Claude Code has no TodoWrite");
     assert.ok(argv.includes("/tmp/.void-bin/bun"), "plain `bun` works inside");
 
     // The agent gets an access token and nothing that can renew it
@@ -623,26 +622,25 @@ esac
 
   // 15. The card at work: steps, files and the preview come out of the hook log, and outlive a restart
   {
-    const PREVIEW = "/tmp/void-preview.jsonl";
+    const PREVIEW = "/tmp/void-preview.jsonl", STEPS = "/tmp/void-steps.md";
     const previewPrompt = path.join(root, "preview-prompt.md");
     fs.writeFileSync(previewPrompt, "Draw in {{file}}.\n");
     const t = await started({ previewPrompt });
     const brief = fs.readFileSync(t.term.s.briefPath, "utf8");
-    assert.ok(brief.includes(`Draw in ${PREVIEW}.`) && brief.includes("TodoWrite"));
+    assert.ok(brief.includes(`Draw in ${PREVIEW}.`) && brief.includes("\n- [x] done\n- [>] doing\n- [ ] to do\n"));
     const use = (term, tool_name, tool_input, tool_response = {}) => {
       term.rec("PreToolUse", { tool_use_id: "u", tool_name, tool_input });
       const doing = t.one()?.doing;
       term.rec("PostToolUse", { tool_use_id: "u", tool_name, tool_input, tool_response });
       return doing;
     };
-    const todos = (...states) => ({ todos: states.map((status, i) => ({ content: `Step ${i}`, status })) });
     const large = t.one();
     assert.deepEqual([large.w, large.h, large.work.steps, large.work.preview], [640, 440, [], 0], "large from its first moment");
     assert.deepEqual(t.m.boxes(), [{ x: large.x - 320, y: large.y - 220, w: 640, h: 440 }]);
     t.term.rec("UserPromptSubmit", { prompt: "go" });
-    use(t.term, "TodoWrite", todos("in_progress", "pending"));
+    assert.equal(use(t.term, "Write", { file_path: STEPS, content: "- [>] One\n- [ ] Two\n" }, { type: "create" }), "Updating its steps");
     t.clock.at += 60_000;
-    use(t.term, "TodoWrite", todos("completed", "in_progress"));
+    use(t.term, "Edit", { file_path: STEPS, old_string: "- [>] One\n- [ ] Two", new_string: "- [x] One\n- [>] Two" });
     use(t.term, "Write", { file_path: path.join(t.copy(), "b.txt"), content: "b\n" }, { type: "create" });
     assert.equal(use(t.term, "Write", { file_path: PREVIEW, content: "one" }), "Drawing the preview");
     const { work } = t.one();
@@ -664,10 +662,11 @@ esac
     t.m.close();
     const away = { tool_use_id: "v", tool_name: "Edit", tool_input: { file_path: PREVIEW, old_string: "one", new_string: "one\ntwo" } };
     t.term.rec("PostToolUse", away);
+    t.term.rec("PostToolUse", { tool_use_id: "s", tool_name: "Edit", tool_input: { file_path: STEPS, old_string: "[>] Two", new_string: "[x] Two" } });
     const u = restart(t);
     await u.m.settled();
     assert.deepEqual(await look(u), { status: 200, ok: true, version: 2, text: "one\ntwo" });
-    assert.equal(u.one().work.steps.length, 2);
+    assert.deepEqual(u.one().work.steps, [{ title: "One", state: "done" }, { title: "Two", state: "done" }]);
 
     // It stays on the card after the end, and goes with the card
     turn(u.host.last(), "Done.");
@@ -682,19 +681,19 @@ esac
     // Codex: the same card from its own records, and a brief that names its own tools
     fs.writeFileSync(previewPrompt, "Draw in {{file}}. {{draw}}\n");
     const claudes = fs.readFileSync((await started({ previewPrompt })).term.s.briefPath, "utf8");
-    assert.ok(claudes.includes("your plan with TodoWrite: 3") && claudes.includes("Change files with Edit and Write, not") && claudes.includes("Write it with the Write tool") && !claudes.includes("apply_patch"));
+    assert.ok(claudes.includes(`your plan to ${STEPS} with Edit and Write: 3`) && claudes.includes("Change files, that one too, with Edit and Write, not") && claudes.includes("Write it with the Write tool") && !claudes.includes("apply_patch"));
     const x = await started({ previewPrompt }, { goal: "g", agent: "codex" });
     const codexs = fs.readFileSync(x.term.s.briefPath, "utf8");
-    assert.ok(codexs.includes("your own plan tool, update_plan: 3") && codexs.includes("Change files with apply_patch, not"));
-    assert.doesNotMatch(codexs, /TodoWrite|Write tool|\{\{|Edit and Write/);
+    assert.ok(codexs.includes(`your plan to ${STEPS} with apply_patch: 3`) && codexs.includes("Change files, that one too, with apply_patch, not"));
+    assert.doesNotMatch(codexs + claudes, /TodoWrite|update_plan|undefined/);
+    assert.doesNotMatch(codexs, /Write tool|\{\{|Edit and Write/);
     const log = (type, payload) => { x.term.on.onRecord({ timestamp: "2026-12-22T22:00:00.000Z", type, payload }); return x.one().doing; };
-    assert.equal(log("response_item", { type: "function_call", name: "update_plan", arguments: '{"plan":[{"step":"Read","status":"in_progress"}]}', call_id: "p" }), "Updating its steps");
-    log("response_item", { type: "function_call_output", call_id: "p", output: "Plan updated" });
     const patch = (id, file, content) => {
       const doing = log("response_item", { type: "custom_tool_call", status: "completed", call_id: id, name: "apply_patch", input: `*** Begin Patch\n*** Add File: ${file}\n+${content}\n*** End Patch` });
       log("event_msg", { type: "patch_apply_end", call_id: id, turn_id: "t", stdout: "", stderr: "", success: true, status: "completed", changes: { [path.resolve(x.copy(), file)]: { type: "add", content: `${content}\n` } } });
       return doing;
     };
+    assert.equal(patch("c0", STEPS, "- [>] Read"), "Updating its steps");
     assert.equal(patch("c1", "b.txt", "b"), "Editing b.txt");
     assert.equal(patch("c2", PREVIEW, "one"), "Drawing the preview");
     assert.deepEqual([x.one().work.steps, x.one().work.files, x.one().work.at], [[{ title: "Read", state: "active" }], [{ path: "b.txt", added: 1, removed: 0 }], "preview"]);

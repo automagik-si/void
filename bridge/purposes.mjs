@@ -16,7 +16,7 @@ import path from "node:path";
 import { formatToolLabel } from "./copilot-stream.mjs";
 import { AGENTS, DEFAULT_AGENT, isAgent } from "./purpose-agents.mjs";
 import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
-import { createWork, pause, PREVIEW_FILE, readWork, unpause, workView } from "./purpose-work.mjs";
+import { createWork, pause, PREVIEW_FILE, readWork, STEPS_FILE, unpause, workView } from "./purpose-work.mjs";
 
 const COLORS = ["#FF8754", "#5AA9FF", "#34D3A5", "#B98CFF", "#F7C548", "#FF7AB6"]; // so that arrows can be told apart
 const LIVE = new Set(["starting", "working", "waiting"]);
@@ -32,6 +32,7 @@ const SIGN_IN_MS = 60_000;
 const signedOutText = ({ name, program }) => `Its ${name} sign-in ended. Use ${program} once on this computer, then start it again.`;
 const QUESTION = /^[^\w\n]{0,6}QUESTION:[*_]*[ \t]*/im; // on any line, with or without markdown marks
 const IN_TERMINAL = "It is waiting in its terminal.";
+const CARD_FILES = new Map([[PREVIEW_FILE, "Drawing the preview"], [STEPS_FILE, "Updating its steps"]]);
 
 export const PURPOSE_TOOL = {
   name: "void_purpose",
@@ -94,8 +95,13 @@ Your time ends at ${new Date(p.ends_at).toString()}. Neither the goal nor that t
 
 The person sees a card about your work while you do it. It is made from what your tools do, so:
 
-- Before you start, write your plan with ${tools.plan}: 3 to 8 steps of about the same size, named in plain words. Mark each one done as soon as it is done, not later: the time left is worked out from that.
-- Change files with ${tools.change}, not through the shell: only those show.
+- Before you start, write your plan to ${STEPS_FILE} with ${tools.change}: 3 to 8 steps of about the same size, named in plain words, one on each line and nothing else. Mark each one done as soon as it is done, not later: the time left is worked out from that. A line is one of these:
+
+- [x] done
+- [>] doing
+- [ ] to do
+
+- Change files, that one too, with ${tools.change}, not through the shell: only those show.
 ${picture ? `
 ${picture.trim()}
 ` : ""}`;
@@ -309,13 +315,13 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     const { changed: worked, preview, as } = readWork(p.own.work, rec, { roots: [host.copy(spec(p)), spec(p).copy], now: now(), preview: () => previewOf(p) });
     if (preview !== undefined) Object.assign(e, { preview, redrawn: true });
     if (worked) changed();
-    const drawing = (as?.params || rec.tool_input)?.file_path === PREVIEW_FILE;
+    const own = CARD_FILES.get((as?.params || rec.tool_input)?.file_path);
     for (const a of e.reader.read(rec)) {
       if (as && a.kind === "tool_start") Object.assign(a, as);
       if (!live(p)) return;
       // A turn goes on only with a prompt or a new tool: other lines can be logged after it ended.
       if (a.kind === "prompt" || a.kind === "tool_start") {
-        const doing = a.kind === "prompt" ? "Thinking" : drawing ? "Drawing the preview" : a.name === "TodoWrite" ? "Updating its steps" : formatToolLabel(a.name, a.params).label;
+        const doing = a.kind === "prompt" ? "Thinking" : own || formatToolLabel(a.name, a.params).label;
         if (a.kind === "prompt") { e.block = ""; p.own.said = ""; }
         e.blocked = false;
         if (a.kind === "tool_start" && !replaying) beat(p); // what is read back late did not happen now

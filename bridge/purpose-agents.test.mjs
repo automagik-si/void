@@ -88,7 +88,6 @@ try {
     const config = path.join(p.runDir, "config");
     const toml = checkGiven(config);
     assert.deepEqual([toml.approval_policy, toml.web_search, toml.features.apps, toml.projects[p.copy].trust_level], ["never", "disabled", false, "trusted"]);
-    assert.deepEqual(toml.tools, { update_plan: { enabled: true } }, "without its plan its card shows no steps");
     signIn(Date.now() - 1000); // what is running is picked up again whatever the sign-in says
     const argv = await launch(host, p);
     signIn();

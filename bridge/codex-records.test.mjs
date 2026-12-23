@@ -1,8 +1,8 @@
 // Codex's session records become the same steps, files and preview as Claude's hooks.
 // The records have the fields Codex writes; the texts in them are made up.
 import assert from "node:assert/strict";
-import { applyChange, scriptCalls } from "./codex-records.mjs";
-import { createWork, PREVIEW_FILE, readWork, workView } from "./purpose-work.mjs";
+import { applyChange } from "./codex-records.mjs";
+import { createWork, PREVIEW_FILE, readWork, STEPS_FILE, workView } from "./purpose-work.mjs";
 
 const roots = ["/data/work", "/srv/copy"];
 function codex() {
@@ -15,9 +15,8 @@ function codex() {
     return r;
   };
   const item = (payload) => log("response_item", payload);
-  const wrapped = (body, head = "Script completed") => [{ type: "input_text", text: `${head}\nWall time 0.1 seconds\nOutput:\n` }, { type: "input_text", text: body }];
   const c = {
-    w, log, item, wrapped,
+    w, log, item,
     at: (t) => { now = t; },
     text: () => text,
     files: () => workView(w).files,
@@ -25,51 +24,38 @@ function codex() {
     call: (name, args) => { item({ type: "function_call", name, arguments: JSON.stringify(args), call_id: `call_${++id}` }); return `call_${id}`; },
     custom: (name, input) => { item({ type: "custom_tool_call", status: "completed", call_id: `call_${++id}`, name, input }); return `call_${id}`; },
     out: (call_id, output, type = "custom_tool_call_output") => item({ type, call_id, output }),
-    plan: (steps, output = "Plan updated") => c.out(c.call("update_plan", { explanation: "why", plan: steps }), output, "function_call_output"),
-    script: (js, output = wrapped("")) => c.out(c.custom("exec", js), output),
     patched: (changes, more = {}) => log("event_msg", { type: "patch_apply_end", call_id: `patch_${++id}`, turn_id: "t1", stdout: "Success. Updated the following files:\n", stderr: "", success: true, changes, status: "completed", ...more }),
   };
   return c;
 }
-const steps = (...states) => states.map((status, i) => ({ step: `Step ${i}`, status }));
-const [D, A, T] = ["completed", "in_progress", "pending"];
 const update = (unified_diff, move_path = null) => ({ type: "update", unified_diff, move_path });
 const OK = "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nM a.js\n";
 
-// Its plan is its steps, with a pace. A plan that was refused is not
+// Its steps, from the file it keeps them in, with a pace. That file is not one of its files, nor a place to be
 {
   const c = codex();
   c.w.at = "preview";
-  c.plan(steps(A, T, T));
-  assert.deepEqual([c.w.steps[0], c.states(), c.w.at], [{ title: "Step 0", state: "active" }, ["active", "todo", "todo"], "preview"]);
+  c.patched({ [STEPS_FILE]: { type: "add", content: "- [>] Read it's A\n- [ ] Two\n- [ ] Three\n" } });
+  assert.deepEqual([c.w.steps[0], c.states(), c.w.at, c.files()], [{ title: "Read it's A", state: "active" }, ["active", "todo", "todo"], "preview", []]);
   c.at(60_000);
-  c.plan(steps(D, A, T));
-  assert.deepEqual([c.w.pace.done, c.w.pace.last], [1, 60_000]);
-  c.plan(steps(D, D, D), "failed to parse function arguments: missing field `step`");
-  for (const plan of [undefined, "x", 7]) c.plan(plan);
-  c.item({ type: "function_call", name: "update_plan", arguments: "{", call_id: "bad" });
-  c.out("bad", "x");
+  c.patched({ [STEPS_FILE]: update("@@ -1,2 +1,2 @@\n-- [>] Read it's A\n-- [ ] Two\n+- [x] Read it's A\n+- [>] Two\n") });
+  assert.deepEqual([c.states(), c.w.pace.done, c.w.pace.last], [["done", "active", "todo"], 1, 60_000]);
+  c.patched({ [STEPS_FILE]: update("@@ -2 +2 @@\n-- [>] Two\n+- [x] Two\n") }, { success: false, status: "failed" });
+  c.patched({ [STEPS_FILE]: update("@@ -2 +2 @@\n-- [ ] Not there\n+- [x] Not there\n") });
+  c.patched({ [STEPS_FILE]: { type: "delete", content: "" } });
   assert.deepEqual(c.states(), ["done", "active", "todo"]);
+  c.patched({ "/data/work/a.js": { type: "add", content: "x\n" }, [STEPS_FILE]: update("@@ -2 +2 @@\n-- [>] Two\n+- [x] Two\n") });
+  assert.deepEqual([c.states(), c.w.file, c.files().length], [["done", "done", "todo"], "a.js", 1], "with a file: the ship is at the file");
 }
 
-// Called from a script, however the script writes it
+// From a script: its patches are known by what they did, whatever the script computes. The script itself is not read
 {
   const c = codex();
-  c.script('const r = await tools.update_plan({"explanation":"x","plan":[{"step":"Step 0","status":"in_progress"}]}); text(r);');
-  assert.deepEqual(c.states(), ["active"]);
-  c.script("// it's done\nconst plan = [\n  { step: 'Read it\\'s \\u0041', status: 'completed' }, /* next */\n  { step: `Two`, status: \"in_progress\", },\n];\nawait tools.update_plan({ plan });\nawait tools.exec_command({cmd:\"bun test\"})");
-  assert.deepEqual(c.w.steps, [{ title: "Read it's A", state: "done" }, { title: "Two", state: "active" }]);
-  c.script("await tools.update_plan({plan:[{step:'Two',status:'completed'}]})", c.wrapped("boom", "Script failed"));
-  c.script("await tools.update_plan({plan: make()})");
-  c.script("text(\"await tools.update_plan({plan:[{step:'quoted',status:'completed'}]})\")");
-  assert.equal(c.w.steps.length, 2);
-
-  // It takes long: the rest of it comes from `wait`
-  c.script("await tools.update_plan({plan:[{step:'Two',status:'completed'}]}); await tools.exec_command({cmd:'sleep 60'})", c.wrapped("", "Script running with cell ID 7"));
-  assert.equal(c.w.steps.length, 2);
-  c.out(c.call("wait", { cell_id: "7" }), c.wrapped("", "Script running with cell ID 7"), "function_call_output");
-  c.out(c.call("wait", { cell_id: "7" }), c.wrapped(""), "function_call_output");
-  assert.deepEqual(c.w.steps, [{ title: "Two", state: "done" }]);
+  const id = c.custom("exec", `await tools.apply_patch(make(steps)); await tools.update_plan({plan:[{step:"No",status:"completed"}]})`);
+  c.patched({ [STEPS_FILE]: { type: "add", content: "- [>] One\n" }, [PREVIEW_FILE]: { type: "add", content: "A\n" } });
+  c.patched({ "/data/work/a.js": { type: "add", content: "x\n" } });
+  c.out(id, [{ type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }]);
+  assert.deepEqual([c.w.steps, c.text(), c.files().length, c.w.file], [[{ title: "One", state: "active" }], "A\n", 1, "a.js"]);
 }
 
 // Files, by what Codex says its patches did
@@ -108,16 +94,13 @@ const OK = "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the 
   const all = [{ path: "b.js", added: 2, removed: 0 }, { path: "c.js", added: 2, removed: 1 }, { path: "d.js", added: 0, removed: 0 }];
   assert.deepEqual(c.files(), all);
 
-  for (const js of [
-    `const patch = ${JSON.stringify(patch)};\ntext(await tools.apply_patch(patch));`,
-    `const patch = String.raw\`${patch}\`; await tools.apply_patch(patch)`,
-    `await tools.apply_patch(${JSON.stringify(patch.split("\n"))}.join("\\n"))`,
-    `await tools.apply_patch("*** Begin Patch\\n" + ${JSON.stringify(patch.slice(16))})`,
-  ]) {
-    const s = codex();
-    s.script(js);
-    assert.deepEqual(s.files(), all, js);
-  }
+  c.w.at = "preview";
+  c.out(c.custom("apply_patch", `*** Begin Patch\n*** Add File: ${STEPS_FILE}\n+- [>] One\n+- [ ] Two\n*** End Patch`), OK);
+  c.out(c.call("apply_patch", { input: `*** Begin Patch\n*** Update File: ${STEPS_FILE}\n@@\n-- [>] One\n+- [x] One\n*** End Patch` }), OK, "function_call_output");
+  assert.deepEqual([c.states(), c.w.at], [["done", "todo"], "preview"]);
+  c.item({ type: "function_call", name: "apply_patch", arguments: "{", call_id: "bad" });
+  c.out("bad", OK);
+  assert.deepEqual(c.files(), all);
 }
 
 // The preview: written, added to, corrected. It is not one of its files
@@ -135,23 +118,14 @@ const OK = "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the 
   assert.deepEqual([c.text(), c.w.preview], ["a\nB\nC $&\nd\n", 3]);
 
   const s = codex();
-  s.script(`await tools.apply_patch("*** Begin Patch\\n*** Add File: ${PREVIEW_FILE}\\n+A\\n+B\\n*** End Patch")`);
-  s.script(`await tools.apply_patch("*** Begin Patch\\n*** Update File: ${PREVIEW_FILE}\\n@@\\n B\\n+C\\n*** End Patch")`);
+  s.out(s.custom("apply_patch", `*** Begin Patch\n*** Add File: ${PREVIEW_FILE}\n+A\n+B\n*** End Patch`), OK);
+  s.out(s.custom("apply_patch", `*** Begin Patch\n*** Update File: ${PREVIEW_FILE}\n@@\n B\n+C\n*** End Patch`), OK);
   assert.deepEqual([s.text(), s.w.preview], ["A\nB\nC\n", 2]);
 }
 
-// An agent's script cannot run here, nor keep Void busy
+// An agent's patch cannot keep Void busy
 {
   const began = Date.now();
-  const read = (js) => { const [call] = scriptCalls(js).slice(-1); try { return call?.arg(); } catch { return "refused"; } };
-  assert.equal(read("tools.update_plan((() => { throw 1 })())"), "refused");
-  assert.equal(read("const a = a; tools.x(a)"), "refused");
-  assert.equal(read(`let a0="${"y".repeat(1000)}";${Array.from({ length: 40 }, (_, i) => `let a${i + 1}=[a${i},a${i}];`).join("")} tools.x(a40)`), "refused");
-  assert.equal(read(`let a0="${"y".repeat(1000)}";${Array.from({ length: 40 }, (_, i) => `let a${i + 1}=a${i}+a${i};`).join("")} tools.x(a40)`), "refused");
-  assert.equal({}.bad, undefined, read('tools.x({"__proto__":{bad:1}})'));
-  for (const s of ["/*", "`", "'", "\"", "tools.x(", "const a=", "{", "\\"]) read(s.repeat(100_000));
-  for (const quote of ["\"", "'", "`"]) read(quote + `\\${quote}`.repeat(200_000)); // a text that never closes
-  for (const { arg } of scriptCalls(`const a="${"y".repeat(500_000)}";${"tools.x(a);".repeat(20_000)}`)) try { arg(); } catch {}
   const same = "\n".repeat(100_000);
   applyChange(same, { type: "update", hunks: [{ at: null, lines: [...Array(50_000).fill(" "), "-x"] }] });
   assert.ok(Date.now() - began < 5000, `took ${Date.now() - began} ms`);

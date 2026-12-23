@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createWork, pause, PREVIEW_FILE, readWork, unpause, workView } from "./purpose-work.mjs";
+import { createWork, pause, PREVIEW_FILE, readWork, STEPS_FILE, unpause, workView } from "./purpose-work.mjs";
 
 const MIN = 60_000;
 const roots = ["/data/work", "/srv/copy"];
@@ -16,10 +16,10 @@ function agent() {
     at: (min) => { now = min * MIN; },
     text: () => text,
     use: (name, input, response = {}) => { feed("PreToolUse", name, input); return feed("PostToolUse", name, input, response); },
-    todo: (...states) => feed("PostToolUse", "TodoWrite", { todos: states.map((status, i) => ({ content: `Step ${i}`, status, activeForm: "x" })) }),
+    todo: (...marks) => feed("PostToolUse", "Write", { file_path: STEPS_FILE, content: marks.map((mark, i) => `- [${mark}] Step ${i}\n`).join("") }),
   };
 }
-const [D, A, T] = ["completed", "in_progress", "pending"];
+const [D, A, T] = ["x", ">", " "];
 
 // Steps, and the pace of those that were finished while Void watched
 {
@@ -45,19 +45,37 @@ const [D, A, T] = ["completed", "in_progress", "pending"];
 
   // Another plan: its pace starts over
   a.at(60);
-  a.feed("PostToolUse", "TodoWrite", { todos: [{ content: "Something else", status: D }, { content: "And more", status: A }] });
+  a.use("Write", { file_path: STEPS_FILE, content: "- [x] Something else\n- [>] And more" });
   assert.deepEqual([a.w.pace.from, a.w.pace.done], [60 * MIN, 0]);
 }
 
-// A list that failed, is not a list, or belongs to a helper changes nothing
+// The file of its steps: written, then edited line by line. It is not one of its files, nor a place to be
 {
   const a = agent();
-  assert.equal(a.feed("PostToolUseFailure", "TodoWrite", { todos: [{ content: "x", status: D }] }), false);
-  for (const todos of [undefined, "x", 7]) assert.equal(a.feed("PostToolUse", "TodoWrite", { todos }), false);
-  assert.equal(a.feed("PostToolUse", "TodoWrite", { todos: [{ content: "x", status: D }] }, {}, { agent_id: "h" }), false);
-  a.feed("PostToolUse", "TodoWrite", { todos: [null, { content: "  a\n b " }, { content: "x".repeat(500), status: "?" }, ...Array(90).fill({ content: "y", status: T })] });
-  assert.deepEqual([a.w.steps[0], a.w.steps[1].title.length, a.w.steps[1].state], [{ title: "a b", state: "todo" }, 120, "todo"]);
-  assert.ok(a.w.steps.length <= 40);
+  const file_path = STEPS_FILE;
+  a.w.at = "preview";
+  a.use("Write", { file_path, content: "# Plan\n\n- [>] One\n- [ ] Two\n" }, { type: "create" });
+  assert.equal(a.use("Edit", { file_path, old_string: "- [>] One\n- [ ] Two", new_string: "- [X] One\n- [>] Two" }), true);
+  assert.deepEqual([a.w.steps, a.w.at, a.w.files, a.w.preview], [[{ title: "One", state: "done" }, { title: "Two", state: "active" }], "preview", [], 0]);
+  assert.equal(a.use("Edit", { file_path, old_string: "# Plan", new_string: "# My plan" }), false, "no step changed");
+  a.w = Object.assign(a.w, JSON.parse(JSON.stringify(a.w))); // after a restart it goes on from the same text
+  a.use("Edit", { file_path, old_string: "[>]", new_string: "[x]" });
+  assert.deepEqual(a.w.steps.map((s) => s.state), ["done", "done"]);
+  a.use("Edit", { file_path, old_string: "- [ ] Three", new_string: "- [>] Three" }, { originalFile: "- [x] One\n- [ ] Three\n" });
+  assert.deepEqual(a.w.steps.map((s) => s.title), ["One", "Three"], "changed by something else meanwhile: the log says what it held");
+  assert.ok(!("plan" in workView(a.w)), "the page gets the steps, not the text");
+}
+
+// A list that failed, is not a list, is too long, or belongs to a helper changes nothing
+{
+  const a = agent();
+  const list = { file_path: STEPS_FILE, content: "- [x] x" };
+  assert.equal(a.feed("PostToolUseFailure", "Write", list), false);
+  for (const content of [undefined, 7, "x", "- x\n- [?] x\n- []\n- [x]\n[x] x", `- [x] x\n${" ".repeat(20_000)}`]) assert.equal(a.feed("PostToolUse", "Write", { ...list, content }), false);
+  assert.equal(a.feed("PostToolUse", "Write", list, {}, { agent_id: "h" }), false);
+  assert.equal(a.feed("PostToolUse", "Read", list), false);
+  a.feed("PostToolUse", "Write", { ...list, content: `  * [ ]  a \t b \r\n- [>] ${"x".repeat(500)}\n${"- [ ] y\n".repeat(90)}` });
+  assert.deepEqual([a.w.steps[0], a.w.steps[1].title.length, a.w.steps[1].state, a.w.steps.length], [{ title: "a b", state: "todo" }, 120, "active", 40]);
 }
 
 // Files: only those of its copy, with the lines that came and went
