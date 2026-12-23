@@ -70,9 +70,9 @@ test("no function of the canvas is declared twice",()=>{
   }
 });
 
-// A page with just enough in it for the form: elements that keep what they are given.
+// A page with just enough in it for the canvas: elements that keep what they are given.
 function page() {
-  const made = [], posts = [], listeners = {};
+  const made = [], listeners = {};
   class El {
     constructor(tag) {
       Object.assign(this,{tag,children:[],dataset:{},hidden:false,value:"",textContent:"",offsetWidth:0,offsetHeight:0});
@@ -90,33 +90,23 @@ function page() {
     getClientRects() { return []; } // nothing is laid out here
     setAttribute() {} addEventListener() {} focus() {} remove() {} reset() {}
   }
-  const all = (e) => [e,...e.children.filter(c=>c instanceof El).flatMap(all)];
   const body = new El("body");
   const observer = class { observe() {} };
   const context = {
     window:{}, addEventListener(name,fn){ listeners[name] = fn; }, setTimeout, clearTimeout, setInterval:()=>0, clearInterval(){}, innerWidth:1200, innerHeight:800,
     matchMedia:()=>({matches:true,addEventListener(){}}), ResizeObserver:observer, MutationObserver:observer, localStorage:{getItem:()=>null,setItem(){}},
     document:{body,documentElement:new El("html"),hidden:false,createElement:t=>new El(t),getElementById:()=>null,querySelector:()=>null,addEventListener(){},readyState:"complete"},
-    FormData:class { constructor(f) { this.f = f; } get(n) { return all(this.f).find(e=>e.name===n && e.checked)?.value ?? null; } },
-    fetch:async(url,o)=>{ if (o?.method==="POST") posts.push(JSON.parse(o.body)); return {json:async()=>({ok:false,message:"Codex is not installed on this computer."})}; },
+    fetch:async()=>({json:async()=>({ok:false})}),
   };
   runInNewContext(readFileSync(new URL("../purposes.js",import.meta.url),"utf8"),context);
-  return {made,posts,all,listeners};
+  return {made,listeners};
 }
 
-test("the form offers the agents Void has, claude first, and sends the one chosen",async()=>{
-  const {AGENTS} = await import("../../../bridge/purpose-agents.mjs");
-  assert.deepEqual(JSON.parse(JSON.stringify(window.VoidPurposesCore.AGENTS)),Object.values(AGENTS).map(a=>[a.id,a.name]));
-  const {made,posts,all} = page();
-  const form = made.find(e=>e.className==="pf-panel pf-new");
-  const radios = all(form).filter(e=>e.name==="agent");
-  assert.deepEqual(radios.map(r=>[r.value,Boolean(r.checked)]),[["claude",true],["codex",false]]);
-  all(form).find(e=>e.tag==="textarea").value = "Fix it";
-  await form.onsubmit({preventDefault(){}});
-  radios[0].checked = false; radios[1].checked = true;
-  await form.onsubmit({preventDefault(){}});
-  assert.deepEqual(posts,[{goal:"Fix it",ttl_min:60,agent:"claude"},{goal:"Fix it",ttl_min:60,agent:"codex"}]);
-  assert.equal(all(form).find(e=>e.className==="pf-error").textContent,"Codex is not installed on this computer.","the reason is shown in the form");
+// Agents are started by asking the copilot (its void_purpose tool), never by a form.
+test("the page has no button or form that starts an agent",()=>{
+  const {made} = page();
+  assert.ok(made.some(e=>e.id==="void-field"),"the canvas was built");
+  assert.deepEqual(made.filter(e=>e.id==="btn-purpose" || /new purpose/i.test(e.textContent) || e.tag==="textarea" || e.tag==="form").map(e=>e.tag),[]);
 });
 
 test("a working Codex purpose parks the Codex ship on its card",()=>{

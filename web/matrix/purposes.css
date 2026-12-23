@@ -105,7 +105,7 @@
 .pf-btn.primary:hover { opacity: .88; }
 .pf-btn.danger { color: color-mix(in srgb, #d64559 70%, var(--ink)); }
 #void-field input[type="text"] { padding: 5px 10px; font-weight: 400; font-size: 14px; }
-#void-field :is(button, input[type="text"], textarea):focus-visible, #void-field .pf-times input:focus-visible + span { outline: var(--focus); outline-offset: 2px; }
+#void-field :is(button, input[type="text"], textarea):focus-visible { outline: var(--focus); outline-offset: 2px; }
 .pf-error { margin: 0; font-size: 13px; color: color-mix(in srgb, #d64559 75%, var(--ink)); }
 .pf-error:empty { display: none; }
 .pf-fit { position: absolute; right: 12px; bottom: 12px; min-width: 48px; background: var(--vc-panel); }
@@ -127,21 +127,6 @@
 }
 #void-field .pf-panel[hidden] { display: none; }
 .pf-panel h2 { margin: 0 0 10px; font: 650 17px/1.35 "DM Sans", system-ui, sans-serif; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.pf-new { display: flex; flex-direction: column; gap: 8px; }
-.pf-new h2 { margin: 0; }
-.pf-new > * { flex: none; }
-.pf-label { padding: 0; font-size: 13px; font-weight: 600; color: var(--space-muted); }
-.pf-new textarea {
-  width: 100%; resize: none; padding: 9px 11px; border: 0; border-radius: 10px;
-  background: var(--soft); color: var(--ink); font: 400 15px/1.4 "DM Sans", system-ui, sans-serif;
-}
-.pf-times { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
-.pf-times legend { margin-bottom: 6px; }
-.pf-times label { position: relative; cursor: pointer; }
-.pf-times input { position: absolute; opacity: 0; }
-.pf-times span { display: grid; place-items: center; min-width: 58px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--soft); font-size: 13px; }
-.pf-times input:checked + span { background: var(--ink); color: var(--vc-page); font-weight: 650; }
-.pf-hint { margin: 0; font-size: 13px; color: var(--space-muted); }
 .pf-reader h2 { margin-right: 36px; }
 .pf-reader.wide { width: min(980px, 100% - 20px); }
 .pf-picture { padding: 14px; border: 0; border-radius: 12px; background: var(--vc-page); }

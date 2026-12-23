@@ -146,9 +146,7 @@
     };
   }
 
-  const AGENTS = [["claude", "Claude"], ["codex", "Codex"]]; // as in bridge/purpose-agents.mjs
-
-  window.VoidPurposesCore = { AGENTS, CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, eta, stepWindow, keepOrder, ease, hop, step, flight };
+  window.VoidPurposesCore = { CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, eta, stepWindow, keepOrder, ease, hop, step, flight };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -185,7 +183,6 @@
   let back = null; // where the view was when the page loaded itself again (update.js): it stays there, on a phone, too
   try { back = JSON.parse(sessionStorage.getItem("void.canvas.back")); sessionStorage.removeItem("void.canvas.back"); } catch {}
   let size = { w: 0, h: 0 };
-  let formOpen = false;
   let readingId = null, readingPicture = false;
   let frame = 0, last = 0, clock = null, moving = null;
 
@@ -234,49 +231,7 @@
   field.append(viewport, fitButton, announce);
   document.body.append(field);
 
-  // ---- The new-purpose form and the reading sheet, both resting on the field ----
-  const form = el("form", "pf-panel pf-new");
-  form.hidden = true;
-  form.setAttribute("aria-label", "New purpose");
-  const goal = el("textarea");
-  goal.id = "pf-goal";
-  goal.rows = 3;
-  goal.maxLength = 500;
-  goal.required = true;
-  const goalLabel = el("label", "pf-label", "Goal");
-  goalLabel.htmlFor = goal.id;
-  const times = el("fieldset", "pf-times");
-  times.append(el("legend", "pf-label", "Time limit"));
-  for (const [min, words] of [[15, "15 min"], [60, "1 h"], [240, "4 h"], [1440, "24 h"]]) {
-    const label = el("label");
-    const radio = el("input");
-    radio.type = "radio";
-    radio.name = "ttl";
-    radio.value = min;
-    radio.defaultChecked = min === 60;
-    label.append(radio, el("span", "", words));
-    times.append(label);
-  }
-  const agents = el("fieldset", "pf-times");
-  agents.append(el("legend", "pf-label", "Agent"));
-  for (const [id, words] of AGENTS) {
-    const label = el("label");
-    const radio = el("input");
-    radio.type = "radio";
-    radio.name = "agent";
-    radio.value = id;
-    radio.defaultChecked = id === "claude";
-    label.append(radio, el("span", "", words));
-    agents.append(label);
-  }
-  const formError = el("p", "pf-error");
-  formError.setAttribute("role", "alert");
-  const startButton = el("button", "pf-btn primary", "Start");
-  const formButtons = el("div", "pf-row");
-  formButtons.append(startButton, button("Cancel", () => openForm(false)));
-  form.append(el("h2", "", "New purpose"), goalLabel, goal, times, agents,
-    el("p", "pf-hint", "The goal, the time and the agent can't be changed after it starts."), formError, formButtons);
-
+  // ---- The reading sheet, resting on the field. There is no form to start an agent: one asks the ship ----
   const reader = el("article", "pf-panel pf-reader");
   reader.hidden = true;
   reader.tabIndex = -1;
@@ -286,12 +241,7 @@
   const readClose = button("×", () => read(null), "pf-close");
   readClose.setAttribute("aria-label", "Close");
   reader.append(readClose, readGoal, readBody, readPicture);
-  field.append(form, reader);
-
-  const newButton = el("button", "quiet-pill", "New purpose");
-  newButton.id = "btn-purpose";
-  newButton.type = "button";
-  newButton.onclick = () => openForm(true);
+  field.append(reader);
 
   async function post(path, body) {
     try {
@@ -302,32 +252,6 @@
       return { ok: false, message: "Void did not answer. Try again." };
     }
   }
-
-  function openForm(on) {
-    formOpen = on;
-    form.hidden = !on;
-    if (on) read(null);
-    if (!on) { form.reset(); formError.textContent = ""; }
-    sync();
-    if (on) goal.focus({ preventScroll: true });
-    else if (document.body.classList.contains("chat-open")) newButton.focus({ preventScroll: true });
-  }
-
-  goal.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
-  });
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    if (startButton.disabled) return;
-    const text = goal.value.trim();
-    if (!text) { formError.textContent = "Write the goal first."; return; }
-    startButton.disabled = true;
-    const d = await post("", { goal: text, ttl_min: Number(new FormData(form).get("ttl")), agent: new FormData(form).get("agent") });
-    startButton.disabled = false;
-    if (!d.ok) { formError.textContent = d.message; return; }
-    openForm(false);
-    if (d.purpose) { upsert(d.purpose); sync(); reveal(d.purpose.id); }
-  };
 
   /** The whole result or question, or with `picture` the preview at its own size. */
   function read(id, picture = false) {
@@ -341,12 +265,10 @@
     readPicture.hidden = !readingPicture;
     if (was && !readingPicture) window.VoidPreview?.(readPicture, null);
     if (id) {
-      openFormQuietly();
       fillReader();
       reader.focus({ preventScroll: true });
     } else if (from) items.get(from)?.parts[was ? "look" : "more"].focus({ preventScroll: true });
   }
-  const openFormQuietly = () => { if (formOpen) { formOpen = false; form.hidden = true; sync(); } };
   function fillReader() {
     const it = items.get(readingId), p = it?.p;
     if (!p) return read(null);
@@ -834,15 +756,6 @@
     if (!saved && places.length && size.w < 780) cam = inside(places[0]);
     applyCamera();
   }
-  function reveal(id) {
-    const it = items.get(id);
-    if (!it) return;
-    if (crews.size) return show({ card: id });
-    const at = it.moved || it.p;
-    const x = num(at.x) * cam.z + cam.x, y = num(at.y) * cam.z + cam.y;
-    if (x > 40 && x < size.w - 40 && y > 40 && y < size.h - 40) return;
-    fly(centred(num(at.x), num(at.y), Math.max(0.6, cam.z)));
-  }
   const hands = () => { touched = true; if (flung) speed.x = speed.y = 0; flung = false; handsOn = performance.now(); cut(); };
   const pan = (dx, dy) => { hands(); cam = { z: cam.z, x: cam.x + dx, y: cam.y + dy }; applyCamera(); };
   const zoom = (factor, x = size.w / 2, y = size.h / 2) => { hands(); cam = zoomAt(cam, x, y, factor); applyCamera(); };
@@ -1008,11 +921,10 @@
   // The page's ship flies on these keys: what is typed on the field stays on it. "/" goes to the chat (matrix.js).
   field.addEventListener("keydown", (e) => {
     if (e.key === "Tab" || (e.key === "/" && e.target === viewport) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape" && !readingId && !formOpen) return; // it puts Claude's words away (fold.tsx)
+    if (e.key === "Escape" && !readingId) return; // it puts Claude's words away (fold.tsx)
     e.stopPropagation();
     if (e.key === "Escape") {
-      if (readingId) read(null);
-      else if (formOpen) openForm(false);
+      read(null);
       return;
     }
     if (e.target !== viewport) return;
@@ -1189,7 +1101,6 @@
   let settle = null;
   function sync() {
     const chatting = Boolean(window.VoidChatState);
-    if (!chatting && formOpen) { formOpen = false; form.hidden = true; }
     const open = chatting; // The window is always there: an empty canvas is a place to go, not a missing panel.
     if (open !== field.classList.contains("open")) {
       // Only now do the field and the chat glide; a window resize moves them at once.
@@ -1200,7 +1111,6 @@
       field.classList.toggle("open", open);
       document.body.classList.toggle("field-open", open);
     }
-    document.body.classList.toggle("field-form", formOpen);
     field.classList.toggle("empty", !items.size && !cardsDrawn.size);
     if (stale) publish();
     measure();
@@ -1245,7 +1155,7 @@
   if (termMount) new ResizeObserver(() => { if (termMount.offsetHeight) state.termFit?.fit(); }).observe(termMount);
 
   function init() {
-    document.querySelector(".top-actions")?.prepend(frontButton, newButton);
+    document.querySelector(".top-actions")?.prepend(frontButton);
     load();
     sync();
   }
@@ -1564,8 +1474,8 @@
   window.VoidPurposes = {
     /** What the purposes cover, as the server sees it (bridge/purposes.mjs), so both find the same free spot. */
     boxes: () => [...items.values()].map(({ p }) => { const { w, h } = sizeOf(p); return { x: num(p.x) - w / 2, y: num(p.y) - h / 2, w, h }; }),
-    // A reload would take away a goal or an answer half written.
-    writing: () => Boolean((formOpen && goal.value.trim()) || [...drafts.values()].some((t) => t.trim())),
+    // A reload would take away an answer half written.
+    writing: () => [...drafts.values()].some((t) => t.trim()),
     /** For web/app/src/crew.tsx. */
     crew: {
       read: () => crewList,

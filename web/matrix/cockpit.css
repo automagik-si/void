@@ -8,7 +8,6 @@
 #void-field.open { visibility: visible; opacity: 1; }
 body.field-moving #void-field { transition: opacity .4s ease, visibility .4s; }
 body.field-open .topbar { z-index: 61; background: none; }
-body.field-form #void-field { z-index: 66; }
 
 body.chat-open #copilot-strip {
   --side: 184px;

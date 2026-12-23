@@ -45,7 +45,7 @@ export const OVERSEER_TOOL = {
       project: str("invite: the project, written as on its cards."),
       terminal: str("invite: its hc address, as t7 or mac/t7."),
       days: { type: "integer", description: `invite: how long the pass holds, at most ${MOST_DAYS} (usual: ${DAYS}).` },
-      address: str("invite: where that agent reaches this Void, for one on another computer (usual: this Void's public address)."),
+      address: str("invite: where that agent reaches this Void, for one on another computer (usual: this Void's private address, for a computer that is paired in hc, or else its public one)."),
       question: str("bring: the question's id, from list."),
     },
     required: ["action"],
@@ -92,6 +92,8 @@ export function createOverseers({
   isTaken = () => false, // (id) => whether somebody else has that name
   here, // where an agent on this computer reaches Void
   origin = here, // and where one on another computer does
+  gate = "", // the private address, where one gets in only from the computer it was invited on (`fromAway`)
+  computers = { find: async () => null }, // those paired in `hc` (computers.mjs)
   onEvent = () => {},
   now = Date.now,
 }) {
@@ -387,7 +389,7 @@ export function createOverseers({
     const mine = Buffer.from(hash(token), "hex");
     return all().find((o) => o.token_sha256 && crypto.timingSafeEqual(Buffer.from(o.token_sha256, "hex"), mine)) ?? null;
   }
-  const outward = ({ token_sha256, read_to, chat_at, did, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
+  const outward = ({ token_sha256, computer, read_to, chat_at, did, ...o }) => ({ ...o, joined: Boolean(token_sha256) });
 
   async function invite({ name, project, terminal, days = DAYS, address }) {
     const id = slug(name), of = line(project), old = kept.overseers.find((o) => o.id === id);
@@ -401,8 +403,10 @@ export function createOverseers({
       if (!url || !/^https?:$/.test(url.protocol)) return fail(400, "bad_address", "address is where that computer reaches this Void, as https://void.example.");
       at = url.origin;
     }
+    const computer = terminal.includes("/") ? (await computers.find(terminal.split("/")[0]))?.id : null;
+    if (at === gate && !computer) return fail(409, "not_paired", "At that address a pass works only from a computer that hc knows, for a terminal there. hc machine ls says which there are.");
     const others = await worn();
-    const o = { id, name: line(name).slice(0, 40), project: of, terminal, invited_at: new Date(now()).toISOString(), ends_at: new Date(now() + days * DAY).toISOString(), days, token_sha256: null, seen_at: null, ended_at: null, color: live(old) ? old.color : colorFor(id, [...others, ...all().map((x) => x.color)]), ...(old?.project === of && old.read_to && { read_to: old.read_to }) };
+    const o = { id, name: line(name).slice(0, 40), project: of, terminal, ...(computer && { computer }), invited_at: new Date(now()).toISOString(), ends_at: new Date(now() + days * DAY).toISOString(), days, token_sha256: null, seen_at: null, ended_at: null, color: live(old) ? old.color : colorFor(id, [...others, ...all().map((x) => x.color)]), ...(old?.project === of && old.read_to && { read_to: old.read_to }) };
     kept.overseers = [...kept.overseers.filter((x) => x.id !== id), o];
     save();
     for (const [key, i] of invited) if (i.id === id || i.ends < now()) invited.delete(key);
@@ -414,12 +418,12 @@ export function createOverseers({
     onEvent();
     return { ok: true, overseer: outward(o), code_ends_at: new Date(now() + INVITED).toISOString(), invitation: invitation(o, code, at) };
   }
-  /** The code is spent whatever comes of it. The answer is a whole file for `claude --mcp-config`. */
-  function join(code) {
+  /** The code is spent whatever comes of it. `from`: the only computers it may come from. The answer is a whole file for `claude --mcp-config`. */
+  function join(code, from = null) {
     const key = hash(String(code ?? "")), i = invited.get(key);
     invited.delete(key);
     const o = i && i.ends > now() ? get(i.id) : null;
-    if (!o) return null;
+    if (!o || (from && !from.includes(o.computer))) return null;
     const token = PREFIX + crypto.randomBytes(24).toString("hex");
     o.token_sha256 = hash(token);
     save();
@@ -479,7 +483,11 @@ export function createOverseers({
   }
 
   const headers = { "Cache-Control": "no-store" };
-  const answer = (id, body) => Response.json({ jsonrpc: "2.0", id: id ?? null, ...body }, { headers });
+  const answer = (id, body, status = 200) => Response.json({ jsonrpc: "2.0", id: id ?? null, ...body }, { status, headers });
+  async function joining(req, from) {
+    const pass = join(new URLSearchParams(await req.text()).get("code"), from);
+    return pass ? Response.json(pass, { headers }) : Response.json({ ok: false, error: "invitation_over", message: "This invitation was used, or its time is over. Ask for a new one." }, { status: 401, headers });
+  }
   return {
     verify, get, list: () => all().map(outward), said, named, answered, heard,
     ships: () => all().map(ship), colors: () => all().map((o) => ({ color: o.color })),
@@ -499,6 +507,19 @@ export function createOverseers({
       try { out = await call(o, params?.name, params?.arguments, { local }); } catch (err) { console.error(`[overseers] ${err.stack}`); out = fail(500, "failed", "Void could not do that."); }
       return answer(id, { result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: !out.ok } });
     },
+    /**
+     * The same two for somebody at the private address, where nothing is trusted for coming from this computer. `from`: the
+     * paired computers that ask. A code and a pass count only from the one their terminal is on. Null: neither of the two.
+     */
+    async fromAway(req, path, from) {
+      if (!from.length) return null;
+      if (path === "/api/overseers/join") return req.method === "POST" ? joining(req, from) : null;
+      const o = verify(req.headers.get("authorization"));
+      if (o === undefined) return null;
+      if (!o) return answer(null, { error: { code: -32001, message: "This pass has ended." } }, 401);
+      if (!from.includes(o.computer)) return answer(null, { error: { code: -32001, message: "This pass is for a terminal on another computer. Ask for an invitation for this one." } }, 403);
+      return this.handleMcp(req, o);
+    },
     /** The copilot's tool. */
     async tool({ action, ...args } = {}, trusted = false) {
       if (!trusted) return fail(403, "not_your_copilot", "Only the owner's own copilot invites and ends overseers.");
@@ -510,10 +531,7 @@ export function createOverseers({
     },
     /** POST /api/overseers/join, for whoever has a code; GET /api/overseers and POST /api/overseers/end, for the owner. */
     async handleHttp(req, url, { human = null } = {}) {
-      if (url.pathname === "/api/overseers/join" && req.method === "POST") {
-        const pass = join(new URLSearchParams(await req.text()).get("code"));
-        return pass ? Response.json(pass, { headers }) : Response.json({ ok: false, error: "invitation_over", message: "This invitation was used, or its time is over. Ask for a new one." }, { status: 401, headers });
-      }
+      if (url.pathname === "/api/overseers/join" && req.method === "POST") return joining(req);
       const o = req.method === "GET" && get(/^\/api\/crew\/([\w-]+)\/log$/.exec(url.pathname)?.[1]);
       if (url.pathname === "/api/crew" && human?.role === "owner") await look();
       if (!o && !/^\/api\/overseers(\/end)?$/.test(url.pathname)) return null;

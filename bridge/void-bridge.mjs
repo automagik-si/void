@@ -101,6 +101,7 @@ import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
 import { createAway } from "./away.mjs";
+import { createComputers } from "./computers.mjs";
 import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
@@ -227,7 +228,9 @@ const away = createAway({
   people, diary: path.join(STATE_DIR, "people-log.jsonl"),
   origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   onEvent: (evt) => { broadcastMatrixEvent(evt, null); refreshHumanPresence(); },
+  leads: async (req, path, address) => (PRACTICE ? null : overseers.fromAway(req, path, await computers.at(address))),
 });
+const computers = createComputers();
 setInterval(() => away.tick(), 15_000).unref();
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
@@ -275,7 +278,9 @@ const overseers = createOverseers({
   stateDir: STATE_DIR,
   things,
   here: `http://127.0.0.1:${PORT}`,
-  origin: PUBLIC_ORIGIN,
+  origin: away.origin || PUBLIC_ORIGIN,
+  gate: away.origin,
+  computers,
   tell: (text) => copilotManager.tell("overseers", text),
   words: createOwnerWords({ file: path.join(STATE_DIR, "owner-words.jsonl") }),
   onRead({ to, at, text, card, message }) {

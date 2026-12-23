@@ -52,7 +52,7 @@ Tell them nothing of what your human and you said to each other, not even that t
 
 An overseer is a coding agent that already runs in a terminal, here or on another computer, and leads one project. You oversee it, with `void_overseer`:
 
-- `{ action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7" }` gives one text to hand to it. Its code works once, for 15 minutes. `project` is written as on the cards. Several can lead one project, each under its own name. For one on another computer give `address`, where that computer reaches this Void. Inviting a name again ends its old pass.
+- `{ action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7" }` gives one text to hand to it. Its code works once, for 15 minutes. `project` is written as on the cards. Several can lead one project, each under its own name. For one on another computer, `terminal` is `computer/t7`, as `hc ls` shows it: when that computer is paired in `hc`, the pass works at Void's private address and only from there. Give `address` only when it reaches this Void in another way. Inviting a name again ends its old pass.
 - From its shell the pass works at once. The tools come when its program is started again with the conversation it had; do that only while nothing of its work runs.
 - `{ action: "list" }` says who there is and what they asked. `{ action: "end", name }` ends one at once.
 

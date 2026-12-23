@@ -97,7 +97,7 @@ Known limits: no sound and no protected video; no downloads or file uploads; the
 
 ### Purposes: agents on the canvas
 
-**New purpose** in the top bar gives one agent, Claude (the default) or Codex, a goal and a time limit. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card. Your copilot can start one too, with the `void_purpose` tool.
+To start an agent, ask your copilot: it sends one with its `void_purpose` tool. Each agent gets one goal and a time limit, and is Claude (the default) or Codex. None of these can change after the start. The agent gets a card on an endless canvas, an arrow, its own terminal and its own copy of the code. It ends when it is done or its time is up, and its result stays on the card, where you can also stop it.
 
 **On the card**, the ship follows the agent's work. Void reads the agent's log from Claude Code's hooks or Codex's session records.
 
@@ -110,8 +110,8 @@ A purpose moves through four stages:
 
 | Stage | What it means | Who moves it there |
 |---|---|---|
-| `idea` | Planned. Nothing runs and no time passes. | you or your copilot (`plan`) |
-| `crafting` | An agent has it. The time limit counts from here. | you or your copilot (`launch`, or `start` without a plan) |
+| `idea` | Planned. Nothing runs and no time passes. | your copilot (`plan`), when you ask |
+| `crafting` | An agent has it. The time limit counts from here. | your copilot (`launch`, or `start` without a plan), when you ask |
 | `checking` | The agent ended and the copilot tests its work: `checks` is `{ done, total, failed }`. | only your copilot (`stage`) |
 | `live` | It is in Void: `landed` is `{ version, at }`. Its copy is removed and its card stays until you dismiss it. | only your copilot (`stage`) |
 
@@ -169,9 +169,11 @@ tailscale serve --bg --https=7777 http://127.0.0.1:7777     # never `tailscale f
 
 On the computer, press your picture, then **Open on your phone or another computer**, and scan the code, or open the address and type the short one. It works once, for two minutes, five tries, and only on a device Tailscale knows under that login or that you listed. Each device needs a code of its own and stays signed in for 30 days, or until it signs out or you sign them all out in the same place. A listed device stands for whoever uses it.
 
-Being in the network is not enough: every other login, every tagged device that is not listed and the open internet get one short refusal for everything. The agents' ways in and the Automagik ID sign-in stay on the computer, and so do Arca's approvals and the addresses of previews. If you lose a device while you are away, remove it in Tailscale's admin page.
+Being in the network is not enough: every other login, every tagged device that is not listed and the open internet get one short refusal for everything. The Automagik ID sign-in and the agents' ways in stay on the computer, but for one (below), and so do Arca's approvals and the addresses of previews. If you lose a device while you are away, remove it in Tailscale's admin page.
 
 **As an app on a phone.** Open the address in Chrome, sign in, press your picture, then **Install Void on this phone** (it appears after half a minute of use), or in Chrome's menu **Add to Home screen**, then **Install**. In Samsung Internet use Chrome instead: Android refuses many apps it makes as unsafe. Void then opens without the browser's bars, where you left it, and the phone's way back closes what is open first. Nothing of Void is stored for use without a line; only your unsent words and open tabs stay on the phone, until you sign out there. A device that may come in, but has not signed in, gets Void's icon and nothing else: a phone asks for that without its cookies.
+
+**An agent on another computer of yours.** One that leads a project there reaches Void at the same address when that computer is paired in `hc` (`hc machine add`) and carries your Tailscale login or is a listed device. Ask your copilot to invite it. Its code and its pass count only from that computer, open only its two tools, and stop at once when you remove the computer in `hc`. No other program gets in, and no web page gets in this way.
 
 **Inviting somebody.** Press your picture, **Invite / Pair**, then **Create Human Invite Link**, on the computer or on any device of yours that is signed in. Give their Tailscale login and choose what they may do. The link works once, for a day, and only with that login; who comes in is a person of their own until the date you chose. They add their other devices themselves, where they are in, with **Open on your phone or another computer** as you do: each as the same person, until the same date. The list below the button says who is in, and **End** closes everything they have open at once. What you and your copilot say to each other stays between you: in Void nobody else reads it. An admin has a talk of their own, where they can ask your copilot something. An admin can also open terminals, though, and a terminal reads any file of your account, that conversation, too.
 

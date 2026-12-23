@@ -1,7 +1,7 @@
 /*
  * The same page on a phone. Loaded last, and all of it is for a small screen: nothing here reaches a large one. purposes.js
  * and web/app/src/small.ts ask the same question. What has no room steps back here and is still there on a large screen:
- * the docked ship with its numbers, the ships that fly (they stand on their cards and headings), the radar, the coordinates, New purpose, and removing a card.
+ * the docked ship with its numbers, the ships that fly (they stand on their cards and headings), the radar, the coordinates, and removing a card.
  */
 .pf-front, .cs-fold { display: none; }
 
@@ -13,7 +13,7 @@
   /* ---- What steps back ---- */
   :is(#ship-dock, #ship-body, #ship-lifeline) { visibility: hidden !important; }
   body #ship-dock :is(button, .dk-hit, .dk-zone) { pointer-events: none; }
-  body.ship-docked.field-open #ship-fleet, .fl-layer, .fl-shade, .fl-tip, .ck-radar, .ck-read, #void-field .pf-fit, #btn-purpose, .topbar :is(.brand, #btn-theme, #btn-workbench) { display: none; }
+  body.ship-docked.field-open #ship-fleet, .fl-layer, .fl-shade, .fl-tip, .ck-radar, .ck-read, #void-field .pf-fit, .topbar :is(.brand, #btn-theme, #btn-workbench) { display: none; }
 
   /* ---- The bar at the top ---- */
   body .topbar, body.field-open .topbar {

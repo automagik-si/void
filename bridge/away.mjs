@@ -21,6 +21,10 @@
  *   4. The device signed in, with a code from the computer or an invitation's link. Each works once, and only for its own login.
  * Who fails 1 or 2 always gets the same short refusal, for pages and files, too.
  *
+ * One way is for programs: agents on the owner's other computers that lead a project (overseers.mjs). They sign in nowhere, so
+ * 1 and 2 hold for them, never as an invited person, and in place of 3 and 4: no browser sends it, it asks for one of LEADS, and
+ * `leads` knows the computer at that address and takes the code or the pass.
+ *
  * A program on this computer can write those headers itself. It gains nothing: that way is narrower than the one it has.
  */
 import crypto from "node:crypto";
@@ -41,6 +45,8 @@ const BY_ITSELF = /^\/api\/(canvas\/(view|measure)|things\/said|matrix\/(ui\/ack
 const FACE = "/matrix/dist/face.html";
 /** Void's icon. A phone that installs the app asks for it without its cookies, so a device that may come in gets it before it signed in. */
 const ICONS = /^\/matrix\/app\/[a-z]+-\d+\.png$/;
+/** All that a program may ask for. */
+const LEADS = ["/api/overseers/join", "/mcp"];
 /** The agents' ways in, and every sign-in but the code. They stay on the computer. */
 const CLOSED = /^\/(mcp|signin|join|\.well-known|auth|api\/(agent|mcp|phone))(\/|$)/;
 
@@ -115,9 +121,9 @@ function read(text) {
 
 const plainAddress = (text) => { try { return new URL(text.includes(":") ? `http://[${text}]` : `http://${text}`).hostname.replace(/^\[|\]$/g, ""); } catch { return ""; } };
 /** An address Tailscale gives to a device, as it writes it: 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
-const deviceAddress = (text) => { const a = plainAddress(text); return a === text.toLowerCase() && (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(a) || a.startsWith("fd7a:115c:a1e0:")) ? a : null; };
+export const deviceAddress = (text) => { const a = plainAddress(text); return a === text.toLowerCase() && (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(a) || a.startsWith("fd7a:115c:a1e0:")) ? a : null; };
 
-export function createAway({ origin = "", login = "", devices = "", host = "", publicOrigin = "", people = null, diary = null, onEvent = () => {}, now = Date.now, log = console.error } = {}) {
+export function createAway({ origin = "", login = "", devices = "", host = "", publicOrigin = "", people = null, diary = null, leads = async () => null, onEvent = () => {}, now = Date.now, log = console.error } = {}) {
   const wanted = origin.trim(), who = login.trim(), at = read(wanted), own = devices.split(",").map((d) => d.trim()).filter(Boolean).map(deviceAddress);
   // Bound to more than this computer, anybody could reach the bridge past Tailscale and write the header themselves.
   const wrong = !wanted ? "" : !at ? "VOID_AWAY_ORIGIN must be https://name:port and nothing after it" : !/^[\x21-\x7e]+$/.test(who) ? "VOID_AWAY_LOGIN must be the one Tailscale login that may come in"
@@ -173,6 +179,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     return !(PAGES.includes(url.pathname) && req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "document");
   }
 
+  /** No browser sends it: they all say what asks, or whose page it is. */
+  const byProgram = (req) => ![...req.headers.keys()].some((k) => k === "origin" || k === "cookie" || k.startsWith("sec-"));
   /** The login of an invited person's device, or null when it is the owner's. */
   const invitedBy = (req) => { const login = req.headers.get("tailscale-user-login"); return login === null || login === who ? null : login; };
   /** What an invited person did, in their own name. Only that they did it: what they wrote is where they wrote it. */
@@ -234,6 +242,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       if (why) { note(why); return refusal(); }
       const path = url.pathname;
       if (path === FACE && req.method === "GET") return closeUp(await next(req, srv), path);
+      const lead = LEADS.includes(path) && invitedBy(req) === null && byProgram(req) ? await leads(req, path, req.headers.get("x-forwarded-for")) : null;
+      if (lead) return closeUp(lead, path);
       if (foreign(req, url)) return refusal();
       if (ICONS.test(path) && req.method === "GET") return closeUp(await next(req, srv), path);
       const invited = invitedBy(req), badge = invited ? BADGE : COOKIE;
@@ -257,6 +267,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       const res = await next(req, srv);
       return res && closeUp(res, path); // nothing to answer once it is a WebSocket
     },
+    /** The private address, or "" while it is closed. */
+    origin: on ? at.origin : "",
     /** Who asks, when it is a signed-in device. */
     person: (req) => asking.get(req) || null,
     /** Ends what is over. The bridge calls it now and then. */
