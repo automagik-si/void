@@ -291,12 +291,25 @@ impl FederationState {
             text: clean.to_string(),
             ts_ms: now_ms,
         };
-        self.messages.push(msg.clone());
+        self.keep_message(msg.clone());
+        Ok(msg)
+    }
+
+    /// Add a message. Only the newest 200 stay.
+    pub fn keep_message(&mut self, msg: NodeMessage) {
+        self.messages.push(msg);
         if self.messages.len() > 200 {
             let drain = self.messages.len() - 200;
             self.messages.drain(0..drain);
         }
-        Ok(msg)
+    }
+
+    /// Put a proposal in the place of its earlier state, or at the end when it is new.
+    pub fn keep_proposal(&mut self, prop: GovernanceProposal) {
+        match self.proposals.iter_mut().find(|p| p.id == prop.id) {
+            Some(old) => *old = prop,
+            None => self.proposals.push(prop),
+        }
     }
 
     /// Link a spatial neighbor (stitched contiguous border) or jump portal peer.
@@ -454,8 +467,8 @@ impl FederationState {
     fn apply_enacted_change(&mut self, kind: &str, payload: &serde_json::Value) {
         match kind {
             "add_steward" => {
-                if let Some(s) = payload.get("actor_id").and_then(|v| v.as_str()) {
-                    if !s.trim().is_empty() {
+                if let Some(s) = payload.get("actor_id").and_then(|v| v.as_str())
+                    && !s.trim().is_empty() {
                         self.constitution.stewards.insert(s.trim().to_string());
                         if self.constitution.stewards.len() > 1
                             && self.constitution.model == GovernanceModel::Solo
@@ -464,15 +477,13 @@ impl FederationState {
                         }
                         self.constitution.version += 1;
                     }
-                }
             }
             "remove_steward" => {
-                if let Some(s) = payload.get("actor_id").and_then(|v| v.as_str()) {
-                    if self.constitution.stewards.len() > 1 {
+                if let Some(s) = payload.get("actor_id").and_then(|v| v.as_str())
+                    && self.constitution.stewards.len() > 1 {
                         self.constitution.stewards.remove(s.trim());
                         self.constitution.version += 1;
                     }
-                }
             }
             "update_policy" => {
                 if let Some(m) = payload.get("model").and_then(|v| v.as_str()) {

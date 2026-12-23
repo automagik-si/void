@@ -28,7 +28,11 @@ pub struct WorldKernel {
     pub logical_clock_ms: u64,
     pub live_effects_enabled: bool,
     pub objects: BTreeMap<String, WorldObject>,
+    /// The newest events. A world kept on disk has its older ones, usually all, only in its log.
     pub events: Vec<WorldEvent>,
+    /// How many events came before `events`.
+    #[serde(default)]
+    pub events_before: u64,
     pub capabilities: Vec<CapabilityGrant>,
     pub seen_idempotency_keys: BTreeSet<String>,
 }
@@ -46,9 +50,15 @@ impl WorldKernel {
             live_effects_enabled,
             objects: BTreeMap::new(),
             events: Vec::new(),
+            events_before: 0,
             capabilities: Vec::new(),
             seen_idempotency_keys: BTreeSet::new(),
         }
+    }
+
+    /// The number of the newest event, and so of all events there have been.
+    pub fn head_seq(&self) -> u64 {
+        self.events_before + self.events.len() as u64
     }
 
     /// Create an isolated, zero-side-effect sandbox clone of the current world state.
@@ -96,7 +106,8 @@ impl WorldKernel {
         self.objects.insert(obj.id.clone(), obj);
     }
 
-    /// Append a committed change to the event log: what changed, and who changed it.
+    /// Append a committed change to the event log: what changed, and who changed it. The payload must
+    /// tell all of the change: `store.rs` replays it from there, and needs to know every `kind`.
     pub fn record_event(
         &mut self,
         actor_id: &str,
@@ -105,7 +116,7 @@ impl WorldKernel {
         visibility: VisibilityScope,
         payload: serde_json::Value,
     ) {
-        let seq = (self.events.len() as u64) + 1;
+        let seq = self.head_seq() + 1;
         self.events.push(WorldEvent {
             seq,
             idempotency_key: None,
@@ -167,7 +178,7 @@ impl WorldKernel {
             self.seen_idempotency_keys.insert(key.clone());
         }
 
-        let seq = (self.events.len() as u64) + 1;
+        let seq = self.head_seq() + 1;
         self.events.push(WorldEvent {
             seq,
             idempotency_key,
@@ -202,19 +213,18 @@ impl WorldKernel {
         }
         self.check_capability(actor_id, CapabilityKind::DispatchExternal, None)?;
 
-        if self.seen_idempotency_keys.contains(idempotency_key) {
-            if let Some(existing) = self
+        if self.seen_idempotency_keys.contains(idempotency_key)
+            && let Some(existing) = self
                 .events
                 .iter()
                 .find(|e| e.idempotency_key.as_deref() == Some(idempotency_key))
             {
                 return Ok(existing.clone());
             }
-        }
 
         self.seen_idempotency_keys
             .insert(idempotency_key.to_string());
-        let seq = (self.events.len() as u64) + 1;
+        let seq = self.head_seq() + 1;
         let ev = WorldEvent {
             seq,
             idempotency_key: Some(idempotency_key.to_string()),
@@ -279,7 +289,7 @@ impl WorldKernel {
         ActorProjection {
             actor_id: actor_id.to_string(),
             logical_clock_ms: self.logical_clock_ms,
-            head_seq: self.events.len() as u64,
+            head_seq: self.head_seq(),
             visible_objects,
             visible_events,
         }

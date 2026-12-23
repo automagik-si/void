@@ -6,11 +6,12 @@
 //! - Spatial Peering & Portals (`GET /peers`, `POST /peers/link`, `POST /border/cross`, `POST /border/depart`)
 //! - Dynamic Ontology Registry (`GET /ontology`, `POST /ontology/define`) — zero hardcoded world types!
 //! - Live World State & Optimistic Commits (`GET /world`, `POST /objects`, `POST /claim`)
-//! - One ordered record of every committed change and who made it (`GET /events?since=<seq>`)
+//! - One object, and taking it out of the world (`GET /objects/<id>`, `POST /objects/remove`)
+//! - One ordered record of every committed change and who made it (`GET /events?since=<seq>&object=<id>&last=<n>`)
 //! - Live Counterfactual Fork Engine (`POST /fork`)
 
 use crate::WorldKernel;
-use crate::contract::{CapabilityGrant, CapabilityKind, VisibilityScope, WorldObject};
+use crate::contract::{CapabilityGrant, CapabilityKind, VisibilityScope, WorldEvent, WorldObject};
 use crate::ontology::{Violation, check_data, check_schema};
 use crate::store::Store;
 use crate::federation::{
@@ -26,6 +27,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The longest request body.
+const MAX_BODY: usize = 1024 * 1024;
+/// The longest `face` of a kind.
+const MAX_FACE: usize = 128 * 1024;
+/// The most `data` one object may hold, written as JSON.
+const MAX_DATA: usize = 512 * 1024;
+/// A world that is not kept on disk has its events only in memory, and lets the oldest go beyond this.
+const MAX_EVENTS_IN_MEMORY: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OntologyType {
     pub kind: String,
@@ -34,6 +44,9 @@ pub struct OntologyType {
     pub actions: Vec<String>,
     pub registered_by: String,
     pub version: u64,
+    /// The module that draws things of this kind. The kernel keeps it and never looks inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +91,10 @@ pub struct ServerState {
     pub kernel: WorldKernel,
     pub federation: FederationState,
     pub ontology: BTreeMap<String, OntologyType>,
+    /// `None` for a world in memory only.
+    store: Option<Store>,
+    /// The size of the events in memory. Counted only without a store.
+    events_size: usize,
     pub tick: u64,
     pub started_at: Instant,
     pub requests: u64,
@@ -105,6 +122,8 @@ impl ServerState {
             kernel,
             federation,
             ontology: BTreeMap::new(),
+            store: None,
+            events_size: 0,
             tick: 0,
             started_at: Instant::now(),
             requests: 0,
@@ -114,14 +133,16 @@ impl ServerState {
 
     /// Open the world saved in `cfg.state_dir`, or start a new one there.
     /// A saved world keeps its own rules and record; only its identity follows the configuration.
-    fn open(cfg: NodeConfig) -> std::io::Result<(Self, Option<Store>)> {
+    fn open(cfg: NodeConfig) -> std::io::Result<Self> {
         let Some(dir) = cfg.state_dir.clone() else {
-            return Ok((Self::with_config(cfg), None));
+            return Ok(Self::with_config(cfg));
         };
-        let store = Store::open(&dir)?;
+        let mut store = Store::open(&dir)?;
         let practice = cfg.practice;
         let mut st = Self::with_config(cfg);
-        if let Some(saved) = store.load()? {
+        let saved = store.load()?;
+        let has_log = saved.as_ref().is_some_and(|s| s.format > 1);
+        if let Some(saved) = saved {
             if saved.kernel.live_effects_enabled == practice {
                 return Err(std::io::Error::other(format!(
                     "{} holds a {} world, so it cannot be opened as {}",
@@ -136,12 +157,76 @@ impl ServerState {
             st.federation.identity = identity;
             st.ontology = saved.ontology;
         }
-        st.save_to(&store)?;
-        Ok((st, Some(store)))
+        if !has_log {
+            store.start_log(&mut st.kernel)?;
+        }
+        store.snapshot(&st.kernel, &st.federation, &st.ontology)?;
+        st.store = Some(store);
+        Ok(st)
     }
 
-    fn save_to(&self, store: &Store) -> std::io::Result<()> {
-        store.save(&self.kernel, &self.federation, &self.ontology)
+    /// Put the new events on disk. Now and then, write the whole world too.
+    fn save(&mut self, before: &Before) -> std::io::Result<()> {
+        let Some(store) = &mut self.store else { return Ok(()) };
+        let constitution = &self.federation.constitution;
+        let changed = constitution.version != before.constitution_version;
+        store.append(&mut self.kernel, changed.then_some(constitution))?;
+        // The change is safe in the log, so it stands even when the world cannot be written now.
+        if store.snapshot_due()
+            && let Err(e) = store.snapshot(&self.kernel, &self.federation, &self.ontology)
+        {
+            eprintln!("void-kernel will write the world later: {e}");
+        }
+        Ok(())
+    }
+
+    /// Take back what a request did that could not be saved.
+    fn undo(&mut self, before: Before) {
+        for key in self.kernel.events.drain(..).filter_map(|e| e.idempotency_key) {
+            self.kernel.seen_idempotency_keys.remove(&key);
+        }
+        self.kernel.capabilities.truncate(before.capabilities);
+        match before.was {
+            Was::Object(id, Some(object)) => drop(self.kernel.objects.insert(id, object)),
+            Was::Object(id, None) => drop(self.kernel.objects.remove(&id)),
+            Was::Type(kind, Some(ty)) => drop(self.ontology.insert(kind, ty)),
+            Was::Type(kind, None) => drop(self.ontology.remove(&kind)),
+            Was::Federation(federation) => self.federation = *federation,
+        }
+    }
+
+    /// Without a store, let go of the oldest events when they fill their share of memory.
+    fn forget_oldest(&mut self, already_counted: u64) {
+        let size = |e: &WorldEvent| serde_json::to_string(e).map_or(0, |raw| raw.len());
+        let new = self.kernel.events.iter().rev().take_while(|e| e.seq > already_counted);
+        self.events_size += new.map(size).sum::<usize>();
+        if self.events_size <= MAX_EVENTS_IN_MEMORY {
+            return;
+        }
+        // Down to half, so that this happens seldom.
+        let mut gone = 0;
+        while self.events_size > MAX_EVENTS_IN_MEMORY / 2 && gone < self.kernel.events.len() {
+            self.events_size -= size(&self.kernel.events[gone]);
+            gone += 1;
+        }
+        self.kernel.events.drain(..gone);
+        self.kernel.events_before += gone as u64;
+    }
+
+    /// See [`Store::events`].
+    fn events(
+        &self,
+        since: u64,
+        object: Option<&str>,
+        last: Option<usize>,
+    ) -> std::io::Result<(Vec<WorldEvent>, bool)> {
+        if let Some(store) = &self.store {
+            return store.events(since, object, last);
+        }
+        let wanted = |e: &&WorldEvent| e.seq > since && object.is_none_or(|id| e.object_id.as_deref() == Some(id));
+        let found: Vec<_> = self.kernel.events.iter().filter(wanted).collect();
+        let older = found.len().saturating_sub(last.unwrap_or(usize::MAX));
+        Ok((found[older..].iter().map(|e| (*e).clone()).collect(), older > 0))
     }
 
     fn mode(&self) -> &'static str {
@@ -161,6 +246,41 @@ impl ServerState {
     /// Add a committed public change to the record.
     fn record(&mut self, actor: &str, kind: &str, object_id: Option<&str>, payload: serde_json::Value) {
         self.kernel.record_event(actor, kind, object_id, VisibilityScope::Public, payload);
+    }
+}
+
+/// What a request may change, as it was before.
+struct Before {
+    capabilities: usize,
+    constitution_version: u64,
+    was: Was,
+}
+
+enum Was {
+    Object(String, Option<WorldObject>),
+    Type(String, Option<OntologyType>),
+    Federation(Box<FederationState>),
+}
+
+impl Before {
+    /// Objects and kinds can be many and big, so of those only the one the request names is kept.
+    fn of(st: &ServerState, path: &str, body: &serde_json::Value) -> Self {
+        let name = |key: &str| body.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        let object = |id: &str| Was::Object(id.to_string(), st.kernel.objects.get(id).cloned());
+        let was = match path {
+            "/objects" | "/objects/remove" => object(name("id").trim()),
+            "/claim" => object(name("object_id")),
+            "/ontology/define" => {
+                let kind = name("kind").trim();
+                Was::Type(kind.to_string(), st.ontology.get(kind).cloned())
+            }
+            _ => Was::Federation(Box::new(st.federation.clone())),
+        };
+        Self {
+            capabilities: st.kernel.capabilities.len(),
+            constitution_version: st.federation.constitution.version,
+            was,
+        }
     }
 }
 
@@ -211,6 +331,39 @@ fn refuse_violation(reply: &mut Reply, error: &str, v: &Violation) {
     }));
 }
 
+fn refuse_too_large(reply: &mut Reply, path: &str, most: usize) {
+    write_json(reply, 413, "Content Too Large", &serde_json::json!({
+        "ok": false,
+        "error": "too_large",
+        "path": path,
+        "reason": format!("must be at most {most} bytes"),
+    }));
+}
+
+/// One value of a query string.
+fn param(query: &str, name: &str) -> Option<String> {
+    let raw = query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='))?;
+    Some(percent_decode(&raw.replace('+', " ")))
+}
+
+fn percent_decode(raw: &str) -> String {
+    let mut parts = raw.split('%');
+    let mut out = parts.next().unwrap_or("").as_bytes().to_vec();
+    for part in parts {
+        match part.get(..2).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                out.extend(&part.as_bytes()[2..]);
+            }
+            None => {
+                out.push(b'%');
+                out.extend(part.as_bytes());
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn send(stream: &mut TcpStream, reply: &Reply) {
     let Reply { status, reason, body } = reply;
     let payload = body.to_string();
@@ -251,7 +404,6 @@ fn may_enter(token: Option<&str>, method: &str, path: &str, authorization: &str)
 /// What every connection shares.
 struct Shared {
     state: Mutex<ServerState>,
-    store: Option<Store>,
     token: Option<String>,
 }
 
@@ -279,13 +431,19 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Shared>) {
         }
         if let Some((k, v)) = h.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0).min(1_048_576);
+                content_len = v.trim().parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("authorization") {
                 authorization = v.trim().to_string();
             }
         }
     }
 
+    // Too long: read to its end, so that the sender hears why, but keep nothing.
+    let too_long = content_len > MAX_BODY;
+    if too_long {
+        let _ = std::io::copy(&mut reader.by_ref().take(content_len as u64), &mut std::io::sink());
+        content_len = 0;
+    }
     let mut body_buf = vec![0u8; content_len];
     if content_len > 0 {
         let _ = reader.read_exact(&mut body_buf);
@@ -307,37 +465,44 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Shared>) {
         send(&mut stream, &reply);
         return;
     }
+    if too_long {
+        let mut reply = Reply::default();
+        refuse_too_large(&mut reply, "body", MAX_BODY);
+        send(&mut stream, &reply);
+        return;
+    }
 
     let mut st = shared.state.lock().unwrap();
     st.requests += 1;
     st.kernel.logical_clock_ms = now_ms();
-    let reply = answer(&mut st, shared.store.as_ref(), method, path, query, &body_json);
+    let reply = answer(&mut st, method, path, query, &body_json);
     drop(st);
     send(&mut stream, &reply);
 }
 
-/// Route one request, and save the world before a change is answered. A change that cannot be
-/// saved is undone, so the world never holds anything its file does not.
+/// Route one request, and save a change before it is answered. A change that cannot be saved is
+/// undone, so the world never holds anything its log does not.
 fn answer(
     st: &mut ServerState,
-    store: Option<&Store>,
     method: &str,
     path: &str,
     query: &str,
     body: &serde_json::Value,
 ) -> Reply {
-    let before = (store.is_some() && method != "GET")
-        .then(|| (st.kernel.clone(), st.federation.clone(), st.ontology.clone()));
+    let head = st.kernel.head_seq();
+    let before = (st.store.is_some() && method != "GET").then(|| Before::of(st, path, body));
     let mut reply = Reply::default();
     route(st, method, path, query, body, &mut reply);
-    if let (Some(store), Some((kernel, federation, ontology))) = (store, before)
-        && st.kernel.events.len() != kernel.events.len()
-        && let Err(e) = st.save_to(store)
-    {
-        eprintln!("void-kernel could not save the world: {e}");
-        st.kernel = kernel;
-        st.federation = federation;
-        st.ontology = ontology;
+    if st.kernel.head_seq() == head {
+        return reply;
+    }
+    let Some(before) = before else {
+        st.forget_oldest(head);
+        return reply;
+    };
+    if let Err(e) = st.save(&before) {
+        eprintln!("void-kernel could not save the change: {e}");
+        st.undo(before);
         write_json(&mut reply, 500, "Internal Server Error", &serde_json::json!({ "ok": false, "error": "not_saved" }));
     }
     reply
@@ -370,7 +535,7 @@ fn route(
                 "peers": st.federation.peers.len(),
                 "visitors": st.federation.visitors.len(),
                 "governance_model": st.federation.constitution.model,
-                "events": st.kernel.events.len(),
+                "events": st.kernel.head_seq(),
                 "forks_run": st.forks_run,
             });
             write_json(stream, 200, "OK", &out);
@@ -751,6 +916,20 @@ fn route(
                 refuse_violation(stream, "unsupported_schema", &v);
                 return;
             }
+            // A face that is left out stays. `null` or an empty text takes it away.
+            let face = match body_json.get("face") {
+                None => st.ontology.get(&kind).and_then(|o| o.face.clone()),
+                Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(face)) if face.len() > MAX_FACE => {
+                    refuse_too_large(stream, "face", MAX_FACE);
+                    return;
+                }
+                Some(serde_json::Value::String(face)) => Some(face.clone()).filter(|f| !f.is_empty()),
+                Some(_) => {
+                    refuse_violation(stream, "ontology_violation", &Violation { path: "face".into(), reason: "must be of type string".into() });
+                    return;
+                }
+            };
             let next_ver = st.ontology.get(&kind).map(|o| o.version + 1).unwrap_or(1);
             let entry = OntologyType {
                 kind: kind.clone(),
@@ -763,6 +942,7 @@ fn route(
                     .unwrap_or_default(),
                 registered_by: registered_by.clone(),
                 version: next_ver,
+                face,
             };
             st.ontology.insert(kind.clone(), entry.clone());
             st.record(&registered_by, "ontology.defined", None, serde_json::json!({ "type": entry }));
@@ -786,21 +966,37 @@ fn route(
                 "logical_clock_ms": st.kernel.logical_clock_ms,
                 "ontology_count": st.ontology.len(),
                 "objects": st.kernel.objects.values().collect::<Vec<_>>(),
-                "events_count": st.kernel.events.len(),
+                "events_count": st.kernel.head_seq(),
             });
             write_json(stream, 200, "OK", &out);
         }
         ("GET", "/events") => {
-            let since = query.split('&').find_map(|p| p.strip_prefix("since=")).unwrap_or("0");
-            let Ok(since) = since.parse::<u64>() else {
+            let Ok(since) = param(query, "since").map_or(Ok(0), |v| v.parse::<u64>()) else {
                 write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "since must be a whole number" }));
                 return;
             };
-            write_json(stream, 200, "OK", &serde_json::json!({
-                "ok": true,
-                "events": st.kernel.events.iter().filter(|e| e.seq > since).collect::<Vec<_>>(),
-                "head_seq": st.kernel.events.len(),
-            }));
+            let Ok(last) = param(query, "last").map(|v| v.parse::<usize>()).transpose() else {
+                write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "last must be a whole number" }));
+                return;
+            };
+            match st.events(since, param(query, "object").as_deref(), last) {
+                Ok((events, more)) => write_json(stream, 200, "OK", &serde_json::json!({
+                    "ok": true,
+                    "events": events,
+                    "more": more,
+                    "head_seq": st.kernel.head_seq(),
+                })),
+                Err(e) => {
+                    eprintln!("void-kernel could not read its log: {e}");
+                    write_json(stream, 500, "Internal Server Error", &serde_json::json!({ "ok": false, "error": "not_readable" }));
+                }
+            }
+        }
+        ("GET", path) if path.starts_with("/objects/") => {
+            match st.kernel.objects.get(&percent_decode(&path["/objects/".len()..])) {
+                Some(object) => write_json(stream, 200, "OK", &serde_json::json!({ "ok": true, "object": object })),
+                None => write_json(stream, 404, "Not Found", &serde_json::json!({ "ok": false, "error": "object_not_found" })),
+            }
         }
         ("POST", "/objects") => {
             let id = body_json.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
@@ -816,6 +1012,10 @@ fn route(
             if let Err(err) = st.federation.constitution.can_build(&actor, visitor_treaty) {
                 log_line(&node_id, "GOV", "\x1b[31m", "deny", &format!("objects.upsert actor={} reason={}", actor, err));
                 write_json(stream, 403, "Forbidden", &serde_json::json!({ "ok": false, "error": err }));
+                return;
+            }
+            if body_json.get("data").is_some_and(|d| d.to_string().len() > MAX_DATA) {
+                refuse_too_large(stream, "data", MAX_DATA);
                 return;
             }
             // What a change leaves out keeps its value. `data`, when given, replaces all of it.
@@ -866,6 +1066,29 @@ fn route(
                 &format!("object={} kind={} v{} ({}µs)", id, kind, next_ver, t0.elapsed().as_micros()),
             );
             write_json(stream, 200, "OK", &serde_json::json!({ "ok": true, "object": entity }));
+        }
+        ("POST", "/objects/remove") => {
+            let id = body_json.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let Some(actor) = st.signer(body_json, &["actor_id"], "owner") else {
+                refuse_unsigned(stream, "actor_id");
+                return;
+            };
+            if id.is_empty() {
+                write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "id required" }));
+                return;
+            }
+            let visitor_treaty = st.federation.visitors.get(&actor).map(|v| v.treaty);
+            if let Err(err) = st.federation.constitution.can_build(&actor, visitor_treaty) {
+                log_line(&node_id, "GOV", "\x1b[31m", "deny", &format!("objects.remove actor={} reason={}", actor, err));
+                write_json(stream, 403, "Forbidden", &serde_json::json!({ "ok": false, "error": err }));
+                return;
+            }
+            let removed = st.kernel.objects.remove(&id);
+            if let Some(object) = &removed {
+                st.record(&actor, "object.removed", Some(&id), serde_json::json!({ "kind": object.kind, "version": object.version }));
+                log_line(&node_id, "WORLD", "\x1b[34m", "remove", &format!("object={id} by={actor} ({}µs)", t0.elapsed().as_micros()));
+            }
+            write_json(stream, 200, "OK", &serde_json::json!({ "ok": true, "removed": removed.is_some() }));
         }
         ("POST", "/claim") => {
             let Some(actor) = st.signer(body_json, &["actor_id"], "agent") else {
@@ -955,10 +1178,10 @@ pub fn run_server(addr: &str, cfg: NodeConfig) -> std::io::Result<()> {
     let entry = cfg.entry_policy;
     // The world is loaded before the port opens, so an answer on /health means it is ready.
     let token = cfg.token.clone();
-    let (state, store) = ServerState::open(cfg)?;
+    let state = ServerState::open(cfg)?;
     let mode = state.mode();
     let objects = state.kernel.objects.len();
-    let shared = Arc::new(Shared { state: Mutex::new(state), store, token });
+    let shared = Arc::new(Shared { state: Mutex::new(state), token });
     let listener = TcpListener::bind(addr)?;
 
     log_line(
@@ -983,7 +1206,7 @@ pub fn run_server(addr: &str, cfg: NodeConfig) -> std::io::Result<()> {
         let mut st = tick_state.state.lock().unwrap();
         st.tick += 1;
         st.kernel.logical_clock_ms = now_ms();
-        if st.tick % 15 == 0 {
+        if st.tick.is_multiple_of(15) {
             let nid = st.federation.identity.node_id.clone();
             log_line(
                 &nid,
@@ -1031,16 +1254,15 @@ mod tests {
         NodeConfig { practice: true, state_dir, ..NodeConfig::default() }
     }
 
-    struct World(ServerState, Option<Store>);
+    struct World(ServerState);
 
     impl World {
         fn open(cfg: NodeConfig) -> Self {
-            let (st, store) = ServerState::open(cfg).unwrap();
-            Self(st, store)
+            Self(ServerState::open(cfg).unwrap())
         }
         fn call(&mut self, method: &str, target: &str, body: Value) -> (u16, Value) {
             let (path, query) = target.split_once('?').unwrap_or((target, ""));
-            let reply = answer(&mut self.0, self.1.as_ref(), method, path, query, &body);
+            let reply = answer(&mut self.0, method, path, query, &body);
             (reply.status, reply.body)
         }
         fn post(&mut self, path: &str, body: Value) -> (u16, Value) {
@@ -1206,6 +1428,248 @@ mod tests {
         assert_eq!((status, &out["error"]), (500, &json!("not_saved")));
         assert_eq!(w.get("/world")["objects"], json!([]));
         assert_eq!(w.get("/events")["head_seq"], 1);
+    }
+
+    /// All of a world that is saved, without its clock.
+    fn saved_part(w: &World) -> Value {
+        let mut kernel = serde_json::to_value(&w.0.kernel).unwrap();
+        kernel.as_object_mut().unwrap().remove("logical_clock_ms");
+        json!([kernel, w.0.federation, w.0.ontology])
+    }
+
+    fn face_of(size: usize) -> Value {
+        json!({ "face": "x".repeat(size) })
+    }
+
+    #[test]
+    fn a_kind_has_a_face_and_keeps_it() {
+        let dir = temp_dir("face");
+        let mut w = World::open(practice(Some(dir.clone())));
+        let define = |w: &mut World, extra: Value| {
+            let mut body = json!({ "kind": "idea", "registered_by": "maker" });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            w.post("/ontology/define", body)
+        };
+        assert_eq!(define(&mut w, json!({})).1["type"].get("face"), None);
+        assert_eq!(define(&mut w, json!({ "face": "<b/>" })).1["type"]["face"], "<b/>");
+        assert_eq!(define(&mut w, json!({ "label": "Idea" })).1["type"]["face"], "<b/>");
+        assert_eq!(define(&mut w, json!({ "face": 7 })).0, 422);
+        let (status, out) = define(&mut w, face_of(MAX_FACE + 1));
+        assert_eq!((status, &out["error"], &out["path"]), (413, &json!("too_large"), &json!("face")));
+        drop(w);
+        let mut w = World::open(practice(Some(dir.clone())));
+        assert_eq!(w.get("/ontology")["types"][0]["face"], "<b/>");
+        assert_eq!(define(&mut w, face_of(MAX_FACE)).0, 200);
+        assert_eq!(define(&mut w, json!({ "face": null })).1["type"].get("face"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_object_holds_only_so_much() {
+        let mut w = World::open(NodeConfig::default());
+        let most = MAX_DATA - face_of(0).to_string().len();
+        assert_eq!(w.post("/objects", json!({ "id": "x", "data": face_of(most) })).0, 200);
+        let (status, out) = w.post("/objects", json!({ "id": "x", "data": face_of(most + 1) }));
+        assert_eq!((status, &out["error"], &out["path"]), (413, &json!("too_large"), &json!("data")));
+        assert_eq!(w.get("/objects/x")["object"]["version"], 1);
+    }
+
+    #[test]
+    fn an_object_can_be_read_removed_and_brought_back() {
+        for state_dir in [None, Some(temp_dir("remove"))] {
+            let mut w = World::open(practice(state_dir.clone())).with_lamp();
+            let id = "a lamp/50% é";
+            let at = "/objects/a%20lamp%2F50%25%20%C3%A9";
+            for lit in [true, false] {
+                w.post("/objects", json!({ "id": id, "kind": "lamp", "actor_id": "a", "data": { "lit": lit } }));
+            }
+            w.post("/objects", json!({ "id": "other", "kind": "lamp", "actor_id": "a", "data": { "lit": true } }));
+            assert_eq!(w.get(at)["object"]["data"], json!({ "lit": false }));
+
+            assert_eq!(w.post("/objects/remove", json!({ "id": id })).0, 400, "unsigned");
+            w.post("/border/cross", json!({ "actor_id": "guest" }));
+            w.0.federation.visitors.get_mut("guest").unwrap().treaty = TreatyLevel::Observer;
+            assert_eq!(w.post("/objects/remove", json!({ "id": id, "actor_id": "guest" })).0, 403);
+            assert_eq!(w.post("/objects/remove", json!({ "id": id, "actor_id": "b" })).1["removed"], true);
+            assert_eq!(w.post("/objects/remove", json!({ "id": id, "actor_id": "b" })).1["removed"], false);
+            assert_eq!(w.call("GET", at, Value::Null).0, 404);
+            assert_eq!(w.get("/world")["objects"].as_array().unwrap().len(), 1);
+
+            // What it was can still be read, all of it or the newest part, and put back.
+            let history = "/events?object=a+lamp%2F50%25%20%C3%A9";
+            let kinds = |out: &Value| out["events"].as_array().unwrap().iter().map(|e| e["kind"].clone()).collect::<Vec<_>>();
+            let all = w.get(history);
+            assert_eq!((kinds(&all), &all["more"]), (vec![json!("object.created"), json!("object.updated"), json!("object.removed")], &json!(false)));
+            assert_eq!(all["events"][2]["actor_id"], "b");
+            let newest = w.get(&format!("{history}&last=2"));
+            assert_eq!((kinds(&newest), &newest["more"]), (vec![json!("object.updated"), json!("object.removed")], &json!(true)));
+            assert_eq!(kinds(&w.get(&format!("{history}&since=3"))), [json!("object.removed")]);
+            assert_eq!(w.get("/events?object=nobody")["events"], json!([]));
+            assert_eq!(w.call("GET", "/events?last=few", Value::Null).0, 400);
+            let was = all["events"][0]["payload"]["object"].clone();
+            w.post("/objects", json!({ "id": id, "kind": was["kind"], "actor_id": "b", "data": was["data"] }));
+            assert_eq!(w.get(at)["object"]["data"], json!({ "lit": true }));
+            drop(w);
+            state_dir.map(std::fs::remove_dir_all);
+        }
+    }
+
+    /// Every route that changes the world must be in here.
+    #[test]
+    fn every_change_can_be_replayed_and_taken_back() {
+        let dir = temp_dir("replay");
+        let cfg = || NodeConfig { state_dir: Some(dir.clone()), ..NodeConfig::default() };
+        let (log, away) = (dir.join("void-kernel-log.jsonl"), dir.join("away"));
+        let mut w = World::open(cfg()).with_lamp();
+        for (path, body) in [
+            ("/ontology/define", json!({ "kind": "lamp", "face": "<i/>", "label": "Lamp" })),
+            ("/ontology/define", json!({ "kind": "jar" })),
+            ("/objects", json!({ "id": " l1 ", "kind": "lamp", "owner": "sam", "data": { "lit": true } })),
+            ("/objects", json!({ "id": "l1", "data": { "lit": false } })),
+            ("/objects", json!({ "id": "l2", "kind": "lamp", "data": { "lit": false } })),
+            ("/claim", json!({ "object_id": "l1", "actor_id": "a", "expected_version": 2, "grant_ephemeral": true, "idempotency_key": "k" })),
+            ("/objects/remove", json!({ "id": " l2 " })),
+            ("/beings", json!({ "id": "a", "x": 0.1 })),
+            ("/beings", json!({ "id": "a", "x": 2 })),
+            ("/beings", json!({ "id": "b" })),
+            ("/beings/leave", json!({ "id": "b" })),
+            ("/messages", json!({ "text": "hi" })),
+            ("/node/appearance", json!({ "lens": "sea", "tokens": { "--a": "b" } })),
+            ("/governance/propose", json!({ "title": "t", "kind": "add_steward", "payload": { "actor_id": "c" } })),
+            ("/governance/propose", json!({ "title": "t", "proposer": "x" })),
+            ("/governance/vote", json!({ "voter": "c", "proposal_id": "prop-2", "approve": true })),
+            ("/peers/link", json!({ "peer_id": "p", "endpoint": "http://127.0.0.1:1" })),
+            ("/border/cross", json!({ "actor_id": "v" })),
+            ("/border/cross", json!({ "actor_id": "u" })),
+            ("/border/depart", json!({ "actor_id": "v" })),
+        ] {
+            let before = saved_part(&w);
+            std::fs::rename(&log, &away).unwrap();
+            assert_eq!(w.post(path, body.clone()).0, 500, "{path}");
+            assert_eq!(saved_part(&w), before, "{path} is taken back");
+            std::fs::rename(&away, &log).unwrap();
+            // What a write that failed half way may leave behind.
+            std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(&b"{\n".repeat(2048)).unwrap();
+            let (status, out) = w.post(path, body);
+            assert_eq!(status, 200, "{path} {out}");
+            assert_ne!(saved_part(&w), before, "{path}");
+        }
+        let world = saved_part(&w);
+        let written: Value = serde_json::from_slice(&std::fs::read(dir.join("void-kernel-world.json")).unwrap()).unwrap();
+        assert_eq!(written["kernel"]["events_before"], 0, "the world was written at the start only, so all is replayed");
+        drop(w);
+        assert_eq!(saved_part(&World::open(cfg())), world);
+        assert_eq!(saved_part(&World::open(cfg())), world, "and again, from the world alone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_crash_loses_only_the_change_it_interrupts() {
+        let dir = temp_dir("crash");
+        let log = dir.join("void-kernel-log.jsonl");
+        let world_file = dir.join("void-kernel-world.json");
+        let mut w = World::open(practice(Some(dir.clone()))).with_lamp();
+        let change = |w: &mut World, lit: bool| w.post("/objects", json!({ "id": "l1", "kind": "lamp", "actor_id": "a", "data": { "lit": lit } })).0;
+        change(&mut w, true);
+        let (answered, world) = (std::fs::read(&log).unwrap(), std::fs::read(&world_file).unwrap());
+        let state = saved_part(&w);
+        change(&mut w, false);
+        drop(w);
+        let whole = std::fs::read(&log).unwrap();
+        let line = whole.len() - answered.len();
+
+        // A line that stops anywhere, or has its length but not yet all of its bytes.
+        let mut unfinished: Vec<Vec<u8>> = [1, 2, line / 2, line - 1].map(|n| whole[..answered.len() + n].to_vec()).into();
+        unfinished.push([answered.as_slice(), &vec![0; line]].concat());
+        unfinished.push([&whole[..answered.len() + 9], &vec![0; line - 10], b"\n"].concat());
+        for raw in unfinished {
+            std::fs::write(&log, &raw).unwrap();
+            std::fs::write(&world_file, &world).unwrap();
+            std::fs::write(dir.join("void-kernel-world.next"), "{ half").unwrap();
+            let mut w = World::open(practice(Some(dir.clone())));
+            assert_eq!(saved_part(&w), state);
+            assert_eq!(change(&mut w, false), 200);
+            assert_eq!(w.get("/events?since=2")["events"][0]["seq"], 3);
+            drop(w);
+            assert_eq!(World::open(practice(Some(dir.clone()))).get("/objects/l1")["object"]["version"], 2);
+        }
+
+        // Damage to what was answered is not a crash, and is never passed over.
+        let newest_world = std::fs::read(&world_file).unwrap();
+        let mut damaged = whole.clone();
+        damaged[20] = 0;
+        for (log_raw, world_raw) in [(&damaged, &world), (&damaged, &newest_world), (&answered, &newest_world)] {
+            std::fs::write(&log, log_raw).unwrap();
+            std::fs::write(&world_file, world_raw).unwrap();
+            assert!(ServerState::open(practice(Some(dir.clone()))).is_err());
+            assert_eq!(&std::fs::read(&log).unwrap(), log_raw);
+        }
+        std::fs::remove_file(&world_file).unwrap();
+        assert!(ServerState::open(practice(Some(dir.clone()))).is_err(), "a log without its world");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_world_in_the_first_format_is_carried_over() {
+        let dir = temp_dir("carried");
+        let mut old = World::open(practice(None)).with_lamp();
+        old.post("/objects", json!({ "id": "l1", "kind": "lamp", "actor_id": "a", "data": { "lit": true } }));
+        old.post("/messages", json!({ "author_id": "a", "text": "hi" }));
+        let mut kernel = serde_json::to_value(&old.0.kernel).unwrap();
+        kernel.as_object_mut().unwrap().remove("events_before");
+        let one_file = json!({ "format": 1, "kernel": kernel, "federation": old.0.federation, "ontology": old.0.ontology });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("void-kernel-world.json"), one_file.to_string()).unwrap();
+        // As when an earlier try stopped before the world was written in the new format.
+        std::fs::write(dir.join("void-kernel-log.jsonl"), "{ half").unwrap();
+        for _ in 0..2 {
+            let mut w = World::open(practice(Some(dir.clone())));
+            for target in ["/ontology", "/messages", "/events", "/events?object=l1", "/objects/l1"] {
+                assert_eq!(w.get(target), old.get(target), "{target}");
+            }
+            assert!(w.0.kernel.events.is_empty(), "events live in the log");
+        }
+        let mut w = World::open(practice(Some(dir.clone())));
+        w.post("/objects", json!({ "id": "l1", "actor_id": "a", "status": "off" }));
+        assert_eq!(w.get("/events?since=3")["events"][0]["seq"], 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn big_faces_fill_neither_memory_nor_one_answer() {
+        let dir = temp_dir("big");
+        let mut w = World::open(NodeConfig { state_dir: Some(dir.clone()), ..NodeConfig::default() });
+        let rounds = 40;
+        for _ in 0..rounds {
+            assert_eq!(w.post("/objects", json!({ "id": "x", "data": face_of(500_000) })).0, 200);
+        }
+        assert!(w.0.kernel.events.is_empty());
+        let written: crate::store::SavedWorld = serde_json::from_slice(&std::fs::read(dir.join("void-kernel-world.json")).unwrap()).unwrap();
+        assert!(written.kernel.events_before > 0, "the world was written on the way");
+
+        // Reading on from the last event of each answer reaches them all.
+        let (mut since, mut seen, mut answers) = (0, 0, 0);
+        loop {
+            let out = w.get(&format!("/events?object=x&since={since}"));
+            let events = out["events"].as_array().unwrap();
+            (since, seen, answers) = (events.last().unwrap()["seq"].as_u64().unwrap(), seen + events.len(), answers + 1);
+            if out["more"] == false {
+                break;
+            }
+        }
+        assert_eq!((seen, answers), (rounds, 2));
+        assert_eq!(w.get("/events?last=39")["events"].as_array().unwrap().last().unwrap()["seq"], rounds);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // Without a folder memory is the only place, so the oldest go.
+        let mut w = World::open(NodeConfig::default());
+        for _ in 0..MAX_EVENTS_IN_MEMORY / 500_000 + 1 {
+            w.post("/objects", json!({ "id": "x", "data": face_of(500_000) }));
+        }
+        let head = w.0.kernel.head_seq();
+        assert_eq!(w.get("/objects/x")["object"]["version"], head);
+        assert!(w.0.kernel.events.len() as u64 <= head / 2 + 1);
+        assert_eq!(w.get("/events?last=1")["events"][0]["seq"], head);
     }
 
     #[test]
