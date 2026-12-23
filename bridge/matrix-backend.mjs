@@ -158,6 +158,9 @@ export function syncPairedIdentitiesIntoActors() {
     };
     actor.name = h.name;
     actor.role = h.role;
+    actor.color = h.color;
+    actor.here = isHere(id);
+    if (!actor.here) actor.view = null; // where they were is not where they will be
     actor.status ??= "Automagik ID";
     actors.set(id,actor);
   }
@@ -170,6 +173,60 @@ export function isHumanAddress(raw) {
 
 export function refreshHumanPresence() {
   broadcastMatrixEvent({type:"presence", actors:listActors()});
+}
+
+/* -------------------- People: who has Void open in front of them, and where on the canvas they are -------------------- */
+
+const QUIET_MS = 50_000; // a page that shows somebody else says every 20 s that it is still there (web/matrix/together.js)
+const pages = new Map(); // the send function of an open page -> { client_id, who, away, heard_at, place }
+const isHere = (id) => [...pages.values()].some((page) => page.who === id && !page.away);
+
+/** A page came, went, or is looked at again: everybody hears it when that brings a person or takes one away. */
+function changePages(id, change) {
+  const was = isHere(id);
+  change();
+  if (isHere(id) !== was) refreshHumanPresence();
+}
+function pageOpens(send, client_id) {
+  // Whoever was alone until now had nobody to tell that they are there.
+  for (const page of pages.values()) page.heard_at = Date.now();
+  changePages(send.viewer, () => pages.set(send, { client_id, who: send.viewer, away: false, heard_at: Date.now(), place: null }));
+}
+function pageCloses(send) {
+  matrixSseClients.delete(send);
+  if (pages.has(send)) changePages(send.viewer, () => pages.delete(send));
+}
+
+/** A lid that was closed or a network that is gone tells nobody. */
+export function dropQuietPages(now = Date.now()) {
+  if (new Set([...pages.values()].filter((page) => !page.away).map((page) => page.who)).size < 2) return;
+  for (const page of pages.values()) if (!page.away && now - page.heard_at > QUIET_MS) changePages(page.who, () => { page.away = true; });
+}
+setInterval(dropQuietPages, 10_000).unref();
+
+/**
+ * One of a person's pages says where they are: what they point at, or the middle of what they look at. `view` is that
+ * middle and how much of the canvas is around it, for who follows them. `away`: nobody looks at this page now.
+ */
+export function walkAs(human, { client_id, x, y, pose, view, away = false } = {}) {
+  const id = canonicalActorId(human.id), page = [...pages.values()].find((p) => p.client_id === client_id && p.who === id);
+  if (!page) return { ok: false, status: 409, error: "no_such_page" };
+  if (away) {
+    changePages(id, () => { page.away = true; });
+    return { ok: true };
+  }
+  const place = [x, y, view?.x, view?.y, view?.w];
+  if (!place.every((n) => Number.isFinite(n) && Math.abs(n) < 1e6) || view.w <= 0) return { ok: false, status: 400, error: "bad_place" };
+  const said = JSON.stringify([...place, pose]), moved = page.away || said !== page.place;
+  page.place = said;
+  page.heard_at = Date.now();
+  changePages(id, () => { page.away = false; });
+  if (!moved) return { ok: true };
+  const now = { x, y, pose: pose === "point" ? "point" : "look", view: { x: view.x, y: view.y, w: view.w } };
+  Object.assign(actors.get(id), now, { target_x: x, target_y: y });
+  const line = `data: ${JSON.stringify({ type: "walk", id, ...now })}\n\n`;
+  for (const send of matrixSseClients) if (send.viewer !== id) try { send(line); } catch { pageCloses(send); }
+  return { ok: true };
 }
 
 const ACTOR_CRUISE_SPEED_PX_PER_SEC = 220;
@@ -1171,10 +1228,11 @@ export function createMatrixSseResponse(req, human = null) {
       sendFn.viewer = human && canonicalActorId(human.id);
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);
-        matrixSseClients.delete(sendFn);
+        pageCloses(sendFn);
         if (uiClients.get(clientId)?.sendFn === sendFn) uiClients.delete(clientId);
         try { sendFn('data: {"type":"signed_out"}\n\n'); controller.close(); } catch {}
       }, {once:true, signal:req.signal});
+      if (sendFn.viewer) pageOpens(sendFn, clientId);
       matrixSseClients.add(sendFn);
       // An agent looks at and moves the owner's page, never another person's.
       if (!human || isOwner(human)) uiClients.set(clientId, {
@@ -1205,7 +1263,7 @@ export function createMatrixSseResponse(req, human = null) {
     },
     cancel() {
       if (hb) clearInterval(hb);
-      if (sendFn) matrixSseClients.delete(sendFn);
+      if (sendFn) pageCloses(sendFn);
       const cur = uiClients.get(clientId);
       if (cur && cur.sendFn === sendFn) uiClients.delete(clientId);
     },

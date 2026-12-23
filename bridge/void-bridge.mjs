@@ -47,6 +47,7 @@ import {
 } from "./auth.mjs";
 import {
   canonicalActorId,
+  walkAs,
   browserAttribution,
   isHumanAddress,
   refreshHumanPresence,
@@ -2037,11 +2038,15 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/matrix/walk" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
+        if (human) {
+          const out = walkAs(human, body);
+          return Response.json(out, { status: out.status || 200, headers: corsHeaders });
+        }
         // The CLI may position known agents, never a human.
-        if (!human && (interactive || !body?.id || isHumanAddress(body.id) ||
-            !listActors().some(a => a.id === canonicalActorId(body.id) && a.kind === "agent"))) return loginRequired();
+        if (interactive || !body?.id || isHumanAddress(body.id) ||
+            !listActors().some(a => a.id === canonicalActorId(body.id) && a.kind === "agent")) return loginRequired();
         const actor = upsertActor({
-          id: human?.id || body.id,
+          id: body.id,
           x: Number(body.x || 0),
           y: Number(body.y || 0),
           pose: body.pose || "idle",

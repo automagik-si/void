@@ -17,9 +17,11 @@ import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layo
 import { registry, reply } from "./registry";
 import { Past } from "./past";
 import { assign, type Assigned } from "./places";
+import { useRooms } from "./rooms";
 import { poof } from "./poof";
 import { Ground, Project } from "./project";
-import { areaOf, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
+import { areaOf, column, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
+import { slopOf, useSmall, wideOf } from "./small";
 import { thingOf, watchThings } from "./things";
 import { turnsOf } from "./tabs";
 import { Unit, useOpenTab } from "./unit";
@@ -49,6 +51,7 @@ type Field = {
   build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
   pan(dx: number, dy: number): void;
+  read(id: string): void;
   onChange(tell: () => void): () => void;
   show(look: Look): boolean;
   slide(id: string, node: HTMLElement, from: Drawn, to: Drawn): void;
@@ -57,7 +60,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidCopilot?: { forMe(): boolean }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -143,8 +146,9 @@ function useCanvas(streaming: string) {
   return drawn;
 }
 
-type Place = { x?: number; y?: number; form?: Form; opened?: boolean; onOpen: (id: string | null) => void; onTall: (id: string, h: number) => void };
-const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = card.x, y: toY = card.y, form, opened = false, onOpen, onTall }: { card: Stored; writing: boolean; fresh: boolean } & Place) {
+/** `wide`: how wide it is on a small screen. There all stand in one column. */
+type Place = { x?: number; y?: number; form?: Form; wide?: number; opened?: boolean; onOpen: (id: string | null) => void; onTall: (id: string, h: number) => void };
+const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = card.x, y: toY = card.y, form, wide, opened = false, onOpen, onTall }: { card: Stored; writing: boolean; fresh: boolean } & Place) {
   const el = useRef<HTMLElement>(null);
   const head = useRef<HTMLElement>(null);
   const [moved, setMoved] = useState<{ x: number; y: number } | null>(null);
@@ -152,17 +156,17 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
   const { x, y } = moved ?? { x: toX, y: toY }, small = Boolean(form) && form !== "whole" && !opened;
   const at = useRef({ x, y }); at.current = { x, y };
   const pen = useRef(writing); pen.current = writing;
-  const title = card.title || titleOf(card.id, card.spec);
+  const title = card.title || titleOf(card.id, card.spec), w = wide || card.w;
   const field = window.VoidField!;
 
   useLayoutEffect(() => {
     const node = el.current!;
-    const tell = () => field.setCard(card.id, { ...at.current, w: card.w, h: node.offsetHeight || card.h, el: node, title });
+    const tell = () => field.setCard(card.id, { ...at.current, w, h: node.offsetHeight || card.h, el: node, title });
     tell();
     const size = new ResizeObserver(tell);
     size.observe(node);
     return () => size.disconnect();
-  }, [card.id, card.w, x, y, title]);
+  }, [card.id, w, x, y, title]);
   useEffect(() => () => field.setCard(card.id, null), [card.id]);
   useEffect(() => {
     field.drag(el.current!, head.current!, () => at.current, (nx, ny) => setMoved({ x: nx, y: ny }), () => {
@@ -179,19 +183,19 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
     if (held) node.style.height = held;
     last.current = to;
     onTall(card.id, to.h);
-    if (form && !moved && was && performance.now() - born > 2500 && (was.x !== x || was.y !== y || was.h !== to.h)) field.slide(card.id, node, was, to);
+    if ((form || wide || field.sliding(card.id)) && !moved && was && performance.now() - born > 2500 && (was.x !== x || was.y !== y || was.h !== to.h)) field.slide(card.id, node, was, to);
   });
   useEffect(() => {
-    if (!form) return;
+    if (!form && !wide) return;
     const grown = new ResizeObserver(() => { if (!field.sliding(card.id) && el.current!.offsetHeight !== last.current?.h) flushSync(() => look((n) => n + 1)); });
     grown.observe(el.current!);
     return () => grown.disconnect();
-  }, [card.id, Boolean(form)]);
+  }, [card.id, Boolean(form || wide)]);
   // Void's word is final: once it has the new place, or another one, this stops insisting on its own.
   useLayoutEffect(() => {
     const from = towing.get(card.id);
     towing.delete(card.id);
-    if (from || !el.current!.classList.contains("dragging")) setMoved(from ? field.tow(card.id, from, { x: card.x, y: card.y }, () => setMoved(null)) : null);
+    if (from || !el.current!.classList.contains("dragging")) setMoved(from && !wide ? field.tow(card.id, from, { x: card.x, y: card.y }, () => setMoved(null)) : null);
   }, [card.x, card.y, card.loose]);
   useLayoutEffect(() => { if (fresh && !form) field.deploy(card.id, () => pen.current); }, [card.id, card.version]);
   // A piece that was added to a card that stands here already: the ship brings it.
@@ -207,7 +211,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
   // Void keeps how tall it came out, so that nothing is put on top of it. Live numbers can make it grow long after it was drawn.
   useEffect(() => {
     const node = el.current;
-    if (writing || !node || opened) return; // opened for a look: that is of this page alone
+    if (writing || !node || opened || wide) return; // opened for a look, or on a small screen: that is of this page alone
     let later = 0;
     const tell = () => {
       clearTimeout(later);
@@ -216,7 +220,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
     const grown = new ResizeObserver(tell);
     grown.observe(node);
     return () => { clearTimeout(later); grown.disconnect(); };
-  }, [writing, card.id, card.version, card.h, form, opened]);
+  }, [writing, card.id, card.version, card.h, form, opened, wide]);
 
   const pressed = useRef({ x: 0, y: 0 });
   const stand = useMemo(() => ({
@@ -228,10 +232,10 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
 
   return (
     <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} data-form={form && (opened ? "opened" : form)} data-new={(fresh && Boolean(form)) || undefined} aria-label={title}
-      style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
+      style={{ width: w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title={`Press to ${small ? "open it" : "talk about it"}, drag to ${form ? "take it out of the queue" : "move it"}. With the keyboard: Enter and the arrow keys.`}
         onPointerDownCapture={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }}
-        onClick={(e) => { if (small && !(e.target as Element).closest("button") && Math.hypot(e.clientX - pressed.current.x, e.clientY - pressed.current.y) < 4) onOpen(card.id); }}>
+        onClick={(e) => { if (small && !(e.target as Element).closest("button") && Math.hypot(e.clientX - pressed.current.x, e.clientY - pressed.current.y) < slopOf(e.nativeEvent)) onOpen(card.id); }}>
         <span className="va-title">{title}</span>
         <span className="va-at">{Math.round(x)}, {Math.round(y)}</span>
         {asking
@@ -255,35 +259,42 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
   const before = seen.current;
   useEffect(() => { if (ready) seen.current = new Map(cards.map((c) => [c.id, c.version])); }, [cards, ready]);
   const [once] = useState(looker);
-  const fly = (to: Look, from: "reply" | "void") => once(JSON.stringify(to), from, () => window.VoidField?.show(to));
+  const fly = (to: Look, from: "reply" | "void") => once(JSON.stringify(to), from, () => window.VoidCopilot?.forMe() !== false && window.VoidField?.show(to));
   const wanted = look ? JSON.stringify(look) : "";
   useEffect(() => { if (wanted) fly(JSON.parse(wanted), "reply"); }, [wanted]);
   useEffect(() => { const said = (to: Look) => fly(to, "void"); looks.add(said); return () => { looks.delete(said); }; }, []);
   // The queues: Void says the order and where each project is, this page knows how tall each card really is and says where it stands.
   const tall = useRef(new Map<string, number>()), [, again] = useState(0), [opened, onOpen] = useState<string | null>(null);
   const [onTall] = useState(() => (id: string, h: number) => { if (tall.current.get(id) !== h) { tall.current.set(id, h); again((n) => n + 1); } });
+  const wide = useSmall();
   const boxOf = (c: Stored) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: tall.current.get(c.id) ?? c.h });
   const line = cards.filter((c) => c.queue !== undefined).sort((a, b) => a.queue! - b.queue!);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
-  const { spots, names } = stack(line.map((c) => ({ ...boxOf(c), project: c.project })), queue ?? { x: 0, y: 0 }, [...(window.VoidPurposes?.boxes?.() ?? []), ...cards.filter((c) => c.queue === undefined).map(boxOf)]);
-  useEffect(() => window.VoidField?.setPlaces((queue?.projects ?? []).map(areaOf), { x: QUEUE.aside, y: 70, w: QUEUE.w }), [queue]);
+  const own = line.map((c) => ({ ...boxOf(c), project: c.project })), loose = cards.filter((c) => c.queue === undefined).map(boxOf), from = queue ?? { x: 0, y: 0 };
+  const inOne = wide ? column(own, from, loose) : null;
+  const { spots, names } = inOne ?? stack(own, from, [...(window.VoidPurposes?.boxes?.() ?? []), ...loose]);
+  useEffect(() => window.VoidField?.setPlaces(wide ? [] : (queue?.projects ?? []).map(areaOf), { x: QUEUE.aside, y: 70, w: QUEUE.w }), [queue, wide]);
+  // On a small screen one that opens comes to the top, to be read from there. Closed again it is still what one sees.
+  const lastOpened = useRef<string | null>(null);
+  useEffect(() => { const id = opened ?? lastOpened.current; lastOpened.current = opened; if (wide && id) setTimeout(() => window.VoidField?.read(id), 60); /* once the others made room */ }, [opened]);
   const world = window.VoidField?.world;
   if (!world) return null;
   const placeOf = (c: Stored): Pick<Place, "x" | "y" | "form"> => {
     const spot = spots.get(c.id), data = spot && dataOf(c);
-    return spot ? { x: spot.x, y: spot.y, form: formOf(spot.n, names.length === 1 || Boolean(data && needsYou(data))) } : {};
+    if (!spot) return inOne?.loose.get(c.id) ?? {};
+    return { x: spot.x, y: spot.y, form: formOf(spot.n, names.length === 1 || Boolean(data && needsYou(data)) || (wide > 0 && c === line[0])) };
   };
   return createPortal(
     <>
-      {queue?.projects?.map((p) => <Ground key={p.name} {...p} />)}
+      {!wide && queue?.projects?.map((p) => <Ground key={p.name} {...p} />)}
       {names.map((p) => (
-        <Project key={p.name.toLowerCase()} {...p} all={line.filter((c) => same(c.project, p.name)).map((c) => dataOf(c) ?? {})} onMove={(to) => send("move", { project: p.name, ...to })} />
+        <Project key={`${p.name.toLowerCase()} ${Boolean(wide)}`} {...p} wide={wide} all={line.filter((c) => same(c.project, p.name)).map((c) => dataOf(c) ?? {})} onMove={(to) => send("move", { project: p.name, ...to })} />
       ))}
       {cards.map((c) => {
         const place = placeOf(c);
-        return <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...place} opened={c.id === opened && Boolean(place.form) && place.form !== "whole"} onOpen={onOpen} onTall={onTall} />;
+        return <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...place} wide={wide ? wideOf(c.w, wide) : undefined} opened={c.id === opened && Boolean(place.form) && place.form !== "whole"} onOpen={onOpen} onTall={onTall} />;
       })}
-      {queue && <Past at={{ x: queue.x, y: queue.y - 60 }} standing={cards.map((c) => thingIn(c)?.id)} />}
+      {queue && <Past at={inOne?.end ?? { x: queue.x, y: queue.y - 60 }} standing={cards.map((c) => thingIn(c)?.id)} />}
     </>, world);
 }
 
@@ -304,9 +315,9 @@ function Fleet({ cards }: { cards: Stored[] }) {
 
 /** Who wrote it, when it was not the person who looks. What has no id was the owner's. */
 const otherWho = (m: Message) => { const me = window.VoidViewer?.(); return m.from === "human" && me && (m.author_id ? m.author_id !== me.id : me.role !== "owner") ? m.author : undefined; };
-const Line = memo(function Line({ from, author, text, to, about, other, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; other?: string; streaming?: boolean }) {
-  // What was written for one of the agents, or about a card, says so.
-  if (from === "human") return <div className="vc-line human">{(other || to || about) && <span className="vc-to">{[other, to ? `To ${to}` : about && `About ${about}`].filter(Boolean).join(" · ")}</span>}{text}</div>;
+const Line = memo(function Line({ from, author, text, to, about, other, color, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; other?: string; color?: string; streaming?: boolean }) {
+  // What somebody else wrote stands on their side, with their name. What was written for one of the agents, or about a card, says so.
+  if (from === "human") return <div className="vc-line human" data-other={other && true} style={other ? { "--who": color } as React.CSSProperties : undefined}>{other && <b className="vc-who">{other}</b>}{(to || about) && <span className="vc-to">{to ? `To ${to}` : `About ${about}`}</span>}{text}</div>;
   const { prose, patches } = readReply(text, streaming);
   const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
   if (!prose && !drawn.length) return null;
@@ -362,6 +373,7 @@ function ClaudeWords({ chat, card }: { chat: NonNullable<ChatState>; card?: stri
   const writing = chat.streaming && (!card || chat.messages.findLast((m) => m.from === "human")?.about?.id === card);
   const asked = messages.findLastIndex((m) => m.from === "human");
   const first = asked < 0 ? Math.max(0, messages.length - 1) : asked;
+  const { actors } = useRooms(), colorOf = (m: Message) => actors.find((a) => (m.author_id ? a.id === m.author_id : a.role === "owner"))?.color ?? undefined;
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const now = messages[first]?.id ?? "";
   const all = openedAt === now && first > 0; // asking something new closes it again
@@ -372,7 +384,7 @@ function ClaudeWords({ chat, card }: { chat: NonNullable<ChatState>; card?: stri
       {first > 0 && (
         <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
       )}
-      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} other={otherWho(m)} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
+      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} other={otherWho(m)} color={colorOf(m)} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
       {writing && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
     </>
   );

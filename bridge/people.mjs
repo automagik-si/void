@@ -7,11 +7,10 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { canonicalLogin, endInvitedSessions, invitedSession, invitedSessions, personId, startInvitedSession } from "./auth.mjs";
+import { canonicalLogin, endInvitedSessions, invitedSession, invitedSessions, personColor, personId, startInvitedSession } from "./auth.mjs";
 import { ROLES } from "./roles.mjs";
 
 const DAY = 24 * 3_600_000, LINK_MS = DAY, DAYS = [1, 7, 30], MOST = 50;
-const COLORS = ["#6AD2F8", "#F2A65A", "#C58BF2", "#F28BA8", "#E3CF6B", "#7FA8F5"];
 const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’-]{0,38}$/u;
 const hash = (code) => crypto.createHash("sha256").update(code).digest("hex");
 const same = (a, b) => { const [x, y] = [a, b].map((t) => Buffer.from(String(t))); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -50,7 +49,7 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
       if (!had && [...all.values()].filter((p) => p.until > now()).length >= MOST) return fail("too_many", "Too many people are invited. End somebody first.");
       const code = crypto.randomBytes(24).toString("base64url"), link = { hash: hash(code), until: now() + LINK_MS, role, name: called, days };
       // Who is in stays as they are until the new link is used.
-      all.set(id, had ? { ...had, link, until: Math.max(had.until, link.until) } : { id, login: who, name: called, role, color: COLORS[parseInt(id.slice(-6), 16) % COLORS.length], since: null, until: link.until, link });
+      all.set(id, had ? { ...had, link, until: Math.max(had.until, link.until) } : { id, login: who, name: called, role, color: personColor(id), since: null, until: link.until, link });
       save();
       return { ok: true, code, id, until: link.until };
     },

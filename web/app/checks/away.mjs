@@ -198,7 +198,7 @@ try {
   await phone.type("Hello from Bob");
   await phone.key("Enter", "Enter", "\r");
   await check("the copilot hears his name", /\[Void · Bob\]: Hello from Bob/.test(await until(() => read(sent), (t) => /from Bob/.test(t))), read(sent).slice(-300));
-  const lines = (chrome) => js(chrome, `[...document.querySelectorAll(".vc-line.human")].map((e) => [e.querySelector(".vc-to")?.textContent, e.lastChild.textContent].filter(Boolean).join(": "))`);
+  const lines = (chrome) => js(chrome, `[...document.querySelectorAll(".vc-line.human")].map((e) => [e.querySelector(".vc-who")?.textContent, e.lastChild.textContent].filter(Boolean).join(": "))`);
   await check("the owner's page shows it as his", (await until(() => lines(computer), (l) => l?.some((t) => t === "Bob: Hello from Bob"))).includes("Bob: Hello from Bob"), await lines(computer));
   const own = await until(() => lines(phone), (l) => l?.includes("Hello from Bob"));
   await fetch(`${here}/api/copilot/message`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `void_session=${sid}` }, body: JSON.stringify({ text: "Hello from Ada" }) });

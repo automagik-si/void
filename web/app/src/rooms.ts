@@ -1,7 +1,7 @@
 /** What people and agents say to each other, as Void keeps it: the room everybody shares, and conversations of two. */
 import { useSyncExternalStore } from "react";
 
-export type Actor = { id: string; name: string; kind: string; color?: string | null };
+export type Actor = { id: string; name: string; kind: string; role?: string; color?: string | null };
 export type Words = { id: string; room: string; thread: string; sender_id: string; sender_name: string; sender_kind?: string; text: string; ts: number; aside?: boolean; delivery?: string };
 type Viewer = { id: string; role?: string };
 declare global { interface Window { VoidViewer?: () => Viewer | null } }

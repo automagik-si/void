@@ -20,6 +20,7 @@
   if (typeof document === "undefined") return;
 
   const F = window.VoidField;
+  const small = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)"); // a phone (small.css): only the points
   const el = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; };
   const EDGE = 90; // drawn past the window, for when it leans
   const grid = el("canvas", "ck-grid");
@@ -152,7 +153,7 @@
     if (!cam.w || !cam.h || !F.field.classList.contains("open")) return;
     if (was && (was.x !== cam.x || was.y !== cam.y || was.z !== cam.z)) movedAt = now;
     was = { x: cam.x, y: cam.y, z: cam.z };
-    const aim = now - movedAt < 260 ? 1 : 0;
+    const aim = now - movedAt < 260 && !small.matches ? 1 : 0;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     power += (aim - power) * Math.min(1, dt * (aim ? 9 : 3.2));
@@ -164,13 +165,13 @@
     const seen = (b) => Math.abs(b.x * cam.z + cam.x - cam.w / 2) < cam.w / 2 && Math.abs(b.y * cam.z + cam.y - cam.h / 2) < cam.h / 2;
     F.field.classList.toggle("astray", !all.every(seen)); // something is out of sight: offer to show it all
     drawGrid(cam);
-    drawRadar(cam);
+    if (!small.matches) drawRadar(cam);
     if (power || aim) ask();
   }
   const ask = () => { asked ||= requestAnimationFrame(draw); };
   F.onChange(ask);
   new MutationObserver(ask).observe(document.documentElement, { attributeFilter: ["data-theme", "style", "data-space-styled"] });
   // Arrows wander without the camera moving: the radar follows them now and then.
-  setInterval(() => { if (!document.hidden && F.arrows().length && F.field.classList.contains("open")) drawRadar(F.camera()); }, 160);
+  setInterval(() => { if (!document.hidden && !small.matches && F.arrows().length && F.field.classList.contains("open")) drawRadar(F.camera()); }, 160);
   ask();
 })();

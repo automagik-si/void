@@ -387,7 +387,7 @@ export async function finishOidcCallback({ code, state }) {
   const person = {
     id: isOwner ? (process.env.VOID_OWNER_ID || "owner").trim().toLowerCase() : "human-"+alias,
     name: resolveDisplayName(name, isOwner), email, username, picture, role,
-    pet: flow.pet || "human", color: "#9CC5A1", kind: "human", auth: "automagik-id",
+    pet: flow.pet || "human", color: isOwner ? "#9CC5A1" : personColor("human-"+alias), kind: "human", auth: "automagik-id",
     joinedAt: new Date().toISOString(),
     expiresAt: Date.now() + HUMAN_SESSION_TTL_MS,
     disconnect: new AbortController(),
@@ -398,6 +398,10 @@ export async function finishOidcCallback({ code, state }) {
   const destination = flow.actorId ? "/matrix?dm=" + encodeURIComponent(flow.actorId) : flow.destination;
   return { sid, person, destination };
 }
+
+const COLORS = ["#6AD2F8", "#C58BF2", "#F28BA8", "#E3CF6B", "#7FA8F5"];
+/** The color of somebody the owner invited, always the same one. Dark words are readable on it. */
+export const personColor = (id) => COLORS[crypto.createHash("sha256").update(id).digest()[0] % COLORS.length];
 
 function sessionId(cookieHeader) {
   return cookieHeader?.match(/(?:^|;\s*)void_session=([A-Za-z0-9_-]+)(?:;|$)/)?.[1];

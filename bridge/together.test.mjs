@@ -1,0 +1,93 @@
+// Who is in this Void now, and where: what each page is told, and what it is not.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-together-test-"));
+Object.assign(process.env, { VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_OWNER_ID: "ada" });
+const person = (id, name, role) => ({ id, name, role, kind: "human", email: `${name}@example.invalid`, color: "#9CC5A1", expiresAt: Date.now() + 3_600_000 });
+const ada = person("ada", "Ada", "owner"), ben = person("human-ben", "Ben", "collaborator"), cleo = person("human-cleo", "Cleo", "admin");
+fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ a: ada, b: ben, c: cleo }));
+const { createMatrixSseResponse, walkAs, dropQuietPages, listActors } = await import("./matrix-backend.mjs");
+const { personColor } = await import("./auth.mjs");
+
+function open(human, client_id) {
+  const stop = new AbortController(), reader = createMatrixSseResponse(new Request(`http://x/api/matrix/events?client_id=${client_id}`, { signal: stop.signal }), human).body.getReader();
+  const events = [], text = new TextDecoder();
+  void (async () => { for (let r; !(r = await reader.read()).done;) for (const line of text.decode(r.value).split("\n\n")) if (line.startsWith("data: ")) events.push(JSON.parse(line.slice(6))); })();
+  return { events, close: () => reader.cancel(), walk: (more) => walkAs(human, { client_id, x: 10, y: 20, pose: "point", view: { x: 1, y: 2, w: 900 }, ...more }), take: async () => { await new Promise((r) => setTimeout(r, 5)); return events.splice(0); } };
+}
+const here = (events) => events.filter((e) => e.type === "presence").at(-1)?.actors.filter((a) => a.here).map((a) => a.name);
+const isIn = (id) => listActors().find((a) => a.id === id).here;
+
+const a = open(ada, "page-a");
+await a.take();
+assert.equal(isIn("ada"), true);
+assert.equal(isIn("human-ben"), false, "signed in is not here");
+const b = open(ben, "page-b");
+assert.deepEqual(here(await a.take()), ["Ada", "Ben"], "who comes is told at once");
+const [{ actors }] = await b.take();
+assert.deepEqual(actors.filter((p) => p.here).map((p) => p.name), ["Ada", "Ben"], "and hears who is there");
+assert.doesNotMatch(JSON.stringify(actors), /@/, "but no address");
+console.log("1. everybody hears who comes: ok");
+
+assert.equal(b.walk().ok, true);
+assert.deepEqual(await a.take(), [{ type: "walk", id: "human-ben", x: 10, y: 20, pose: "point", view: { x: 1, y: 2, w: 900 } }]);
+assert.deepEqual(await b.take(), [], "one's own page knows it already");
+b.walk();
+assert.deepEqual(await a.take(), [], "the same place is not told twice");
+a.walk({ x: 5, pose: "<b>" });
+const [seen] = await b.take();
+assert.deepEqual(Object.keys(seen).sort(), ["id", "pose", "type", "view", "x", "y"], "a guest hears where somebody is, and nothing else");
+assert.equal(seen.pose, "look");
+console.log("2. only a new place is told, and only the place: ok");
+
+assert.equal(walkAs(ben, { client_id: "page-a", x: 1, y: 1, pose: "look", view: { x: 0, y: 0, w: 9 } }).status, 409, "nobody moves somebody else");
+for (const wrong of [{ x: "1" }, { x: NaN }, { y: 1e9 }, { view: null }, { view: { x: 0, y: 0, w: 0 } }]) assert.equal(b.walk(wrong).status, 400, JSON.stringify(wrong));
+assert.deepEqual(await a.take(), []);
+console.log("3. one moves only oneself, to a place that is one: ok");
+
+const b2 = open(ben, "page-b2");
+assert.deepEqual(await a.take(), [], "a second page of somebody is not a second person");
+await b.close();
+assert.deepEqual(await a.take(), [], "they are still here with the other one");
+b2.walk({ away: true });
+assert.deepEqual(here(await a.take()), ["Ada"], "nobody looks at it now");
+b2.walk();
+const back = await a.take();
+assert.deepEqual([here(back), back.at(-1).type], [["Ada", "Ben"], "walk"], "back, and where");
+await b2.close();
+assert.deepEqual(here(await a.take()), ["Ada"], "who leaves is gone at once");
+assert.equal(listActors().find((p) => p.id === "human-ben").view, null);
+console.log("4. here is who looks at a page: ok");
+
+const admin = open(cleo, "page-d");
+await admin.take(); await a.take();
+a.walk({ x: 31 });
+assert.deepEqual((await admin.take()).map((e) => [e.type, e.id, e.x]), [["walk", "ada", 31]], "an admin sees the owner move");
+admin.walk({ x: 32 });
+assert.deepEqual((await a.take()).map((e) => [e.type, e.id, e.x]), [["walk", "human-cleo", 32]], "and the owner sees the admin");
+await admin.close(); await a.take();
+
+const c = open(ben, "page-c");
+a.walk({ x: 77 }); c.walk({ x: 78 });
+await a.take();
+dropQuietPages(Date.now() + 40_000);
+assert.equal(isIn("human-ben"), true);
+const later = Date.now() + 60_000, real = Date.now;
+Date.now = () => later; a.walk({ x: 77 }); Date.now = real;
+dropQuietPages(later);
+assert.deepEqual([isIn("ada"), isIn("human-ben")], [true, false], "a page that went silent holds nobody");
+dropQuietPages(later + 3_600_000);
+assert.equal(isIn("ada"), true, "who is alone need not say it");
+c.walk({ x: 78 });
+assert.equal(isIn("human-ben"), true, "it woke up again");
+await a.close(); await c.close();
+console.log("5. a lid that was closed: ok");
+
+assert.equal(personColor("human-ben"), personColor("human-ben"));
+assert.notEqual(personColor("human-ben"), "#9CC5A1", "the owner's color is theirs alone");
+fs.rmSync(dir, { recursive: true, force: true });
+console.log("together.test.mjs: all 5 suites passed");
+process.exit(0);

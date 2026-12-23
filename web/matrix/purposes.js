@@ -161,6 +161,7 @@
   let known = false; // this device was here before: its view stays
   try { known = localStorage.getItem(CAMERA_KEY) !== null; } catch {}
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const small = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)"); // a phone: as in small.css and web/app/src/small.ts
   const cardsDrawn = new Map(); // id -> { el, x, y, w, h }: what web/app drew, by top left corner
   const watchers = new Set(); // told whenever the camera or what stands on the canvas changes
   const items = new Map(); // id -> { p, card, parts, lane, moved }
@@ -214,6 +215,8 @@
   layer.setAttribute("aria-hidden", "true");
   const fitButton = button("Show all", () => { hands(); showAll(); }, "pf-fit");
   fitButton.setAttribute("aria-label", "Show everything on the canvas");
+  const frontButton = button("\u2191 Front", () => { hands(); toFront(); }, "pf-front"); // on a phone, in the bar at the top (small.css)
+  frontButton.setAttribute("aria-label", "To the card in front");
   const announce = el("div", "pf-sr");
   announce.setAttribute("aria-live", "polite");
   deck.append(world, layer);
@@ -643,6 +646,7 @@
     // A layer of its own only while the view moves: Chrome and others draw such a layer once, at its first scale.
     deck.style.willChange = "transform";
     world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
+    offFront();
     clearTimeout(keep); // The next visit starts where this one ended.
     keep = setTimeout(() => { deck.style.willChange = ""; try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
     const zoom = cam.z.toFixed(2); // names of projects stay readable from far away
@@ -654,7 +658,7 @@
     changed();
   }
   /** The part of the canvas in the window, without what the title and the chat cover. */
-  const inWindow = () => ({ x: Math.round(-cam.x / cam.z), y: Math.round((TOP - cam.y) / cam.z), w: Math.round(size.w / cam.z), h: Math.round(Math.max(160, size.h - TOP - lower()) / cam.z) });
+  const inWindow = () => ({ x: Math.round(-cam.x / cam.z), y: Math.round((roof() - cam.y) / cam.z), w: Math.round(size.w / cam.z), h: Math.round(Math.max(160, size.h - roof() - lower()) / cam.z) });
   /** Void knows what the person sees, so that a copilot can say "to the right" instead of working out numbers. */
   let told = "";
   function tellView() {
@@ -673,10 +677,14 @@
   let engine = 0, engineAt = 0;
   const keys = new Set();
   const speed = { x: 0, y: 0 };
+  let flung = false; // a finger let go of the canvas while it moved
   let handsOn = 0; // when the person last moved the view: nobody else takes the controls from them then
 
+  let lead = null; // { to, ended }: the view goes where somebody else looks, until the person moves it themselves
+  function letLeadGo() { const was = lead; lead = null; was?.ended(); }
   function fly(to) {
     if (!size.w || !size.h) return;
+    letLeadGo();
     if (still.matches || document.hidden) { trip = null; cam = to; applyCamera(); return; }
     trip = { path: flight(cam, to, size), t: 0 };
     startEngine();
@@ -694,33 +702,48 @@
     const push = (a, b) => (b.some((k) => keys.has(k)) ? 1 : 0) - (a.some((k) => keys.has(k)) ? 1 : 0);
     const dx = push(["arrowleft", "a"], ["arrowright", "d"]), dy = push(["arrowup", "w"], ["arrowdown", "s"]);
     for (const [axis, d] of [["x", dx], ["y", dy]]) {
-      speed[axis] += (d * (keys.has("shift") ? 2600 : 1100) - speed[axis]) * Math.min(1, dt * (d ? 3.2 : 5));
+      if (d) flung = false;
+      speed[axis] += (d * (keys.has("shift") ? 2600 : 1100) - speed[axis]) * Math.min(1, dt * (d ? 3.2 : flung ? 2.6 : 5));
       if (!d && Math.abs(speed[axis]) < 6) speed[axis] = 0;
     }
+    let behind = false;
+    if (lead) {
+      const goal = lead.to(), k = still.matches ? 1 : 1 - Math.exp(-dt * 8), z = clampZoom(goal.z);
+      const x = (size.w / 2 - cam.x) / cam.z, y = (size.h / 2 - cam.y) / cam.z;
+      behind = Math.hypot(goal.x - x, goal.y - y) * cam.z > 0.5 || Math.abs(z / cam.z - 1) > 0.002;
+      cam = behind ? centred(x + (goal.x - x) * k, y + (goal.y - y) * k, cam.z * (z / cam.z) ** k) : centred(goal.x, goal.y, z);
+    }
     if (speed.x || speed.y) cam = { z: cam.z, x: cam.x - speed.x * dt, y: cam.y - speed.y * dt };
+    if (flung && keepIn()) speed.x = speed.y = 0;
     applyCamera();
     // Flown by hand, the window leans into the movement, and is level again on arrival.
     const at = middle();
     const vx = ((at.x - was.x) * cam.z) / dt, vy = ((at.y - was.y) * cam.z) / dt;
     const ease2 = Math.min(1, dt * 6);
-    const byHand = speed.x || speed.y ? 1 : 0;
+    const byHand = !flung && (speed.x || speed.y) ? 1 : 0;
     lean = { x: lean.x + (clamp(vy / 260, -7, 7) * byHand - lean.x) * ease2, y: lean.y + (clamp(vx / 260, -7, 7) * byHand - lean.y) * ease2 };
     velocity = { x: vx, y: vy };
     const level = Math.abs(lean.x) < 0.03 && Math.abs(lean.y) < 0.03;
     deck.style.transform = level || still.matches ? "" : `rotateX(${(-lean.x).toFixed(2)}deg) rotateY(${lean.y.toFixed(2)}deg)`;
-    if (trip || speed.x || speed.y || keys.size || !level) { engine = requestAnimationFrame(burn); return; }
+    if (trip || behind || speed.x || speed.y || keys.size || !level) { engine = requestAnimationFrame(burn); return; }
     engine = 0;
+    flung = false;
     velocity = { x: 0, y: 0 };
     changed();
   }
   let velocity = { x: 0, y: 0 };
-  const cut = () => { trip = null; }; // the person took the controls
+  const cut = () => { trip = null; letLeadGo(); }; // the person took the controls
 
   // The canvas fills the screen: the title stands on its top edge, the chat and the docked ship on its lower one.
   const TOP = 64;
+  const roof = () => (small.matches ? (document.querySelector(".topbar")?.offsetHeight || TOP) : TOP);
   let words = 0; // how much of the lower edge the chat covers now
-  const lower = () => Math.min(size.h * 0.6, Math.max(words + 36, innerWidth > 780 ? 224 : 0));
+  const lower = () => Math.min(size.h * 0.6, small.matches ? words + 12 : Math.max(words + 36, innerWidth > 780 ? 224 : 0));
   const framing = (boxes) => {
+    if (small.matches && boxes.length === 1) { // as wide as the screen and from its top on: the rest is a movement of the thumb
+      const [b] = boxes, z = clampZoom(Math.min(1, (size.w - 24) / b.w));
+      return { z, x: size.w / 2 - b.x * z, y: roof() + 8 - (b.y - b.h / 2) * z };
+    }
     const c = fit(boxes, { w: size.w, h: Math.max(160, size.h - TOP - lower()) }, 28);
     return { z: c.z, x: c.x, y: c.y + TOP };
   };
@@ -739,7 +762,7 @@
   /** The view goes to a box only when it is not already in sight and readable: a view that stays is one less to find again. */
   function inSight(b) {
     const left = (b.x - b.w / 2) * cam.z + cam.x, top = (b.y - b.h / 2) * cam.z + cam.y;
-    return cam.z >= 0.6 && left >= 0 && top >= TOP - 8 && left + b.w * cam.z <= size.w && top + b.h * cam.z <= size.h - lower() + 8;
+    return cam.z >= 0.6 && left >= 0 && top >= roof() - 8 && left + b.w * cam.z <= size.w && top + b.h * cam.z <= size.h - lower() + 8;
   }
   const bring = (box) => { if (!inSight(box)) fly(framing([box])); };
   let places = [], column = { x: 0, y: 0, w: 1 }; // the places of the projects, and where the queue is in one (web/app/src/queue.ts)
@@ -751,9 +774,41 @@
     const all = framing([framed(place)]), z = Math.min(0.85, (size.w - 32) / column.w);
     return all.z >= 0.5 ? all : { z, x: size.w / 2 - (place.x + column.x + column.w / 2) * z, y: TOP - (place.y + column.y) * z };
   }
+
+  // ---- A small screen: the card in front, and nothing lost past the edge ----
+  const frontCard = () => { const all = [...cardsDrawn.values()]; return all.find((c) => c.el?.dataset?.form === "whole") ?? all.sort((a, b) => a.y - b.y)[0]; };
+  function toFront() { const c = frontCard(); if (c) fly(framing([framed(c)])); else showAll(); }
+  /** Whether the way back to the card in front is offered. */
+  function offFront() {
+    const c = small.matches && frontCard();
+    document.body.classList.toggle("off-front", Boolean(c) && !(cam.z > 0.8 && Math.abs((c.x + c.w / 2) * cam.z + cam.x - size.w / 2) < 60 && (c.y + Math.min(c.h, 200)) * cam.z + cam.y > roof() && c.y * cam.z + cam.y < size.h / 2));
+  }
+  /** However far a finger throws it, something of what stands here stays in sight. True when it had to be held. */
+  function keepIn() {
+    const all = cards(), was = cam, left = 120;
+    if (!all.length) return false;
+    const hold = (axis, side, from, to) => {
+      const first = Math.min(...all.map((c) => c[axis] - c[side] / 2)), last = Math.max(...all.map((c) => c[axis] + c[side] / 2));
+      return clamp(cam[axis], from + left - last * cam.z, Math.max(from + left - last * cam.z, to - left - first * cam.z));
+    };
+    cam = { z: cam.z, x: hold("x", "w", 0, size.w), y: hold("y", "h", roof(), size.h - lower()) };
+    return cam.x !== was.x || cam.y !== was.y;
+  }
+  /** The keyboard of a phone takes half of the screen: the field somebody writes in on a card stays over it. */
+  function keepField() {
+    const at = document.activeElement;
+    if (!small.matches || !viewport.contains(at) || !at.matches("input:not(.lp-keys), textarea")) return;
+    const r = (at.closest("form") ?? at).getBoundingClientRect(), lowest = size.h - lower() - 12, highest = roof() + 12; // with the button that sends it
+    const by = r.bottom > lowest ? Math.max(lowest - r.bottom, highest - r.top) : r.top < highest ? highest - r.top : 0;
+    if (by) pan(0, by);
+  }
+  addEventListener("void-poof", (e) => { if (small.matches) setTimeout(toFront, e.detail.after + 50); });
+
   function fitOnce() {
     if (touched || !size.w || !size.h) return;
     fitted = true;
+    const front = small.matches && frontCard();
+    if (front) { cam = framing([framed(front)]); applyCamera(); return; }
     let saved = null;
     if (known) try { saved = JSON.parse(localStorage.getItem(CAMERA_KEY)); } catch {}
     cam = saved && [saved.x, saved.y, saved.z].every(Number.isFinite) ? centred(saved.x, saved.y, clampZoom(saved.z)) : everything();
@@ -769,7 +824,7 @@
     if (x > 40 && x < size.w - 40 && y > 40 && y < size.h - 40) return;
     fly(centred(num(at.x), num(at.y), Math.max(0.6, cam.z)));
   }
-  const hands = () => { touched = true; handsOn = performance.now(); cut(); };
+  const hands = () => { touched = true; if (flung) speed.x = speed.y = 0; flung = false; handsOn = performance.now(); cut(); };
   const pan = (dx, dy) => { hands(); cam = { z: cam.z, x: cam.x + dx, y: cam.y + dy }; applyCamera(); };
   const zoom = (factor, x = size.w / 2, y = size.h / 2) => { hands(); cam = zoomAt(cam, x, y, factor); applyCamera(); };
   const local = (e) => { const r = viewport.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -784,7 +839,50 @@
 
   // One finger or the mouse pans, two pinch.
   const fingers = new Map();
+  /**
+   * On a small screen a finger pans from anywhere, also from a card. Until it moves it is a press, and belongs to what is
+   * under it. Then it keeps to the way it began, up and down or sideways, and the canvas glides on when it lets go.
+   */
+  const thumb = { went: false, rail: null, trail: [], caught: false, down: 0, till: 0 };
+  function thumbDown(e) {
+    if (e.target.closest("input, textarea, .lp-screen:focus-within")) return;
+    thumb.caught = !fingers.size && flung && Math.hypot(speed.x, speed.y) > 60; // it only stops what glides
+    hands();
+    fingers.set(e.pointerId, local(e));
+    if (fingers.size === 1) Object.assign(thumb, { went: false, rail: null, trail: [], down: e.timeStamp });
+    else for (const id of fingers.keys()) { thumb.went = true; thumb.rail = null; viewport.setPointerCapture(id); }
+  }
+  /** What to move by, or null while it may still be a press. */
+  function thumbMove(e, old, now) {
+    let dx = now.x - old.x, dy = now.y - old.y;
+    if (!thumb.went) {
+      if (Math.hypot(dx, dy) < 9) return null;
+      thumb.went = true;
+      thumb.rail = Math.abs(dy) > 1.7 * Math.abs(dx) ? "y" : Math.abs(dx) > 1.7 * Math.abs(dy) ? "x" : null;
+      viewport.setPointerCapture(e.pointerId);
+      dx = dy = 0; // no leap
+    }
+    thumb.trail = [...thumb.trail.filter((p) => e.timeStamp - p.t < 100), { t: e.timeStamp, ...now }];
+    return { dx: thumb.rail === "y" ? 0 : dx, dy: thumb.rail === "x" ? 0 : dy };
+  }
+  function thumbUp(e) {
+    if (thumb.went || thumb.caught || e.timeStamp - thumb.down > 500) thumb.till = performance.now() + 120;
+    const [first] = thumb.trail, last = thumb.trail.at(-1);
+    if (e.type !== "pointerup" || fingers.size || !thumb.went || !first || still.matches) return;
+    const t = (last.t - first.t) / 1000;
+    if (t < 0.01 || e.timeStamp - last.t > 80) return; // it stood still before it let go
+    const vx = thumb.rail === "y" ? 0 : (last.x - first.x) / t, vy = thumb.rail === "x" ? 0 : (last.y - first.y) / t;
+    if (Math.hypot(vx, vy) < 120) return;
+    Object.assign(speed, { x: -clamp(vx, -4000, 4000), y: -clamp(vy, -4000, 4000) });
+    flung = true;
+    startEngine();
+  }
+  // What moves the canvas is no gesture of the browser's: else it would take the next press for the end of its own swing.
+  viewport.addEventListener("touchmove", (e) => { if (small.matches && thumb.went && e.cancelable) e.preventDefault(); }, { passive: false });
+  viewport.addEventListener("contextmenu", (e) => { if (small.matches && e.pointerType === "touch") e.preventDefault(); });
+  viewport.addEventListener("click", (e) => { if (performance.now() < thumb.till) { e.preventDefault(); e.stopPropagation(); } }, true);
   viewport.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" && small.matches) return thumbDown(e);
     // A live page without the focus does not hold the pointer: a drag over it moves the canvas like anywhere else.
     const page = e.target.closest(".lp-screen:not(:focus-within)");
     if (e.button > 0 || (!page && e.target.closest("button, input, .pu-head, .va-head, .va-body, .vq-name") && !fingers.size)) return;
@@ -798,13 +896,22 @@
     if (!old) return;
     const now = local(e);
     const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
+    if (e.pointerType === "touch" && small.matches && !other) {
+      const by = thumbMove(e, old, now);
+      if (!by) return;
+      fingers.set(e.pointerId, now);
+      hands();
+      cam = { z: cam.z, x: cam.x + by.dx, y: cam.y + by.dy };
+      keepIn();
+      return applyCamera();
+    }
     fingers.set(e.pointerId, now);
     if (!other) return pan(now.x - old.x, now.y - old.y);
     const spread = Math.hypot(old.x - other.x, old.y - other.y) || 1;
     zoom(Math.hypot(now.x - other.x, now.y - other.y) / spread, (old.x + other.x) / 2, (old.y + other.y) / 2);
     pan((now.x - old.x) / 2, (now.y - old.y) / 2);
   });
-  const lift = (e) => { fingers.delete(e.pointerId); if (!fingers.size) viewport.classList.remove("panning"); };
+  const lift = (e) => { if (fingers.delete(e.pointerId) && e.pointerType === "touch" && small.matches) thumbUp(e); if (!fingers.size) viewport.classList.remove("panning"); };
   viewport.addEventListener("pointerup", lift);
   viewport.addEventListener("pointercancel", lift);
 
@@ -832,6 +939,7 @@
   function dragBy(card, head, at, moveTo, save) {
     head.addEventListener("pointerdown", (e) => {
       if (e.button > 0 || fingers.size || e.target.closest("button")) return;
+      if (small.matches) return; // there a finger moves the canvas, and where things stand in the column is of this page alone
       e.stopPropagation();
       for (const [id, s] of slides) if (s.node === card) land(id, s); // the hand has it now
       const from = at();
@@ -858,7 +966,7 @@
     let later;
     head.addEventListener("keydown", (e) => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (!d) return;
+      if (!d || small.matches) return;
       e.preventDefault();
       e.stopPropagation();
       const from = at();
@@ -897,6 +1005,7 @@
     const card = e.target.closest(".pu, .va");
     // A live page takes its keys through a field in its corner: bringing that into view would move the page under the click.
     if (!card || !e.target.matches(":focus-visible") || e.target.matches(".lp-keys")) return;
+    if (small.matches && e.target.matches("input, textarea")) return keepField();
     const r = e.target.getBoundingClientRect(), v = viewport.getBoundingClientRect();
     if (r.left >= v.left && r.right <= v.right && r.top >= v.top && r.bottom <= v.bottom) return;
     pan(v.left + v.width / 2 - (r.left + r.width / 2), v.top + v.height / 2 - (r.top + r.height / 2));
@@ -1072,10 +1181,17 @@
   }
 
   new ResizeObserver(([entry]) => {
-    const at = size.w && fitted ? middle() : null;
+    const at = size.w && fitted ? middle() : null, before = size;
     size = { w: entry.contentRect.width, h: entry.contentRect.height };
     if (!at) return fitOnce();
     if (!size.w || !size.h) return;
+    if (small.matches) { // the keyboard comes and goes: what one reads stays where it is. Turned around, the cards have another width
+      if (size.w === before.w) { applyCamera(); return keepField(); }
+      trip = null;
+      const front = frontCard();
+      cam = front ? framing([framed(front)]) : centred(at.x, at.y, at.z);
+      return applyCamera();
+    }
     trip = null;
     cam = centred(at.x, at.y, at.z); // the same place stays in the middle
     applyCamera();
@@ -1099,7 +1215,7 @@
   if (termMount) new ResizeObserver(() => { if (termMount.offsetHeight) state.termFit?.fit(); }).observe(termMount);
 
   function init() {
-    document.querySelector(".top-actions")?.prepend(newButton);
+    document.querySelector(".top-actions")?.prepend(frontButton, newButton);
     load();
     sync();
   }
@@ -1127,7 +1243,8 @@
   async function grab() { ship.reach = true; await pause(0.1); ship.grip = true; dock?.click?.(); await pause(0.05); }
   async function letGo() { ship.grip = false; dock?.click?.(); await pause(0.08); ship.reach = false; }
   const side = (x, y) => { ship.side = { x, y }; };
-  const mayFly = () => performance.now() - handsOn > 4000;
+  // What the copilot does for somebody else moves nobody's view.
+  const mayFly = () => performance.now() - handsOn > 4000 && !lead && window.VoidCopilot?.forMe?.() !== false;
 
   /** One job at a time, in order. The first one calls the ship out; after the last one it goes home. */
   async function work() {
@@ -1344,8 +1461,14 @@
     middle, cards, fly, show, deploy, build, tow, showAll, pan,
     /** Where the projects are. A new device sees them all, a small one the first. */
     setPlaces(all, at) { const first = !places.length && all.length; places = all; column = at; if (first) fitOnce(); },
-    enter: (place) => { hands(); fly(inside(place)); },
-    flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - TOP) / 2 / z, z)); },
+    enter: (place) => { hands(); fly(small.matches ? framing([framed(place)]) : inside(place)); },
+    flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - roof()) / 2 / z, z)); },
+    /** On a small screen: a card from its top on, as wide as the screen. */
+    read(id) { const c = cardsDrawn.get(id); if (!c || !small.matches) return; touched = true; fly(framing([framed(c)])); },
+    /** The view stays where `to()` says, { x, y, z }, until the person moves it: then `ended()`. Asked again after each `F.led()`. */
+    lead(to, ended) { letLeadGo(); touched = true; trip = null; lead = { to, ended }; startEngine(); },
+    led: () => { if (lead) startEngine(); },
+    alone: letLeadGo,
     arrows: () => [...arrows.values()].filter((a) => !a.gone && (!crews.size || a.id === COPILOT)).map((a) => ({ x: baseOf(a).x + a.x, y: baseOf(a).y + a.y, sx: a.sx, sy: a.sy, color: a.node.style.getPropertyValue("--agent"), ship: a.id === COPILOT, moving: Boolean(a.hop) })),
     /** How the ship floats over its hand, for dock.js. */
     hand: () => ({ side: ship.side, reach: ship.reach, grip: ship.grip }),
@@ -1354,6 +1477,7 @@
     setCard(id, card) {
       if (card) cardsDrawn.set(id, card); else cardsDrawn.delete(id);
       sync();
+      if (small.matches && !touched) fitOnce(); // until somebody moves it, the card in front is what one sees
     },
     drag: dragBy,
     /** dock.js: `launch()` flies the ship out and then calls `out(point)`; `click()` is the hand; `rest()`: no more jobs. */

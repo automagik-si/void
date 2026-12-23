@@ -1,0 +1,15 @@
+/** A phone: the same words as in web/matrix/small.css and purposes.js. */
+import { useSyncExternalStore } from "react";
+import { QUEUE } from "./queue";
+
+export const small = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)");
+
+/** How wide the cards of the queue are there, with a little air at both sides. 0 on a larger screen. */
+const wide = () => (small.matches ? Math.min(QUEUE.w, innerWidth - 24) : 0);
+export const useSmall = () => useSyncExternalStore((f) => { addEventListener("resize", f); return () => removeEventListener("resize", f); }, wide);
+
+/** What is made to be large, such as a map or a wall of charts, keeps its size: it is there for two fingers. */
+export const wideOf = (own: number, wide: number) => (own > 620 ? own : wide);
+
+/** How far a press may move and still be one. A finger is never still. */
+export const slopOf = (e: Event) => ((e as PointerEvent).pointerType === "touch" ? 14 : 4);

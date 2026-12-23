@@ -232,6 +232,7 @@ try {
     await check("a face that throws leaves the last good one, and says so", t.includes("first version") && /new face does not work.*undefined/s.test(t), t);
     await things.put({ id: bad, data: { title: "bad", face: face("return <p>oops</div>;"), face_by: "agent" } });
     t = await says("Line 5");
+    await until(() => things.trouble(bad)?.why ?? "", (why) => /Line 5/.test(why)); // the card shows it at once, and the page's word to Void is still under way
     await check("one that does not compile, too, with the line", t.includes("first version") && t.includes("Line 5"), t);
     await check("whoever wrote it can be told why", /Line 5/.test(things.trouble(bad)?.why ?? ""), things.trouble(bad));
     await things.put({ id: bad, data: { title: "bad", face: face(`const [go, set] = useState(false); if (go) { console.log("the loop begins"); for (;;) {} } return <button onClick={() => set(true)}>loop now</button>;`), face_by: "agent" } });

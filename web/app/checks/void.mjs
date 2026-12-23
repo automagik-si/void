@@ -6,8 +6,8 @@ import { openChrome } from "./chrome.mjs";
 const WEB = path.resolve(import.meta.dir, "../../matrix");
 const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 
-/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is the other end of it and of every other one; `to` says which were opened. */
-export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0 } = {}) {
+/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is the other end of it and of every other one; `to` says which were opened. Without a `browser` the page is only served. */
+export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0, browser = true } = {}) {
   if (!fs.existsSync(path.join(WEB, "dist/chat.js"))) throw new Error("run `bun run build` in web/app first");
   const pages = new Set(), sent = [];
   const push = (e) => { for (const tell of [...pages]) tell(e); };
@@ -49,7 +49,7 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     session.messages = [...session.messages, { id: `m${++n}`, from, author: from === "human" ? "Ada" : "Claude", text, ...more }];
     push({ type: "copilot_message", session });
   }
-  const chrome = await openChrome({ width, height, args: [NO_NETWORK] });
+  const chrome = browser ? await openChrome({ width, height, args: [NO_NETWORK] }) : null;
   const open = async (query = "") => {
     await chrome.go(`${server.url}matrix${query}`);
     await until(() => chrome.run(`Boolean(document.body?.classList.contains("field-open") && document.querySelector(".vc-chat"))`), "the page");
@@ -59,5 +59,5 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (await Promise.resolve(is()).catch(() => false)) return;
     throw new Error(`not in time: ${what}`);
   }
-  return { url: server.url, chrome, open, until, push, say, sent, session, me, shell, close: () => { chrome.close(); server.stop(true); } };
+  return { url: server.url, chrome, open, until, push, say, sent, session, me, shell, close: () => { chrome?.close(); server.stop(true); } };
 }

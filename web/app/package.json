@@ -12,9 +12,11 @@
     "check:fold": "bun checks/fold.mjs",
     "check:newest": "bun checks/newest.mjs",
     "check:tabs": "bun checks/tabs.mjs",
+    "check:together": "bun checks/together.mjs",
     "check:terminal": "bun checks/terminal.mjs",
     "check:watch": "bun checks/watch.mjs",
-    "check:queue": "bun checks/queue.mjs"
+    "check:queue": "bun checks/queue.mjs",
+    "check:phone": "bun checks/phone.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

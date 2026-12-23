@@ -19,25 +19,26 @@ window.VoidViewer = () => state.viewer;
 function viewerId() { return state.viewer?.id || null; }
 function viewerKey() { return (state.viewer?.authenticated ? "id:" : "") + viewerId(); }
 
+/** Somebody's face in `target`: how their name begins, then their picture once it is there. */
+window.VoidFace = (target, person) => {
+  target.textContent = (person.name.normalize("NFC").match(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu) || []).slice(0,2).join("").toUpperCase();
+  target.dataset.of = person.picture || "";
+  let url;
+  try { url = new URL(person.picture); } catch { return; }
+  if (url.protocol !== "https:" || url.username || url.password) return;
+  const photo = new Image();
+  photo.alt = "";
+  photo.referrerPolicy = "no-referrer";
+  photo.onload = () => { if (target.dataset.of === person.picture) target.replaceChildren(photo); };
+  photo.src = url.href;
+};
+
 function paintPortrait() {
   const account = state.viewer;
   if (!account) return;
   for (const target of [$("author-pet"), $("profile-photo")]) {
-    target.replaceChildren();
-    if (!account.authenticated) {
-      target.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>';
-      continue;
-    }
-    target.textContent = account.name.trim().split(/\s+/).slice(0,2).map(t=>t[0]).join("").toUpperCase();
-    if (!account.picture) continue;
-    let url;
-    try { url = new URL(account.picture); } catch { continue; }
-    if (url.protocol !== "https:" || url.username || url.password) continue;
-    const photo = new Image();
-    photo.alt = "";
-    photo.referrerPolicy = "no-referrer";
-    photo.onload = () => { if (account === state.viewer) target.replaceChildren(photo); };
-    photo.src = url.href;
+    if (account.authenticated) window.VoidFace(target, account);
+    else target.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>';
   }
 }
 

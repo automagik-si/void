@@ -8,9 +8,10 @@ import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
 import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
 import type { Agent } from "./crew";
-import { OneLine, unfold, useFold } from "./fold";
+import { Handle, OneLine, unfold, useFold } from "./fold";
 import { Picker, type Choice } from "./picker";
 import { assign } from "./places";
+import { slopOf, small as phone } from "./small";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
@@ -147,19 +148,20 @@ function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
   useEffect(() => {
     const world = window.VoidField?.viewport;
     if (!world) return;
-    let down = { x: 0, y: 0 };
+    let down = { x: 0, y: 0, behind: false };
     const press = (id: string | null | undefined, named?: string | null) => {
       const { agents, find } = now.current, card = id ? find(id) : null, one = card ? undefined : agents.find((a) => a.id === named);
       if (guest() || !(card || one)) return false;
       go(card ? aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents) : { to: "agent", id: one!.id, title: one!.title });
       return true;
     };
-    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY, behind: Boolean((e.target as Element).closest('.va:is([data-form="short"], [data-form="line"])')) }; };
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
       // A click that the canvas took hold of names the canvas, not the card under it. One from inside a face has no place.
       const from = e.target as Element, target = from.closest(".va") || !e.detail ? from : document.elementFromPoint(e.clientX, e.clientY);
-      if (!target || target.closest(CONTROLS) || (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) || !getSelection()?.isCollapsed) return;
+      if (!target || target.closest(CONTROLS) || (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > slopOf(e)) || !getSelection()?.isCollapsed) return;
+      if (phone.matches && down.behind) return; // there a press on a short card shows it, and the chat would cover it
       press(target.closest<HTMLElement>(".va")?.dataset.id);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.target as Element).matches(".va-head")) { e.preventDefault(); press((e.target as Element).closest<HTMLElement>(".va")?.dataset.id); } };
@@ -313,7 +315,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   return (
     <>
     <div style={{ display: "contents" }} {...inside}>
-      {createPortal(<>{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
+      {createPortal(<><Handle />{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "everybody in this Void", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}

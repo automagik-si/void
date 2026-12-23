@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { areaOf, countOf, formOf, inOrder, isDone, isFinished, isRead, PLACE, placesFor, projectOf, QUEUE, stack, whyOf } from "./queue";
+import { areaOf, column, countOf, formOf, inOrder, isDone, isFinished, isRead, PLACE, placesFor, projectOf, QUEUE, stack, whyOf } from "./queue";
 
 const at = (min: number) => new Date(Date.UTC(2026, 0, 5, 10, min)).toISOString();
 /** "c" checked, "s" shown, "o" open; the results came one minute after the other, from minute `from`. */
@@ -89,3 +89,15 @@ test.each([
   ["", []],
 ])("%s", (words, all) => { expect(countOf(all.map((t) => t.data))).toBe(words); });
 test("a task without a project is of Other", () => { expect([{ project: " Choir " }, { project: " " }, {}].map(projectOf)).toEqual(["Choir", "Other", "Other"]); });
+test("on a small screen all stand in one column: the project that is in front of all first, each under its name, then what is in no queue", () => {
+  const cards = [{ id: "a", h: 600, project: "Choir" }, { id: "b", h: 90 }, { id: "c", h: 70, project: "choir" }], from = { x: 40, y: 10, projects: places(["Garden", "Other", "Choir"]) };
+  const loose = [{ id: "low", x: 900, y: 500, w: 336, h: 80 }, { id: "high", x: -300, y: 20, w: 336, h: 120 }];
+  const { spots, names, loose: alone, end } = column(cards, from, loose), tall: Record<string, number> = { a: 600, b: 90, c: 70, low: 80, high: 120 };
+  expect(names.map((p) => p.name)).toEqual(["Choir", "Other"]);
+  const all = [["Choir", names[0]!, QUEUE.title], ["a", spots.get("a")!, tall.a], ["c", spots.get("c")!, tall.c], ["Other", names[1]!, QUEUE.title], ["b", spots.get("b")!, tall.b], ["end", end, 40], ["high", alone.get("high")!, tall.high], ["low", alone.get("low")!, tall.low]] as [string, { x: number; y: number }, number][];
+  expect(all.every(([, s]) => s.x === 40)).toBe(true);
+  expect(all.slice(1).every(([, s], i) => s.y >= all[i]![1].y + all[i]![2])).toBe(true);
+  expect(["a", "c", "b"].map((id) => spots.get(id)!.n)).toEqual([0, 1, 0]);
+  const one = column(cards.slice(0, 1), from); // alone it begins at the top, without its name
+  expect([one.spots.get("a")!.y, one.names[0]!.y]).toEqual([10, 10]);
+});

@@ -1,0 +1,37 @@
+/* The other people in this Void (together.js). */
+.tg-layer { position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+.tg-layer.follows::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--who); }
+.tg { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; font: 600 12.5px/1 "DM Sans", system-ui, sans-serif; color: #1c1826; will-change: transform; }
+.tg-tip { position: absolute; left: -2px; top: -1.5px; width: 16px; height: 18px; display: none; fill: var(--who); stroke: #fffc; stroke-width: 1.3; stroke-linejoin: round; filter: drop-shadow(0 1px 2px #0004); }
+.tg.points .tg-tip { display: block; }
+.tg-body { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; pointer-events: auto; }
+.tg.points .tg-body { left: 10px; top: 10px; }
+.tg-face { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--who); box-shadow: 0 0 0 2px var(--vc-panel), 0 0 0 4px var(--who), 0 6px 12px -2px #0005; font-size: 12px; }
+.tg-face img { width: 100%; height: 100%; object-fit: cover; }
+/* The ship stands on the portrait, as the copilot's does on one's own. */
+.tg-ship { position: absolute; left: -4px; bottom: 28px; width: 40px; height: 40px; filter: drop-shadow(0 2px 2px #0003); }
+.tg-ship :is(img, canvas) { width: 100%; height: 100%; object-fit: contain; }
+body.ship-away .tg[data-copilot] .tg-ship { visibility: hidden; }
+.tg-name { position: absolute; left: 40px; top: 6px; max-width: 150px; padding: 4px 9px; overflow: hidden; border-radius: 4px 11px 11px 11px; background: var(--who); text-overflow: ellipsis; white-space: nowrap; }
+.tg.left .tg-name { left: auto; right: 40px; border-radius: 11px 4px 11px 11px; }
+.tg.points.left .tg-body { left: -42px; }
+.tg-way { position: absolute; left: -14px; top: -14px; width: 60px; height: 60px; display: none; fill: var(--who); rotate: var(--turn); }
+.tg.edge .tg-way { display: block; }
+.tg[aria-pressed="true"] .tg-name::before { content: "Following "; font-weight: 400; }
+.tg:focus-visible { outline: none; }
+.tg:focus-visible .tg-body { outline: 2px solid var(--space-accent); outline-offset: 7px; }
+.tg-news { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+
+@media (max-width: 780px) {
+  .tg-body { left: -13px; top: -13px; width: 26px; height: 26px; }
+  .tg-body::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; } /* room for a finger */
+  .tg-face { font-size: 10px; }
+  .tg-ship { left: -3px; bottom: 23px; width: 32px; height: 32px; }
+  .tg-name { left: 33px; top: 4px; font-size: 11.5px; padding: 3px 7px; }
+  .tg.left .tg-name { right: 33px; }
+  .tg-way { left: -17px; top: -17px; }
+}
+
+/* On the page of somebody whose copilot it is not, their own ship is docked at their portrait. */
+.dk-own { position: absolute; left: 32px; top: 30px; width: 96px; height: 96px; pointer-events: none; filter: drop-shadow(0 7px 9px #23102026); }
+.dk-own[hidden] { display: none; }

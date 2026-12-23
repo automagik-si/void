@@ -5,7 +5,7 @@
 import { isOwner, manages } from "./roles.mjs";
 
 const OWNERS = /^(copilot_|crew$|approvals?$|activity$|server_join$|voice_audio$|actor_left$)/;
-const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose"];
+const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose", "here", "view"];
 
 const isPerson = (actor) => actor?.kind === "human";
 const person = (actor) => Object.fromEntries(PERSON.filter((k) => k in actor).map((k) => [k, actor[k]]));

@@ -50,7 +50,15 @@ async function start() {
   await until("the bridge", async () => (await fetch(`${here}/health`)).ok);
 }
 async function stop() {
-  await Promise.all(running.splice(0).map((child) => new Promise((done) => { child.on("exit", done); child.kill("SIGKILL"); })));
+  // One that ended by itself gives no second "exit": waiting for it would never end, with Bun spinning and the error unsaid.
+  await Promise.all(running.splice(0).map((child) => new Promise((done) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      console.log(`${path.basename(child.spawnargs[0])} ${child.spawnargs[1]} had ended by itself: ${child.signalCode ?? child.exitCode}`);
+      return done();
+    }
+    child.on("exit", done);
+    child.kill("SIGKILL");
+  })));
 }
 
 /** An MCP client. Returns how to call a tool. */

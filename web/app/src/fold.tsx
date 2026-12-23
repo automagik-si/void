@@ -4,10 +4,12 @@
  */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { small as phone } from "./small";
 import { startOf } from "./start-of";
 
 const KEY = "void.chat.small";
-const saved = () => { try { return localStorage.getItem(KEY) === "yes"; } catch { return false; } };
+/** On a small screen it begins small: the card in front has the room. */
+const saved = () => { try { return (localStorage.getItem(KEY) ?? (phone.matches ? "yes" : "no")) === "yes"; } catch { return phone.matches; } };
 let small = saved(), opened = 0;
 const watchers = new Set<() => void>();
 function make(next: boolean) {
@@ -47,7 +49,7 @@ export function useFold(box: HTMLElement | null) {
     const onFocus = () => setTimeout(() => { away = false; });
     const onEnter = (e: Event) => { if (field(e) && !away && !box.hasAttribute("data-quiet")) make(false); };
     const onInput = (e: Event) => { if (field(e) && e.isTrusted) make(false); };
-    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close")) make(false); };
+    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close, .cs-fold")) make(false); };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement;
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || at?.closest(".xterm, [role=dialog], [popover]")) return;
@@ -88,6 +90,12 @@ export function useFold(box: HTMLElement | null) {
   }, [box, isSmall]);
 
   return { small: isSmall, inside: { onPointerDownCapture: () => { pressed.current = true; } } };
+}
+
+/** On a small screen there is hardly a place beside the chat to press: this handle at its top makes it small, by a press or pulled down. */
+export function Handle() {
+  const from = useRef(0);
+  return <button type="button" className="cs-fold" aria-label="Make the chat small" onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerUp={(e) => { if (e.clientY - from.current > 24) make(true); }} onClick={() => make(true)} />;
 }
 
 /** The one line of the small chat: what it is doing, or how the last words begin. */

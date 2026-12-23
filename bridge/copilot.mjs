@@ -218,7 +218,7 @@ export function createCopilotManager({
     onHumanPrompt({ copilot_id, text, id }) {
       const cur = readState();
       if (!cur || cur.id !== copilot_id || cur.messages?.some((m) => m.id === id)) return;
-      addHumanMessage(cur, { id, text, ownerName: cur.owner_name });
+      addHumanMessage(cur, { id, text, ownerName: cur.owner_name, authorId: cur.owner_id });
     },
   });
 
@@ -526,6 +526,9 @@ export function createCopilotManager({
       `## Switching Ships / Ejecting`,
       `If ${ownerName} asks to switch copilots/ships or return to the ship selection hangar (e.g. "trocar de nave", "trocar pro claude/codex/alex/antigravity", "voltar pra seleção de naves", "eject"), immediately call \`void_pilot({ action: "eject", reason: "...", handoff_note: "..." })\`. Write a concise, honest \`handoff_note\` capturing key lessons, mistakes, or unfinished context so your next fresh session can learn from it.`,
       ...lineageLines,
+      ``,
+      `## Who Is Speaking`,
+      `Several people can be in this Void, and all of them talk to you in this one conversation. Each message begins with the name of who wrote it, as in \`[Void · Name]: …\`. When more than one has spoken, say whom you answer, and never take one person's words for another's.`,
       ``,
       `## First Move`,
       `Keep your first reply warm, natural, and concise (1–2 sentences, zero engine jargon): greet ${ownerName} aboard the ship and ask what they want to create or explore first.`,

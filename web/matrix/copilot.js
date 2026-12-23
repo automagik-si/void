@@ -224,7 +224,7 @@
           inp.value = joined;
           inp.dispatchEvent(new Event("input", { bubbles: true }));
           form?.classList.toggle("has-text", Boolean(joined));
-          inp.focus();
+          if (!byFinger.matches) inp.focus();
           inp.setSelectionRange(joined.length, joined.length);
         }
       }
@@ -972,7 +972,9 @@
     chatTerm = { hcId, el, ...window.VoidWorkbench.mountTerminal(el.querySelector(".cs-term-mount"), hcId) };
   }
 
+  const byFinger = matchMedia("(pointer: coarse)"); // there the keyboard comes only when somebody asks for it, and stays while they write
   function focusChatBar() {
+    if (byFinger.matches) return;
     if (document.body.classList.contains("chat-terminal")) { if (inTerminal()) chatTerm.focus(); return; }
     const inp = stripEl?.querySelector("#cs-input");
     if (!inp || document.activeElement === inp) return;
@@ -1022,7 +1024,7 @@
     lineEl.insertAdjacentHTML("afterend", `
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
-        <input id="cs-input" type="text" autofocus autocomplete="off" />
+        <input id="cs-input" type="text" ${byFinger.matches ? "" : "autofocus"} enterkeyhint="send" autocomplete="off" />
         ${sttOn ? `
           <button type="button" class="cs-mic-btn ${voiceRec?.mode === "stt" ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · alex-stt (Alt+V)" aria-label="Voice typing">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
@@ -1048,6 +1050,7 @@
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
     form.dataset.look = look;
+    form.onmousedown = (e) => { if (byFinger.matches && e.target.closest(".cs-send-btn")) e.preventDefault(); }; // the field keeps the keyboard
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (voiceRec) await stopVoiceTyping(false);
@@ -1178,6 +1181,8 @@
     window.VoidCopilot = {
       get: () => session,
       getActivity: () => activity,
+      /** Whether what the copilot does now is for who sits here: they were the last to ask it something. */
+      forMe: () => { const by = session?.messages?.findLast((m) => m.from === "human")?.author_id, me = window.VoidViewer?.()?.id; return !by || !me || by === me; },
       select: selectShip,
       getPlugins: () => plugins,
       togglePlugin: togglePluginCap,

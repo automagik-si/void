@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStick } from "./agent-chat";
 import { PlainMarkdown } from "./markdown";
-import { newSince, ROOM_THREAD, say, type Words } from "./rooms";
+import { newSince, ROOM_THREAD, say, useRooms, type Words } from "./rooms";
 import { showRoom } from "./unit";
 
 const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
@@ -13,11 +13,12 @@ const SENT: Record<string, string> = { pending: "on its way", queued: "on its wa
 /** Who wrote, when, and the words. */
 export function RoomTalk({ words, quiet }: { words: Words[]; quiet: string }) {
   const me = window.VoidViewer?.()?.id;
+  const { actors } = useRooms();
   if (!words.length) return <p className="ac-quiet">{quiet}</p>;
   return (
     <ol className="rm-words">
       {words.map((m) => (
-        <li key={m.id} data-mine={m.sender_id === me || undefined}>
+        <li key={m.id} data-mine={m.sender_id === me || undefined} style={{ "--who": actors.find((a) => a.id === m.sender_id)?.color } as React.CSSProperties}>
           <p className="rm-by"><b>{m.sender_id === me ? "You" : m.sender_name}</b> <time dateTime={new Date(m.ts).toISOString()}>{when(m.ts)}</time></p>
           <div className="vc"><PlainMarkdown text={m.text} /></div>
           {m.sender_id === me && SENT[m.delivery ?? ""] && <small>{SENT[m.delivery!]}</small>}

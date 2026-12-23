@@ -60,6 +60,9 @@
       const a = ((-112 + i * 32) * Math.PI) / 180;
       return `<button type="button" class="dk-sat" data-tell="${id}" aria-expanded="false" aria-label="${NAMES[id]}" style="left:${(C.x + 80 * Math.cos(a)).toFixed(1)}px;top:${(C.y + 80 * Math.sin(a)).toFixed(1)}px"><svg viewBox="0 0 24 24">${ICONS[id]}</svg></button>`;
     }).join("")}`;
+  const own = el("canvas", "dk-own");
+  own.hidden = true;
+  dock.querySelector(".dk-ship").before(own);
   const pop = el("div");
   pop.id = "ship-stats";
   pop.hidden = true;
@@ -75,6 +78,8 @@
   document.body.append(line, dock, flyer, pop);
   const shipButton = dock.querySelector(".dk-ship");
   const session = () => window.VoidCopilot?.get?.() || null;
+  /** Whether the copilot is of who sits here. Else its ship is docked at that person's portrait on the canvas, and here is a ship of one's own. */
+  const mine = () => { const by = session()?.owner_id, me = window.VoidViewer?.()?.id; return !by || !me || by === me; };
   const working = () => window.VoidCopilot?.getActivity?.()?.state === "working";
 
   // ---- The numbers ----
@@ -208,6 +213,9 @@
     dock.setAttribute("aria-label", `${s.name}'s ship`);
     shipButton.setAttribute("aria-label", `${s.name}: everything about this session`);
     document.documentElement.style.setProperty("--ship", s.id === "claude" ? "#D97757" : /^#[0-9a-f]{3,8}$/i.test(s.color || "") ? s.color : "#8a8f9e");
+    own.hidden = mine();
+    for (const n of [dock, document.getElementById("authorship")]) if (own.hidden) n.style.removeProperty("--ship"); else n.style.setProperty("--ship", window.VoidTogether.color());
+    if (!own.hidden) { dock.setAttribute("aria-label", "Your ship"); void window.VoidTogether.ship(own, window.VoidTogether.color()); }
     const key = s.profile || s.id;
     if (!art || art.key === key) return;
     if (art.ship) art.scene.remove(art.ship.model);
@@ -217,7 +225,10 @@
     art.key = key;
   }
 
-  const place = () => { const d = dock.getBoundingClientRect(), k = d.width / 170 || 1; return { x: d.left + C.x * k, y: d.top + (C.y - 2) * k, k }; };
+  const place = () => {
+    if (!mine()) return window.VoidTogether.berth(session().owner_id) || { x: -80, y: innerHeight * 0.6, k: 0.42 }; // nobody here has it: it comes from outside
+    const d = dock.getBoundingClientRect(), k = d.width / 170 || 1; return { x: d.left + C.x * k, y: d.top + (C.y - 2) * k, k };
+  };
   let tracked = 0; // when purposes.js last drove a frame
   let frame = 0, last = 0, blink = 3, lids = 1, star = 0, eager = 0;
   const flights = new Set();
@@ -231,7 +242,7 @@
     const live = still.matches ? 0 : 1;
     if (state === "out") follow(home, dt);
     eager += ((busy ? 1 : 0) - eager) * Math.min(1, dt * 4);
-    flyer.style.opacity = pose.show;
+    flyer.style.opacity = state === "docked" && !mine() ? 0 : pose.show;
     if (art?.ship && pose.show > 0) {
       const { model, thrust, look, turnStar } = art.ship;
       const bob = state === "docked" ? Math.sin(t * 1.7) * 1.4 * live : 0;
@@ -432,6 +443,7 @@
   addEventListener("void-chat", sync);
   addEventListener("void-sse-event", (e) => {
     const type = e.detail?.type;
+    if (type === "init" || type === "presence") dress(); // whose it is, and in which color
     if (type === "copilot_activity") refresh(); else if (type === "init") refresh(true);
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { wake(); refresh(true); rest(); } });

@@ -307,6 +307,22 @@
       if (sess.ws?.readyState === WebSocket.OPEN) sess.ws.send(data);
     });
 
+    // xterm follows a wheel and not a finger. What a program shows on a screen of its own moves only when the program is told.
+    let finger = null, rest = 0;
+    sess.mountEl.addEventListener("touchstart", (e) => { finger = e.touches.length === 1 ? e.touches[0].clientY : null; rest = 0; }, { passive: true });
+    sess.mountEl.addEventListener("touchmove", (e) => {
+      if (finger === null || !sess.mountEl.clientHeight) return;
+      e.preventDefault();
+      const { clientX, clientY } = e.touches[0], row = sess.mountEl.clientHeight / term.rows;
+      rest += finger - clientY;
+      finger = clientY;
+      const lines = Math.trunc(rest / row);
+      if (!lines) return;
+      rest -= lines * row;
+      if (term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none") term.scrollLines(lines);
+      else for (let i = 0; i < Math.abs(lines); i++) term.element.querySelector(".xterm-screen").dispatchEvent(new WheelEvent("wheel", { deltaY: Math.sign(lines), deltaMode: 1, clientX, clientY, bubbles: true, cancelable: true }));
+    }, { passive: false });
+
     let settle = 0; // the chat grows while it is written: one resize at its end, not one for each line
     const ro = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(fitAndResize, 80); });
     ro.observe(sess.mountEl);
@@ -325,7 +341,9 @@
     try { sess.term?.dispose(); } catch {}
   }
 
-  const hold = (sess) => ({ focus: () => sess.term?.focus(), toEnd: () => sess.term?.scrollToBottom(), close: () => detachPty(sess) });
+  /** By finger a terminal is watched first: the keyboard would cover half of it. A press in it brings the keyboard. */
+  const byFinger = matchMedia("(pointer: coarse)");
+  const hold = (sess) => ({ focus: () => { if (!byFinger.matches) sess.term?.focus(); }, toEnd: () => sess.term?.scrollToBottom(), close: () => detachPty(sess) });
   /** A live terminal inside any element, such as the chat. */
   function mountTerminal(mountEl, hcId) {
     const sess = { id: hcId, mountEl };

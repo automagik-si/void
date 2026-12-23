@@ -45,7 +45,15 @@ async function until(what, get, ms = 15_000) {
   assert.fail(`not in time: ${what}`);
 }
 async function stop() {
-  await Promise.all(running.splice(0).map((child) => new Promise((done) => { child.on("exit", done); child.kill("SIGKILL"); })));
+  // One that ended by itself gives no second "exit": waiting for it would never end, with Bun spinning and the error unsaid.
+  await Promise.all(running.splice(0).map((child) => new Promise((done) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      console.log(`${path.basename(child.spawnargs[0])} ${child.spawnargs[1]} had ended by itself: ${child.signalCode ?? child.exitCode}`);
+      return done();
+    }
+    child.on("exit", done);
+    child.kill("SIGKILL");
+  })));
 }
 
 async function client(address) {
@@ -255,9 +263,11 @@ try {
   assert.equal((await copilot("void_script", { code: `return world.upsertObject({ id: "t-agent", data: { title: "x", state: "now" } });` })).result.error, "not_yours_to_say", "nor takes it away");
   // The world gives the keys of what it keeps in an order of its own. That is no reason to write again.
   const written = async () => (await get("/api/kernel/events?last=1", owner)).head_seq;
+  // One write is still owed for that verdict: the history keeps it with the agent's run, at its next beat (10 s).
+  await until("the run keeps the verdict", async () => (await get("/api/kernel/objects/run-a1", owner)).object.data.verdicts?.length, 60_000);
   await Bun.sleep(1500);
   const seq = await written();
-  await Bun.sleep(6000);
+  await Bun.sleep(11_000); // longer than a beat, or what a beat writes again could go unseen
   assert.equal(await written(), seq, "nothing is written while nothing happens");
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);

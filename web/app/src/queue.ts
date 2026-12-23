@@ -90,8 +90,8 @@ export function whyOf(data: Data): string {
 
 /** Each project has a place of its own on the canvas. In it stand its name, with a home for the ships of whoever leads it, its queue under
  * that, and at the right free room for its other cards. All places are equally large, so that none pushes another when it gets more work.
- * `aside` is free at the left of each card, for its ship; `name` is from the top of the place to the first card. */
-export const QUEUE = { w: 530, aside: 62, gap: 10, name: 280 };
+ * `aside` is free at the left of each card, for its ship; `name` is from the top of the place to the first card, `title` the same on a small screen. */
+export const QUEUE = { w: 530, aside: 62, gap: 10, name: 280, title: 76 };
 export const PLACE = { w: 2 * QUEUE.w + 3 * QUEUE.aside, h: 1200, gap: 90, beside: 3 };
 const PITCH = QUEUE.w + QUEUE.aside;
 /** `x`, `y`: where its name and its first card begin at the left, and its top. `hue`: the colour of its light. */
@@ -139,4 +139,24 @@ export function stack(cards: Standing[], { projects = [] }: Places, others: Box[
     return { ...p, y };
   });
   return { spots, names };
+}
+
+/** On a small screen all stand in one column: each project under its name, the one with the card that is in front of all first,
+ * then what is in no queue (`loose`), in the order it has on the canvas. One project alone needs no name. `end`: between the two. */
+export function column(cards: Standing[], { x, y, projects = [] }: Places, loose: (Box & { id: string })[] = []) {
+  const spots = new Map<string, { x: number; y: number; n: number }>(), alone = new Map<string, { x: number; y: number }>();
+  const first = (p: Place) => cards.findIndex((c) => same(c.project, p.name));
+  const here = projects.filter((p) => first(p) >= 0).sort((a, b) => first(a) - first(b));
+  let next = y;
+  const names = here.map((p, i) => {
+    if (i) next += QUEUE.gap;
+    const top = next;
+    if (here.length > 1) next += QUEUE.title;
+    cards.filter((c) => same(c.project, p.name)).forEach(({ id, h }, n) => { spots.set(id, { x, y: next, n }); next += h + QUEUE.gap; });
+    return { ...p, x, y: top };
+  });
+  const end = { x, y: next };
+  if (cards.length) next += 60;
+  for (const c of [...loose].sort((a, b) => a.y - b.y || a.x - b.x)) { alone.set(c.id, { x, y: next }); next += c.h + QUEUE.gap; }
+  return { spots, names, loose: alone, end };
 }

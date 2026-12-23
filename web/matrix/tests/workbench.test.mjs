@@ -140,6 +140,7 @@ function page({view = {w: 1265, h: 800}, session = null, list = [], classes = ["
   class Observer { constructor(f) { this.f = f; } observe(el) { watchers.push([el, this.f]); } disconnect() {} }
   runInNewContext(read("workbench.js"), {
     window, state, WebSocket: Socket, ResizeObserver: Observer, MutationObserver: Observer, clearTimeout() {},
+    matchMedia: () => ({matches: false}),
     document: {readyState: "complete", body, createElement: (t) => new El(t), querySelector: () => actions, getElementById: (id) => body.all().find((e) => e.id === id) || null},
     location: {protocol: "http:", host: "void.test"}, navigator: {}, setTimeout: (f) => timers.push(f),
     fetch: async (url) => (url === "/api/hc/terminals"
