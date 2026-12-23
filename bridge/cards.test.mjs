@@ -4,12 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createWorld } from "../web/app/checks/world.mjs";
-import { cards } from "../plugins/work-board/cards.mjs";
+import { cards as rule } from "../plugins/work-board/cards.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createThings } from "./things.mjs";
 
-const T0 = Date.parse("2026-01-05T10:00:00Z"), iso = (ms) => new Date(ms).toISOString(), MIN = 60_000, LEAVES_AFTER = 10 * MIN;
+const cards = (given) => rule(given).slice(0, -1), lineOf = (given) => rule(given).at(-1).line; // the queue is the last word
+
+const T0 = Date.parse("2026-01-05T10:00:00Z"), iso = (ms) => new Date(ms).toISOString(), MIN = 60_000;
 const agent = (id, title, more) => ({ id, title, state: "working", started_at: iso(T0), ended_at: null, last_at: iso(T0), report: null, recent: [], ...more });
 const done = (at, report) => ({ state: "done", ended_at: iso(at), report });
 
@@ -23,19 +25,23 @@ const done = (at, report) => ({ state: "done", ended_at: iso(at), report });
   assert.deepEqual(ask([task("mine", { title: "Mine", state: "now", agent: "Look" })], [agent("a1", "Look")]), [], "a written task that names it is the card");
   assert.equal(ask([task("old", { title: "Old", state: "done", agent: "Look", done_at: iso(T0 - MIN) }, { card: null })], [agent("a1", "Look")])[0].id, "agent-a1", "an earlier finished task of the same name is not it");
   assert.deepEqual(ask([], [agent("a1", "Look")], { shown: () => true }), [], "a board that shows the tasks already lists it");
-  assert.equal(ask([task("d", { title: "D", state: "done", done_at: iso(T0) })], [], { now: T0 + LEAVES_AFTER - 1 }).length, 0);
-  assert.deepEqual(ask([task("d", { title: "D", state: "done", done_at: iso(T0) })], [], { now: T0 + LEAVES_AFTER }), [{ id: "d", show: false }]);
+  assert.equal(ask([task("d", { title: "D", state: "done", done_at: iso(T0) })], [], { now: T0 + 90 * MIN }).length, 0, "a report waits, however long");
+  assert.deepEqual(ask([task("d", { title: "D", state: "done", done_at: iso(T0), verdicts: [{ happy: true, at: iso(T0 + 1) }] })], []), [{ id: "d", show: false }], "and goes once it was read");
+  assert.deepEqual(ask([task("d", { title: "D", agent: "Look", results: [{ text: "r", state: "checked", checked_at: iso(T0 + 9) }] })], [agent("a1", "Look", { ...done(T0 + 8 * MIN, "x"), cost_usd: 1.5 })])[0].data, { spent: { ms: 8 * MIN, cost_usd: 1.5 } }, "what it took is written down");
+  const own = (now) => ask([task("agent-a1", { title: "Look", state: "done", auto: true, agent: "a1", done_at: iso(T0) })], [agent("a1", "Look", done(T0, "Good."))], { now })[0];
+  assert.deepEqual([own(T0 + 10 * MIN - 1).show, own(T0 + 10 * MIN)], [true, { id: "agent-a1", remove: true }], "nobody promised anything for an automatic card: it leaves by itself");
+  assert.deepEqual(lineOf({ things: () => [task("w", { title: "W", state: "now", results: [{ text: "r", state: "open" }, { text: "q", state: "open" }] }), task("gone", { title: "G", state: "done", done_at: iso(T0), verdicts: [{ happy: true, at: iso(T0) }] })], agents: [agent("a1", "Look"), agent("a2", "End", done(T0 + 5, "Good."))], now: T0 + MIN, since: T0 }), ["w", "agent-a1", "agent-a2"]);
 }
 
 // ---- The bridge makes it so ----
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-cards-test-"));
 try {
-  const world = createWorld(), crew = [], theirs = [];
+  const world = createWorld(), crew = [], theirs = [], told = [];
   let clock = T0;
   const boot = async () => {
     let things = null;
     const canvas = createCanvas({ stateDir: dir, now: () => iso(clock), hidden: (id) => things.hidden(id), onEvent: (_, others) => others && theirs.push(others) });
-    things = createThings({ kernelUrl: "http://world", fetch: world, canvas, onEvent: (_, others) => others && theirs.push(others) });
+    things = createThings({ kernelUrl: "http://world", fetch: world, canvas, onEvent: (_, others) => others && theirs.push(others), onAnswer: (_, { text }, thing) => { told.push([thing.id, text]); return { ok: true }; } });
     const host = await createPluginHost({ pluginsDir: path.resolve(import.meta.dir, "..", "plugins"), stateDir: dir });
     await host.bring({ things, crew: { list: async () => structuredClone(crew), copilot: async () => null, async *past() {} }, now: () => clock });
     const pass = async () => { await host.refresh(); await host.refresh(); };
@@ -44,6 +50,7 @@ try {
   let void1 = await boot();
   const at = (id) => void1.canvas.showing(id);
   const data = (id) => void1.things.get(id)?.data;
+  const line = () => void1.canvas.list().filter((c) => c.queue !== undefined).sort((a, b) => a.queue - b.queue).map((c) => c.spec.elements[c.spec.root].props.id);
   const onCanvas = () => void1.canvas.list().map((c) => c.spec.elements[c.spec.root].props.id).sort();
   const person = (id) => void1.canvas.handleHttp(new Request("http://v/api/canvas/remove", { method: "POST", body: JSON.stringify({ id: at(id).id }) }), new URL("http://v/api/canvas/remove"), { human: { role: "owner" } });
 
@@ -77,19 +84,25 @@ try {
   await void1.pass();
   assert.equal(places(), had);
 
-  // It ends: the card says so, and leaves ten minutes later. One that failed stays.
+  const press = (id, args = { happy: true }, more) => void1.things.act({ id, name: "verdict", args, ...more }, { role: "owner" });
+  // It ends: the card says so, asks nothing, and leaves by itself after ten minutes. One that failed stays.
   clock = T0 + 2 * MIN;
   Object.assign(crew[1], done(clock, "The cause is a lost update. Details follow."));
   Object.assign(crew[2], { state: "failed", ended_at: iso(clock), report: "I could not reach it." });
   await void1.pass();
   assert.deepEqual([data("agent-a1").state, data("agent-a1").note], ["done", "The cause is a lost update."]);
   assert.deepEqual([data("agent-a2").state, data("agent-a2").note], ["waiting", "It stopped before it was done. I could not reach it."]);
-  clock += LEAVES_AFTER - 1;
+  assert.deepEqual(line(), ["agent-a1", "agent-a2"]);
+  for (const id of ["agent-a1", "agent-a2"]) assert.equal((await press(id)).error, "not_now", "nobody is asked about it");
+  clock += 10 * MIN - 1;
   await void1.pass();
   assert.ok(at("agent-a1"));
   clock += 1;
   await void1.pass();
-  assert.deepEqual([at("agent-a1"), data("agent-a1"), Boolean(at("agent-a2"))], [null, undefined, true]);
+  assert.deepEqual([at("agent-a1"), void1.things.get("agent-a1"), Boolean(at("agent-a2"))], [null, null, true]);
+  void1 = await boot();
+  await void1.pass();
+  assert.equal(at("agent-a1"), null, "nor is it back after a restart");
 
   // Resumed: it has its card again.
   Object.assign(crew[1], { state: "working", ended_at: null, report: null });
@@ -104,7 +117,6 @@ try {
   await void1.pass();
   assert.deepEqual([at("agent-a1"), at("agent-a2")], [null, null]);
   Object.assign(crew[1], done(clock, "Done."));
-  clock += LEAVES_AFTER;
   await void1.pass();
   Object.assign(crew[1], { state: "working", ended_at: null });
   await void1.pass();
@@ -119,40 +131,156 @@ try {
   // One written later takes the place of the automatic one.
   crew.push(agent("a4", "Fourth", { started_at: iso(clock) }));
   await void1.pass();
+  const move = (id, to) => void1.canvas.handleHttp(new Request("http://v/api/canvas/move", { method: "POST", body: JSON.stringify({ id: at(id).id, ...to }) }), new URL("http://v/api/canvas/move"), { human: { role: "owner" } });
+  await move("agent-a4", { x: 3000, y: 2000 });
   const spot = at("agent-a4");
   await void1.things.tool("thing_put", { id: "w2", kind: "task", data: { title: "Written later", state: "now", agent: "a4" } }, "copilot");
   await void1.pass();
-  assert.deepEqual([at("agent-a4"), void1.things.get("agent-a4"), at("w2").x, at("w2").y], [null, null, spot.x, spot.y]);
+  assert.deepEqual([at("agent-a4"), void1.things.get("agent-a4"), at("w2").x, at("w2").y], [null, null, 3000, 2000], "also where the person put it");
+  assert.equal(spot.loose, true);
 
-  // One written with a place of its own stays there.
+  // One written with a place of its own stays there, and does not come into the queue.
   crew.push(agent("a5", "Fifth", { started_at: iso(clock) }));
   await void1.pass();
-  await void1.things.tool("thing_put", { id: "w3", kind: "task", data: { title: "Its own place", state: "now", agent: "a5" }, place: { x: 3000, y: 2000, w: 400 } }, "copilot");
+  await void1.things.tool("thing_put", { id: "w3", kind: "task", data: { title: "Its own place", state: "now", agent: "a5" }, place: { x: 4200, y: 2000, w: 400 } }, "copilot");
   await void1.pass();
-  assert.deepEqual([void1.things.get("agent-a5"), at("w3").x, at("w3").y], [null, 3000, 2000]);
+  assert.deepEqual([void1.things.get("agent-a5"), at("w3").x, at("w3").y, line().includes("w3")], [null, 4200, 2000, false]);
+  await move("w3", { back: true });
+  await void1.pass();
+  assert.equal(line().includes("w3"), true, "until somebody brings it in");
+  await void1.pass();
+  assert.equal(line().includes("w3"), true);
 
-  // A written task that is done: its card leaves after ten minutes, the record stays. Not done any more: it is back.
+  // A written task that is done waits for the answer; the record stays. Not done any more: it is back.
   Object.assign(crew.find((a) => a.id === "a4"), done(clock, "Done."));
-  await void1.things.tool("thing_put", { id: "w2", data: { state: "done", done_at: iso(clock) } }, "copilot");
-  clock += LEAVES_AFTER - 1;
+  await void1.things.tool("thing_put", { id: "w2", data: { state: "done", done_at: iso(clock), report: "It is all there." } }, "copilot");
+  clock += 90 * MIN;
   await void1.pass();
   assert.ok(at("w2"));
-  clock += 1;
+  await press("w2");
   await void1.pass();
-  assert.deepEqual([at("w2"), data("w2").state], [null, "done"]);
+  assert.deepEqual([at("w2"), data("w2").state, data("w2").report], [null, "done", "It is all there."]);
   await void1.things.tool("thing_put", { id: "w2", data: { state: "now", done_at: null } }, "copilot");
   await void1.pass();
   assert.ok(at("w2"));
 
-  // The person chose that finished cards stay for longer.
-  await void1.things.tool("thing_put", { id: "settings", data: { finished_card_minutes: 30 } }, "copilot");
-  await void1.things.tool("thing_put", { id: "w2", data: { state: "done", done_at: iso(clock) } }, "copilot");
-  clock += 30 * MIN - 1;
+  // ---- The queue: order, places, taken out, put back, and a restart in the middle ----
+  const cardOf = (id) => void1.canvas.list().find((c) => c.id === at(id).id);
+  function apart() {
+    const all = void1.canvas.list();
+    for (const a of all) for (const b of all) assert.ok(a.id === b.id || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} lies on ${b.id}`);
+  }
+  const left = (n, of) => Array.from({ length: of }, (_, i) => ({ text: `${i}`, state: i < of - n ? "checked" : "open" }));
+  const put = async (id, more) => { await void1.things.tool("thing_put", { id, kind: "task", data: { title: id, state: "now", ...more } }, "copilot"); clock += MIN; await void1.pass(); };
+  await put("three", { results: left(3, 4) });
+  await put("one", { results: left(1, 4) });
+  await put("two", { results: left(2, 4) });
+  const ours = () => line().filter((id) => ["one", "two", "three"].includes(id));
+  assert.deepEqual(ours(), ["one", "two", "three"]);
+  apart();
+  const heard = JSON.stringify(void1.canvas.list());
+  clock += 600 * MIN;
   await void1.pass();
-  assert.ok(at("w2"));
-  clock += 1;
+  assert.equal(JSON.stringify(void1.canvas.list()), heard, "the clock alone moves nothing");
+  await put("three", { important: true });
+  assert.deepEqual(ours(), ["one", "three", "two"]);
+  await void1.things.tool("result", { id: "two", n: 3, state: "shown" }, "copilot");
   await void1.pass();
-  assert.equal(at("w2"), null);
+  assert.deepEqual(ours(), ["one", "two", "three"]);
+
+  const post = async (what, body) => (await void1.canvas.handleHttp(new Request(`http://v/api/canvas/${what}`, { method: "POST", body: JSON.stringify(body) }), new URL(`http://v/api/canvas/${what}`), { human: { role: "owner" } })).json();
+  let seed = 3;
+  for (let i = 0; i < 60; i++) { // pages say how tall the cards came out, again and again
+    const ids = line(), id = ids[(seed = (seed * 16807) % 2147483647) % ids.length];
+    await post("measure", { id: at(id).id, h: 40 + (seed % 700) });
+    apart();
+  }
+  assert.deepEqual([note().x, note().y], [before.x, before.y], "what is no work stays, and is not covered");
+  void1.canvas.apply('{"op":"add","path":"/root","value":"late"}\n{"op":"add","path":"/elements/late","value":{"type":"Text","props":{"text":"new"},"children":[]}}');
+  apart();
+  const first = cardOf(line()[0]);
+  void1.canvas.tool("canvas_move", { id: "late", x: first.x + 700, y: first.y + 60 });
+  apart(); // put into the middle of the queue, it goes around
+
+  await post("move", { id: at("two").id, x: 5000, y: 5000 });
+  assert.deepEqual([ours(), at("two").x, at("two").y], [["one", "three"], 5000, 5000], "dragged away it stays where it was put");
+  await put("two", { results: left(2, 4) });
+  void1 = await boot(); // the bridge starts again in the middle
+  const middle = JSON.stringify(void1.canvas.list());
+  await void1.pass();
+  assert.equal(JSON.stringify(void1.canvas.list()), middle, "nothing moves because of a restart");
+  assert.deepEqual([ours(), at("two").x], [["one", "three"], 5000]);
+  await post("move", { id: at("two").id, back: true });
+  await void1.pass();
+  assert.deepEqual([ours(), at("two").loose], [["one", "three", "two"], undefined], "and back it finds its place");
+  apart();
+  const three = cardOf("three"), stood = [three.x, three.y];
+  await post("move", { id: three.id, x: three.x + 12, y: three.y - 9 });
+  assert.deepEqual([cardOf("three").x, cardOf("three").y, at("three").loose], [...stood, undefined], "put down among the others it goes back");
+
+  // Only the page's own button, never a face, and nobody else.
+  await void1.things.tool("thing_put", { id: "one", data: { results: left(0, 4) }, face: 'export default function Face() { return null; }' }, "copilot");
+  assert.equal((await press("one", undefined, { from: "one" })).error, "not_for_this_face");
+  const guestAct = await void1.things.handleHttp(new Request("http://v/api/things/act", { method: "POST", body: JSON.stringify({ id: "one", name: "verdict", args: { happy: true } }) }), new URL("http://v/api/things/act"), { human: { role: "guest" } });
+  assert.equal(guestAct.status, 404);
+  assert.equal((await press("one")).ok, true);
+  await void1.pass();
+  assert.deepEqual([at("one"), ours()], [null, ["three", "two"]]);
+
+  // ---- Not happy: it is open again, with what is missing, and whoever works on it hears it ----
+  await put("two", { results: left(0, 2), report: "Both are there." });
+  assert.equal(line()[0], "two");
+  for (const words of [undefined, "  ", "x".repeat(401)]) assert.equal((await press("two", { happy: false, words })).error, "bad_words");
+  assert.equal((await press("two", { happy: "yes" })).error, "bad_words");
+  assert.deepEqual([data("two").verdicts, told.length], [undefined, 0]);
+  assert.equal((await press("two", { happy: false, words: " It is not blue " })).ok, true);
+  await void1.pass();
+  assert.ok(at("two"));
+  assert.deepEqual([data("two").state, data("two").problem, data("two").report, data("two").results.map((r) => r.state)], ["now", "It is not blue", undefined, ["checked", "checked", "open"]]);
+  assert.deepEqual(told, [["two", "Not yet. What is missing: It is not blue"]]);
+  assert.equal((await press("two")).error, "not_now", "it is not finished now");
+  // Nobody answers for the person: not the copilot, not an agent, not while writing something else.
+  assert.equal((await void1.things.act({ id: "two", name: "verdict", args: { happy: true } }, { role: "guest" })).error, "owner_only");
+  for (const by of ["copilot", "agent"]) assert.equal((await void1.things.tool("thing_put", { id: "two", data: { note: "x", verdicts: [{ happy: true, at: iso(clock) }] } }, by)).error, "not_yours_to_say");
+  assert.equal((await void1.things.tool("thing_put", { id: "new", kind: "task", data: { title: "New", state: "done", verdicts: [] } }, "copilot")).error, "not_yours_to_say");
+  assert.equal(data("two").note, undefined);
+  await void1.things.tool("result", { id: "two", n: 3, state: "checked" }, "copilot");
+  clock = Date.now() + MIN;
+  assert.equal((await press("two")).ok, true);
+  await void1.pass();
+  assert.deepEqual([at("two"), data("two").verdicts.map((v) => [v.happy, v.words])], [null, [[false, "It is not blue"], [true, undefined]]], "both answers are kept");
+  // However often something is missing, there is one line for it.
+  await put("nine", { results: left(0, 7) });
+  for (const words of ["a", "b", "c"]) {
+    assert.equal((await press("nine", { happy: false, words })).ok, true);
+    assert.deepEqual([data("nine").results.length, data("nine").results.at(-1).state], [8, "open"]);
+    await void1.things.tool("result", { id: "nine", n: 8, state: "checked" }, "copilot");
+  }
+  // What the bridge worked out a moment earlier does not go over what the person just said.
+  crew.push(agent("a8", "Hang the lamp", { started_at: iso(clock), ...done(clock + 1, "It hangs."), cost_usd: 1.5 }));
+  await put("lamp", { state: "done", done_at: iso(clock + 2), agent: "a8" });
+  assert.deepEqual(data("lamp").spent, { ms: 1, cost_usd: 1.5 });
+  crew.at(-1).cost_usd = 2;
+  const working = void1.pass(), [saidNo] = await Promise.all([press("lamp", { happy: false, words: "It is dark" }), working]);
+  await void1.pass();
+  assert.deepEqual([saidNo.ok, data("lamp").state, data("lamp").problem], [true, "now", "It is dark"]);
+  // Nothing happened: nothing is written, though the world gives names back in an order of its own.
+  await void1.things.tool("result", { id: "lamp", n: 1, state: "checked" }, "copilot");
+  await void1.pass();
+  const { version } = void1.things.get("lamp");
+  assert.deepEqual(data("lamp").spent, { ms: 1, cost_usd: 2 });
+  await void1.pass();
+  assert.equal(void1.things.get("lamp").version, version);
+
+  // ---- The first queue on a canvas that has charts already: right of them, and none of it on them ----
+  fs.writeFileSync(path.join(dir, "canvas.json"), JSON.stringify({ cards: [{ id: "charts", x: -960, y: 36, w: 1000, h: 1400, spec: { root: "t", elements: { t: { type: "Text", props: { text: "charts" }, children: [] } } } }] }));
+  void1 = await boot();
+  await void1.pass();
+  for (const id of ["three", "nine", "lamp"]) await put(id, { note: "again" });
+  for (const id of line()) await post("measure", { id: at(id).id, h: 700 });
+  assert.ok(line().length > 2);
+  for (const c of void1.canvas.list().filter((c) => c.queue !== undefined)) assert.ok(c.x >= 40, `${c.id} is at ${c.x}, ${c.y}`);
+  apart();
 
   console.log("ALL CARD TESTS PASSED");
 } finally {

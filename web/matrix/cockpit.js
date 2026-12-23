@@ -52,6 +52,15 @@
   }
   const ink = () => getComputedStyle(F.field).color;
 
+  /** Where the void takes something back (web/app/src/poof.ts), the points nearby lean to it: { x, y, k: 0 to 1 }. */
+  let pull = null;
+  F.lean = (to) => { pull = to; ask(); };
+  function leaning(x, y, cam) {
+    if (!pull) return [x, y];
+    const dx = pull.x * cam.z + cam.x - x, dy = pull.y * cam.z + cam.y - y, far = Math.hypot(dx, dy) || 1, by = Math.min(far, 14 * pull.k * Math.exp(-((far / 330) ** 2))), around = by * 0.45;
+    return [x + (dx * by - dy * around) / far, y + (dy * by + dx * around) / far];
+  }
+
   function drawGrid(cam) {
     const g = prepare(grid, cam.w + EDGE * 2, cam.h + EDGE * 2);
     g.translate(EDGE, EDGE);
@@ -62,7 +71,7 @@
     const X = (n) => Math.round(n * cam.z + cam.x) + 0.5, Y = (n) => Math.round(n * cam.z + cam.y) + 0.5;
     g.globalAlpha = 0.2;
     g.beginPath();
-    for (const nx of xs) for (const ny of ys) { g.moveTo(X(nx) + 1.3, Y(ny)); g.arc(X(nx), Y(ny), 1.3, 0, 7); }
+    for (const nx of xs) for (const ny of ys) { const [x, y] = leaning(X(nx), Y(ny), cam); g.moveTo(x + 1.3, y); g.arc(x, y, 1.3, 0, 7); }
     g.fill();
     if (power < 0.01) return;
 

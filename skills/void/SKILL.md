@@ -105,9 +105,11 @@ export default function Face() {
 
 One thing of kind `task` for each piece of work, on the canvas, private to your human.
 
-- Every subagent gets a card by itself (`auto: true`), so none works unseen. Write a task for anything that takes longer than a moment: once its `agent` names the subagent it takes the place of that card. Without `results` nobody knows what will come out of it.
-- A finished card leaves the canvas after 10 minutes, an automatic one for good, a task you wrote stays readable with `thing_get`. A stopped or failed one stays. What your human removes does not come back.
-- Make it when you give the work: `thing_put({ id: "fix-login", kind: "task", data: { title: "Fix the sign-in", state: "now", agent: "Fix the sign-in", results: [{ text: "You can sign in with your phone", state: "open" }] }, place: { x, y, w: 560 } })`.
+- Every subagent gets a card by itself (`auto: true`), so none works unseen; it asks nothing and leaves ten minutes after its agent is done. Write a task for anything that takes longer than a moment: once its `agent` names the subagent it takes the place of that card. Without `results` nobody knows what will come out of it.
+- The cards stand in one queue, so give a task no `place`: finished first, then what waits for your human, then what has one result left, then `important: true`, then the rest, fewest results left first. Set `important` only for what your human calls important. A task with a `place` stays out of the queue, where you put it.
+- When all results are checked, write `report`: what your human has now, at most 280 characters. The finished card asks them "Are you happy with it?" and waits, however long. "Yes" takes it away, and it can still be read under "finished". "Not yet" opens it again: `problem` is then what is missing, in their words, a new result stands for it, and you and its agent hear it. Tick that result only when it is really there. `verdicts` keeps what they said; only they write it.
+- A stopped or failed card stays. What your human removes does not come back.
+- Make it when you give the work: `thing_put({ id: "fix-login", kind: "task", data: { title: "Fix the sign-in", state: "now", agent: "Fix the sign-in", results: [{ text: "You can sign in with your phone", state: "open" }] } })`.
 - `agent`: the exact description you gave the subagent, an `hc` address (`t9w7`), or a list; an entry may be `{ id: "t9w3", as: "Installer" }`.
 - Write the `title` for somebody who has never seen the work. `problem` is what it solves, one sentence of at most 160 characters, as your human would say it, not what the agent does. `links`, at most three `{ label, url }`: "RFC 12", "Issue 640"; only https, or a page of this Void.
 - `results`, three to five: each is something your human will be able to see or do, in plain words of at most 140 characters, and something you can check yourself. Never a step, never a technical word.

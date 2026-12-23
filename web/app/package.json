@@ -10,7 +10,8 @@
     "check:dash": "bun checks/dash.mjs",
     "check:fold": "bun checks/fold.mjs",
     "check:tabs": "bun checks/tabs.mjs",
-    "check:terminal": "bun checks/terminal.mjs"
+    "check:terminal": "bun checks/terminal.mjs",
+    "check:queue": "bun checks/queue.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

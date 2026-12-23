@@ -820,6 +820,7 @@
     head.addEventListener("pointerdown", (e) => {
       if (e.button > 0 || fingers.size || e.target.closest("button")) return;
       e.stopPropagation();
+      for (const [id, s] of slides) if (s.node === card) land(id, s); // the hand has it now
       const from = at();
       const start = { x: e.clientX, y: e.clientY, cx: num(from.x), cy: num(from.y) };
       let went = false;
@@ -1147,6 +1148,7 @@
     if (still.matches || document.hidden || !field.classList.contains("open")) return show();
     c.el.classList.add("coming");
     order(async () => {
+      c = cardsDrawn.get(id) || c; // it may have got another place while the ship came
       if (mayFly()) follow(c);
       side(-34, -44);
       await glide({ x: c.x + 5, y: c.y + 5 });
@@ -1274,12 +1276,48 @@
     return trip.at;
   }
 
+  // ---- The queue moves on: web/app says where its cards go, and they all go together, once ----
+  const slides = new Map(); // card id -> { node, from, at, to }, each { x, y, h }
+  const pace = { t: 0, last: 0, frame: 0, from: 0, soft: false };
+  const put = (s, p) => { s.at = p; s.node.style.transform = `translate(${p.x}px, ${p.y}px)`; s.node.style.height = `${p.h}px`; };
+  function land(id, s) { put(s, s.to); s.node.style.height = ""; s.node.classList.remove("sliding", "ahead"); slides.delete(id); }
+  function slideOn(now) {
+    pace.frame = 0;
+    if (now >= pace.from) pace.t = Math.min(1, pace.t + (pace.last ? Math.min(0.1, (now - pace.last) / 1000) : 0) / (pace.soft ? 0.85 : 0.75));
+    pace.last = now;
+    const e = pace.soft ? 1 - (1 - pace.t) ** 3 : ease(pace.t);
+    for (const [id, s] of slides) {
+      if (pace.t >= 1 || !s.node.isConnected) { land(id, s); continue; }
+      put(s, { x: s.from.x + (s.to.x - s.from.x) * e, y: s.from.y + (s.to.y - s.from.y) * e, h: s.from.h + (s.to.h - s.from.h) * Math.min(1, e) });
+    }
+    changed(); // who works on them goes along
+    if (slides.size) pace.frame = requestAnimationFrame(slideOn); else Object.assign(pace, { last: 0, soft: false });
+  }
+  /** One more goes: those on their way start again from where they are, so that they stay together. */
+  function slide(id, node, from, to) {
+    if (still.matches || document.hidden || !field.classList.contains("open")) return;
+    for (const s of slides.values()) s.from = s.at;
+    const s = slides.get(id) ?? { node, from, at: from };
+    Object.assign(s, { to });
+    slides.set(id, s);
+    node.classList.add("sliding");
+    node.classList.toggle("ahead", to.x < s.from.x || (to.x === s.from.x && to.y < s.from.y)); // over those it passes
+    put(s, s.at);
+    pace.t = 0;
+    pace.frame ||= requestAnimationFrame(slideOn);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) for (const [id, s] of slides) land(id, s); });
+
   const inWorld = (p) => { const v = viewport.getBoundingClientRect(); return { x: (p.x - v.left - cam.x) / cam.z, y: (p.y - v.top - cam.y) / cam.z }; };
 
   window.VoidField = {
     field, world, viewport, deck,
     /** Where a deployed card stands now, also while it is carried. */
-    card(id) { const c = cardsDrawn.get(id); return c ? { ...c, ...tows.get(id)?.at } : null; },
+    card(id) { const c = cardsDrawn.get(id); return c ? { ...c, ...tows.get(id)?.at, ...slides.get(id)?.at } : null; },
+    slide,
+    sliding: (id) => slides.has(id),
+    /** A card went with a poof: the others wait `ms`, close up and settle. */
+    hold(ms) { pace.from = Math.max(pace.from, performance.now() + ms); pace.soft = true; },
     /** Takes the person to a card, with `room` px beside it for who works there. */
     visit(id, room = 0) {
       const c = cardsDrawn.get(id);

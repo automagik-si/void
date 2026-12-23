@@ -36,6 +36,7 @@ let ready = false;
 const watchers = new Set<() => void>();
 export const watchThings = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
 export const thingOf = (id: string) => things.get(id) ?? null;
+export const allThings = () => [...things.values()];
 
 // What Void tells while a list is on its way may be missing in that list: it is told again once the list is here.
 let loading = 0, meanwhile: Told[] = [];
@@ -89,6 +90,8 @@ const lookAgain = (about: (q: Past["q"]) => boolean) => { for (const f of frames
 async function post(action: string, body: object) {
   try { return (await (await fetch(`/api/things/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as { ok: boolean; message?: string }; } catch { return { ok: false, message: "Void did not answer. Try again." }; }
 }
+/** The page's own buttons on a card. A face can not do this: its words always come with the thing it draws (`act`, below). */
+export const press = (id: string, name: string, args?: object) => post("act", { id, name, args });
 function codeOf(hash: string) {
   let c = codes.get(hash);
   if (!c) {

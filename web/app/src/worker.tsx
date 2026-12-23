@@ -4,12 +4,19 @@
  * what the agent said last. A press on it brings the chat there. All of it is what the crew really knows and the results the copilot keeps, drawn by the page outside any
  * face's frame. What is not known is left out.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { duration } from "./crew";
 import { Dash } from "./dash";
 import { LivePage } from "./live-page";
-import { drawnBare, isTerminal, lookAt, showWork, type ThingData, type Worker } from "./things";
+import { begin, prepare, ready, undo } from "./poof";
+import { isFinished, waitsForYou, whyOf, type Form } from "./queue";
+import { drawnBare, isTerminal, lookAt, press, showWork, type ThingData, type Worker } from "./things";
+
+/** How a card stands: in the queue whole, short or as one line, or by itself. main.tsx says it. */
+export const Stand = createContext<{ form?: Form; open?: () => void; close?: () => void; back?: () => void }>({});
 
 type Result = { text: string; state: string; note?: string };
+type Spent = { ms?: number; cost_usd?: number | null };
 const isResult = (r: unknown): r is Result => Boolean(r && typeof (r as Result).text === "string" && (r as Result).text);
 const RESULT: Record<string, string> = { shown: "Ready, Claude is checking it", checked: "Checked" };
 
@@ -26,6 +33,13 @@ function stands(now: Worker["now"], results: Result[], { state, auto = false, un
   if (now.terminal && now.state === "done") return ["Resting"]; // it ended its turn, not its work
   if (now.ended_at) return !auto && results.length ? ["Agent finished, Claude is checking", "wait"] : ["Finished", "good"];
   return now.state === "quiet" ? ["Quiet for a while"] : ["Working", "good"];
+}
+
+/** What all of it took: as the bridge wrote it down (cards.mjs), else as far as the crew knows. */
+function total(data: ThingData["data"], workers: Worker[]) {
+  const ended = workers.flatMap((w) => (w.now?.ended_at && w.now.started_at ? [w.now] : [])), costs = ended.flatMap((a) => a.cost_usd ?? []);
+  const { ms, cost_usd } = (data.spent as Spent | undefined) ?? (ended.length ? { ms: Math.max(...ended.map((a) => Date.parse(a.ended_at!))) - Math.min(...ended.map((a) => Date.parse(a.started_at!))), cost_usd: costs.length ? costs.reduce((a, b) => a + b) : null } : {});
+  return [ms ? duration(ms) : "", cost_usd ? `$${cost_usd.toFixed(2)}` : ""].filter(Boolean).join(" · ");
 }
 
 /** How much of what was promised is there. It moves only when a result does. */
@@ -81,12 +95,74 @@ function attach(el: Element, thing: ThingData, worker?: Worker) {
   if (!asked.defaultPrevented && worker) open(worker);
 }
 
+const wordsOf = (v: unknown) => (typeof v === "string" ? v : "");
+/** What a person has now: `report` as the copilot wrote it, or how an agent without a task said it ended. */
+export const reportOf = (data: ThingData["data"]) => wordsOf(data.report) || (data.auto ? wordsOf(data.note) : "");
+export const totalOf = total;
+
+/** Whether the person is happy with it. Yes: it goes back into the void. Not yet: one line says what is missing. */
+function Happy({ id }: { id: string }) {
+  const [asks, setAsks] = useState(false), [words, setWords] = useState(""), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("");
+  useEffect(() => { const soon = setTimeout(ready, 300); return () => clearTimeout(soon); }, []); // what a press plays is made before it
+  const cardOf = (e: React.SyntheticEvent) => (e.currentTarget as Element).closest<HTMLElement>(".va")!;
+  const say = async (args: { happy: boolean; words?: string }, card?: HTMLElement) => {
+    if (card) begin(card); // the finger is answered before Void is asked
+    setBusy(true); setWrong("");
+    const d = await press(id, "verdict", args);
+    if (!d.ok) { if (card) undo(card); setBusy(false); setWrong(d.message ?? "That did not work."); }
+  };
+  return (
+    <form className="vt-happy" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setAsks(false); }} onSubmit={(e) => { e.preventDefault(); if (words.trim()) void say({ happy: false, words: words.trim() }); }}>
+      {asks
+        ? <><label htmlFor={`missing-${id}`}>What is missing?</label><input id={`missing-${id}`} autoFocus maxLength={400} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" /><button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button></>
+        : <><span id={`happy-${id}`}>Are you happy with it?</span><button type="button" className="vt-yes vt-got" aria-describedby={`happy-${id}`} disabled={busy} onPointerEnter={(e) => prepare(cardOf(e))} onPointerDown={(e) => prepare(cardOf(e))} onFocus={(e) => prepare(cardOf(e))} onClick={(e) => void say({ happy: true }, cardOf(e))}>Yes</button><button type="button" disabled={busy} onClick={() => setAsks(true)}>Not yet</button></>}
+      {wrong && <p role="status">{wrong}</p>}
+    </form>
+  );
+}
+
+/** Out of the queue there is a way back, and one that was opened for a look closes again. */
+function Ways() {
+  const { back, close } = useContext(Stand);
+  return back || close ? <p className="vt-end">{back && <button type="button" onClick={back}>Back to the queue</button>}{close && <button type="button" onClick={close}>Show less</button>}</p> : null;
+}
+
+/** The last thing a card says: what you have now, and what it took. */
+function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
+  const all = Array.isArray(thing.data.results) ? thing.data.results.filter(isResult) : [], words = reportOf(thing.data), ways = linksOf(thing.data.links);
+  return (
+    <div className="vt-card vt-report">
+      <p className="vt-top"><b data-tone="good">Done</b><span className="vt-numbers">{total(thing.data, workers)}</span></p>
+      <h2>{String(thing.data.title ?? thing.id)}</h2>
+      {words && <p className="vt-words">{words}</p>}
+      {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div>{r.text}</div></li>)}</ul></section>}
+      {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
+      {!thing.data.auto && <Happy id={thing.id} />}
+      <Ways />
+    </div>
+  );
+}
+
+/** One of those behind: what it is, why it stands here, what goes on, and how far it is. */
+function Behind({ thing, form, word, tone, now, all, onOpen }: { thing: ThingData; form: Form; word: string; tone?: string; now: Worker["now"]; all: Result[]; onOpen?: () => void }) {
+  const { data } = thing, done = isFinished(data), ask = wordsOf((data.ask as { text?: unknown } | undefined)?.text);
+  const doing = done ? reportOf(data) : ask || (now && !now.ended_at ? wordsOf(now.now) : "") || wordsOf(data.note) || wordsOf(data.problem);
+  return (
+    <div className="vt-card vt-behind" data-form={form} onClick={onOpen}>
+      <h2><button type="button" aria-expanded={false}>{String(data.title ?? thing.id)}</button></h2>
+      <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" ? "bad" : undefined}>{tone === "bad" ? word : whyOf(data) || word}</b>
+      <p className="vt-doing">{doing}</p>
+      {!done && all.length > 0 && <Bar all={all} />}
+    </div>
+  );
+}
+
 export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: Worker[]; face: ReactNode }) {
   const { title, problem, ask, state, results, links, note, auto } = thing.data as { title?: unknown; problem?: unknown; ask?: { text?: unknown }; state?: unknown; results?: unknown; links?: unknown; note?: unknown; auto?: unknown };
   const promised = Array.isArray(results) ? results.filter(isResult) : [];
   const lead = workers.find((w) => w.now && !w.now.ended_at) ?? workers.find((w) => w.now), now = lead?.now;
   const question = typeof ask?.text === "string" ? ask.text : "";
-  const page = workers.find((w) => w.now?.preview_url)?.now, name = String(title ?? thing.id);
+  const page = workers.find((w) => w.now?.preview_url && !w.now.ended_at)?.now, [answers, setAnswers] = useState(false), name = String(title ?? thing.id);
   const [word, tone] = stands(now, promised, { state: question ? "you" : state, auto: Boolean(auto), unknown: workers.some((w) => isTerminal(w.name)) });
   const ways = linksOf(links);
   // How an automatic card says its agent ended, unless the dashboard has it already as its last words.
@@ -94,14 +170,18 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   const who = lead ?? workers.find((w) => isTerminal(w.name)), icon = who && (isTerminal(who.name) ? "Open its terminal" : "Watch what it does, like in a terminal");
   useEffect(() => (face ? undefined : drawnBare(thing)), [thing.id, thing.version, Boolean(face)]);
   // The title is a button for the keyboard; the rest of the ground does the same.
-  const press = (e: React.MouseEvent) => {
+  const attached = (e: React.MouseEvent) => {
     const at = e.target as Element;
     if (at.closest("h2 button") || (!at.closest("button, a, .vt-page") && getSelection()?.isCollapsed !== false)) attach(at, thing, lead);
   };
+  const stand = useContext(Stand), why = stand.form ? whyOf(thing.data) : "";
+  if (stand.form && stand.form !== "whole") return <Behind thing={thing} form={stand.form} word={word} tone={tone} now={now} all={promised} onOpen={stand.open} />;
+  if (isFinished(thing.data)) return <Report thing={thing} workers={workers} />;
   return (
-    <div className="vt-card" onClick={press}>
+    <div className="vt-card" onClick={attached}>
       <p className="vt-top">
-        <b data-tone={tone}>{word}</b>        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={() => showWork(who.now?.id ?? who.name, nameOf(who))}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
+        <b data-tone={tone}>{word}</b>{why && why !== word && <span className="vt-why">{why}</span>}
+        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={() => showWork(who.now?.id ?? who.name, nameOf(who))}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
       </p>
       <h2><button type="button">{name}</button></h2>
       {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}
@@ -109,8 +189,8 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
       {ended && <p>{String(note)}</p>}
       {now?.started_at && <Dash key={now.id} agent={now} />}
       {promised.length > 0 && <Bar all={promised} />}
-      {page && <div className="vt-page"><LivePage url={page.preview_url} title={name} bar={false} /><button type="button" className="vt-large" onClick={() => lookAt(page.id)}>Make it large</button></div>}
-      {promised.length > 0 && <Results all={promised} onLook={page ? () => lookAt(page.id) : undefined} />}
+      {page && <div className="vt-page" data-silent={!answers || undefined} inert={!answers}><LivePage url={page.preview_url} title={name} bar={false} onAnswers={setAnswers} /><button type="button" className="vt-large" onClick={() => lookAt(page.id)}>Make it large</button></div>}
+      {promised.length > 0 && <Results all={promised} onLook={page && answers ? () => lookAt(page.id) : undefined} />}
       {face}
       {workers.length > 1 && <p className="vt-doors">
         {workers.map((w) => (!w.now && !isTerminal(w.name)
@@ -118,6 +198,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
           : <button key={w.name} type="button" onClick={() => open(w)}>Watch {nameOf(w)} {w.now && <small>{stands(w.now, [])[0].toLowerCase()}</small>}</button>))}
       </p>}
       {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
+      <Ways />
     </div>
   );
 }

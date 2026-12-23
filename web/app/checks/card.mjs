@@ -110,16 +110,16 @@ try {
   const reads = (card) => js(`document.querySelector('.va[data-id="${card}"] .vt-card')?.innerText.replace(/\\s+/g, " ") ?? ""`);
   const all = async () => Object.fromEntries(await Promise.all(["mine", "many", "alone", "plain", "promised", "auto"].map(async (c) => [c, await reads(c)])));
   const said = await until(all, (t) => /Working/.test(t.mine) && /Watch Builder working/.test(t.many) && /Working/.test(t.alone), 60_000);
-  await check("a card says how the work stands, what it is, and opens each who works on it", /^Working .*Paint the door.*The way is dark at night.*RFC 12 Its page$/.test(said.mine) && /Watch Counter working Watch Builder working Long gone is not here now$/.test(said.many) && /^Working Nobody named/.test(said.alone), said);
+  await check("a card says how the work stands, what it is, and opens each who works on it", /^Working .*Paint the door.*The way is dark at night.*RFC 12 Its page Back to the queue$/.test(said.mine) && /Watch Counter working Watch Builder working Long gone is not here now Back to the queue$/.test(said.many) && /^Working Nobody named/.test(said.alone), said);
   await check("a terminal, of which only its state is known, claims no more", !/Not known|Nothing said/.test(said.alone), said.alone);
-  await check("work that nobody has begun says so, with what it will bring", said.promised === "No agent on this Not begun 0 of 1 ready What you will get A door in blue", said.promised);
+  await check("work that nobody has begun says so, with what it will bring", said.promised === "No agent on this Not begun 0 of 1 ready What you will get A door in blue Back to the queue", said.promised);
   await check("a card Void made by itself says that its agent is gone", said.auto === "Not running any more By itself", said.auto);
-  await check("and one of which only its name is known says no more", said.plain === "No agent on this Nobody at all", said.plain);
+  await check("and one of which only its name is known says no more", said.plain === "No agent on this Nobody at all Back to the queue", said.plain);
   await until(() => inFace("mine", "#said"));
   const links = await js(`[...document.querySelectorAll('.va[data-id="mine"] .vt-links a')].map((a) => [a.href, a.target, a.rel])`);
   await check("its links go to the web or to Void, in a page of their own", JSON.stringify(links) === JSON.stringify([["https://example.com/rfc/12", "_blank", "noopener noreferrer"], [`${here}/matrix`, "_blank", "noopener noreferrer"]]), links);
   const bar = () => js(`[document.querySelector('.va[data-id="many"] .vt-bar div').getAttribute("aria-label"), ...[...document.querySelectorAll('.va[data-id="many"] .vt-bar i')].map((i) => i.dataset.state)].join()`);
-  await check("the bar has a piece for each result", (await bar()) === "2 of 3 ready,checked,shown,open", await bar());
+  await check("the bar has a piece for each result", (await until(bar)) === "2 of 3 ready,checked,shown,open", await bar());
   const over = await js(`(() => { const d = document.querySelector('.va[data-id="mine"] .vt-top').getBoundingClientRect(), f = document.querySelector('.va[data-id="mine"] iframe').getBoundingClientRect(); return [d.bottom, f.top, d.height]; })()`);
   await check("the way to the agent stands outside the face, and is thin", over[0] <= over[1] + 1 && over[2] < 44, over);
   await chrome.run(`window.VoidField.show({ card: "mine" })`);
@@ -268,13 +268,60 @@ try {
   const sheet = await until(() => js(`(() => { const s = document.getElementById("term-sheet"); return s && !s.hidden && document.getElementById("term-title").textContent; })()`), Boolean, 5000);
   await check("a terminal opens as itself", sheet === "builder · t01" && (await js(`document.querySelector(${JSON.stringify(door("alone"))}).title`)) === "Open its terminal", sheet);
   await shot("workbench");
+  // ---- A page that is gone ----
+  const paged = () => js(`(() => { const p = document.querySelector('.va[data-id="many"] .vt-page'); return p && getComputedStyle(p).visibility === "visible" ? p.offsetHeight : 0; })()`);
+  await chrome.run(`document.getElementById("btn-term-close").click(); window.VoidField.show({ card: "many" })`);
+  await still();
+  await check("a page that answers has its room", (await until(paged, (h) => h > 100)) > 100, await paged());
+  made.stop(true);
+  await check("one that no longer answers leaves nothing in its place", (await until(paged, (h) => h < 2, 30_000)) < 2 && !/reached|answers at/.test(await reads("many")), [await paged(), await reads("many")]);
+
   // ---- A card Void made by itself, when its agent has ended ----
   fs.appendFileSync(transcript("b2"), says("The key was under the mat.", "end_turn"));
-  const ending = await until(() => reads("agent-b2"), (t) => /Finished|Done/.test(t), 20_000);
-  await check("it says finished, with the agent's own last sentence", /^Finished Somebody else Its last words The key was under the mat\. Time taken/i.test(ending) && ending.split("under the mat").length === 2, ending);
+  const ending = await until(() => reads("agent-b2"), (t) => /Done/.test(t), 20_000);
+  await check("it says done, with the agent's own last sentence, and asks nothing", /^Done .*Somebody else The key was under the mat\.$/.test(ending), ending);
+
+  // ---- A task is finished: are they happy with it? ----
+  await task("key", { title: "Somebody else", agent: "b2", state: "done", done_at: new Date().toISOString(), report: "The key is found." });
+  const finished = await until(() => reads("key"), (t) => /happy/.test(t));
+  await check("a finished task says what they have now, and asks", /^Done .*Somebody else The key is found\. Are you happy with it\? Yes Not yet$/.test(finished), finished);
+  await chrome.run(`document.getElementById("btn-term-close").click(); window.VoidField.show({ card: "key" })`);
+  await still();
+  await shot("report");
+  const written = async () => (await (await fetch(`${kernelUrl}/events?since=0`)).json()).events.filter((e) => e.payload?.object?.kind === "task").length, verdicts = async () => (await view("thing_get", { id: "key" })).data?.verdicts;
+  await check("nobody but the person may answer", (await view("thing_put", { id: "key", data: { verdicts: [{ happy: true, at: new Date().toISOString() }] } })).ok === false && !(await verdicts()));
+  const before = told().length;
+  await js(`[...document.querySelectorAll('.va[data-id="key"] .vt-happy button')].find((b) => b.innerText === "Not yet").click()`);
+  await until(() => js(`document.activeElement.matches(".vt-happy input")`));
+  await chrome.type("Which door is it for?");
+  await chrome.key("Enter", "Enter", "\r");
+  const asked = await until(() => told().slice(before).trim());
+  await check("what is missing goes to who worked on it", /agent Somebody else \(b2\)\]: Answer on the card “Somebody else”: Not yet\. What is missing: Which door is it for\?\n/.test(asked), asked);
+  const opened = await until(() => reads("key"), (t) => /Which door/.test(t));
+  await check("and the card is open again, with it", /Which door is it for\?.*What was missing is there/.test(opened) && !/happy/.test(opened) && (await verdicts())?.[0]?.words === "Which door is it for?", opened);
+  await view("result", { id: "key", n: 1, state: "checked" });
+  await until(() => reads("key"), (t) => /happy/.test(t));
+  // By hand, as a person does it: the chat is on this card, and "Yes" takes both away.
+  const tabs = () => js(`[...document.querySelectorAll('.un-tab [role="tab"]')].map((t) => t.title)`);
+  await chrome.run(`window.VoidField.show({ card: "key" })`);
+  await still();
+  await chrome.click(...(await middle('.va[data-id="key"] h2')));
+  await check("a press on the finished card brings the chat to it", /Somebody else/.test(await until(talksTo, (v) => /Somebody else/.test(v ?? ""), 5000) ?? ""), await tabs());
+  await still();
+  await shot("yes");
+  await chrome.click(...(await middle('.va[data-id="key"] .vt-got')));
+  await check("a real press on Yes closes its tab", !(await until(tabs, (t) => !t.some((n) => /Somebody else/.test(n)), 6000)).some((n) => /Somebody else/.test(n)), await tabs());
+  await check("happy with it: the card goes, and what was said is kept", (await until(() => js(`!document.querySelector('.va[data-id="key"]')`))) && JSON.stringify((await verdicts()).map((v) => v.happy)) === "[false,true]", await verdicts());
+  const run = async () => (await view("history", { id: "run-b2" })).points?.at(-1)?.data;
+  const kept = await until(run, (r) => r?.verdicts?.length === 2, 30_000);
+  await check("the run of its agent has both answers, and none of the words", JSON.stringify(kept?.verdicts?.map((v) => [v.happy, Object.keys(v).sort().join()])) === '[[false,"at,happy"],[true,"at,happy"]]', kept);
+  await later(3000);
+  const seq = await written();
+  await later(12_000);
+  await check("and then no task is written any more", (await written()) === seq, [seq, await written()]);
   await check("the page had no errors", !chrome.errors.length, chrome.errors);
 } finally {
-  made.stop(true);
+  made.stop(true); // again, when it did not come so far
   await chrome.close();
   // Asked, not killed: the bridge ends its own browser, which would write its folder again.
   await Promise.all(running.map((child) => new Promise((done) => { child.once("exit", done); child.kill(); setTimeout(() => child.kill("SIGKILL"), 5000).unref(); })));

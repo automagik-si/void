@@ -40,7 +40,7 @@ const RANK: Record<string, number> = { waiting: 0, starting: 1, working: 1, chec
 const rank = (state: string) => RANK[state] ?? 3;
 const RUNNING = new Set(["starting", "working", "quiet", "waiting"]);
 
-function duration(ms: number) {
+export function duration(ms: number) {
   const min = Math.round(ms / 60_000);
   if (!(min >= 1)) return "under a minute";
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`;

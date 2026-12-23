@@ -212,20 +212,42 @@ try {
   later.close();
   // What the person chose: their copilot writes it, the world refuses what cannot be, nobody else knows of it.
   const choose = (data, who = copilot) => who("void_view", { op: "thing_put", params: { id: "settings", data } });
-  assert.equal((await choose({ finished_card_minutes: 20 })).ok, true);
+  assert.equal((await choose({ quiet_after_minutes: 20 })).ok, true);
   assert.match((await choose({ history_days: 0 })).message, /history_days: must be 1 or more/);
   assert.match((await choose({ histroy_days: 9 })).message, /histroy_days: not allowed/);
-  assert.equal((await choose({ finished_card_minutes: 1 }, guest)).ok, false);
-  assert.deepEqual((await copilot("void_view", { op: "thing_get", params: { id: "settings" } })).data, { title: "Settings", finished_card_minutes: 20 });
+  assert.equal((await choose({ quiet_after_minutes: 1 }, guest)).ok, false);
+  assert.deepEqual((await copilot("void_view", { op: "thing_get", params: { id: "settings" } })).data, { title: "Settings", quiet_after_minutes: 20 });
   const choices = (await copilot("void_view", { op: "thing_get", params: { kind: "settings" } })).schema.properties;
-  assert.ok(Object.entries(choices).every(([name, c]) => name === "title" || (c.description && "default" in c)));
-  assert.doesNotMatch(JSON.stringify([await get("/api/things", visitor), await get("/api/kernel/world", visitor), await get("/api/kernel/ontology", visitor), await guest("void_view", { op: "thing_get", params: {} })]), /settings|finished_card/i);
+  assert.ok(Object.entries(choices).every(([name, c]) => ["title", "finished_card_minutes"].includes(name) || (c.description && "default" in c)));
+  assert.doesNotMatch(JSON.stringify([await get("/api/things", visitor), await get("/api/kernel/world", visitor), await get("/api/kernel/ontology", visitor), await guest("void_view", { op: "thing_get", params: {} })]), /settings|quiet_after/i);
+  // One who chose what is not there any more can still choose the rest.
+  assert.equal((await choose({ finished_card_minutes: 20 })).ok, true);
+  assert.equal((await choose({ run_every_minutes: 9 })).ok, true);
   // How long Void remembers is applied to the real record, and only for the owner.
   assert.equal((await send("/api/kernel/history/forget", visitor, { before: Date.now() })).status, 403);
   assert.equal((await get("/api/kernel/events", owner)).first_seq, 1);
   assert.equal((await choose({ history_days: 30 })).ok, true);
   assert.equal((await get("/api/kernel/events", owner)).first_seq, 1, "nothing here is a month old");
   assert.equal((await choose({ history_days: null })).ok, true);
+  // Whether the owner is happy with something only their own press says: no tool, no script, no guest, no face.
+  await copilot("void_view", { op: "thing_put", params: { id: "t-agent", data: { state: "done", report: "It is there." } } });
+  const says = { id: "t-agent", data: { title: "x", verdicts: [{ happy: true, at: new Date().toISOString() }] } }, happy = { id: "t-agent", name: "verdict", args: { happy: true } };
+  assert.equal((await copilot("void_view", { op: "thing_put", params: says })).error, "not_yours_to_say");
+  assert.equal((await copilot("void_script", { code: `return world.upsertObject(${JSON.stringify(says)});` })).result.error, "not_yours_to_say");
+  assert.equal((await send("/api/things/act", visitor, happy)).error, "not_found");
+  assert.equal((await send("/api/things/act", {}, happy)).ok, false, "nobody signed in");
+  assert.equal((await send("/api/things/act", owner, { ...happy, from: "t-agent" })).error, "not_for_a_face");
+  const answers = async () => (await get("/api/kernel/objects/t-agent", owner)).object.data.verdicts?.map((v) => [v.happy, v.words]);
+  assert.equal(await answers(), undefined);
+  assert.equal((await send("/api/things/act", owner, happy)).ok, true);
+  assert.deepEqual(await answers(), [[true, undefined]]);
+  assert.equal((await copilot("void_script", { code: `return world.upsertObject({ id: "t-agent", data: { title: "x", state: "now" } });` })).result.error, "not_yours_to_say", "nor takes it away");
+  // The world gives the keys of what it keeps in an order of its own. That is no reason to write again.
+  const written = async () => (await get("/api/kernel/events?last=1", owner)).head_seq;
+  await Bun.sleep(1500);
+  const seq = await written();
+  await Bun.sleep(6000);
+  assert.equal(await written(), seq, "nothing is written while nothing happens");
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);
   assert.equal((await get("/api/plugins", owner)).plugins.find((p) => p.id === "work-board").enabled, true);

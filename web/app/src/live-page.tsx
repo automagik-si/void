@@ -33,17 +33,17 @@ export function tabHref(url: string, voidHost: string): string | null {
 }
 
 type State = { url: string; title: string; loading: boolean; problem: string | null; canBack: boolean };
-type Props = { url: string | null; title?: string; interactive?: boolean; bar?: boolean };
+type Props = { url: string | null; title?: string; interactive?: boolean; bar?: boolean; onAnswers?: (yes: boolean) => void };
 
 const bits = (e: MouseEvent | KeyboardEvent) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
-/** `interactive: false` shows the page and takes nothing from the person; `bar: false` leaves out the line with its address. */
-export function LivePage({ url, title, interactive = true, bar = interactive }: Props) {
+/** `onAnswers` hears whether there is a page to see. `interactive: false` shows the page and takes nothing from the person; `bar: false` leaves out the line with its address. */
+export function LivePage({ url, title, interactive = true, bar = interactive, onAnswers }: Props) {
   if (!url) return <p className="vc lp-none">Nothing to look at yet.</p>;
-  return <Page url={url} title={title || "Web page"} interactive={interactive} bar={bar} />;
+  return <Page url={url} title={title || "Web page"} interactive={interactive} bar={bar} onAnswers={onAnswers} />;
 }
 
-function Page({ url, title, interactive, bar }: { url: string; title: string; interactive: boolean; bar: boolean }) {
+function Page({ url, title, interactive, bar, onAnswers }: { url: string; title: string; interactive: boolean; bar: boolean; onAnswers?: Props["onAnswers"] }) {
   const screen = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -221,7 +221,8 @@ function Page({ url, title, interactive, bar }: { url: string; title: string; in
     };
   }, [interactive]);
 
-  const problem = state?.problem ?? null;
+  const problem = state?.problem ?? null, answers = pictured && (!problem || problem === "restarted");
+  useEffect(() => { onAnswers?.(answers); return () => onAnswers?.(false); }, [answers]);
   // Over the last picture when there is none to keep, or when what Chrome drew says less than these words.
   const over = down && !pictured ? "Void is not showing this page. Trying again."
     : problem && (!pictured || ["refused", "unreachable", "nobrowser"].includes(problem)) ? SAYS[problem]?.[0]

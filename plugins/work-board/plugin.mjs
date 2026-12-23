@@ -8,13 +8,14 @@
  *   live.work   { agents: the copilot's subagents at work and named by no task, stale: [{ id, why }] tasks that say `now` and may not be }
  */
 
+import { finishedAt, isFinished } from "../../web/app/src/queue.ts";
 import { cards } from "./cards.mjs";
 
 const STATES = ["you", "now", "waiting", "next", "later", "done"];
 const text = { type: "string" };
 // What the person will get. The bridge writes the times, and only the copilot may set "checked" (bridge/copilot-hook.sh).
 const results = {
-  type: "array", maxItems: 7,
+  type: "array", maxItems: 8, // seven, and what the person missed
   items: {
     type: "object", required: ["text", "state"],
     properties: { text: { type: "string", maxLength: 140 }, state: { enum: ["open", "shown", "checked"] }, note: { type: "string", maxLength: 200 }, shown_at: text, checked_at: text },
@@ -23,6 +24,8 @@ const results = {
 const AT_WORK = new Set(["working", "quiet"]); // a crew agent that has not ended
 const ADDRESS = /^(?:[\w.-]+\/)?t[0-9a-z]+$/; // t9w7, mac/t11s4
 const REPORT = 2000;
+const MISSING = "What was missing is there";
+const WORDS = 400; // what is missing, in the person's words
 
 const ofAgent = (a) => ({ ...a, report: a.report && a.report.length > REPORT ? `${a.report.slice(0, REPORT - 1)}…` : a.report });
 /** A terminal's name as a person would say it: without a trailing " / 1", and not "x / x lead" but "x lead". */
@@ -75,6 +78,18 @@ export function createLive({ now = Date.now } = {}) {
   };
 }
 
+/** Happy: the card goes (cards.mjs) and the task stays to be read again. Not yet: it is open again, with what is missing. */
+function verdict({ data }, now, { happy, words }) {
+  if (data.auto || !isFinished(data)) return null;
+  const at = new Date(Math.max(now, finishedAt(data))).toISOString(), said = typeof words === "string" ? words.trim() : "", verdicts = data.verdicts ?? [];
+  if (happy === true) return { data: { state: "done", done_at: new Date(finishedAt(data) || now).toISOString(), verdicts: [...verdicts, { happy, at }] } };
+  if (happy !== false || !said || said.length > WORDS) return { wrong: `Say what is missing, in at most ${WORDS} letters.` };
+  return {
+    data: { state: "now", done_at: null, report: null, note: null, spent: null, problem: said, results: [...(data.results ?? []).filter((r) => r.text !== MISSING).slice(-7), { text: MISSING, state: "open" }], verdicts: [...verdicts, { happy, at, words: said }] },
+    say: `Not yet. What is missing: ${said}`,
+  };
+}
+
 export default {
   id: "work-board",
   name: "Work board",
@@ -90,13 +105,18 @@ export default {
       label: "Task",
       private: true,
       face: null, // the page draws it (web/app/src/worker.tsx)
-      actions: ["answer"], // the owner's words, to whoever works on it (bridge/card-answers.mjs)
+      ownersWords: ["verdicts"], // nobody answers for them (bridge/things.mjs)
+      actions: ["answer", "verdict"], // the owner's words, to whoever works on it (bridge/card-answers.mjs), and whether they are happy with it
       schema: {
         type: "object",
         required: ["title", "state"],
         properties: {
           title: text, project: text, state: { enum: STATES }, order: { type: "number" }, note: text, results, agent: {}, // one name or a list
-          problem: { type: "string", maxLength: 160 }, // what it solves, as the person would say it
+          important: { type: "boolean" }, // it stands further in front in the queue (web/app/src/queue.ts)
+          report: { type: "string", maxLength: 280 }, // what the person has now that it is finished
+          problem: { type: "string", maxLength: WORDS }, // what it solves, as the person would say it
+          // What the person said of it, oldest first.
+          verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS } } } },
           links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" } } },
         },
@@ -105,5 +125,6 @@ export default {
   },
   things: [{ id: "work", kind: "board", data: { title: "Work", shows: ["task"] } }],
   live: createLive(),
+  acts: { task: { verdict } },
   cards,
 };

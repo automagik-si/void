@@ -165,6 +165,7 @@ const canvas = createCanvas({
   stateDir: STATE_DIR,
   onEvent: (evt, others) => broadcastMatrixEvent(evt, others),
   hidden: (thing) => things.hidden(thing),
+  onBack: () => void pluginHost?.refresh(),
   avoid: () => purposeManager.boxes(),
   author: () => { const s = copilotManager.getState(); return s && { id: s.id, name: s.name, color: s.color }; },
 });
@@ -254,6 +255,8 @@ const scriptEngine = createScriptEngine({
     if (spec.data?.face !== undefined) return NO_FACE;
     const old = kernelSyncGet(`/objects/${encodeURIComponent(String(spec.id ?? "").trim())}`).object;
     if (!trusted && (things.isPrivate(spec.kind) || things.isPrivate(old?.kind))) return NOT_YOURS;
+    const said = things.notToSay(spec, { whole: true, old });
+    if (said) return said;
     // Results change only through void_view, where a subagent's tick is stopped (copilot-hook.sh).
     const keeps = things.kind(spec.kind ?? old?.kind)?.schema?.properties?.results;
     return keeps && !isDeepStrictEqual(spec.data?.results, old?.data?.results) ? RESULTS_ONLY : kernelSyncPost("/objects", spec);

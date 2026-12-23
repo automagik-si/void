@@ -4,10 +4,12 @@
  * - Zero framework bloat: each plugin is one folder `plugins/<id>/plugin.mjs`.
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
- * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
+ * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, face: "file.tsx" } }), `things`
  *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now },
- *   `cards({ things, agents, now, since, shown, setting })`, which answers what should stand (plugins/work-board/cards.mjs),
- *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null, and
+ *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
+ *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null,
+ *   `acts` ({ kind: { action: (thing, now, args) => { data to lay over it, say?: words for who works on it }, { wrong } or null } }),
+ *   which only the owner does, with a button of the page, and
  *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
  *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
  */
@@ -154,11 +156,24 @@ export async function createPluginHost({
     const isOn = (p) => p === settings || isEnabled(p.id);
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
-    for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
+    for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) { if (spec.private) things.keepPrivate(kind); if (spec.ownersWords) things.keepForOwner(kind, spec.ownersWords); }
     for (const p of bringing) if (p.act) for (const kind of Object.keys(p.kinds ?? {})) things.onAct(kind, async (name, args, thing) => {
       const data = isEnabled(p.id) ? await p.act({ name, args, thing }) : null;
       return data ? things.change(thing.id, data) : { ok: false, status: 400, error: "refused", message: "That did not work." };
     });
+    for (const p of bringing) for (const [kind, acts] of Object.entries(p.acts ?? {})) for (const [name, run] of Object.entries(acts)) {
+      things.onAct(kind, async (_name, args, thing, human) => {
+        if (human?.role !== "owner") return { ok: false, status: 403, error: "owner_only", message: "Only the owner of this Void can do that." };
+        for (let left = 5; ; left--) {
+          const t = things.get(thing.id), out = t && isEnabled(p.id) ? run(t, now(), args) : null;
+          if (!out || out.wrong) return { ok: false, status: out ? 400 : 409, error: out ? "bad_words" : "not_now", message: out?.wrong ?? "That is not possible now." };
+          const done = await things.patch(t.id, t.kind, out.data, t.version);
+          if (done.error === "changed" && left) continue; // something else was written in between: the press still counts
+          if (done.ok && out.say) await things.tell(t, out.say, human);
+          return done;
+        }
+      }, name);
+    }
     const given = new Map(); // plugin id -> ids it gave something live
     const watching = new Set(), keeping = new Set();
     let rows = null, readAt = -Infinity, done = true;
@@ -211,20 +226,19 @@ export async function createPluginHost({
       const has = things.cards;
       if (!has || !(await things.load()).ok || Object.keys(plugin.kinds ?? {}).some((kind) => !things.kind(kind))) return;
       const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id), placed: has.placed(t.id) }));
-      for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown, setting: things.setting })) {
+      const before = new Map(Object.keys(plugin.kinds ?? {}).flatMap((kind) => things.list(kind)).map(({ id }) => [id, things.get(id).version]));
+      for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
+        if (want.line) { has.line(want.line); continue; }
         const { id, kind, data, show, remove, ...where } = want;
+        // Somebody wrote it meanwhile, as the person who just said "Not yet": the next round looks at it as it is now.
+        if (things.get(id)?.version !== before.get(id)) continue;
         if (remove) { await has.remove(id); continue; }
-        const old = things.get(id);
-        // A card a person or the copilot took away does not come back for the same thing.
-        const unwanted = has.removedBy(id) === "person";
-        if (!old && unwanted) continue;
-        if (data) {
-          const next = { ...old?.data };
-          for (const [key, value] of Object.entries(data)) if (value === null) delete next[key]; else next[key] = value;
-          if (!isDeepStrictEqual(next, old?.data) && !(await things.put({ id, kind, data: next })).ok) continue;
-        }
+        // A card a person or the copilot took away does not come back for the same thing, also when it went a moment ago.
+        const unwanted = () => has.removedBy(id) === "person";
+        if (!things.get(id) && unwanted()) continue;
+        if (data && !(await things.patch(id, kind, data, before.get(id))).ok) continue;
         if (show === false) has.take(id);
-        else if (show && !unwanted) has.stand(id, where);
+        else if (show && !unwanted()) has.stand(id, where);
       }
     }
 

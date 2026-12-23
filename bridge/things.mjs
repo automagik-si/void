@@ -10,6 +10,7 @@
  *   world  what others write there is read from its record of changes, while a page is open.
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
+import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
 import { settingOf } from "./settings.mjs";
 
@@ -38,7 +39,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
   const troubles = new Map(); // thing id -> { face, why }: what a page said of the face it drew
-  const actors = new Map(); // kind -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
+  const actors = new Map(); // kind, or "kind action" -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
   const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
@@ -228,17 +229,19 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   /** What a container shows: only kinds its own data names. A face an agent made shows nothing but its own thing. */
   const showsOf = (t) => (!agentMade(t) && Array.isArray(t.data?.shows) ? t.data.shows : []);
 
-  /** A face did something. `from` is the thing it draws, `id` the one it means. The page is asked, never believed. */
+  /** A face did something. `from` is the thing it draws, `id` the one it means. The page is asked, never believed.
+   * Without `from` it was the page's own button: whatever a face says comes with the thing it draws (things.ts). */
   async function act({ from, id, name, args } = {}, human = null) {
     const there = await load();
     if (!there.ok) return there;
-    const thing = things.get(id), maker = things.get(from);
-    if (!thing || !maker) return fail(404, "not_found", "There is no such thing.");
-    if (thing !== maker && !showsOf(maker).includes(thing.kind)) return fail(403, "not_yours", "A face acts only on its own thing, or on what its thing shows.");
+    const thing = things.get(id), maker = from === undefined ? null : things.get(from);
+    if (!thing || maker === undefined) return fail(404, "not_found", "There is no such thing.");
+    if (maker && thing !== maker && !showsOf(maker).includes(thing.kind)) return fail(403, "not_yours", "A face acts only on its own thing, or on what its thing shows.");
     if (!kinds.get(thing.kind)?.actions?.includes(name)) return fail(403, "no_such_action", `A ${thing.kind} has no action "${String(name).slice(0, 40)}".`);
-    if (agentMade(maker) && !AGENT_MAY.has(name)) return fail(403, "not_for_this_face", "A face its agent made can only answer.");
+    if (maker && agentMade(maker) && !AGENT_MAY.has(name)) return fail(403, "not_for_this_face", "A face its agent made can only answer.");
+    if (maker && actors.has(`${thing.kind} ${name}`)) return fail(403, "not_for_a_face", "Only a button of the page does that.");
     const given = args && typeof args === "object" && !Array.isArray(args) ? args : {};
-    const run = actors.get(thing.kind) ?? (name === "answer" ? onAnswer : null);
+    const run = actors.get(`${thing.kind} ${name}`) ?? actors.get(thing.kind) ?? (name === "answer" ? onAnswer : null);
     return run ? run(name, given, thing, human) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
@@ -345,6 +348,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (data !== undefined && (!data || typeof data !== "object" || Array.isArray(data) || "face" in data || "face_by" in data)) return fail(400, "bad_data", "data is an object, and a face is given as face, not inside it.");
     const bad = await unreadable(face);
     if (bad) return bad;
+    const own = notToSay({ id, kind, data });
+    if (own) return own;
     if (place) placed.add(id); // before the world hears of it: the automatic cards are arranged at once
     const next = { ...old?.data };
     for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
@@ -366,7 +371,20 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
   }
 
+  const ownersWords = new Map(); // kind -> keys of its data
+  /** A refusal when `data` changes what the owner said. `whole`: it takes the place of all that is there. */
+  function notToSay({ id, kind, data }, { whole = false, old = things.get(id) } = {}) {
+    const own = [kind, old?.kind].flatMap((k) => ownersWords.get(k) ?? []).find((key) => (whole || key in Object(data)) && !isDeepStrictEqual(data?.[key], old?.data?.[key]));
+    return own ? fail(403, "not_yours_to_say", `"${own}" is what the person said. Nobody else writes it.`) : null;
+  }
   const placed = new Set(); // the things whose writer said where they stand
+  /** Lays `data` over version `from` of what is there; a key that is null goes away. In turn with every other write. */
+  const patch = (id, kind, data, from) => inTurn(async () => {
+    const old = things.get(id), next = { ...old?.data };
+    if (old?.version !== from) return fail(409, "changed", "It changed a moment ago. Look again.");
+    for (const [key, value] of Object.entries(data)) if (value === null) delete next[key]; else next[key] = value;
+    return isDeepStrictEqual(next, old?.data) ? { ok: true } : put({ id, kind, data: next });
+  });
   const keepsResults = (kind) => Boolean(kinds.get(kind)?.schema?.properties?.results);
 
   async function putOne(params, by) {
@@ -467,13 +485,14 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     removedBy: (id) => canvas.removedBy(id),
     placed: (id) => placed.has(id),
     shown: (kind) => shownBy(kind).length > 0,
-    /** Gives it a card, at `at` or in a free place near the card `near`. One that has a card is moved to `at`. */
-    stand(id, { title, at, near, w = 360, h = 220 } = {}) {
-      const has = canvas.showing(id);
-      if (has) return at && canvas.move(has.id, at.x, at.y);
-      return canvas.stand(id, { title, place: at ? { x: at.x, y: at.y, w: at.w } : { ...canvas.spot(w, h, near), w }, make: true });
+    /** Gives it a card at the end of the queue, or at `at`. One that has a card is moved to `at`. */
+    stand(id, { title, at } = {}) {
+      if (!canvas.showing(id)) canvas.stand(id, { title, make: true, queue: !at });
+      if (at) canvas.move(canvas.showing(id).id, at);
     },
-    take: (id) => canvas.unstand(id, "self"),
+    /** The queue: the cards of these things, front first. */
+    line: (ids) => canvas.line(ids),
+    take: (id) => { placed.delete(id); canvas.unstand(id, "self"); },
     remove: (id) => drop(id, "owner", "self"),
   };
 
@@ -485,11 +504,13 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   }
 
   return {
-    cards, load, last, put, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
+    cards, load, last, put, patch, notToSay, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
     /** Changes some of a thing's data, in turn with the copilot's writes; a key that is null goes away. */
     change: async (id, data) => { const { ok, status, error, message } = await inTurn(() => write({ id, data }, "owner")); return ok ? { ok } : { ok, status, error, message }; },
     setting, forget,
     keepPrivate: (kind) => { declared.add(kind); },
+    /** These keys of its data are what the owner said, with a press. No tool writes them. */
+    keepForOwner: (kind, keys) => { ownersWords.set(kind, keys); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
     /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */
     watch: ({ changed, reading: before }) => { changedThen = changed; readFirst = before; },
@@ -502,7 +523,9 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     get: (id) => things.get(id) ?? null,
     kind: (name) => kinds.get(name) ?? null,
     trouble: (id) => troubles.get(id) ?? null,
-    onAct: (kind, run) => { actors.set(kind, run); },
+    onAct: (kind, run, name) => { actors.set(name ? `${kind} ${name}` : kind, run); },
+    /** Words of the owner to whoever works on a thing, as when they answer on its card. */
+    tell: async (thing, text, human) => onAnswer?.("answer", { text }, thing, human),
     /** The /api/things routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
       const route = /^\/api\/things(?:\/(face|act|said|history))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);

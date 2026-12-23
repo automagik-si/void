@@ -129,8 +129,8 @@ try {
     const out = await copilot("result", { id: "job", ...params });
     assert.ok(!out.ok && (why === "refused" || out.error === why), JSON.stringify([params, out]));
   }
-  const many = Array.from({ length: 8 }, (_, i) => ({ text: `Result ${i}`, state: "open" }));
-  assert.equal((await copilot("thing_put", { id: "job", data: { results: many } })).ok, false, "at most 7");
+  const many = Array.from({ length: 9 }, (_, i) => ({ text: `Result ${i}`, state: "open" }));
+  assert.equal((await copilot("thing_put", { id: "job", data: { results: many } })).ok, false, "at most 8");
   assert.equal((await copilot("thing_put", { id: "job", data: { results: [{ text: "x".repeat(141), state: "open" }] } })).ok, false);
   assert.equal((await view(guest)("result", { id: "job", n: 1, state: "checked" })).error, "not_your_copilot");
   // A script, even the copilot's, may keep the results as they are but never change them.

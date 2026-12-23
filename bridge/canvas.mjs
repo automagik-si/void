@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { applyPatches, CARD_WIDTH, FAR_AWAY, freeSpot, readReply, START, titleOf } from "../web/app/src/protocol.ts";
+import { QUEUE, ROOM, stack } from "../web/app/src/queue.ts";
 
 const MAX_CARDS = 400;
 const MAX_CARD_BYTES = 400_000;
@@ -29,13 +30,13 @@ function wordsOf(spec, max = 280) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString(), hidden = () => false }) {
+export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString(), hidden = () => false, onBack = () => {} }) {
   const file = path.join(stateDir, "canvas.json");
   const removedFile = path.join(stateDir, "canvas-removed.jsonl");
-  let state = { cards: [], current: null };
+  let state = { cards: [], current: null, queue: null }; // queue: where the queue of work stands, once there was one
   try {
     const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (Array.isArray(saved.cards)) state = { cards: saved.cards, current: saved.current || null };
+    if (Array.isArray(saved.cards)) state = { cards: saved.cards, current: saved.current || null, queue: isPlace(saved.queue?.x) && isPlace(saved.queue?.y) ? saved.queue : null };
   } catch (err) {
     // A file that cannot be read is kept: starting empty must never overwrite what was deployed.
     if (err.code !== "ENOENT") try { fs.renameSync(file, `${file}.unreadable-${Date.now()}`); } catch {}
@@ -65,6 +66,41 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     fs.renameSync(`${file}.next`, file);
   }
 
+  // ---- The queue of work (web/app/src/queue.ts). A card in it has its number there as `queue`. One that somebody took
+  // out is `loose`: it stays where it was put. ----
+  const inLine = () => state.cards.filter((c) => c.queue !== undefined).sort((a, b) => a.queue - b.queue);
+  const around = () => [...avoid(), ...state.cards.filter((c) => c.queue === undefined)];
+  /** What no new card may cover. */
+  const kept = () => (state.queue ? [...avoid(), { x: state.queue.x - ROOM.left, y: state.queue.y, w: ROOM.w, h: ROOM.h }] : avoid());
+  /** Makes a change and closes the queue up behind it. The pages hear once of all that moved, and of `also`. */
+  function settle(make, { also = [], towed = [], removed = [] } = {}) {
+    const place = (c) => `${c.x} ${c.y} ${c.w} ${c.queue}`, before = new Map(state.cards.map((c) => [c.id, place(c)]));
+    make();
+    const line = inLine();
+    if (line.length) {
+      if (!state.queue) { // in sight when there is room, with the front card's top edge
+        const { x, y } = freeSpot(around(), ROOM.w, Math.min(ROOM.h, view?.h ?? ROOM.h), view);
+        state.queue = { x: x + ROOM.left, y };
+      }
+      const { spots } = stack(line, state.queue, around());
+      line.forEach((c, n) => { const { x, y } = spots.get(c.id); Object.assign(c, { x, y, w: QUEUE.w, queue: n }); });
+    }
+    const changed = state.cards.filter((c) => also.includes(c.id) || before.get(c.id) !== place(c));
+    if (!changed.length && !removed.length) return;
+    save();
+    emit({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look: null, queue: state.queue, ...(also.length && { towed }) }, removed);
+  }
+  /** These things' cards are the queue now, front first. */
+  function line(things) {
+    const cards = things.map(cardOf).filter((c) => c && !c.loose);
+    settle(() => { for (const c of state.cards) { const n = cards.indexOf(c); if (n < 0) delete c.queue; else c.queue = n; } });
+  }
+  /** Whether the middle of a card is among those of the queue: put down there it belongs to it. */
+  function amongThem({ x, y, w, h }) {
+    const all = inLine(), midX = x + w / 2, midY = y + h / 2;
+    return all.length > 0 && midX > Math.min(...all.map((c) => c.x)) && midX < Math.max(...all.map((c) => c.x + c.w)) && midY > Math.min(...all.map((c) => c.y)) && midY < Math.max(...all.map((c) => c.y + c.h));
+  }
+
   let gone = null; // thing id -> who took its card away last: "self" (Void, by itself) or "person" (anybody else)
   const thingIn = (c) => (c.spec?.elements?.[c.spec.root]?.type === "Thing" ? c.spec.elements[c.spec.root].props?.id : null);
   const note = (c) => { if (thingIn(c)) gone.set(thingIn(c), c.why === "self" ? "self" : "person"); };
@@ -79,20 +115,20 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
 
   function keepRemoved(cards, why) {
     if (!cards.length) return;
-    const kept = cards.map((c) => ({ ...c, removed_at: now(), ...(why && { why }) }));
-    fs.appendFileSync(removedFile, kept.map((c) => `${JSON.stringify(c)}\n`).join(""), { mode: 0o600 });
-    if (gone) kept.forEach(note);
+    const left = cards.map((c) => ({ ...c, removed_at: now(), ...(why && { why }) }));
+    fs.appendFileSync(removedFile, left.map((c) => `${JSON.stringify(c)}\n`).join(""), { mode: 0o600 });
+    if (gone) left.forEach(note);
   }
 
   /** A finished reply: what it drew is kept. Returns what changed. */
   function apply(text, by = null) {
     return put(readReply(String(text || "")).patches, by);
   }
-  function put(patches, by, done = true) {
+  function put(patches, by, done = true, fresh = {}) {
     if (!patches.length) return { changed: [], removed: [] };
     const before = new Map(state.cards.map((c) => [c.id, c]));
     const chosen = [...places].filter(([, p]) => Date.now() - p.at < 600_000);
-    const next = applyPatches({ ...START, cards: state.cards, current: state.current }, patches, avoid(), { view, places: Object.fromEntries(chosen) });
+    const next = applyPatches({ ...START, cards: state.cards, current: state.current }, patches, kept(), { view, places: Object.fromEntries(chosen) });
     if (done) places.clear(); // a reply that is still being written needs its places
     const changed = [];
     const cards = [];
@@ -101,19 +137,20 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       const json = JSON.stringify(card);
       if (old && json === JSON.stringify(old)) { cards.push(old); continue; }
       if (json.length > MAX_CARD_BYTES || (!old && cards.length >= MAX_CARDS)) { if (old) cards.push(old); continue; }
-      const kept = { ...card, by: old?.by || by, created_at: old?.created_at || now(), updated_at: now() };
-      cards.push(kept);
-      changed.push(kept);
+      const own = { ...card, ...(!old && fresh), by: old?.by || by, created_at: old?.created_at || now(), updated_at: now() };
+      cards.push(own);
+      changed.push(own);
     }
     const removed = state.cards.filter((c) => !next.cards.some((n) => n.id === c.id));
     keepRemoved(removed);
     const moved = state.current !== next.current;
-    state = { cards, current: next.current };
+    state = { ...state, cards, current: next.current };
     if (changed.length || removed.length || moved) save();
     const towed = changed.filter((c) => { const old = before.get(c.id); return old && (old.x !== c.x || old.y !== c.y); }).map((c) => c.id);
     const look = next.look && (!next.look.card || find(next.look.card)) ? next.look : null;
     if (changed.length || removed.length || look) {
-      emit({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look, towed }, removed);
+      emit({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look, towed, queue: state.queue }, removed);
+      settle(() => {}); // something may stand in the way of the queue now
     }
     return { changed: changed.map((c) => c.id), removed: removed.map((c) => c.id) };
   }
@@ -134,9 +171,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   function change(id, patch, towed = false) {
     const card = find(id);
     if (!card) return fail(404, "not_found", "There is no such card on the canvas.");
-    Object.assign(card, patch);
-    save();
-    emit({ type: "canvas", changed: [titled(card)], removed: [], look: null, towed: towed ? [id] : [] });
+    settle(() => Object.assign(card, patch), { also: [id], towed: towed ? [id] : [] });
     return { ok: true, card: titled(card) };
   }
 
@@ -157,7 +192,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
         top: { x: within(card.x, v.x, v.w, w), y: v.y + PAD }, bottom: { x: within(card.x, v.x, v.w, w), y: v.y + v.h - h - PAD },
       }[side];
     const place = { x: Math.round(at.x), y: Math.round(at.y) };
-    const others = [...avoid(), ...state.cards.filter((c) => c !== card)];
+    const others = [...kept(), ...state.cards.filter((c) => c !== card)];
     return others.some((b) => covers({ ...place, w, h }, b)) ? freeSpot(others, w, h, { ...place, w, h }) : place;
   }
   /** The copilot's move: to x, y, to a side of what the person sees, or beside another card. A short answer. */
@@ -188,9 +223,19 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     return { ok: true };
   }
 
-  function move({ id, x, y, w } = {}, towed = false) {
+  function move({ id, x, y, w, back } = {}, towed = false) {
+    const card = find(id);
+    if (back === true && card?.loose) {
+      const out = change(id, { loose: undefined, queue: MAX_CARDS });
+      onBack(); // whoever keeps the order says where in it
+      return out;
+    }
     if (![x, y].every(isPlace)) return fail(400, "bad_position", "That is not a place on the canvas.");
     const width = Number.isFinite(w) ? { w: Math.round(Math.min(CARD_WIDTH.max, Math.max(CARD_WIDTH.min, w))) } : {};
+    if (card && (card.loose || card.queue !== undefined)) {
+      if (!towed && amongThem({ ...card, x, y })) return card.loose ? move({ id, back: true }) : change(id, {});
+      return change(id, { x: Math.round(x), y: Math.round(y), ...width, loose: true, queue: undefined }, towed);
+    }
     return change(id, { x: Math.round(x), y: Math.round(y), ...width }, towed);
   }
 
@@ -206,9 +251,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     const card = find(id);
     if (!card) return fail(404, "not_found", "There is no such card on the canvas.");
     keepRemoved([card], why);
-    state = { cards: state.cards.filter((c) => c !== card), current: state.current === id ? null : state.current };
-    save();
-    emit({ type: "canvas", changed: [], removed: [id], look: null }, [card]);
+    settle(() => { state = { ...state, cards: state.cards.filter((c) => c !== card), current: state.current === id ? null : state.current }; }, { removed: [card] });
     return { ok: true, removed: id };
   }
 
@@ -222,18 +265,20 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
 
   // ---- Things of the world (things.mjs): each stands on a card of its own, drawn by its face ----
   const cardOf = (thing) => state.cards.find((c) => c.spec.elements[c.spec.root]?.type === "Thing" && c.spec.elements[c.spec.root].props?.id === thing);
-  const placed = (c) => (c ? { id: c.id, x: c.x, y: c.y, w: c.w } : null);
-  /** Its card, named and moved as asked. With `make` it gets one when it has none. */
-  function stand(thing, { title, place, make } = {}) {
+  const placed = (c) => (c ? { id: c.id, x: c.x, y: c.y, w: c.w, ...(c.loose && { loose: true }), ...(c.queue !== undefined && { queue: c.queue }) } : null);
+  /** Its card, named and moved as asked. With `make` it gets one when it has none, with `queue` at the end of the queue. */
+  function stand(thing, { title, place, make, queue } = {}) {
     const card = cardOf(thing);
     if (!card && !make) return null;
     const id = card?.id ?? (find(thing) ? `thing:${thing}`.slice(0, 64) : thing);
     const patches = card ? [{ op: "add", path: "/card", value: id }]
       : [{ op: "add", path: "/root", value: id }, { op: "add", path: `/elements/${id}`, value: { type: "Thing", props: { id: thing }, children: [] } }];
     if (title) patches.push({ op: "add", path: "/title", value: title });
-    if (place) patches.push({ op: "add", path: "/place", value: place });
+    const last = queue && !card ? { queue: MAX_CARDS } : {};
+    if (queue && !card && state.queue) place = { ...stack([...inLine(), { id: "", h: 60 }], state.queue, around()).spots.get(""), w: QUEUE.w };
+    if (place && card?.queue === undefined) patches.push({ op: "add", path: "/place", value: place });
     const was = state.current;
-    put(patches, author(), false);
+    put(patches, author(), false, last);
     state.current = was; // a reply that goes on drawing stays with its own card
     save();
     return placed(cardOf(thing));
@@ -275,11 +320,12 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     showing: (thing) => placed(cardOf(thing)),
     since: (thing) => cardOf(thing)?.created_at ?? null,
     removedBy: (thing) => removedThings().get(thing) ?? null,
-    move: (card, x, y) => move({ id: card, x, y }),
+    move: (card, { x, y, loose }) => change(card, { x, y, ...(loose && { loose }) }),
+    line,
     hasSecret: () => state.cards.some(secret),
     /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
-      const taken = [...avoid(), ...state.cards];
+      const taken = [...kept(), ...state.cards];
       const by = near && find(near);
       return freeSpot(taken, w, h, by || view);
     },
@@ -293,7 +339,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       let out;
       if (!action[1]) {
         if (req.method !== "GET") return null;
-        out = { ok: true, cards: state.cards.filter((c) => owner || !secret(c)).map(titled) };
+        out = { ok: true, cards: state.cards.filter((c) => owner || !secret(c)).map(titled), queue: state.queue };
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};

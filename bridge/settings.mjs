@@ -9,9 +9,11 @@ const choice = (standard, minimum, maximum, description) => ({ type: "integer", 
 const CHOICES = {
   history_days: choice(null, 1, 36_500, "How many days Void remembers what happened. Nothing said: for ever. A smaller number deletes what is older, for good."),
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
-  finished_card_minutes: choice(10, 0, 1440, "How many minutes the card of finished work stays on the canvas."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
 };
+
+/** Chosen once and still written down somewhere: it does nothing, and nothing is refused because of it. */
+const NO_LONGER = { finished_card_minutes: { description: "No longer used." } };
 
 /** What holds now, from the data of the thing `settings`. */
 export function settingOf(data, name) {
@@ -35,7 +37,7 @@ export function createForget({ now = Date.now } = {}) {
 /** Brought to the world like what a plugin brings, but nobody can turn it off. */
 export const settings = {
   id: "settings",
-  kinds: { settings: { label: "Settings", private: true, schema: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, ...CHOICES } } } },
+  kinds: { settings: { label: "Settings", private: true, schema: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, ...CHOICES, ...NO_LONGER } } } },
   things: [{ id: "settings", kind: "settings", data: { title: "Settings" } }],
   keep: createForget(),
 };
