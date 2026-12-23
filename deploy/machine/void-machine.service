@@ -1,0 +1,12 @@
+[Unit]
+Description=Open the Void of this machine at its address
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+
+[Service]
+ExecStart=/usr/local/bin/void-machine setup
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

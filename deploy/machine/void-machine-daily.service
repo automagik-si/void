@@ -1,0 +1,7 @@
+[Unit]
+Description=Copy this Void, then bring its newest version
+ConditionPathExists=/home/workspace/void-data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/void-machine daily

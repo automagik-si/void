@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+hc --version; chromium --version; void-machine status
+curl -fsS -o /dev/null http://127.0.0.1:17777/health

@@ -1,0 +1,10 @@
+[Unit]
+Description=The kernel of this world
+
+[Service]
+ExecStart=%h/void/kernel/target/release/void-kernel serve --state-dir %h/void-data/state/world --port 17788 --node-id world --name World --steward owner
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target

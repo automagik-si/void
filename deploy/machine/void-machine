@@ -1,0 +1,284 @@
+#!/bin/bash
+# One machine with a whole Void in it: a space of one owner, or a world. The block beside this file puts it into an image.
+#
+#   void-machine status        what runs, at which address, how old the last copy is, and what waits for the owner
+#   void-machine update        brings the newest Void, and goes back to the one before when it does not start
+#   void-machine backup        makes an encrypted copy now; one is made every day
+#   void-machine key           shows the key that opens the copies. Keep it outside this machine: without it no copy opens
+#   void-machine restore FILE  puts a copy back; asks for its key
+#   void-machine world         turns a new machine into a world instead of a space
+#   void-machine invite "Name" person@example.org     in a world: prints a code that joins one space
+#
+# `setup` and `daily` are run by systemd. Everything that is somebody's lies in ~/void-data; nothing of it is in the image.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+umask 077
+
+me=workspace home=/home/workspace
+if [ "$(id -u)" = 0 ] && [ "${1:-}" != setup ]; then exec runuser -u "$me" -- env -C "$home" HOME="$home" USER="$me" LOGNAME="$me" "$0" "$@"; fi
+repo=$home/void data=$home/void-data conf=$home/.config/void/services.env copies=$home/void-copies
+key=$data/copies.key said=$data/said here=$(dirname "$(realpath "$0")")
+port=17777 kernel_port=17788
+XDG_RUNTIME_DIR=/run/user/$(id -u "$me")
+export XDG_RUNTIME_DIR PATH=$home/.bun/bin:$home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+die() { echo "$*" >&2; exit 1; }
+role() { [ -e "$data/world" ] && echo world || echo space; }
+units() { if [ "$(role)" = world ]; then echo void-world-kernel void-world; else echo arca-void-kernel arca-void-mcp; fi; }
+ctl() { systemctl --user "$@"; }
+setting() { sed -n "s/^$1=//p" "$conf" 2>/dev/null | tail -n 1; }
+# What the machine wants to tell its owner stays until it is no longer so.
+say() { mkdir -p "$said"; printf '%s\n' "$2" >"$said/$1"; }
+unsay() { rm -f "$said/$1"; }
+answers() { curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$port/health" 2>/dev/null; }
+# After five crashes systemd starts nothing more, not even a version that works, until it is told to forget them.
+again() { ctl reset-failed "$@" 2>/dev/null || true; ctl restart "$@"; }
+ready() { # up to a minute, or until it has given up
+    local i units
+    units=$(units)
+    for ((i = 0; i < 60; i++)); do
+        if answers; then return 0; fi
+        # shellcheck disable=SC2086
+        ! ctl is-failed -q $units || return 1
+        sleep 1
+    done
+    return 1
+}
+
+# Tells the console, which `service_logs` shows. Others can read it, so no key and no link that signs in.
+console() { printf 'void-machine: %s\n' "$@" >/dev/console; }
+
+setup() {
+    [ "$(id -u)" = 0 ] || die "systemd runs this as root"
+    local json login name address given
+    # The machine has an owner once somebody has signed it in to Tailscale. Until then there is nothing to open.
+    until json=$(tailscale status --json --peers=false 2>/dev/null) && [ "$(jq -r .BackendState <<<"$json")" = Running ] && [ -e /var/lib/arca-machine/signed-in ]; do sleep 3; done
+    login=$(jq -r 'if .Self.Tags then "" else .User[.Self.UserID | tostring].LoginName // "" end' <<<"$json")
+    name=$(jq -r '.User[.Self.UserID | tostring].DisplayName // ""' <<<"$json" | tr -cd '[:alnum:] .-' | cut -c1-60)
+    address=https://$(jq -r '.Self.DNSName | rtrimstr(".")' <<<"$json")
+    [[ $address =~ ^https://[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || { console "This network gives the machine no name. Turn on MagicDNS in Tailscale's admin console, then restart the machine."; exit 1; }
+    systemctl start "user@$(id -u "$me").service"
+    runuser -u "$me" -- env HOME="$home" USER="$me" "$0" settle "$address" "$login" "${name:-Owner}"
+    # Only this door stands in front of Void: it takes away what a caller says about themselves and writes who they are.
+    while ! given=$(timeout 20 tailscale serve --bg --yes "http://127.0.0.1:$port" 2>&1); do
+        console "The address does not open yet. Tailscale says: $(tr -d '\r' <<<"$given" | tr '\n' ' ' | cut -c1-400)"
+        sleep 60
+    done
+    if runuser -u "$me" -- "$0" ready; then console "This $(role) is ready at $address"; else console "This $(role) did not start. On the machine: void-machine status"; fi
+}
+
+# The settings, once per machine. Later starts change only the address, when the owner has renamed the machine.
+settle() {
+    local address=$1 login=$2 name=$3 old
+    mkdir -p "$data" "$(dirname "$conf")"
+    if [ ! -e "$conf" ]; then
+        cat >"$conf.new" <<S
+KERNEL_STATE_DIR=$data/state/kernel
+KERNEL_PORT=$kernel_port
+KERNEL_NODE_ID=space-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+KERNEL_NAME=My space
+KERNEL_STEWARD=owner
+REPO=$repo
+VOID_STATE_DIR=$data/state
+VOID_SPACES_DIR=$data/spaces
+VOID_BEINGS_DIR=$data/beings
+VOID_HOST=127.0.0.1
+VOID_PORT=$port
+VOID_HTTPS_PORT=0
+VOID_KERNEL_URL=http://127.0.0.1:$kernel_port
+VOID_EMPTY=1
+VOID_OWNER_NAME=$name
+VOID_OWNER_LOGIN=$login
+VOID_PUBLIC_ORIGIN=$address
+S
+        mv "$conf.new" "$conf"
+    fi
+    old=$(setting VOID_PUBLIC_ORIGIN)
+    if [ "$old" != "$address" ]; then
+        sed -i "s|^VOID_PUBLIC_ORIGIN=.*|VOID_PUBLIC_ORIGIN=$address|" "$conf"
+        say address "The address has changed from $old to $address. Sign-in must learn the new one before somebody can sign in. Its world learns it by itself."
+    else
+        unsay address
+    fi
+    [ -e "$key" ] || age-keygen -o "$key" 2>/dev/null
+    start
+}
+
+start() {
+    mkdir -p "$data/state" "$data/spaces" "$data/beings"
+    if [ "$(role)" = world ]; then
+        mkdir -p "$data/state/world" "$home/.config/systemd/user"
+        printf 'WORLD_ADDRESS=%s\nWORLD_KERNEL_URL=http://127.0.0.1:%s\nWORLD_KERNEL_TOKEN_FILE=%s\nWORLD_HOST=127.0.0.1\nWORLD_PORT=%s\n' \
+            "$(setting VOID_PUBLIC_ORIGIN)" "$kernel_port" "$data/state/world/void-kernel.token" "$port" >"$home/.config/void/world.env"
+        cp "$here"/void-world*.service "$home/.config/systemd/user/"
+        ctl daemon-reload
+        ctl enable -q void-world-kernel void-world
+    else
+        # Its world learns a new address from the space itself, the next time they speak. What is shared and joined stays.
+        local joined=$data/state/world.json now
+        now=$(setting VOID_PUBLIC_ORIGIN)
+        if [ -e "$joined" ] && [ "$(jq -r .address "$joined")" != "$now" ]; then
+            # shellcheck disable=SC2046
+            ctl stop $(units)
+            (umask 077; jq --arg now "$now" '.address = $now' "$joined" >"$joined.new")
+            mv "$joined.new" "$joined"
+        fi
+        "$repo/scripts/install-services.sh" --settings "$conf" >/dev/null
+    fi
+    # shellcheck disable=SC2046
+    again $(units)
+}
+
+world() {
+    [ "$(role)" = space ] || die "This is a world already."
+    [ ! -e "$data/state/oidc_owner.json" ] || die "This space has an owner. A world gets a machine of its own."
+    ctl disable -q --now arca-void-mcp arca-void-kernel
+    mkdir -p "$data"; touch "$data/world"
+    start; ready || die "The world did not start: journalctl --user -u void-world"
+    echo "This machine is a world now, at $(setting VOID_PUBLIC_ORIGIN)"
+}
+
+invite() {
+    [ "$(role)" = world ] || die "Only a world gives codes."
+    [ $# = 2 ] || die 'void-machine invite "Name" person@example.org'
+    # shellcheck source=/dev/null
+    set -a; . "$home/.config/void/world.env"; set +a
+    local code
+    code=$(bun "$repo/world/world.mjs" invite "$1" "$2")
+    again void-world # it reads the codes when it starts
+    ready || die "The world did not start again: journalctl --user -u void-world"
+    echo "$code"
+}
+
+# ---- new versions
+
+build() { # FOLDER: what Git does not hold. The page's own parts are fetched for the build and dropped after it.
+    (cd "$1" && bun install --frozen-lockfile --cwd bridge && cd web/app && bun install --frozen-lockfile && bun run build) || return 1
+    rm -rf "$1/web/app/node_modules"
+    [ -f "$1/web/matrix/dist/chat.js" ]
+}
+
+update() {
+    cd "$repo"
+    local now next kernel=kernel/target/release next_dir=$home/.void-next
+    now=$(git rev-parse HEAD)
+    git fetch -q
+    # The owner and their agents may change the code. Their changes are theirs: nothing here overwrites or merges them.
+    if [ -n "$(git status --porcelain)" ] || ! git merge-base --is-ancestor HEAD "$(git rev-parse '@{upstream}')"; then
+        say update "This Void has changes of its own, so a new version does not come by itself. Ask your agent to bring them together."; cat "$said/update"; return 0
+    fi
+    next=$(git rev-parse '@{upstream}')
+    [ "$now" != "$next" ] || { unsay update; echo "This is the newest Void."; return 0; }
+    if [ "$(git rev-parse "$next:kernel")" != "$(cat "$kernel/void-kernel.from")" ]; then
+        say update "A new version waits: it needs a new kernel, and no finished one is published yet. This Void stays as it is."; cat "$said/update"; return 0
+    fi
+    [ ! -e "$next_dir" ] || git worktree remove --force "$next_dir"
+    git worktree add -q --detach "$next_dir" "$next"
+    if ! build "$next_dir" >"$data/update.log" 2>&1; then
+        git worktree remove --force "$next_dir"
+        say update "A new version could not be built. This Void stays as it is. See $data/update.log"; cat "$said/update"; return 1
+    fi
+    # The folder keeps its name and place, because agents at work stand in it.
+    swap() { # COMMIT: takes the built parts of $next_dir and leaves the ones that were here in their place
+        git reset -q --hard "$1"
+        local part
+        for part in web/matrix/dist bridge/node_modules; do
+            mv "$part" "$next_dir/$part.was"; mv "$next_dir/$part" "$part"; mv "$next_dir/$part.was" "$next_dir/$part"
+        done
+    }
+    swap "$next"
+    # shellcheck disable=SC2046
+    again $(units | cut -d' ' -f2)
+    if ready; then
+        unsay update; echo "Void is new: $(git log -1 --format='%h %s')"
+    else
+        swap "$now"
+        # shellcheck disable=SC2046
+        again $(units | cut -d' ' -f2)
+        ready || true
+        say update "A new version did not start, so the one before it is back. It is tried again tomorrow."; cat "$said/update"
+        git worktree remove --force "$next_dir"; return 1
+    fi
+    git worktree remove --force "$next_dir"
+}
+
+# ---- copies
+
+backup() {
+    local file tmp
+    mkdir -p "$copies"
+    file=$copies/void-$(hostname)-$(date -u +%Y%m%dT%H%M%SZ).tar.age tmp=$(mktemp -d "$home/.void-copy.XXXXXX")
+    # Both programs stand still for the moment of the copy, so it is one moment of the space. Whoever is in it waits that long.
+    # shellcheck disable=SC2064,SC2046
+    trap "systemctl --user kill -s CONT --kill-whom=main $(units); rm -rf '$tmp'" EXIT
+    # shellcheck disable=SC2046
+    ctl kill -s STOP --kill-whom=main $(units)
+    cp -a "$data" "$tmp/void-data" || die "The copy failed. Is the disk full?"
+    # shellcheck disable=SC2046
+    ctl kill -s CONT --kill-whom=main $(units)
+    # The key does not travel inside what it opens.
+    rm -f "$tmp/void-data/copies.key" "$tmp/void-data/update.log"
+    cp "$conf" "$tmp/void-data/services.env"
+    tar -C "$tmp" -cf - void-data | age -e -r "$(age-keygen -y "$key")" -o "$file.part"
+    mv "$file.part" "$file"
+    echo "$file"
+    # The last seven stay here. The ones that were sent stay where they went.
+    find "$copies" -name 'void-*.tar.age' -printf '%f\n' | sort -r | tail -n +8 | while read -r old; do rm -f "$copies/$old"; done
+    send "$file"
+}
+
+# To another device of the same owner in their Tailscale network, whose name stands in ~/.config/void/copy-to. It needs no key and no service.
+send() {
+    local to
+    to=$(cat "$home/.config/void/copy-to" 2>/dev/null || true)
+    if [ -z "$to" ]; then say copy "The daily copy lies only in this machine. Name another device of yours that keeps it: echo DEVICE >~/.config/void/copy-to"; return 0; fi
+    if sudo tailscale file cp "$1" "$to:"; then unsay copy; date -u +%FT%TZ >"$copies/sent"; echo "Sent to $to"
+    else say copy "The last copy did not reach $to. It was sent last: $(cat "$copies/sent" 2>/dev/null || echo never)."; fi
+}
+
+restore() {
+    local file=${1:-} tmp secret before
+    [ -f "$file" ] || die "void-machine restore FILE"
+    file=$(realpath "$file")
+    if [ -t 0 ]; then printf 'The key of this copy (AGE-SECRET-KEY-…): ' >&2; read -rs secret; echo >&2; else read -r secret; fi
+    tmp=$(mktemp -d "$home/.void-restore.XXXXXX")
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" EXIT
+    age -d -i <(printf '%s\n' "$secret") "$file" | tar -C "$tmp" -xf - || die "This key does not open this copy, or the copy is broken. Nothing was changed."
+    [ -d "$tmp/void-data/state" ] || die "This is not a copy of a Void. Nothing was changed."
+    # shellcheck disable=SC2046
+    ctl stop $(units)
+    before=$data.before-$(date -u +%Y%m%dT%H%M%SZ)
+    cp "$key" "$tmp/void-data/copies.key"
+    mv "$data" "$before"; mv "$tmp/void-data" "$data"
+    # This machine keeps its own address and owner's login. The space's name and node come from the copy.
+    local line
+    for line in KERNEL_NODE_ID KERNEL_NAME VOID_OWNER_NAME; do
+        sed -i "s|^$line=.*|$(sed -n "s/^$line=.*/&/p" "$data/services.env" | sed 's/[&|\\]/\\&/g')|" "$conf"
+    done
+    if [ "$(sed -n 's/^VOID_PUBLIC_ORIGIN=//p' "$data/services.env")" != "$(setting VOID_PUBLIC_ORIGIN)" ]; then
+        say address "This space came from a copy and has a new address, $(setting VOID_PUBLIC_ORIGIN). Sign-in must learn it before somebody can sign in. Its world learns it by itself. The machine it came from must not run any more."
+    fi
+    rm "$data/services.env"
+    start; ready || die "It did not start. What was here before lies in $before"
+    echo "The copy is back. What was here before lies in $before"
+}
+
+status() {
+    local unit last
+    echo "This is a $(role): $(setting VOID_PUBLIC_ORIGIN)"
+    if answers; then echo "It answers."; else echo "It does not answer."; fi
+    for unit in $(units); do echo "  $unit: $(ctl is-active "$unit" || true)"; done
+    echo "Version: $(git -C "$repo" log -1 --format='%h, %cs')"
+    last=$(find "$copies" -name 'void-*.tar.age' -printf '%f\n' 2>/dev/null | sort | tail -n 1 || true)
+    echo "Last copy: ${last:-none}. Sent last: $(cat "$copies/sent" 2>/dev/null || echo never)"
+    [ ! -d "$said" ] || find "$said" -type f -exec cat {} +
+}
+
+case ${1:-} in
+setup | world | invite | build | update | backup | status | settle | ready) "$@" ;;
+restore) restore "${2:-}" ;;
+key) grep AGE-SECRET-KEY "$key" ;;
+daily) backup && update ;;
+*) sed -n '2,14p' "$0"; exit 2 ;;
+esac

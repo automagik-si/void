@@ -1,0 +1,14 @@
+[Unit]
+Description=The world: which spaces there are, and who may visit whom
+Wants=void-world-kernel.service
+After=void-world-kernel.service
+
+[Service]
+WorkingDirectory=%h/void
+EnvironmentFile=%h/.config/void/world.env
+ExecStart=%h/.bun/bin/bun %h/void/world/world.mjs
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target

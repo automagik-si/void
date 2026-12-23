@@ -185,6 +185,8 @@ To turn it off: `tailscale serve --https=7777 off`, take the lines out, run the 
 
 A Void on a machine of its own can have a public https address, set as `VOID_PUBLIC_ORIGIN`. Whoever signs in first owns it and its computer, so it opens to nobody until the person of `VOID_OWNER_LOGIN`, a Tailscale login, has signed in from a device of theirs. Only `tailscale serve` may stand in front of it, and `VOID_HOST` must stay 127.0.0.1. The agents' ways in stay on the computer.
 
+[`deploy/machine`](./deploy/machine/void-machine) makes such a machine: one image for a space or a world, with the kernel, the bridge, the page, `hc`, Claude Code (not signed in) and Chromium. Whoever signs the machine in to Tailscale is its owner. It makes its own secrets at the first start, opens at its Tailscale name, makes an encrypted copy of itself every night and brings new versions by itself; `void-machine` says the rest. `deploy/machine/make-block.sh` puts the checked-out commit into the image builder.
+
 ## Configuration (Environment Variables)
 
 | Variable | Default | Purpose |

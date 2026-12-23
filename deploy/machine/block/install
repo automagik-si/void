@@ -1,0 +1,35 @@
+# A whole Void: the code, its built page and kernel, hc, and Chromium for its web tabs. Nobody's data and no secret.
+# deploy/machine/make-block.sh puts three files beside this one: `version` (void_commit, void_kernel_sha256), the finished
+# `void-kernel`, and for what is not published yet `void.bundle`, which is used instead of the public repository.
+hc=0.1.23
+hc_sha256=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+source=https://github.com/automagik-si/void
+
+# shellcheck source=/dev/null
+. "/run/build/blocks/$block/version"
+
+packages chromium bubblewrap age fonts-liberation fonts-noto-color-emoji dbus-user-session
+
+file=$(fetch "https://releases.herdr.dev/core/$hc/herdr-core-linux-x86_64.tar.gz" "$hc_sha256")
+as_user tar -C "$home/.local/bin" --no-same-owner -xzf "$file" herdr-core
+as_user ln -s herdr-core "$home/.local/bin/hc"
+vendor "$home/.local/bin/herdr-core"
+
+from=$source; [ ! -e "/run/build/blocks/$block/void.bundle" ] || from=/run/build/blocks/$block/void.bundle
+as_user git clone -q --no-checkout "$from" void
+as_user git -C void remote set-url origin "$source"
+as_user git -C void checkout -q -B dev "$void_commit"
+as_user git -C void update-ref refs/remotes/origin/dev "$void_commit"
+as_user git -C void branch -q --set-upstream-to=origin/dev
+echo "$void_kernel_sha256  /run/build/blocks/$block/void-kernel" | sha256sum -c --quiet
+as_user mkdir -p void/kernel/target/release
+as_user install -m 0755 "/run/build/blocks/$block/void-kernel" void/kernel/target/release/void-kernel
+as_user git -C void rev-parse HEAD:kernel | as_user tee void/kernel/target/release/void-kernel.from
+as_user void/deploy/machine/void-machine build void
+rm -rf "$home/.bun/install"
+
+ln -s "$home/void/deploy/machine/void-machine" /usr/local/bin/void-machine
+install -m 0644 "$home"/void/deploy/machine/void-machine*.{service,timer} /etc/systemd/system/
+systemctl enable void-machine.service void-machine-daily.timer
+# Void runs without anybody signed in, from the start of the machine.
+install -d /var/lib/systemd/linger; touch "/var/lib/systemd/linger/$user"
