@@ -1,13 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+/** The list of who is here, at the top of the Void chat. */
+import { Avatar } from "./avatar";
 import type { Here } from "./here";
 import { go } from "./unit";
-
-/** A ship in this colour. Where nothing can be drawn in 3D it is a point in that colour. */
-function Ship({ color }: { color: string }) {
-  const pic = useRef<HTMLCanvasElement>(null), [flat, setFlat] = useState(false);
-  useEffect(() => { void window.VoidShips?.portrait(pic.current!, color).then((ok) => setFlat(!ok)); }, [color]);
-  return <canvas ref={pic} data-flat={flat || undefined} aria-hidden="true" />;
-}
 
 /** Opens the talk with somebody. On a phone that leaves this place. */
 export const talk = (aim: Here["aim"]) => go(aim!);
@@ -17,14 +11,9 @@ export function WhoIsHere({ who, calls, onCall }: { who: Here[]; calls: Here[]; 
   return (
     <ul className="rm-who" aria-label="Who is here">
       {who.map((w) => {
-        const inside = (
-          <>
-            {w.ship ? <Ship color={w.color || "#8a8f9e"} /> : <i aria-hidden="true">{w.name.match(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)?.slice(0, 2).join("")}</i>}
-            <span>{w.name}</span><small>{w.word}</small>
-          </>
-        );
+        const inside = <><Avatar {...w} /><span>{w.name}</span><small>{w.word}</small></>;
         return (
-          <li key={w.key} data-away={!w.here || undefined} style={{ "--who": w.color } as React.CSSProperties}>
+          <li key={w.key} data-away={!w.here || undefined}>
             {w.aim ? <button type="button" title={w.says || undefined} aria-label={`Talk to ${w.name}, ${[w.word, w.says].filter(Boolean).join(", ")}`} onClick={() => talk(w.aim)}>{inside}</button> : <div>{inside}</div>}
             {calls.some((c) => c.key === w.key) && <button type="button" className="rm-at" title={`Call ${w.name} here`} aria-label={`Call ${w.name} here`} onClick={() => onCall(w)}>@</button>}
           </li>

@@ -1,11 +1,13 @@
 /**
- * How much gets done. The thing `report` says it at a glance, by project, from the `work` of each day; `as_other` in its data
- * names the projects that shall stand in it as "Other", as when it is filmed or shown to somebody.
+ * How much gets done, and what to change today. The thing `report` says it at a glance, from what the plugin `history` brings;
+ * `as_other` in its data names the projects that shall stand in it as "Other", and `hide_money` takes every sum of money out of
+ * it, as when it is filmed or shown to somebody.
  *
  * Charts of what Void remembers of its single jobs: the thing `all-charts` stands them together under one switch, and every thing
  * of kind `chart` is one of them: its data says what it shows, so another chart is only data. Both kinds are private.
  */
 const text = { type: "string" };
+const SHOWS = ["work", "task", "run", "change", "number", "plan", "reading"];
 
 export default {
   id: "charts",
@@ -16,8 +18,8 @@ export default {
       label: "Report",
       private: true,
       face: "report.tsx",
-      actions: ["days"],
-      schema: { type: "object", required: ["shows"], properties: { title: text, shows: { type: "array" }, days: { enum: [1, 7, 30] }, as_other: { type: "array", items: text, description: "Projects that stand as Other." } } },
+      actions: ["days", "money"],
+      schema: { type: "object", required: ["shows"], properties: { title: text, shows: { type: "array" }, days: { enum: [1, 7, 30] }, as_other: { type: "array", items: text, description: "Projects that stand as Other." }, hide_money: { type: "boolean", description: "No sum of money stands on it." }, fits_phone: { type: "boolean", description: "On a phone its card is as wide as the others." } } },
     },
     charts: {
       label: "Charts",
@@ -44,7 +46,7 @@ export default {
     },
   },
   things: [
-    { id: "report", kind: "report", data: { title: "How much gets done", shows: ["work", "task", "run"], days: 1 } },
+    { id: "report", kind: "report", data: { title: "How much gets done", shows: SHOWS, days: 1, fits_phone: true } },
     { id: "all-charts", kind: "charts", data: { title: "Job by job", shows: ["chart", "run"], days: 7, who: { field: "who", names: { agent: "Your agents", copilot: "Your copilot" } } } },
     ...[
       { id: "chart-done", title: "Jobs finished", as: "number", add: "count", where: { who: "agent", state: "done" }, note: "by your agents" },
@@ -57,6 +59,11 @@ export default {
       { id: "chart-where", title: "Where the money went", as: "parts", field: "cost_usd", unit: "money", wide: true },
     ].map(({ id, ...data }, order) => ({ id, kind: "chart", data: { order, ...data } })),
   ],
-  /** The switch stays where the person left it. */
-  act: ({ name, args }) => (name === "days" && [1, 7, 30].includes(args.days) ? { days: args.days } : null),
+  /** The switches stay where the person left them. */
+  act: ({ name, args, owner }) => (name === "days" && [1, 7, 30].includes(args.days) ? { days: args.days } : name === "money" && owner && typeof args.hide === "boolean" ? { hide_money: args.hide } : null),
+  /** A report from before it said what to change learns to, and to stand on a phone. */
+  async keep({ things }) {
+    const { shows, fits_phone } = things.get("report")?.data ?? {};
+    if (Array.isArray(shows) && (SHOWS.some((kind) => !shows.includes(kind)) || fits_phone === undefined)) await things.change("report", { shows: [...new Set([...shows, ...SHOWS])], fits_phone: fits_phone ?? true });
+  },
 };

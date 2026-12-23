@@ -7,7 +7,8 @@
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, face: "file.tsx" } }), `things`
  *   ([{ id, kind, data }], made once), `live({ things, agents, terminals, previews })`, which answers { thingId: now },
  *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
- *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null,
+ *   `act({ name, args, thing, things, now, owner })`, which hears the actions its kinds declare, also from its own faces, and answers what
+ *   changes in that thing's data, or null; `say` in it are words for the copilot, as an answer on the card is,
  *   `acts` ({ kind: { action: (thing, now, args) => { data to lay over it, say?: words for who works on it }, { wrong } or null } }),
  *   which only the owner does, with a button of the page, and
  *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
@@ -160,9 +161,12 @@ export async function createPluginHost({
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) { if (spec.private) things.keepPrivate(kind); if (spec.ownersWords) things.keepForOwner(kind, spec.ownersWords); }
-    for (const p of bringing) if (p.act) for (const kind of Object.keys(p.kinds ?? {})) things.onAct(kind, async (name, args, thing) => {
-      const data = isEnabled(p.id) ? await p.act({ name, args, thing }) : null;
-      return data ? things.change(thing.id, data) : { ok: false, status: 400, error: "refused", message: "That did not work." };
+    for (const p of bringing) if (p.act) for (const kind of Object.keys(p.kinds ?? {})) things.onAct(kind, async (name, args, thing, human) => {
+      const out = isEnabled(p.id) ? await p.act({ name, args, thing, things, now: now(), owner: isOwner(human) }) : null;
+      if (!out) return { ok: false, status: 400, error: "refused", message: "That did not work." };
+      const { say, ...data } = out;
+      if (say) { const told = await things.tell(thing, say, human); if (!told?.ok) return told; } // nobody heard it: nothing changes
+      return things.change(thing.id, data);
     });
     for (const p of bringing) for (const [kind, acts] of Object.entries(p.acts ?? {})) for (const [name, run] of Object.entries(acts)) {
       things.onAct(kind, async (_name, args, thing, human) => {

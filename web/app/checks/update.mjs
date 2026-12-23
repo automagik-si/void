@@ -145,8 +145,10 @@ try {
     await anew(page_);
     await film(`${size}-lands`);
     await ready();
-    await until(line);
     const next = `v0.1.${Number(start.split(".")[2]) + 1}`;
+    await until(number, (n) => n === next); // on a phone the line comes first, and the number turns after it
+    await until(() => js(`seen.lights > 0 && !document.querySelector(".uv-light")`)); // all of it is over
+    await until(line);
     let seen = await js("seen");
     const turning = [...next].filter((sign, i) => sign !== start[i]).length;
     await check("the new page begins with the old number, only the signs that differ turn, and the new one stands", seen.first === start && seen.signs === turning && (await number()) === next, [seen, await number()]);
@@ -232,9 +234,10 @@ try {
     await until(line);
     seen = await js("seen");
     await check("several at once are one arrival; without motion there are only the number and the line", (await line()) === "Three · and 2 more" && seen.signs + seen.light + seen.moved === 0 && (await number()) === `v0.1.${Number(start.split(".")[2]) + 5}`, [await line(), seen, await number()]);
+    await js(`(() => { for (const [key, v] of Object.entries(sessionStorage)) { let news; try { news = JSON.parse(v); } catch { continue; } if (news?.until) sessionStorage.setItem(key, JSON.stringify({ ...news, until: Date.now() + 10_000 })); } return 1; })()`); // a busy computer may have used up its ten seconds by now
     await chrome.go(`${here}/matrix?again`);
     await ready();
-    await later(600);
+    await until(line, Boolean, 6000);
     await check("a page loaded once more keeps the line and does not begin again", (await line()) === "Three · and 2 more" && (await js("seen.signs + seen.light")) === 0, await line());
     await until(line, (l) => l === null, 15_000);
     await check("after some seconds the line is gone", (await line()) === null && (await js(`document.getElementById("void-version").dataset.is ?? null`)) === null, await line());

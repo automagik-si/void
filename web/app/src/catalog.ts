@@ -3,7 +3,6 @@ import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { shadcnComponentDefinitions as ui } from "@json-render/shadcn/catalog";
 import { z } from "zod";
-import { LAYOUT_LIMITS } from "./protocol";
 
 /** What only shows what it was given. A purpose's preview is made of these, and has no actions (preview.tsx). */
 const plain = {
@@ -40,6 +39,11 @@ export const catalog = defineCatalog(schema, {
       description: "Mission control: every machine of the human's Arca, live. Each is a planet with its virtual machines inside, rings for processor and memory, and what needs attention under its name. It reads and refreshes itself, so give it no numbers. Use it as the root of its own card, with a /place of w 1200 and a MachineDetail as its child.",
       example: {},
     },
+    Answer: {
+      props: z.object({ text: z.string() }),
+      description: "Words, charts and drawings as they are written in an answer (said.ts).",
+      example: { text: "Hello." },
+    },
     Thing: {
       props: z.object({ id: z.string() }),
       description: "A thing of Void's world, drawn by its own face. Use it as the root of its own card.",
@@ -64,28 +68,19 @@ export const catalog = defineCatalog(schema, {
   },
 });
 
-export const canvasPrompt = () =>
-  [
-    "## The canvas and the chat layout",
-    "Your reply is shown as markdown in a chat. Beside it is the canvas: an endless grid with coordinates, seen from the cockpit of a ship. x grows to the right, y grows down, 0,0 is home.",
-    "What you draw becomes a card standing at its own coordinates, and it stays there for good. Your ship flies there and its magnetic hand pulls the card open while the human watches. It leaves its dock only for what you do on the canvas, so every flight means something.",
-    "Draw when seeing helps more than reading: a plan, a comparison, a diagram, a choice, the state of some work. Otherwise just write.",
-    "The canvas fills the screen. The chat is one small panel on it that shows only the last exchange, so keep words short: a few sentences, and anything longer or worth keeping goes on a card.",
-    "Patch lines are hidden from the chat, so never mention them. Put them in your final reply, each on its own line.",
-    '- **Work that takes longer than a moment is built live:** `void_view({ op: "canvas_draw", params: { patches: [ ...the same patches as objects... ] } })` shows at once, in the middle of your work. Put the card down first with what is planned, then add each piece when it is ready (`/card`, then the new elements and the parent\'s `children`): your ship carries every piece to its place. The human should never wait in front of an empty canvas.',
-    '- `/root` starts a card, so send it first. Its value is the name of the card: short, and telling what it is, such as `launch-plan`, never `main`. The name of a card that exists draws that card again in its place, so use it to update one and a new name for anything new.',
-    '- `{"op":"add","path":"/title","value":"Launch plan"}` is the title people see on the map.',
-    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1800, normally 560). Add x and y only to choose the spot yourself; otherwise it opens in a free spot where the human is looking.',
-    '- `{"op":"add","path":"/card","value":"launch-plan"}` goes on with a card from before: the patches after it change that card.',
-    '- `{"op":"add","path":"/look","value":"launch-plan"}` flies the human to a card, or to `{"x":0,"y":0}`. When they ask about something that is on the canvas, take them there and answer.',
-    '- `{"op":"remove","path":"/cards/launch-plan"}` removes a card. Only when the human asks.',
-    '- What is on the canvas now: `void_view({ op: "canvas" })`.',
-    "- The human can ask you to change the layout, and you may change it yourself when content needs it: " +
-      Object.entries(LAYOUT_LIMITS).map(([k, l]) => `\`/layout/${k}\` (${l.about}, ${l.min}-${l.max}, normally ${l.start})`).join(", ") +
-      '. Example: `{"op":"replace","path":"/layout/chatWidth","value":1100}`',
-    "",
-    catalog.prompt({ mode: "inline", system: "You can generate UI on the canvas with the components below." }),
-  ].join("\n");
+/** All a copilot has to know to write on the canvas. said.ts reads it. Patch lines (protocol.ts) still work, and need not be known. */
+export const canvasPrompt = () => `## Your words stand on the canvas
+What you write in your reply appears on your human's canvas as you write it, in free space inside what they see. Write plain Markdown: no tool call, nothing to declare. Tables and \`\`\`mermaid diagrams work. Be as short as the answer allows. More, only when it helps:
+
+- \`::beside train\` on a line of its own, first: the answer stands beside the card or thing with that id.
+- \`![What it shows](/whole/path.png)\`: a picture or a short film (png, jpg, webp, mp4, webm).
+- \`[Book the 09:12](say:)\`: a button. Pressed, your human says its label to you. \`[Yes](say:Book the 09:12)\` says other words.
+- A \`chart\` block: one row a line, a name and its numbers, with commas. A first row without numbers names the columns.
+- A \`draw\` block: anything else you can program, in TSX. Either only JSX, with \`w\` (width in px), \`day\` and \`still\` (move nothing) at hand, or \`export default function Draw()\` with React's hooks, \`useView()\` for those three, and \`say("words")\` from a press. No imports, network, links or pictures from outside.
+- \`::card Launch plan\`: from this line to the end, or to \`::end\`, it is a card that stays, with that name. The same name again replaces it. \`::remove Launch plan\` takes it away, only when asked.
+
+If a block does not work, the rest stands and you get one line that says why.
+`;
 
 /** For the brief of a purpose's agent. bridge/purposes.mjs fills in `{{file}}`, where it draws, and `{{draw}}`, with which of its tools. */
 export function previewPrompt() {

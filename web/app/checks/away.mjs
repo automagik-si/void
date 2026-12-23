@@ -209,7 +209,7 @@ try {
   await phone.key("Enter", "Enter", "\r");
   await check("the copilot hears his name, and that he only asks", /\[Void · Bob, not the owner · asks, [^\]]+\]: Hello from Bob/.test(await until(() => read(sent), (t) => /from Bob/.test(t))), read(sent).slice(-300));
   const lines = (chrome, of) => js(chrome, `[...document.querySelectorAll(${JSON.stringify(of)})].map((e) => e.textContent)`);
-  const id = await js(phone, `window.VoidViewer().id`), chat = (chrome) => js(chrome, `document.querySelector("#cs-sky-chat").textContent`);
+  const id = await js(phone, `window.VoidViewer().id`), chat = (chrome) => js(chrome, `[...document.querySelectorAll("#cs-sky-chat, .ow:not(.ow-gone)")].map((e) => e.textContent).join(" ")`); // with Claude they stand on the canvas
   await view.talk({ action: "say", to: id, text: "Welcome, Bob." });
   await fetch(`${here}/api/copilot/message`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `void_session=${sid}` }, body: JSON.stringify({ text: "Only for Claude" }) });
   await view.talk({ action: "say", text: "Only for Ada" });

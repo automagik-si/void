@@ -14,6 +14,7 @@ import { Picker, type Choice } from "./picker";
 import { assign } from "./places";
 import { slopOf, small as phone, useSmall } from "./small";
 import { LeadWords } from "./lead";
+import { bringWords, Standing } from "./open-words";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
@@ -252,7 +253,7 @@ function TabRow({ tabs, at, small, onBack }: { tabs: Shown[]; at: string; small:
 
 function AgentWords({ agent, id, title }: { agent?: Agent; id: string; title: string }) {
   const log = useLog(id, agent?.news ?? "");
-  return <div className="ac un-talk"><Talk log={log} name={title} state={agent?.state} now={agent?.now} /></div>;
+  return <div className="ac un-talk"><Talk log={log} name={title} color={agent?.color} state={agent?.state} now={agent?.now} /></div>;
 }
 
 type Chat = NonNullable<Window["VoidChatState"]>;
@@ -278,7 +279,7 @@ function shownOf(aim: Aim, tabs: Tabs, chat: Chat, agents: Agent[], threads: Map
 
 /** Whom @ can mean: agents at work, then those that ended, then the others in this Void. */
 function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors: Actor[], cards: ReturnType<Parameters<typeof Unit>[0]["cards"]>): Choice[] {
-  const pick = (aim: Aim, more: Partial<Choice>): Choice => ({ key: keyOf(aim), name: "", note: "", ...more, choose: (rest) => { write(""); go(aim); if (rest) write([draftOf(keyOf(aim)), rest].filter(Boolean).join(" ")); } });
+  const pick = (aim: Aim, more: Partial<Choice>): Choice => ({ key: keyOf(aim), name: "", note: "", ...more, face: { name: more.name ?? "", color: more.color, ship: true, ...more.face }, choose: (rest) => { write(""); go(aim); if (rest) write([draftOf(keyOf(aim)), rest].filter(Boolean).join(" ")); } });
   const placed = assign(agents, cards).sort((a, b) => Number(Boolean(a.ended_at)) - Number(Boolean(b.ended_at)) || a.title.localeCompare(b.title));
   return [
     ...(at === keyOf(CLAUDE) ? [] : [pick(CLAUDE, { name: chat.name, color: chat.color })]),
@@ -287,9 +288,12 @@ function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors
       const one = pick({ to: "agent", id: a.id, title: a.title, ...(card && { card: { id: card.id, title: card.title } }) }, { name: a.title, color: a.color, note: a.leads ? `leads ${a.leads}` : ENDED[a.state] ?? "at work" });
       return { ...one, choose: (rest, ask) => { one.choose(rest, ask); if (card) window.VoidField?.show({ card: card.id }); } };
     }),
-    ...actors.filter((a) => !agents.some((g) => g.id === a.id) && a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent" })),
+    ...actors.filter((a) => !agents.some((g) => g.id === a.id) && a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent", face: { name: a.name, color: a.color, picture: a.picture, ship: a.kind !== "human" } })),
   ].filter((c) => c.name.toLowerCase().includes(query));
 }
+
+/** Claude's own terminal has the place of the words (copilot.js). */
+const useTerminalOn = () => useSyncExternalStore((f) => { const o = new MutationObserver(f); o.observe(document.body, { attributeFilter: ["class"] }); return () => o.disconnect(); }, () => document.body.classList.contains("chat-terminal"));
 
 /** The time, again each minute while `on`: an overseer that stays silent is away without any news. */
 function useMinute(on: boolean) {
@@ -299,13 +303,14 @@ function useMinute(on: boolean) {
 }
 
 /** Everything in the chat that changes with whom it is for. `claude` draws what was said with Claude, about a card or not. */
-export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card?: string) => React.ReactNode }) {
+export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card: string | undefined, hidden: boolean, onAway: (away: boolean) => void) => React.ReactNode }) {
   const { tabs, terms, room, seen, failed } = useUnit(), terminal = chat.guest ? undefined : terms[tabs.at];
   const { agents } = useAgents();
   const rooms = useRooms();
   const box = chat.host.parentElement;
-  const { small, inside } = useFold(box);
-  const aim = openOf(tabs), person = aim.to === "person" ? aim.id : null;
+  const { small, inside } = useFold(box), [away, setAway] = useState(false);
+  // Claude's words and those of agents stand on the canvas. A talk with a person, an admin's with Claude, too, is a small panel.
+  const aim = openOf(tabs), person = aim.to === "person" ? aim.id : null, words = !chat.guest && !person && !(chat.talk && aim.to === "claude");
   const all = allOf(tabs).filter((a) => (chat.guest ? a.to === "person" : !(chat.talk && a.to === "claude" && a.card))).map((a): Shown => {
     const shown = shownOf(a, tabs, chat, agents, rooms.threads), known = seen[shown.key];
     const state = a.to === "agent" && agents.find((g) => g.id === a.id)?.state;
@@ -321,10 +326,11 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   const about = !chat.talk && aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
   const now = useMinute(agents.some((a) => a.leads));
   const here = whoIsHere({ me: window.VoidViewer?.()?.id, actors: rooms.actors, agents, now,
-    copilot: chat.guest ? null : { name: chat.name, color: chat.color, connected: window.VoidCopilot?.get()?.status === "connected", busy: Boolean(chat.doing || chat.streaming), stuck: Boolean(chat.stuck) } });
+    copilot: chat.guest ? null : { id: window.VoidCopilot?.get()?.id, name: chat.name, color: chat.color, connected: window.VoidCopilot?.get()?.status === "connected", busy: Boolean(chat.doing || chat.streaming), stuck: Boolean(chat.stuck) } });
   const me = window.VoidViewer?.(), calls = callable({ here, actors: rooms.actors, me: me?.id, owner: me?.role === "owner" });
-  const ended = agents.filter((a) => !here.some((w) => w.key === `agent ${a.id}`)).map((a): Here => ({ key: `agent ${a.id}`, names: [a.title, a.id], name: a.title, color: a.color, word: "", says: "", here: true, aim: { to: "agent", id: a.id, title: a.title } }));
+  const ended = agents.filter((a) => !here.some((w) => w.key === `agent ${a.id}`)).map((a): Here => ({ key: `agent ${a.id}`, names: [a.title, a.id], name: a.title, color: a.color, ship: true, word: "", says: "", here: true, aim: { to: "agent", id: a.id, title: a.title } }));
   const known = [...here, ...calls.filter((w) => !here.includes(w)), ...ended];
+  const terminalOn = useTerminalOn();
   const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
 
   usePresses(find, agents);
@@ -354,6 +360,8 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   // The field is built again now and then (copilot.js): it says whom it is for, and has their words, each time.
   useLayoutEffect(() => {
     if (!box) return;
+    box.toggleAttribute("data-open-words", words && !narrow); // on a phone the chat is a page of its own, and they stand in it
+    box.toggleAttribute("data-away", words && !narrow && away && !small);
     box.dataset.to = chat.guest && aim.to !== "person" ? "nobody" : about ? "card" : chat.talk && aim.to === "agent" ? "watched" : aim.to;
     if (open?.color) box.style.setProperty("--who", open.color); else box.style.removeProperty("--who");
     chat.host.setAttribute("role", "tabpanel");
@@ -372,11 +380,13 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
       {aim.to === "claude" && chat.talk ? <RoomTalk words={rooms.threads.get(threadWith(chat.talk)) ?? []} quiet="Ask it something. It answers here, apart from what it talks about with its owner." />
-        : aim.to === "claude" ? claude(aim.card?.id)
-        : aim.to === "agent" && lead ? <LeadWords key={aim.id} agent={lead} />
-        : aim.to === "agent" ? <><AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />{chat.talk && <p className="ac-quiet">Only the owner writes to it. You can ask {chat.name}.</p>}</>
+        : aim.to === "claude" ? claude(aim.card?.id, small || Boolean(chat.guest) || Boolean(terminalOn), setAway)
+        : aim.to === "agent" ? <Standing of={tabs.at} beside={aim.card?.id ?? aim.id} writing={false} hidden={small || Boolean(terminal)} label={`What ${open?.name ?? aim.title} says`} stick onAway={setAway}>
+          {lead ? <LeadWords key={aim.id} agent={lead} /> : <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />}
+          {chat.talk && !lead && <p className="ac-quiet">Only the owner writes to it. You can ask {chat.name}.</p>}
+        </Standing>
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
-      <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
+      <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} onOpen={away ? bringWords : undefined} />
     </div>
     <Drawer words={said} open={inRoom} who={here} calls={calls} known={known} places={narrow ? <TabRow tabs={places} at={ROOM} small={!inRoom} onBack={leave} /> : undefined} />
     </>

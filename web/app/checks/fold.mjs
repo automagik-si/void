@@ -1,5 +1,5 @@
 /**
- * The chat gets small on a press outside and comes back when it is wanted, in a real Chrome: `bun web/app/checks/fold.mjs`,
+ * Claude's words on the canvas are put away by Escape and come back when they are wanted, in a real Chrome: `bun web/app/checks/fold.mjs`,
  * after `bun run build`. Without Chrome on this computer it says so and checks nothing. SHOTS=<folder> keeps pictures.
  */
 import { CHROME } from "./chrome.mjs";
@@ -13,7 +13,7 @@ const { chrome, open, until, push, say, close } = await openVoid({ messages: [{ 
 const { run, click, key, type } = chrome;
 const rest = () => Bun.sleep(300);
 const look = () => run(`(() => { const box = document.querySelector("#copilot-strip"), shown = (s) => Boolean(box.querySelector(s)?.checkVisibility()), r = box.getBoundingClientRect(), cam = VoidField.camera();
-  return { h: Math.round(r.height), bottom: Math.round(innerHeight - r.bottom), words: shown(".vc-chat"), line: shown(".cs-line") ? box.querySelector(".cs-line").innerText.trim() : null, more: Boolean(box.querySelector(".cs-line[data-more]")), field: shown("#cs-input"), draft: box.querySelector("#cs-input").value, cam: [cam.x, cam.y, cam.z].map((n) => Math.round(n * 100) / 100) }; })()`);
+  return { h: Math.round(r.height), bottom: Math.round(innerHeight - r.bottom), words: Boolean(document.querySelector(".ow:not(.ow-gone)")?.checkVisibility()), line: shown(".cs-line") ? box.querySelector(".cs-line").innerText.trim() : null, more: Boolean(box.querySelector(".cs-line[data-more]")), field: shown("#cs-input"), draft: box.querySelector("#cs-input").value, cam: [cam.x, cam.y, cam.z].map((n) => Math.round(n * 100) / 100) }; })()`);
 const middle = (sel) => run(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
 const press = async (sel) => { await click(...(await middle(sel))); await rest(); };
 const outside = async () => { await click(700, 200); await rest(); };
@@ -23,28 +23,31 @@ try {
   await open();
   const big = await look();
   await shot("open");
-  check("open, it shows the words and takes less than before: at most 24 parts of 100 of the height for them", big.words && !big.line && big.h <= 0.24 * 900 + 70, big);
+  check("the words stand on the canvas, and below is one line of at most 60 px", big.words && !big.line && big.h <= 60, big);
 
   await type("half a sen");
   await outside();
   let now = await look();
+  check("a press on the canvas leaves them: they are in nobody's way", now.words, now);
+  await key("Escape");
+  await rest();
+  now = await look();
   await shot("small");
-  check("a press outside leaves the line to write in and the start of the last words", !now.words && now.field && now.line === "All is well" && !now.more, now);
-  check("small, it is at most 100 px high, at the same foot", now.h <= 100 && now.bottom === big.bottom, now);
+  check("Escape leaves the line to write in and the start of the last words", !now.words && now.field && now.line === "All is well" && !now.more, now);
+  check("then it is at most 100 px high, at the same foot", now.h <= 100 && now.bottom === big.bottom, now);
   check("what was half written is still there", now.draft === "half a sen", now);
   check("the canvas did not move by itself", String(now.cam) === String(big.cam), [big.cam, now.cam]);
 
+  await press("#cs-input");
   await type("t");
   await rest();
   now = await look();
-  check("beginning to type opens it", now.words && now.draft === "half a sent", now);
+  check("who types goes on without them", !now.words && now.draft.length === 11, now);
+  await press(".cs-line");
+  check("a press on it brings them back", (await look()).words);
+
   await key("Escape");
   await rest();
-  check("Escape makes it small", !(await look()).words);
-  await press(".cs-line");
-  check("a press on it opens it", (await look()).words);
-
-  await outside();
   push({ type: "copilot_activity", activity: { state: "working", label: "Running cat /tmp/plan", steps: [], started_at: Date.now(), streaming_text: "" } });
   await until(async () => (await look()).line === "Working…", "that it works").catch(() => {});
   now = await look();
@@ -54,9 +57,10 @@ try {
   now = await look();
   check("and once it speaks, its latest words", now.line === "I read it now." && !now.words, now);
   await press(".cs-line");
-  const whole = await run(`document.querySelector("#copilot-strip").innerText`);
-  check("open, commands are behind Details, too", whole.includes("Working…") && !whole.includes("/tmp/plan"), whole);
-  await outside();
+  const whole = await run(`document.querySelector(".ow").innerText`);
+  check("on the canvas it says that it works, without any command", whole.includes("Working") && whole.includes("Stop") && !whole.includes("/tmp/plan"), whole);
+  await key("Escape");
+  await rest();
   push({ type: "copilot_activity", activity: { state: "idle", steps: [] } });
   say("copilot", "The plan is ready. It has three parts.\n\nThe first one is short.");
   await until(async () => (await look()).more, "the sign").catch(() => {});
@@ -70,18 +74,15 @@ try {
   await run(`dispatchEvent(new Event("blur")); document.querySelector("#cs-input").blur(); document.querySelector("#cs-input").focus(); dispatchEvent(new Event("focus"))`);
   await rest();
   check("coming back to the window is no reason to open", !(await look()).words);
-  await run(`document.querySelector("#cs-input").blur()`);
-  await run(`document.querySelector("#cs-input").focus()`);
-  await rest();
-  now = await look();
-  check("the line to write in opens it when it gets the keyboard, and then nothing more is new", now.words && !now.more, now);
-
-  await run(`document.querySelector("#btn-theme").click()`);
-  await press("#btn-theme");
-  check("the press still does its own thing", (await run(`document.querySelector("#btn-theme").textContent`)) === "Night" && !(await look()).words);
   await press(".cs-line");
-  await run(`document.querySelector(".vc-chat").dispatchEvent(new Event("x")); VoidChatState.asks.insertAdjacentHTML("beforeend", '<p id="yes">May I?</p>')`);
-  await outside();
+  now = await look();
+  check("a press on the line shows them, and then nothing more is new", now.words && !now.more, now);
+
+  await press("#btn-theme");
+  check("a press anywhere does its own thing, and the words stay", (await run(`document.querySelector("#btn-theme").textContent`)) === "Day" && (await look()).words);
+  await run(`VoidChatState.asks.insertAdjacentHTML("beforeend", '<p id="yes">May I?</p>')`);
+  await key("Escape");
+  await rest();
   check("what waits for the person's yes stays in sight", await run(`document.querySelector("#yes").checkVisibility()`));
   await run(`document.querySelector("#yes").remove()`);
 
@@ -90,7 +91,7 @@ try {
   check("it opens in a quick, calm movement", String(await moves()) === "180", await moves());
   await rest();
   await chrome.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await click(700, 200);
+  await key("Escape");
   await Bun.sleep(80);
   check("and without one for who wants none", !(await moves()).length && !(await look()).words);
 

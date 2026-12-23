@@ -41,6 +41,8 @@ a.walk({ x: 5, pose: "<b>" });
 const [seen] = await b.take();
 assert.deepEqual(Object.keys(seen).sort(), ["id", "pose", "type", "view", "x", "y"], "a guest hears where somebody is, and nothing else");
 assert.equal(seen.pose, "look");
+a.walk({ writes: true, text: "secret" });
+assert.deepEqual([await b.take(), await a.take()], [[{ type: "writes", id: "ada" }], []], "that somebody writes is told to the others, and nothing of what");
 console.log("2. only a new place is told, and only the place: ok");
 
 assert.equal(walkAs(ben, { client_id: "page-a", x: 1, y: 1, pose: "look", view: { x: 0, y: 0, w: 9 } }).status, 409, "nobody moves somebody else");

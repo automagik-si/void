@@ -1,0 +1,49 @@
+{
+ "_about": "The commit of worthit Void was tested with, and list prices per million tokens that this commit does not know yet. A price worthit has itself always goes first.",
+ "repository": "https://github.com/namastex888/worthit",
+ "commit": "e01f840561b31e3bf4d7a0c77c30ed048bc0201b",
+ "prices": {
+  "claude": {
+   "claude-opus-5-6": {
+    "in": 4,
+    "cache_read": 0.2,
+    "cache_write_5m": 5,
+    "cache_write_1h": 8,
+    "out": 20,
+    "context_1m": true
+   },
+   "claude-sonnet-5-6": {
+    "in": 2,
+    "cache_read": 0.1,
+    "cache_write_5m": 2.5,
+    "cache_write_1h": 4,
+    "out": 10,
+    "context_1m": true
+   }
+  },
+  "codex": {
+   "gpt-6.3-astra": {
+    "in": 8,
+    "cache_read": 0.4,
+    "cache_write": 10,
+    "out": 40,
+    "lc_in": 16,
+    "lc_cache_read": 0.8,
+    "lc_cache_write": 20,
+    "lc_out": 60
+   }
+  },
+  "google": {
+   "gemini-helium": {
+    "in": 1.5,
+    "cache_read": 0.075,
+    "out": 7.5
+   }
+  }
+ },
+ "_sources": {
+  "claude": "https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23",
+  "openai": "https://developers.openai.com/api/docs/pricing.md, read 2026-12-23",
+  "google": "https://ai.google.dev/gemini-api/docs/pricing, read 2026-12-23"
+ }
+}

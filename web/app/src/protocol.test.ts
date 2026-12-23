@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canvasPrompt, catalog } from "./catalog";
+import { canvasPrompt } from "./catalog";
 import { applyPatches, readReply, START, titleOf, looker } from "./protocol";
 
 const card = (id: string) => `{"op":"add","path":"/root","value":"${id}"}\n{"op":"add","path":"/elements/${id}","value":{"type":"Text","props":{"text":"hi"},"children":[]}}`;
@@ -102,10 +102,10 @@ test("layout follows the copilot within limits, and bad patches do nothing", () 
   expect(({} as Record<string, unknown>).hacked).toBeUndefined();
 });
 
-test("copilots are told about every component they can use", () => {
+test("what a copilot has to know is short", () => {
   const prompt = canvasPrompt();
-  for (const name of catalog.componentNames) expect(prompt).toContain(name);
-  expect(prompt).toContain("/layout/chatWidth");
+  for (const part of ["::beside", "(say:)", "`chart`", "`draw`", "::card", "::end", "::remove", "useView()"]) expect(prompt).toContain(part);
+  expect(prompt.length).toBeLessThan(2600);
 });
 
 test("a new card opens where the person looks, and where their page already drew it", () => {

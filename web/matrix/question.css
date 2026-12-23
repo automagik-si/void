@@ -1,0 +1,57 @@
+/* What the copilot's program asks (web/app/src/questions.tsx): one sheet like thin glass, in the colour of the ship that asks and stands on it. */
+.qn {
+  position: fixed; inset: 76px auto auto 50%; translate: -50% 0; box-sizing: border-box; width: min(468px, 100vw - 28px); max-height: calc(100dvh - 160px); margin: 0; padding: 20px 22px 18px;
+  display: grid; grid-template: "ship words" minmax(0, 1fr) "foot foot" auto "keys keys" auto / 52px minmax(0, 1fr); column-gap: 14px; overflow: visible;
+  border: 0; border-radius: 26px; color: var(--space-ink); font: 400 15px/1.42 "DM Sans", system-ui, sans-serif;
+  background: radial-gradient(120% 90% at 0 0, color-mix(in srgb, var(--asks) 24%, transparent), transparent 62%), color-mix(in srgb, color-mix(in srgb, var(--asks) 7%, var(--vc-panel)) 84%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3); backdrop-filter: blur(22px) saturate(1.3);
+  box-shadow: 0 26px 60px -26px color-mix(in srgb, var(--asks) 60%, #0009), 0 6px 22px -10px #0003;
+  transition: opacity .28s ease, translate .28s ease;
+}
+.qn:not(:popover-open) { display: none; }
+@starting-style { .qn:popover-open { opacity: 0; translate: -50% -10px; } }
+.qn:focus { outline: none; }
+.qn:focus-visible { box-shadow: 0 26px 60px -26px color-mix(in srgb, var(--asks) 60%, #0009), 0 0 0 5px color-mix(in srgb, var(--asks) 26%, transparent); }
+.qn-ship { grid-area: ship; position: relative; width: 60px; height: 60px; margin: -34px 0 0 -6px; }
+.qn-ship canvas { width: 100%; height: 100%; object-fit: contain; }
+.qn-ship[data-flat] canvas { display: none; }
+.qn-ship[data-flat]::before { content: ""; position: absolute; inset: 44px 17px -10px; width: 26px; height: 26px; border-radius: 50%; background: var(--asks); box-shadow: 0 0 22px 4px color-mix(in srgb, var(--asks) 55%, transparent); }
+.qn-words { grid-area: words; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.qn :is(p, h2) { margin: 0; }
+.qn-who { color: color-mix(in srgb, var(--asks) 45%, var(--space-ink)); font-weight: 600; font-size: 14px; }
+.qn-who span { color: var(--space-muted); font-weight: 400; }
+.qn h2 { margin: 2px 0 6px; font: 600 19px/1.28 "DM Sans", system-ui, sans-serif; text-wrap: balance; }
+.qn h2:not([data-open]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } /* a long sentence must not push the command out of sight */
+.qn-why, .qn-keys { color: var(--space-muted); font-size: 14px; }
+.qn-fold { appearance: none; margin: -4px 0 4px -8px; padding: 5px 8px; border: 0; border-radius: 9px; background: none; color: var(--space-accent); font: 500 14px/1.4 "DM Sans", system-ui, sans-serif; cursor: pointer; }
+.qn pre { margin: 2px 0 8px; padding: 8px 12px; overflow: auto; border-radius: 14px; background: color-mix(in srgb, var(--asks) 10%, var(--vc-page)); color: var(--space-ink); font: 400 13px/1.5 "IBM Plex Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; unicode-bidi: isolate; direction: ltr; }
+.qn pre[data-open] { max-height: 36dvh; } .qn pre span { color: var(--space-muted); }
+.qn-good { margin-top: 8px !important; color: #b3261e; font-weight: 600; }
+.qn-trouble { margin-top: 8px !important; font-weight: 500; }
+.qn-fold { text-align: left; }
+.qn footer { grid-area: foot; display: flex; gap: 10px; margin-top: 16px; }
+.qn footer button { appearance: none; flex: 1; text-wrap: balance; min-height: 46px; padding: 0 16px; border: 0; border-radius: 16px; background: color-mix(in srgb, var(--asks) 14%, var(--vc-panel)); color: var(--space-ink); font: 600 15px/1.2 "DM Sans", system-ui, sans-serif; cursor: pointer; transition: opacity .2s ease; animation: qn-ready 1s ease-in; }
+@keyframes qn-ready { from { opacity: .35; } } /* they count from when they are fully there */
+.qn footer [data-answer="allow"] { background: color-mix(in srgb, var(--asks) 46%, var(--vc-panel)); }
+.qn[data-good] footer [data-answer="allow"] { background: color-mix(in srgb, #d93a2f 16%, var(--vc-panel)); color: #a3221a; }
+.qn[data-good] footer [data-answer="deny"] { background: var(--space-ink); color: var(--vc-panel); }
+.qn footer [aria-disabled="true"] { opacity: .5; }
+.qn :is(button, pre):focus-visible { outline: var(--focus); outline-offset: 2px; }
+.qn-keys { grid-area: keys; margin-top: 10px !important; text-align: center; }
+:root:not([data-theme="day"]) .qn-good { color: #ff9d92; }
+:root:not([data-theme="day"]) .qn[data-good] footer [data-answer="allow"] { color: #ffb4aa; }
+
+/* A phone: at the thumb. While somebody writes it stands under the bar, away from the field over the keyboard. */
+@media (max-width: 780px), (max-height: 500px) and (pointer: coarse) {
+  .qn { inset: auto 4px calc(4px + env(safe-area-inset-bottom, 0px)); border-radius: 30px; translate: none; width: auto; max-width: 560px; max-height: calc(100dvh - 120px - env(safe-area-inset-top, 0px)); margin: 0 auto; padding: 18px 16px 14px; font-size: 16px; -webkit-backdrop-filter: none; backdrop-filter: none; background: radial-gradient(120% 90% at 0 0, color-mix(in srgb, var(--asks) 24%, transparent), transparent 62%), color-mix(in srgb, var(--asks) 7%, var(--vc-panel)); }
+  @starting-style { .qn:popover-open { translate: 0 14px; } }
+  .qn footer button { min-height: 56px; font-size: 17px; }
+  .qn-words { grid-column: 1 / -1; } .qn-ship { z-index: 1; } .qn :is(.qn-who, h2) { padding-left: 66px; } /* the command has the whole width */
+  .qn-fold { min-height: 44px; font-size: 15px; } .qn-keys { display: none; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn { inset: calc(58px + env(safe-area-inset-top, 0px)) 4px auto; max-height: calc(100dvh - 138px - env(safe-area-inset-top, 0px)); padding-block: 12px 10px; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn-ship { margin-top: -20px; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn footer { margin-top: 8px; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn footer button { min-height: 48px; }
+  body:has(:is(input, textarea, [contenteditable="true"]):focus) .qn h2:not([data-open]) { -webkit-line-clamp: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .qn { transition: none; } }

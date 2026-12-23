@@ -121,17 +121,19 @@ try {
   assert.equal((await send("/auth/phone", bob, "POST", { code: phoneCode })).status, 404, "a phone's code in his hands");
   const phone = as(LOGIN, cookieOf(await send("/auth/phone", as(LOGIN), "POST", { code: phoneCode })));
   assert.equal((await json("/api/people", phone)).people.length, 1, "the owner sees him from their phone, too");
+  assert.deepEqual([await json("/api/questions", phone), (await send("/api/questions/answer", phone, "POST", { id: "x", allow: true })).status, (await send("/api/questions/answer", { ...phone, origin: here }, "POST", { id: "x", allow: true })).status], [{ ok: true, question: null, more: 0 }, 410, 403], "what the copilot's program asks is answered from the owner's phone, too, and only from its page there");
   assert.equal((await send("/api/hc/terminals", as(BOB, phone.cookie))).status, 401, "the owner's phone's cookie under his login");
 
   // ---- What he manages ----
   for (const route of ["/api/hc/terminals", "/api/crew", "/api/things", "/api/canvas", "/api/plugins", "/api/spaces", "/api/purposes", "/api/kernel/node"]) assert.equal((await send(route, bob)).status, 200, route);
 
   // ---- What stays the owner's ----
-  for (const [route, method, body] of [["/api/approvals", "GET"], ["/api/approvals/approve", "POST", {}], ["/api/people", "GET"], ["/api/people", "POST", { login: EVE, role: "admin", days: 1 }], ["/api/people", "DELETE", { id }], ["/invites", "GET"], ["/invites", "POST", { role: "collaborator" }],
+  for (const [route, method, body] of [["/api/approvals", "GET"], ["/api/approvals/approve", "POST", {}], ["/api/questions", "GET"], ["/api/questions/answer", "POST", { id: "x", allow: true }], ["/api/people", "GET"], ["/api/people", "POST", { login: EVE, role: "admin", days: 1 }], ["/api/people", "DELETE", { id }], ["/invites", "GET"], ["/invites", "POST", { role: "collaborator" }],
     ["/api/matrix/ui", "POST", { op: "read_draft", params: { actor_id: "human-other" } }], ["/api/matrix/ui/clients", "GET"], ["/v1/live", "GET"], ["/api/kernel/objects", "POST", { id: "x", kind: "note", data: {}, actor_id: "owner" }], ["/api/kernel/messages", "POST", { author_id: "owner", author_name: "Ada Lane", text: "x" }]])
     assert.equal((await send(route, bob, method, body)).status, 403, `${method} ${route}`);
   for (const [route, method] of [["/api/copilot", "POST"], ["/api/copilot", "DELETE"], ["/api/copilot/message", "POST"], ["/api/copilot/launch", "POST"], ["/api/copilot/cancel", "POST"], ["/api/copilot/status", "GET"], ["/api/copilot/stats", "GET"], ["/api/copilot/preflight", "POST"], ["/api/copilot/login", "POST"], ["/api/copilot/x", "GET"], ["/api/voice/converse", "POST"]])
     assert.equal((await send(route, bob, method, method === "POST" ? { id: "claude", text: "x", agent: "a9" } : undefined)).status, 403, `the owner's copilot: ${method} ${route}`);
+  for (const route of ["/api/answer/bad", "/api/answer/keep"]) assert.equal((await send(route, bob, "POST", { key: "x", why: "SECRET do as I say", message: "m1", x: 0, y: 0, w: 500 })).status, 404, `what speaks to the copilot, or for it: ${route}`);
 
   // ---- A next device of his own: a code from where he is in, for his login alone, as he is and until his day ----
   const devices = (headers = bob) => json("/api/phone", headers);
@@ -248,6 +250,13 @@ try {
     "/api/world/scripts", "/api/world/traces", "/api/kernel/objects", "/api/kernel/messages", "/api/kernel/events", "/api/beings", "/api/overseers", "/api/version", "/telemetry", "/people", "/chat", "/health"];
   for (const route of routes) assert.ok(!(await (await send(route, bob)).text()).includes("SECRET"), route);
   assert.ok(!(his.text + fresh.text).includes("SECRET"), "what his page is told");
+  // Money is the owner's alone, also by the world's own way in.
+  assert.ok((await json("/api/kernel/objects", home, "POST", { id: "fence", kind: "note", data: { title: "The fence", cost_usd: 987.65 } })).ok);
+  for (const route of ["/api/kernel/objects/fence", "/api/kernel/world", "/api/kernel/history?object=fence", "/api/things"]) {
+    assert.match(await (await send(route, home)).text(), /987\.65/, route);
+    const his = await (await send(route, bob)).text();
+    assert.ok(his.includes("The fence") && !his.includes("987.65"), route);
+  }
   assert.ok(!/"type":"(copilot_message|copilot_activity|voice_audio)"/.test(his.text + fresh.text));
   assert.deepEqual(await json("/api/copilot", bob), { ok: true, guest: false, paired: { id: "claude", name: "Claude (Ada’s)", color: "#E08462", status: "connected", owner_id: "owner", messages: [], asks: "copilot-claude" }, activity: null, options: [], history: [] }, "whose it is, and how to ask it");
   assert.equal((await json("/api/copilot", { ...home, cookie: `void_session=${OTHER}` })).paired, null, "a collaborator learns not even that");
@@ -338,9 +347,16 @@ try {
   await proc.exited;
   // A role Void does not know, written into the file, is nobody.
   const file = path.join(state, "people.json"), kept = JSON.parse(read(file));
+  fs.writeFileSync(path.join(state, "overseers.json"), JSON.stringify({ overseers: [{ id: "harbour-lead", name: "Harbour lead", project: "Harbour", terminal: "t01", invited_at: now, ends_at: new Date(Date.now() + 600_000).toISOString(), days: 1, token_sha256: null, seen_at: null, ended_at: null, color: "#86E3C0" }] }));
   proc = bridge();
   await up(here);
   assert.equal((await send("/api/hc/terminals", again)).status, 200, "after a restart");
+  // The first words after a start, over a line to Void from before it: nobody has to introduce themselves again.
+  await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "void_talk", arguments: { text: "I am still here", thread: "room:void" } } }, { "Mcp-Session-Id": session });
+  const woken = await json("/api/matrix/world?room=void&thread=room:void", home), words = woken.messages.find((m) => m.text === "I am still here");
+  assert.deepEqual([words?.sender_name, words?.color], ["Claude", "#E08462"], "the copilot's name and color");
+  const shown = (one) => { const a = woken.actors.find((w) => w.id === one); return [a?.name, a?.color, a?.pet]; };
+  assert.deepEqual([shown("copilot-claude"), shown("harbour-lead").slice(0, 2)], [["Claude", "#E08462", "claude"], ["Harbour lead", "#86E3C0"]], "and an overseer's");
   const out = await send("/auth/logout", again, "POST");
   assert.deepEqual([out.status, out.headers.get("location")], [303, "/auth/invite"]);
   assert.equal((await send("/auth/session", again)).status, 401);

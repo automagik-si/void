@@ -9,7 +9,8 @@
 import { isOwner, manages } from "./roles.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { applyPatches, CARD_WIDTH, FAR_AWAY, freeSpot, readReply, START, titleOf } from "../web/app/src/protocol.ts";
+import { applyPatches, CARD_WIDTH, FAR_AWAY, freeSpot, START, titleOf } from "../web/app/src/protocol.ts";
+import { drawsOf } from "../web/app/src/said.ts";
 import { areaOf, headOf, PLACE, placesFor, QUEUE, roomIn, same, stack } from "../web/app/src/queue.ts";
 
 const MAX_CARDS = 400;
@@ -146,7 +147,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
 
   /** A finished reply: what it drew is kept. Returns what changed. */
   function apply(text, by = null) {
-    return put(readReply(String(text || "")).patches, by);
+    return put(drawsOf(String(text || "")), by);
   }
   function put(patches, by, done = true, fresh = {}) {
     if (!patches.length) return { changed: [], removed: [] };

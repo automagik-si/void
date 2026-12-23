@@ -63,7 +63,8 @@ try {
     t.rec("Stop", { last_assistant_message: "Found it." });
     t.text("m2", 1, " it.");
     assert.equal(t.turns.length, 1);
-    assert.equal(t.turns[0].response, `${patch}\nFound it.`);
+    assert.equal(t.turns[0].response, `Looking.\n${patch}\n\nFound it.`, "every block of the turn is kept");
+    assert.equal(t.turns[0].response.slice(t.turns[0].breaks[0]), "Found it.");
     assert.equal(t.turns[0].conversation_id, "s1");
     assert.equal(t.stream.getActivity().state, "idle", "a late line does not reopen the turn");
     assert.equal(t.typed.length, 0);
@@ -156,7 +157,7 @@ try {
     t.raw({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1" } });
     said("AgentMessage", "Done.");
     event({ type: "task_complete", last_agent_message: "Done." });
-    assert.deepEqual(t.turns.map((x) => [x.response, x.conversation_id]), [["Done.", "cx-1"]]);
+    assert.deepEqual(t.turns.map((x) => [x.response, x.conversation_id]), [["On it.\n\nDone.", "cx-1"]]);
   }
 
   // 10. Antigravity: no end of turn in its log, so the state from hc ends it with the last message
@@ -172,7 +173,7 @@ try {
     t.on.onStatus("done");
     await wait(760);
     assert.equal(t.typed.length, 0);
-    assert.deepEqual(t.turns.map((x) => x.response), ["All good."]);
+    assert.deepEqual(t.turns.map((x) => x.response), ["Looking.\n\nAll good."]);
     // Read again by a restarted bridge, after its state was already "done"
     t.raw({ type: "PLANNER_RESPONSE", step_index: 4, content: "Later." });
     await wait(760);
@@ -321,6 +322,8 @@ esac
       return JSON.parse(fs.readFileSync(settingsPath, "utf8")).hooks;
     };
     assert.equal(written({ program: COPILOT_PROGRAMS.claude, single: true }).SubagentStart, undefined);
+    assert.ok(written({}).PermissionRequest, "the copilot's questions are heard");
+    assert.equal(written({ program: COPILOT_PROGRAMS.claude, single: true }).PermissionRequest, undefined, "nobody else's");
     const [hook] = written({}).SubagentStart?.[0].hooks ?? [];
     assert.ok(hook, "the copilot's settings ask for it");
     const event = JSON.stringify({ hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "general-purpose" });

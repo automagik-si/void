@@ -77,11 +77,13 @@ import {
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
-import { isAside, shipFor, viewFor } from "./guest-view.mjs";
+import { isAside, moneyless, shipFor, viewFor } from "./guest-view.mjs";
 import { isOwner as ownsVoid, manages } from "./roles.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
+import { createAnswers } from "./answers.mjs";
+import { spoken } from "../web/app/src/said.ts";
 import { createCanvas } from "./canvas.mjs";
 import { createCrew } from "./crew.mjs";
 import { callsIn } from "../web/app/src/called.ts";
@@ -91,6 +93,7 @@ import { createTabs } from "./tabs.mjs";
 import { createEstimates, progressOf } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
+import { createQuestions } from "./questions.mjs";
 import { createAway } from "./away.mjs";
 import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
@@ -136,8 +139,25 @@ const copilotManager = createCopilotManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
   kernelUrl: KERNEL_URL,
-  onEvent: (evt) => broadcastMatrixEvent(evt),
-  onSay: (text, session) => canvas.apply(text, { id: session.id, name: session.name, color: session.color }),
+  onEvent: (evt) => {
+    if (evt.type === "copilot_state") showCopilot(evt.session);
+    if (evt.type === "copilot_activity" && evt.activity?.streaming_text) answers.hear(evt.activity.streaming_text, true); // its drawings are ready with its words
+    broadcastMatrixEvent(evt);
+  },
+  onSay(text, session, { own }) {
+    if (own) void answers.troubles(text).then((lines) => { if (lines.length) answerTrouble(lines.join("\n")); });
+    canvas.apply(text, { id: session.id, name: session.name, color: session.color });
+  },
+  onHook: (rec, terminal) => (rec ? questions.heard(rec, terminal) : questions.clear()),
+});
+const answerTrouble = (line) => copilotManager.tell("your answer", line);
+/** What stands in the copilot's answers besides words. Only its own replies are read for it. */
+const answers = createAnswers({
+  stateDir: STATE_DIR,
+  manages,
+  owns: ownsVoid,
+  said: (id) => copilotManager.getState()?.messages?.find((m) => m.id === id && m.from === "copilot")?.text ?? null,
+  draw: (lines) => { const s = copilotManager.getState(); return canvas.apply(lines, s && { id: s.id, name: s.name, color: s.color }); },
 });
 
 let pluginHost = null; // made below; the crew tells it what changed
@@ -174,6 +194,17 @@ const approvals = createApprovals({
   onEvent: (evt) => {
     broadcastMatrixEvent(evt);
     if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). ${evt.outcome === "approved" ? "If you asked for it, go on with what waited for it." : "If you asked for it, do not ask again unless they want it."}`);
+  },
+});
+// What the copilot's program asks in its terminal before it runs something. Only the owner answers, from their own page.
+const questions = createQuestions({
+  file: PRACTICE ? null : path.join(STATE_DIR, "questions.jsonl"),
+  onEvent: (evt) => broadcastMatrixEvent(evt),
+  onLate: () => {}, // nobody answered for a minute: telling the owner outside of Void (WhatsApp, a push to the phone) belongs here
+  whoIs: async (agent) => {
+    if (!agent) { const s = copilotManager.getState(); return s && { name: s.name, color: s.color }; }
+    const one = (await crew.list()).find((a) => a.id === agent);
+    return one && { name: one.title, color: one.color };
   },
 });
 // Void at its private address, for the owner's own devices and the people they invited.
@@ -248,10 +279,17 @@ const overseers = createOverseers({
       .map((m) => ({ id: m.id, at: new Date(m.ts).toISOString(), from: m.sender_name, from_id: m.sender_id, text: m.text })),
   },
 });
+/** Somebody of the crew is known by their name and in their color from the start, before their own line to Void is there. */
+function shows({ id, name, color, ...more }) {
+  const was = getActor(id);
+  if (was?.name !== name || was.color !== color || (more.leads && !was.leads)) upsertActor({ id, name, color, kind: "agent", ...(!was && { status: "" }), ...more });
+}
+function showCopilot(c) { if (c?.id) shows({ id: `copilot-${c.id}`, name: c.name, color: c.color, pet: c.id }); }
+showCopilot(copilotManager.getState());
 /** They can be called and written to as soon as they are invited, and no more once they are sent away. */
 function showOverseers() {
   const there = overseers.list();
-  for (const { id, name } of there) if (!getActor(id)?.leads) upsertActor({ id, name, kind: "agent", ...(!getActor(id) && { status: "" }), leads: true, ephemeral_mcp: true });
+  for (const { id, name, color } of there) shows({ id, name, color, leads: true, ephemeral_mcp: true });
   for (const a of listActors()) if (a.leads && !there.some((o) => o.id === a.id)) { upsertActor({ id: a.id, hc_id: null }); disconnectActorMcp(a.id); }
 }
 showOverseers();
@@ -1306,7 +1344,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
             voiceOut = { ok: false, error: "plugin_disabled: alexandria-voice.tts" };
           } else {
             const voicePlugin = pluginHost.get("alexandria-voice");
-            voiceOut = await voicePlugin.synthesizeSpeech(args.text || "", { voice: args.voice || null });
+            voiceOut = await voicePlugin.synthesizeSpeech(spoken(args.text || ""), { voice: args.voice || null });
             if (voiceOut.ok) {
               broadcastMatrixEvent({
                 type: "voice_audio",
@@ -2152,6 +2190,7 @@ if (process.argv.includes("--stdio")) {
             if (said.object && !left.object) return Response.json({ ok: false, error: "object_not_found" }, { status: 404, headers: corsHeaders });
             text = JSON.stringify(left);
           }
+          if (!isOwner) text = JSON.stringify(moneyless(JSON.parse(text))); // money is the owner's alone
           return new Response(text, { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         } catch (err) {
           return Response.json({ ok: false, error: "void_kernel_offline", detail: err?.message }, { status: 503, headers: corsHeaders });
@@ -2200,10 +2239,14 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname.startsWith("/api/canvas")) await things.load(); // which cards are private
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders, human });
       if (canvasResp) return canvasResp;
+      const answerResp = await answers.handleHttp(req, url, { human, onTrouble: answerTrouble });
+      if (answerResp) return answerResp;
       const thingResp = await things.handleHttp(req, url, { corsHeaders, human });
       if (thingResp) return thingResp;
       const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });
       if (approvalResp) return approvalResp;
+      const questionResp = await questions.handleHttp(req, url, { human, publicOrigin: PUBLIC_ORIGIN });
+      if (questionResp) return questionResp;
       const phoneResp = away.handleHttp(req, url, { human, corsHeaders }) || (await away.invitations(req, url, { human, corsHeaders }));
       if (phoneResp) return phoneResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));

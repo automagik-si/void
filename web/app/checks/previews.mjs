@@ -138,13 +138,13 @@ try {
   await chrome.send("Page.bringToFront"); // Void's own page loaded itself again, and a tab behind another draws nothing
   await check("which the card gives, too", (await until(async () => (await button("garden"))?.href, (h) => h === first.href)) === first.href, await button("garden"));
   made.stop(true);
-  await check("the button goes when nothing answers", await until(async () => (await js(`Boolean(document.querySelector('.va[data-id="garden"] .vt-top'))`)) && !(await button("garden"))), await button("garden"));
+  const none = async () => (await js(`Boolean(document.querySelector('.va[data-id="garden"] .vt-top'))`)) && !(await button("garden"));
+  await check("the button goes when nothing answers", await until(async () => (await none()) && (await later(1200), await none())), await button("garden")); // and stays away: a card that is only just drawn has none for a moment
   words = "Tulips";
   made = serve();
   fs.appendFileSync(transcript("a1"), says(`Preview: http://127.0.0.1:${made.port}/garden`));
   await check("at another port it has the same address", (await until(() => button("garden")))?.href === first.href, await button("garden"));
-  await tab.go(first.href);
-  await check("with what is there now", (await until(reads, (t) => t === "Tulips")) === "Tulips", await reads());
+  await check("with what is there now", (await until(async () => { await tab.go(first.href); await later(400); return reads(); }, (t) => t === "Tulips")) === "Tulips", await reads()); // looked at again, as one does, until Void has heard of the new port
 
   // ---- The agent ends, and the person is asked ----
   fs.appendFileSync(transcript("a1"), says("The garden is drawn.", "end_turn"));

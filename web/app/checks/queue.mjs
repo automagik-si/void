@@ -305,7 +305,7 @@ try {
 
   // ---- A press on a ship opens its agent's tab on the chat, as one on its card does ----
   const chat = () => js(`(() => { const box = document.querySelector("#copilot-strip"); return { open: box.querySelector("[role=tab][aria-selected=true]")?.title ?? null, small: box.classList.contains("small"), who: box.style.getPropertyValue("--who"), panel: Boolean(document.querySelector("dialog.cr-peek[open]")) }; })()`);
-  const makeSmall = async () => { const [x, y] = await js(`(() => { for (let y = innerHeight - 20; y > 0; y -= 20) for (let x = 20; x < innerWidth; x += 20) { const on = document.elementFromPoint(x, y); if (VoidField.field.contains(on) && !on.closest(".va, button")) return [x, y]; } })()`); await chrome.click(x, y); return until(async () => (await chat()).small); };
+  const makeSmall = async () => { const [x, y] = await js(`(() => { for (let y = innerHeight - 20; y > 0; y -= 20) for (let x = 20; x < innerWidth; x += 20) { const on = document.elementFromPoint(x, y); if (VoidField.field.contains(on) && !on.closest(".va, button")) return [x, y]; } })()`); await chrome.click(x, y); await chrome.key("Escape"); return until(async () => (await chat()).small); };
   const pressShip = async (id, what = ".fl-ship.out") => {
     const at = await middle(`${what}[aria-label^="At ${id}"]`);
     if (!(await js(`Boolean(document.elementFromPoint(${at})?.closest('[aria-label^="At ${id}"]'))`))) return { hidden: at };

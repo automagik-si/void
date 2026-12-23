@@ -120,9 +120,9 @@ describe("the crew card", () => {
     expect(brief(true)[3]).toEqual(["agent", "Yes, it is ready.", undefined]);
     const view = (more: object) => renderToStaticMarkup(createElement(ChatView, { name: "Ada", log, ...more }));
     const html = view({ state: "working", now: "I am checking the button." });
-    for (const part of ["Claude gave it new work", "Is it &lt;ready&gt;?", "Almost.", "delivered", "on its way", "I am checking the button<"]) expect(html).toContain(part);
+    for (const part of ["Claude gave it new work", "Is it &lt;ready&gt;?", "Almost.", "delivered", "on its way", "I am checking the button."]) expect(html).toContain(part);
     for (const part of ["technical brief", "Run the tests", "narration"]) expect(html).not.toContain(part);
-    expect(view({ state: "done" })).not.toContain("ac-typing");
+    expect(view({ state: "done" })).not.toContain("av-busy");
     // A long answer is folded, without its code and with files by name.
     const long = { entries: [heard(1, "you", "how?"), say(2, "In a/b/c/page.tsx.\n\n```\nsecretcode()\n```\n" + "word ".repeat(200))], waiting: [] };
     const folded = renderToStaticMarkup(createElement(ChatView, { name: "Ada", log: long }));

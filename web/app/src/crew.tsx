@@ -242,7 +242,7 @@ export function PeekView({ ship, onClose, controls, log = empty, work = false }:
             <button type="button" className="cr-deep" aria-pressed={deep} onClick={() => setDeep(!deep)}>Show what it does</button>
             {deep && ship.steps.length > 0 && <details><summary>{ship.count}</summary><Steps ship={ship} /></details>}
             {deep && <Stream ship={ship} log={log} />}
-            {!deep && <div className="cr-chat"><ChatView name={ship.name} log={log} state={ship.state} now={ship.now} /></div>}
+            {!deep && <div className="cr-chat"><ChatView name={ship.name} color={ship.color} log={log} state={ship.state} now={ship.now} /></div>}
             <button type="button" className="cr-talk" onClick={() => { onClose(); window.VoidUnit?.go({ to: "agent", id: ship.id, title: ship.name }); }}>Talk to it</button>
           </>
         )}

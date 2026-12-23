@@ -74,6 +74,7 @@ export function createCopilotStream({
   onTerminal = () => {},
   onHumanPrompt = () => {},
   onLogOffset = () => {},
+  onHook = () => {}, // every record of Claude Code's hooks with its terminal, subagents' too; null: the program is gone
   terminalFactory = createCopilotTerminal,
 } = {}) {
   let active = null; // the launch config plus { conversationId, terminal, saidViaMcp, deltaTimer }
@@ -92,6 +93,7 @@ export function createCopilotStream({
       started_at: null,
       updated_at: Date.now(),
       streaming_text: "",
+      breaks: [], // where each block of text after the first begins
       steps: [],
       usage: null,
       turn_count: 0,
@@ -103,6 +105,7 @@ export function createCopilotStream({
     if (!activity) return null;
     return {
       ...activity,
+      breaks: [...activity.breaks],
       steps: activity.steps.map((s) => ({ ...s })),
       usage: activity.usage ? { ...activity.usage } : null,
     };
@@ -164,6 +167,7 @@ export function createCopilotStream({
     activity.tool_name = null;
     activity.started_at = Date.now();
     activity.streaming_text = "";
+    activity.breaks = [];
     activity.last_error = null;
     activity.steps = [{
       id: `think_${Date.now().toString(36)}`,
@@ -245,7 +249,10 @@ export function createCopilotStream({
         needsImmediate = true;
       } else if (a.kind === "text_break") {
         // A new block of text after a tool call is a new paragraph.
-        if (activity.streaming_text) activity.streaming_text = `${activity.streaming_text.trimEnd()}\n\n`;
+        if (activity.streaming_text.trim()) {
+          activity.streaming_text = `${activity.streaming_text.trimEnd()}\n\n`;
+          activity.breaks.push(activity.streaming_text.length);
+        }
       } else if (a.kind === "text_delta") {
         finishOpenThinking();
         activity.state = "working";
@@ -272,10 +279,9 @@ export function createCopilotStream({
           activity.conversation_id = a.conversation_id;
         }
         if (a.usage) activity.usage = a.usage;
-        const said = a.response || activity.streaming_text || "";
-        // The final response holds only the last block. Keep what was drawn on the canvas before it.
-        const drawn = activity.streaming_text.split("\n").filter((l) => /^\s*\{"op":/.test(l) && !said.includes(l.trim()));
-        const finalResponse = [...drawn, said].join("\n").trim();
+        // Every block of the turn is kept. The program's own word for the last one counts, also when none of it was streamed.
+        const { breaks } = activity, last = breaks.at(-1) ?? 0, before = activity.streaming_text.slice(0, last), said = (a.response || activity.streaming_text.slice(last)).trim();
+        const finalResponse = `${before}${said}`.trim(), finalBreaks = said ? breaks : breaks.slice(0, -1);
         const usedMcp = Boolean(active?.saidViaMcp);
         activity.turn_count = (activity.turn_count || 0) + 1;
         activity.state = a.status === "error" ? "error" : "idle";
@@ -285,6 +291,7 @@ export function createCopilotStream({
         activity.tool_name = null;
         activity.last_error = a.status === "error" ? (a.error || "Turn failed") : null;
         activity.streaming_text = "";
+        activity.breaks = [];
         needsImmediate = true;
 
         // Emit state idle first, then let copilotManager promote response if void_talk wasn't used
@@ -294,6 +301,7 @@ export function createCopilotStream({
           conversation_id: activity.conversation_id,
           status: a.status,
           response: finalResponse,
+          breaks: finalBreaks,
           said_via_mcp: usedMcp,
           error: a.error || null,
           usage: activity.usage,
@@ -371,6 +379,7 @@ export function createCopilotStream({
 
     function onRecord(rec) {
       if (active !== session) return;
+      if (rec.hook_event_name) onHook(rec, session.terminal);
       const promptId = reader.turnOf(rec);
       for (const action of reader.read(rec)) {
         if (action.kind !== "init") pickedUp();
@@ -428,6 +437,7 @@ export function createCopilotStream({
       onOpen: ({ hc_id }) => { if (active === session) onTerminal({ copilot_id: session.copilotId, hc_id }); },
       onGone: () => {
         if (active !== session) return;
+        onHook(null);
         pickedUp();
         if (working()) finish({ kind: "result", status: "error", response: "", error: "The terminal was closed" });
         onTerminal({ copilot_id: session.copilotId, hc_id: null });
@@ -527,6 +537,7 @@ export function createCopilotStream({
     active = null;
     activity = null;
     if (!terminal) return;
+    onHook(null);
     terminal.close();
     if (deferMs > 0) setTimeout(() => terminal.close({ kill: true }), deferMs);
     else terminal.close({ kill: true });

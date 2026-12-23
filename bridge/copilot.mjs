@@ -143,6 +143,7 @@ export function createCopilotManager({
   kernelUrl,
   onEvent = () => {},
   onSay = () => {}, // every finished reply, with what it draws on the canvas
+  onHook = () => {},
   streamFactory = createCopilotStream,
   preflightOverride = null,
 }) {
@@ -151,6 +152,7 @@ export function createCopilotManager({
   const historyFile = path.join(stateDir, "copilot-history.json");
 
   const stream = streamFactory({
+    onHook,
     onActivity(activity) {
       onEvent({ type: "copilot_activity", activity });
     },
@@ -189,7 +191,7 @@ export function createCopilotManager({
         });
       }
     },
-    onTurnComplete({ copilot_id, conversation_id, status, response, said_via_mcp }) {
+    onTurnComplete({ copilot_id, conversation_id, status, response, breaks, said_via_mcp }) {
       const cur = readState();
       if (!cur || cur.id !== copilot_id) return;
       if (conversation_id && cur.conversation_id !== conversation_id) {
@@ -197,7 +199,7 @@ export function createCopilotManager({
         writeState(cur);
       }
       if (status === "ok" && response && !said_via_mcp) {
-        recordCopilotSay(response, copilot_id);
+        recordCopilotSay(response, copilot_id, { breaks });
       }
     },
     onTerminal({ copilot_id, hc_id }) {
@@ -680,7 +682,8 @@ export function createCopilotManager({
     return cur;
   }
 
-  function recordCopilotSay(text, rawActorId = null, { fromMcp = false } = {}) {
+  /** `breaks`: where each block of a turn after the first begins in the text. */
+  function recordCopilotSay(text, rawActorId = null, { fromMcp = false, breaks = [] } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     if (rawActorId && !matchesActor(cur, rawActorId)) {
@@ -694,13 +697,14 @@ export function createCopilotManager({
       from: "copilot",
       author: cur.name,
       text: clean,
+      ...(breaks.length && { breaks }),
       ts: new Date().toISOString(),
     };
     cur.status = "connected";
     cur.connected_at ||= msg.ts;
     cur.messages = [...(cur.messages || []), msg].slice(-60);
     writeState(cur);
-    try { onSay(clean, cur); } catch (err) { console.error(`canvas: ${err.message}`); } // the words must still arrive
+    try { onSay(clean, cur, { own: !fromMcp }); } catch (err) { console.error(`canvas: ${err.message}`); } // the words must still arrive
     onEvent({ type: "copilot_message", message: msg, session: cur });
     return { ok: true, message: msg, session: cur };
   }

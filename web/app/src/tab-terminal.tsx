@@ -39,8 +39,8 @@ export function TabTerminal({ place, name, title, agent, onBack }: { place: HTML
   useEffect(() => { if (screen && (log.entries.length || log.waiting.length || log.note)) void screen.print(printed(log, agent, screen.cols)); }, [screen, log, agent]);
   return createPortal(
     <div className="cs-term" data-watched={watched || undefined}>
-      <button type="button" className="cs-term-back" title="Back to the chat" onClick={onBack}>Chat</button>
+      <button type="button" className="cs-term-back" title="Back to the canvas" onClick={onBack}>Back</button>
       <div ref={mount} className="cs-term-mount" />
-      {watched && <p className="cs-term-note">You can only watch here. To write to it, press Chat.</p>}
+      {watched && <p className="cs-term-note">You can only watch here. To write to it, press Back.</p>}
     </div>, place);
 }

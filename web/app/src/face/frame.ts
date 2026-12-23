@@ -424,6 +424,7 @@ addEventListener("message", (e) => {
   if (e.source === page && m.t === "show") {
     for (const [name, value] of Object.entries(m.vars ?? {})) document.documentElement.style.setProperty(name, String(value));
     said = m.state;
+    document.body.classList.toggle("drawing", (said?.me as { kind?: string } | undefined)?.kind === "drawing");
     clearInterval(hello);
     const last = next ?? shown;
     if (typeof m.code === "string" && (m.face !== last?.face || last?.dead)) return start(String(m.face), m.code, String(m.trouble ?? ""));

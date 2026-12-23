@@ -27,8 +27,8 @@ const { chrome, open, until, push, say, sent, close, me } = await openVoid({ ans
 const { run, click, key, type } = chrome;
 const rest = async () => { await Bun.sleep(200); await until(() => run(`!document.querySelector("#copilot-strip").getAnimations().some((a) => a.effect.getTiming().duration === 180)`), "the end of the movement"); await Bun.sleep(120); };
 const look = () => run(`(() => { const box = document.querySelector("#copilot-strip"), r = box.getBoundingClientRect(), text = (s) => box.querySelector(s)?.innerText.trim() ?? null;
-  return { tabs: [...box.querySelectorAll("[role=tab]")].map((t) => t.innerText.trim().replace(/^✓\\s*/, "")), open: text("[role=tab][aria-selected=true] span"), signs: [...box.querySelectorAll("[role=tab] i")].map((i) => i.dataset.sign ?? ""),
-    words: text(".vc-chat"), place: box.querySelector("#cs-input").placeholder, draft: box.querySelector("#cs-input").value, small: box.classList.contains("small"), line: text(".cs-line"), foot: [r.x, r.width, Math.round(innerHeight - r.bottom)], ground: getComputedStyle(box).backgroundColor }; })()`);
+  return { tabs: [...box.querySelectorAll("[role=tab]")].map((t) => t.title), open: text("[role=tab][aria-selected=true] span"), signs: [...box.querySelectorAll("[role=tab] i")].map((i) => i.dataset.sign ?? ""),
+    words: document.querySelector(".ow:not(.ow-gone)")?.innerText ?? "", place: box.querySelector("#cs-input").placeholder, draft: box.querySelector("#cs-input").value, small: box.classList.contains("small"), line: text(".cs-line"), foot: [r.x, r.width, Math.round(innerHeight - r.bottom)], ground: getComputedStyle(box).backgroundColor }; })()`);
 const spot = (sel) => run(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
 const press = async (sel) => { await click(...(await spot(sel))); await rest(); };
 const card = async (id) => { await click(...(await spot(`.va[data-id="${id}"] .va-title`))); await rest(); };
@@ -49,7 +49,7 @@ try {
   await shot("tab");
   same("a press on a card opens its agent's tab behind Claude's", [now.tabs, now.open], [["Claude", "Sign-in"], "Sign-in"]);
   check("with that conversation, and the field says whom it is for", now.words.includes("I am drawing the form.") && now.place === "Talk to Sign-in…" && now.draft === "", now);
-  same("the chat stays where it is", now.foot, plain.foot);
+  same("the line stays where it is", now.foot, plain.foot);
   check("and takes the agent's colour", now.ground !== plain.ground, now.ground);
   same("its card answers once, in that colour", await run("pulses"), [["sign-in", `2px solid ${COLORS[0]}`, 520]]);
 
@@ -62,14 +62,15 @@ try {
   now = await look();
   same("a card that has a tab goes to it, with the words that wait there", [now.tabs.length, now.open, now.draft], [3, "Sign-in", "make it blue"]);
 
-  await click(700, 640);
+  await key("Escape");
   await rest();
   now = await look();
-  check("a press outside makes it small, in the same colour, with that agent's last words", now.small && now.line === "I am drawing the form." && now.ground !== plain.ground, now);
+  check("Escape puts the words away, and the line has the same colour, with that agent's last words", now.small && now.line === "I am drawing the form." && now.ground !== plain.ground, now);
   await card("colours");
   now = await look();
   check("a press on a card opens it there", !now.small && now.open === "Colours", now);
 
+  await card("sign-in");
   await press(`${tab(2)} .un-close`);
   now = await look();
   same("× closes a tab", [now.tabs, now.open], [["Claude", "Colours"], "Colours"]);
@@ -174,7 +175,7 @@ try {
 
   // ---- Other ways in ----
   await run(`document.activeElement.blur()`);
-  await click(700, 640); await rest();
+  await click(700, (await run(`document.querySelector("#copilot-strip").getBoundingClientRect().top`)) - 12); await rest();
   await key("/", "Slash", "/"); await rest();
   now = await look();
   same("/ goes to the chat from anywhere", [now.small, await run(`document.activeElement.id`), now.draft], [false, "cs-input", ""]);

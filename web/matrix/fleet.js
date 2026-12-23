@@ -120,14 +120,20 @@
 
   // ---- What a ship looks like: small pictures of the one model, made once each by the renderer of portrait.js ----
   const studio = import("/matrix/portrait.js").catch(() => null); // no 3D here: a patch of its colour stands in
-  function picture(parent) {
+  function pane(parent) {
     const c = el("canvas", "fl-pic", parent);
     c.width = c.height = CELL;
     return c;
   }
-  async function dress(s) {
+  const sheets = new Map(); // color -> its pictures, drawn once for whoever shows them
+  async function sheetOf(color) {
     const made = await studio;
-    try { s.sheet = made.poses(s.color, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
+    if (!sheets.has(color)) sheets.set(color, made.poses(color, TURNS, CELL));
+    return sheets.get(color);
+  }
+  async function dress(s) {
+    const { color } = s;
+    try { const sheet = await sheetOf(color); if (s.color !== color) return; s.sheet = sheet; } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
     s.shown = "";
     faces(s);
     rests(s.rest, s.sheet);
@@ -139,9 +145,14 @@
   }
   /** Draws a ship in this colour, for a part of the page that has one standing somewhere else. `aside`: turned to the chat. False: no 3D here. */
   async function portrait(c, color, aside) {
-    const made = await studio;
     c.width = c.height = CELL;
-    try { rests(c, made.poses(color, TURNS, CELL), aside ? ASIDE_TURN : AHEAD); return true; } catch { return false; }
+    try { rests(c, await sheetOf(color), aside ? ASIDE_TURN : AHEAD); return true; } catch { return false; }
+  }
+  const pictures = new Map(); // color -> the address of the one picture, for a log of many lines
+  /** The same as an address for images. Null: no 3D here. */
+  function picture(color) {
+    if (!pictures.has(color)) { const c = document.createElement("canvas"); pictures.set(color, portrait(c, color).then((ok) => (ok ? c.toDataURL() : null))); }
+    return pictures.get(color);
   }
   const faces = (s) => show(s, s.a.called ? ASIDE_TURN : AHEAD, 0);
   function show(s, turn, row) {
@@ -154,7 +165,7 @@
 
   function build(a) {
     const berth = el("button", "fl-berth", berths), rig = el("div", "fl-rig", layer), ray = drawing(rig), node = el("button", "fl-ship", rig);
-    const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, stood: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
+    const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: pane(berth), pic: pane(node), seen: null, mood: "", heard: "", alive: 0, spot: null, stood: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
     for (const n of [berth, node]) el("i", "fl-mark", n);
     s.word = el("span", "fl-word", node);
     // Its tab on the chat, as a press on its card does. Where no chat takes it, its panel.
@@ -561,5 +572,5 @@
     if (document.hidden) for (const s of ships.values()) if (s.trip) settle(s, true);
     for (const lift of lifts.values()) sway(lift);
   });
-  window.VoidShips = { tell, portrait };
+  window.VoidShips = { tell, portrait, picture };
 })();

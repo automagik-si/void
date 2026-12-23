@@ -2,7 +2,7 @@
  * A copilot reply is markdown that may carry json-render patch lines (RFC 6902, one per line).
  *   /root                          starts a card on the canvas, or draws the card of that name again, in its place
  *   /elements/…, /state/…          fill the current card
- *   /title, /place                 name it, or choose where it goes: {x, y, w} in canvas coordinates
+ *   /title, /place                 name it, or choose where it goes: {x, y, w} in canvas coordinates, or {beside} another card
  *   /card                          go on with a card drawn earlier
  *   /cards/<name>                  remove one card
  *   /look                          fly there: a card's name, or {x, y}
@@ -172,6 +172,8 @@ export function applyPatches(screen: Screen, patches: SpecStreamLine[], avoid: B
       const v = (patch.value ?? {}) as Record<string, unknown>;
       const w = place(v.w), x = place(v.x), y = place(v.y);
       if (w !== null) card.w = Math.min(CARD_WIDTH.max, Math.max(CARD_WIDTH.min, w));
+      const near = typeof v.beside === "string" && fresh.has(card.id) ? v.beside.toLowerCase() : null, by = near !== null && next.cards.find((c) => c !== card && [c.id.toLowerCase(), c.title.toLowerCase()].includes(near));
+      if (by) { Object.assign(card, freeSpot([...avoid, ...next.cards.filter((c) => c !== card)], card.w, GUESS_H, { x: by.x + by.w + GAP, y: by.y, w: card.w, h: GUESS_H })); fresh.delete(card.id); }
       if (x !== null && y !== null) { Object.assign(card, { x, y }); fresh.delete(card.id); }
       else if (w !== null && fresh.has(card.id)) Object.assign(card, spot(card.id, [...avoid, ...next.cards.filter((c) => c !== card)], card.w));
     } else if (DRAWABLE.test(patch.path)) {

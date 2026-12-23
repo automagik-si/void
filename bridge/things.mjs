@@ -10,7 +10,8 @@
  *   world  what others write there is read from its record of changes, while a page is open.
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
-import { manages } from "./roles.mjs";
+import { moneyless } from "./guest-view.mjs";
+import { isOwner, manages } from "./roles.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
 import { settingOf } from "./settings.mjs";
@@ -569,14 +570,15 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       const owner = manages(human);
       const sees = (kind) => owner || !isPrivate(kind);
       const shown = () => [...things.values()].filter((t) => sees(t.kind));
+      const theirs = (o) => (isOwner(human) ? o : { ...o, data: moneyless(o.data) }); // money is the owner's alone
       if (route === "list") {
         const there = await sync();
-        out = there.ok ? { ok: true, things: shown().map(view), kinds: [...kinds.values()].filter((k) => sees(k.kind)).map(viewKind), live: viewLive(owner) } : there;
+        out = there.ok ? { ok: true, things: shown().map(view).map(theirs), kinds: [...kinds.values()].filter((k) => sees(k.kind)).map(viewKind), live: viewLive(owner) } : there;
       } else if (route === "face") {
         const hash = url.searchParams.get("hash") ?? "";
-        const theirs = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);
+        const known = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);
         // As data, never as a script: nothing in Void may run it by its address.
-        out = { ok: true, ...((theirs && (await code(hash))) || { error: "This face is not here any more." }) };
+        out = { ok: true, ...((known && (await code(hash))) || { error: "This face is not here any more." }) };
       } else if (route === "proof") { // which of its pages answer now
         const pages = owner ? proofOf(things.get(url.searchParams.get("id"))?.data).flatMap((p) => p.url ?? []) : [];
         const there = await Promise.all(pages.map((page) => proofs?.answers(page)));
@@ -586,6 +588,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         await load();
         const secret = !owner && [things.get(q.from)?.kind, q.kind].some((kind) => isPrivate(kind));
         out = secret ? fail(404, "not_found", "There is no such thing.") : await pastFor({ ...q, fields: fields?.split(",") }, sees);
+        if (out.points) out.points = out.points.map(theirs);
       } else {
         const body = (await req.json().catch(() => null)) || {};
         const there = await load();

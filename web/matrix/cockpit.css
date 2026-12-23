@@ -134,7 +134,7 @@ body.ship-flat .dk-ship::after { content: ""; position: absolute; inset: 18px 24
 #ship-stats .dk-note { margin: 0; font-size: 13px; color: var(--space-muted); }
 
 #ship-lifeline { position: fixed; z-index: 60; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .35s ease; }
-#ship-lifeline.on { opacity: 1; }
+#ship-lifeline.on { opacity: 1; } body.ship-writes #ship-lifeline .sl-line { opacity: 0; }
 #ship-lifeline path { fill: none; stroke: var(--ship); stroke-linecap: round; }
 #ship-lifeline .sl-line { stroke-width: 1.3; opacity: .3; }
 #ship-lifeline .sl-cable { stroke-width: 2; stroke: color-mix(in srgb, var(--ship) 72%, var(--space-ink)); }

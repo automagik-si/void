@@ -8,8 +8,8 @@ export const small = matchMedia("(max-width: 780px), (max-height: 500px) and (po
 const wide = () => (small.matches ? Math.min(QUEUE.w, innerWidth - 24) : 0);
 export const useSmall = () => useSyncExternalStore((f) => { addEventListener("resize", f); return () => removeEventListener("resize", f); }, wide);
 
-/** What is made to be large, such as a map or a wall of charts, keeps its size: it is there for two fingers. */
-export const wideOf = (own: number, wide: number) => (own > 620 ? own : wide);
+/** What is made to be large, such as a map or a wall of charts, keeps its size: it is there for two fingers. `fits`: its face can also be read in one column. */
+export const wideOf = (own: number, wide: number, fits = false) => (own > 620 && !fits ? own : wide);
 
 /** How far a press may move and still be one. A finger is never still. */
 export const slopOf = (e: Event) => ((e as PointerEvent).pointerType === "touch" ? 14 : 4);

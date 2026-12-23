@@ -152,7 +152,11 @@ hear("message", ({ data: m }: MessageEvent) => {
   }
 });
 
-const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, useHistory, act, Thing } };
+/** For a drawing in an answer: the little it has to know, and words that the person says by pressing. */
+const useView = () => { const { w = 0, day = true, still = false } = useThing().view; return { w, day, still }; };
+const say = (text: unknown) => act("say", { text: String(text) });
+
+const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, useHistory, act, Thing, useView, say } };
 (globalThis as Record<string, unknown>).__void = {
   /** The compiled face, or nothing for one that has none. bridge/face-compile.mjs writes what is called here. */
   run(code?: (from: (name: string) => unknown, face: object, h: unknown, F: unknown) => void) {

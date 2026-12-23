@@ -130,7 +130,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
     same("who is called sees it with the chat shut", [await handle(), await run(`document.querySelector(".rm-handle strong").innerText`)], ["Open the Void chat, 5 here, 3 new, Ben Stone called you", phone ? "@" : "called you"]);
     await keep("called");
     await show(true);
-    same("and the message stands out for them, no other does", await run(`[...document.querySelectorAll(".rm-words li")].slice(-3).map((li) => getComputedStyle(li).backgroundColor !== "rgba(0, 0, 0, 0)")`), [false, true, false]);
+    same("and the message stands out for them, no other does", await run(`[...document.querySelectorAll(".rm-words li")].slice(-3).map((li) => getComputedStyle(li.querySelector(".vc")).backgroundColor !== "rgba(0, 0, 0, 0)")`), [false, true, false]);
     await keep("log");
     await show(false);
     same("read, it is over", await handle(), "Open the Void chat, 5 here");

@@ -42,7 +42,7 @@ export function LeadWords({ agent }: { agent: Agent }) {
   return (
     <div className="ac un-talk un-lead">
       {state}
-      <Talk log={log.entries.length || log.waiting.length || log.note ? log : { ...log, note: "What you write here goes to it as your own words. It answers in the Void chat." }} name={agent.title} waits="waits until it is read" />
+      <Talk log={log.entries.length || log.waiting.length || log.note ? log : { ...log, note: "What you write here goes to it as your own words. It answers in the Void chat." }} name={agent.title} color={agent.color} waits="waits until it is read" />
       <p className="un-away">{asks ? <><span>Its pass ends now. Its terminal goes on.</span><button type="button" onClick={() => void end()}>Send away</button><button type="button" onClick={() => setAsks(false)}>Keep</button></> : <button type="button" onClick={() => setAsks(true)}>Send {agent.title} away</button>}</p>
       {wrong && <p role="alert">{wrong}</p>}
     </div>

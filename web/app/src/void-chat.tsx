@@ -3,12 +3,13 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { createPortal, flushSync } from "react-dom";
 import { useStick } from "./agent-chat";
 import { callsIn } from "./called";
-import type { Here } from "./here";
+import { CALLED, type Here } from "./here";
 import { PlainMarkdown, type Marks } from "./markdown";
 import { Picker } from "./picker";
-import { newSince, ROOM_THREAD, say, useRooms, type Words } from "./rooms";
+import { newSince, ROOM_THREAD, say, tellWriting, useRooms, type Words } from "./rooms";
 import { useSmall } from "./small";
 import { showRoom } from "./unit";
+import { Avatar, Busy, type Face } from "./avatar";
 import { talk, WhoIsHere } from "./who";
 
 const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
@@ -29,10 +30,24 @@ const waitsFor = (m: Words, known: Here[]) => {
 const callsMe = (m: Words, known: Here[]) => { const me = window.VoidViewer?.()?.id; return callsIn(m.text, known).some((c) => c.who.some((w) => w.key === me)); };
 const receipt = (m: Words, known: Here[]) => { const names = waitsFor(m, known); return names.length ? `${new Intl.ListFormat("en").format(names)} ${names.length > 1 ? "read" : "reads"} it when back` : SENT[m.delivery ?? ""]; };
 
+const PAUSE = 10 * 60_000;
+/** Somebody else goes on, or the same one after a while. */
+const begins = (m: Words, before?: Words) => !before || before.sender_id !== m.sender_id || m.ts - before.ts > PAUSE;
+/** Those who write in the room now, and the copilot or an overseer that was called there, has not answered and is at work. */
+function busyIn(words: Words[], known: Here[], writing: Map<string, number>) {
+  const works = known.filter((w) => {
+    if (w.word !== "working" || !(w.leads || w.aim?.to === "claude")) return false;
+    const call = words.findLast((m) => callsIn(m.text, known).some((c) => c.who.includes(w)));
+    return call && Date.now() - call.ts < CALLED && !words.some((m) => m.ts > call.ts && w.names.includes(m.sender_id));
+  });
+  return [...known.filter((w) => writing.has(w.key)).map((face) => ({ face, says: `${face.name} is writing` })), ...works.map((face) => ({ face, says: `${face.name} is working` }))];
+}
+
 /** Who wrote, when, and the words. `known`: whose names stand out where they are called. */
 export function RoomTalk({ words, quiet, known = [] }: { words: Words[]; quiet: string; known?: Here[] }) {
   const me = window.VoidViewer?.()?.id;
-  const { actors } = useRooms();
+  const { actors, writing } = useRooms();
+  const faceOf = (m: Words): Face => known.find((w) => w.key === m.sender_id || w.names.includes(m.sender_id)) ?? { name: m.sender_name, color: m.color, ...actors.find((a) => a.id === m.sender_id), ship: m.sender_kind === "agent" }; // who that is now, not what was written down then
   const names = JSON.stringify(known.map(({ key, names }) => ({ key, names })));
   const toMe = (m: Words) => m.sender_id !== me && callsMe(m, known);
   const marks = useMemo((): Marks | undefined => { const all: { key: string; names: string[] }[] = JSON.parse(names); return all.length ? { find: (text) => callsIn(text, all).map(({ at, end, who }) => ({ at, end, key: who[0]!.key })), Draw: Called } : undefined; }, [names]);
@@ -40,14 +55,16 @@ export function RoomTalk({ words, quiet, known = [] }: { words: Words[]; quiet: 
   return (
     <Known.Provider value={known}>
     <ol className="rm-words">
-      {words.map((m) => (
-        <li key={m.id} data-mine={m.sender_id === me || undefined} data-called={toMe(m) || undefined} style={{ "--who": actors.find((a) => a.id === m.sender_id)?.color } as React.CSSProperties}>
-          <p className="rm-by"><b>{m.sender_id === me ? "You" : m.sender_name}</b> <time dateTime={new Date(m.ts).toISOString()}>{when(m.ts)}</time></p>
+      {words.map((m, i) => { const face = faceOf(m), mine = m.sender_id === me, first = begins(m, words[i - 1]); return (
+        <li key={m.id} className={mine ? undefined : "av-line"} data-mine={mine || undefined} data-first={first || undefined} data-called={toMe(m) || undefined} style={{ "--who": face.color } as React.CSSProperties}>
+          {first && !mine && <Avatar {...face} />}
+          {first && <p className="rm-by">{!mine && <b>{face.name}</b>} <time dateTime={new Date(m.ts).toISOString()}>{when(m.ts)}</time></p>}
           <div className="vc"><PlainMarkdown text={m.text} marks={marks} /></div>
           {m.sender_id === me && receipt(m, known) && <small>{receipt(m, known)}</small>}
         </li>
-      ))}
+      ); })}
     </ol>
+    {known.length > 0 && busyIn(words, known, writing).map((b) => <Busy key={b.says} {...b} />)}
     </Known.Provider>
   );
 }
@@ -133,8 +150,8 @@ function Panel({ words, open, who, calls, known, places }: Room) {
       </div>
       <form ref={form} onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
         {failed && <p className="un-failed" role="alert">{failed}</p>}
-        <Field ref={input} {...(small && { rows: 1, enterKeyHint: "send" as const })} value={text} onChange={(e: { target: { value: string } }) => { setText(e.target.value); setFailed(""); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
-        <Picker input={field} label="Who to call" find={({ sign, query }) => (sign === "@" ? calls.filter((w) => w.name.toLowerCase().includes(query)).map((w) => ({ key: w.key, name: w.name, note: [w.word, w.says].filter(Boolean).join(", "), color: w.color, choose: (_, { from, to }) => call(w.name, from, to) })) : [])} />
+        <Field ref={input} {...(small && { rows: 1, enterKeyHint: "send" as const })} value={text} onChange={(e: { target: { value: string } }) => { setText(e.target.value); setFailed(""); if (e.target.value.trim()) tellWriting(); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
+        <Picker input={field} label="Who to call" find={({ sign, query }) => (sign === "@" ? calls.filter((w) => w.name.toLowerCase().includes(query)).map((w) => ({ key: w.key, name: w.name, note: [w.word, w.says].filter(Boolean).join(", "), color: w.color, face: w, choose: (_, { from, to }) => call(w.name, from, to) })) : [])} />
         <button type="submit" aria-label="Send" disabled={!text.trim()}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
         </button>

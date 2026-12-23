@@ -121,7 +121,7 @@
   background: var(--glass, rgba(255, 255, 255, 0.62));
   backdrop-filter: blur(14px);
   color: var(--space-muted, #6f687a);
-  font: 500 12px/1.25 "DM Sans", system-ui, sans-serif;
+  font: 500 12.5px/1.25 "DM Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums;
   cursor: pointer;
   max-width: 100%;
   transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;

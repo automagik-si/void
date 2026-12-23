@@ -62,7 +62,9 @@
       color: session?.color,
       messages: session?.messages || [],
       streaming: activity?.state === "working" ? String(activity.streaming_text || "").trim() : "",
+      breaks: activity?.state === "working" ? activity.breaks || [] : [],
       doing: activity?.state === "working" ? "Working…" : "",
+      since: activity?.state === "working" ? activity.started_at : null,
       stuck: stuckLabel(),
     } : null;
     document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
@@ -1183,6 +1185,14 @@
     }, 60);
   }
 
+  // One key there and back, also from inside the terminal: the key left of the 1.
+  window.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.code !== "Backquote" && e.key !== "`") || !session?.hc_id || guest) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    setTerminalView(!(terminalView && document.body.classList.contains("chat-terminal")));
+  }, true);
+
   // This terminal is in Claude's own tab. Another tab can have one, too, which looks after itself.
   const inTerminal = () => stripEl.dataset.terminal === "claude" && document.body.classList.contains("chat-terminal");
   window.addEventListener("void-aim", () => { syncTerminalView(); if (inTerminal()) chatTerm.focus(); });
@@ -1208,7 +1218,7 @@
     if (!hcId || chatTerm) return;
     const el = document.createElement("div");
     el.className = "cs-term";
-    el.innerHTML = `<button type="button" class="cs-term-back" title="Back to the chat">Chat</button><div class="cs-term-mount"></div>`;
+    el.innerHTML = `<button type="button" class="cs-term-back" title="Back to the canvas (Ctrl+\`)">Back</button><div class="cs-term-mount"></div>`;
     el.querySelector("button").onclick = () => setTerminalView(false);
     stripEl.append(el);
     chatTerm = { hcId, el, ...window.VoidWorkbench.mountTerminal(el.querySelector(".cs-term-mount"), hcId) };
@@ -1253,7 +1263,7 @@
     const voiceOn = !guest && window.VoidViewer?.()?.role === "owner" && canTalk();
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
-    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
+    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace), Boolean(sess.hc_id)]);
     if (stripEl.querySelector("#cs-form")?.dataset.look === look) {
       renderLiveActivity();
       return;
@@ -1270,6 +1280,11 @@
       <form class="cs-unfold-bar" id="cs-form">
         ${phone.matches ? `<textarea id="cs-input" rows="1" enterkeyhint="send" autocomplete="off"></textarea>` : `<input id="cs-input" type="text" enterkeyhint="send" autocomplete="off" />`}
         <div class="cs-tone" id="cs-tone" aria-hidden="true" hidden></div>
+        ${sess.hc_id ? `
+          <button type="button" class="cs-mic-btn" id="cs-term-btn" data-voice="" title="Terminal (Ctrl+\`)" aria-label="Show the terminal" aria-keyshortcuts="Control+Backquote">
+            <svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M13 17h6"/></svg>
+          </button>
+        ` : ""}
         ${sttOn ? `
           <button type="button" class="cs-mic-btn" id="cs-mic-btn" title="Voice typing (Alt+V)">
             ${RING}${WAVES}<svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg><svg class="cs-icon cs-again" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.2M20 4v7h-7"/></svg>
@@ -1295,6 +1310,8 @@
     showMic();
     showTalk();
     inp.oninput = inp.onscroll = showTone;
+    const terminalBtn = stripEl.querySelector("#cs-term-btn");
+    if (terminalBtn) terminalBtn.onclick = () => setTerminalView(true);
     if (micBtn) micBtn.onclick = () => toggleVoiceTyping();
     if (voiceBtn) voiceBtn.onclick = () => toggleLiveVoice();
     if (draft) inp.value = draft;
@@ -1444,6 +1461,8 @@
       /** Whether what the copilot does is for who sits here: it is the owner's. */
       forMe: () => !session?.asks,
       select: selectShip,
+      /** Its terminal, in the place of the chat. */
+      terminal: () => setTerminalView(true),
       getPlugins: () => plugins,
       togglePlugin: togglePluginCap,
       reset: async () => {

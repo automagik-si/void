@@ -2,13 +2,14 @@
  * The report and the charts, drawn by the real engine, to look at while their faces are written: `bun plugins/charts/preview.mjs`,
  * after `bun run build` in web/app. A change of a face shows at once. It says its address. `?thing=` is `report` (usual),
  * `all-charts` or one chart, `?set=` one of the names in SETS, `?w=1000` the width, `?z=0.5` how near, `?night`, `?days=30`,
- * `?other=Harbour` a project that stands as "Other". REAL=<file> gives a list of real points: { id, kind, at, data }.
+ * `?other=Harbour` a project that stands as "Other", `?today=` one of the names in TODAY: what there is to change, `?as=admin` what an admin sees. REAL=<file> gives a list of real points: { id, kind, at, data }.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createThings } from "../../bridge/things.mjs";
 import { createWorld } from "../../web/app/checks/world.mjs";
+import { propose } from "../history/choose.mjs";
 import past from "../history/plugin.mjs";
 import plugin from "./plugin.mjs";
 
@@ -52,11 +53,30 @@ function around(points) {
       if (t === start) p.runs++;
     }
   }
-  const work = [...days.values()].map(({ day, busy, its }) => ({ id: `work-${day}`, kind: "work", at: Math.min(Date.now(), new Date(`${day}T23:59:59`).getTime()), data: { day, clock_ms: busy.size * MIN, projects: [...its.values()].map((p) => ({ ...p, cost_usd: Math.round(p.cost_usd * 100) / 100 })) } }));
+  // What the tools did in them: every project has its share of two models of Claude's, and two have another tool beside it.
+  const usedOf = (p) => [["Claude Code", "claude-opus-5-6", 0.7], ["Claude Code", "claude-sonnet-5-6", 0.3], ...(p.name === "Garden" ? [["Codex", "gpt-6.3-astra", 0.4]] : p.name === "Letters" ? [["Own models", "a-local-model", 0]] : [])]
+    .map(([tool, model, part]) => ({ tool, project: p.name, model, cost_usd: Math.round(p.cost_usd * part * 100) / 100, written: Math.round(p.active_ms * (part || 0.6) / 90), ...(!part && { unknown: true }) }));
+  const kindsOf = (all) => [["talk", "claude-opus-5-6", 0.4, 0.3], ["builder", "claude-opus-5-6", 0.35, 0.25], ["builder", "claude-sonnet-5-6", 0.12, 0.25], ["reviewer", "claude-sonnet-5-6", 0.13, 0.2]].map(([kind, model, cost, time]) => ({ kind, model, cost_usd: all.reduce((n, p) => n + p.cost_usd, 0) * cost, active_ms: all.reduce((n, p) => n + p.active_ms, 0) * time }));
+  const work = [...days.values()].map(({ day, busy, its }) => ({ id: `work-${day}`, kind: "work", at: Math.min(Date.now(), new Date(`${day}T23:59:59`).getTime()), data: { day, clock_ms: busy.size * MIN, projects: [...its.values()].map((p) => ({ ...p, cost_usd: Math.round(p.cost_usd * 100) / 100 })), used: [...its.values()].flatMap(usedOf), kinds: kindsOf([...its.values()]) } }));
   const cards = PROJECTS.slice(0, 2).flatMap((project, n) => [[-40 * DAY, 2], [-3 * HOUR, 9 - n * 5]].map(([back, ready]) => ({ id: `card-${n}`, kind: "task", at: Date.now() + back, data: { title: project, project, results: Array.from({ length: 12 }, (_, i) => ({ text: "It works", state: i < ready ? "checked" : "open" })) } })));
   return [...points.map((p) => ({ ...p, data: { ...p.data, project: named.get(p.id) } })), ...work, ...cards].sort((a, b) => a.at - b.at);
 }
 const now = Date.now();
+/** What there is to change: one or two that are offered, one that goes on, how one ended, a good day, and nothing known yet. */
+const NUMBERS = { large: { title: "Spent in very long conversations", unit: "share", note: "Very long: 200,000 tokens or more.", now: 0.47, before: 0.31, of: 24 }, landed: { title: "Cost of a landed change", unit: "money", why: "early", now: 212, of: 9, ready_at: now + 5 * DAY }, lead: { title: "From the wish to the landed change", unit: "time", why: "link" }, checks: { title: "Share of that time spent in checks", unit: "share", why: "link" }, rounds: { title: "Rounds until a change was right", unit: "count", why: "rounds" } };
+const [offer, second] = propose({ large: { now: 0.47, before: 0.31 }, landed: { now: 212, before: 150 }, tiny: 0.3 }, [], now).sort((a, b) => a.lever.localeCompare(b.lever));
+const TODAY = {
+  one: { changes: [offer] }, two: { changes: [offer, second], numbers: { landed: { why: undefined, ready_at: undefined, before: 150 } } },
+  on: { changes: [{ ...offer, state: "on", on_at: now - DAY, ends_at: now + 2 * DAY }] },
+  kept: { changes: [{ ...offer, state: "kept", after: 0.22, ended_at: now - HOUR }], numbers: { large: { now: 0.22 } } },
+  back: { changes: [{ ...offer, state: "back", after: 0.33, ended_at: now - HOUR }] }, good: { changes: [], numbers: { large: { now: 0.28 } } },
+  early: { changes: [], numbers: { large: { why: "early", before: undefined, ready_at: now + 2 * DAY } } },
+};
+const plans = [{ title: "Big plan", tool: "Claude Code", price_usd: 46, worth_usd: 1210, times: 26.3, at_least: false, count: 1, month_usd: 199, paid_usd: 46, got_usd: 503, earned: 10.9 }, { title: "Other plan", tool: "Codex", price_usd: 46, worth_usd: 324, times: 7, at_least: true, used_pct: 80, unused_usd: 130, open_usd: 60, accounts: 2, paid_usd: 92, got_usd: 12, earned: 0.1 }, { title: "Small plan", tool: "Antigravity", price_usd: 5, got_usd: 44 }, { title: "Third tool", tool: "Third tool", got_usd: 3 }];
+const todays = (name) => { const { changes, numbers = {} } = TODAY[name] ?? TODAY.one; return [
+  ...Object.entries(NUMBERS).map(([id, n]) => ({ id: `number-${id}`, kind: "number", data: JSON.parse(JSON.stringify({ ...n, ...numbers[id] })) })), ...changes.map((data) => ({ id: `change-${data.lever}`, kind: "change", data })),
+  ...plans.map((data, i) => ({ id: `plan-${i}`, kind: "plan", data })), { id: "reading", kind: "reading", data: { title: "The other AI tools", state: "read", at: now - 3 * HOUR, claude_at: now - 4 * MIN } },
+]; };
 const going = (minutes = 42) => run("run-live", { title: "Fix the sign-in", start: Date.now() - minutes * MIN, length: minutes * MIN, cost: minutes * 0.12, over: false });
 const SETS = {
   real: process.env.REAL ? () => JSON.parse(fs.readFileSync(process.env.REAL, "utf8")) : null,
@@ -83,7 +103,7 @@ if (!built.success) throw new AggregateError(built.logs);
 const script = (await built.outputs[0].text()).replaceAll("/api/things", `${base}/api/things`).replaceAll("/matrix/dist/face.html", `${base}/face.html`);
 
 const rooms = new Map(); // set -> its own small world
-async function room(name, days, other) {
+async function room(name, days, other, today) {
   const listeners = new Set(), world = createWorld();
   const things = createThings({ kernelUrl: "http://world", fetch: world, onEvent: (e) => listeners.forEach((f) => f(e)) });
   const face = async () => { for (const [kind, k] of Object.entries(plugin.kinds)) { const out = await things.define({ kind, ...k, face: fs.readFileSync(path.join(HERE, k.face), "utf8") }); if (!out.ok) console.error(out.message); } };
@@ -92,11 +112,19 @@ async function room(name, days, other) {
   await things.define({ kind: "task", label: "Task", schema: {} });
   const all = SETS[name]();
   for (const { id, at, data, kind = "run" } of name === "real" ? all : around(all)) await world("http://world/objects", { body: JSON.stringify({ id, kind, data: { ...data, as_of: at } }) });
-  for (const kind of Object.keys(plugin.kinds)) things.onAct(kind, (name, args, thing) => things.change(thing.id, plugin.act({ name, args })));
+  if (name !== "real" && all.length) for (const t of todays(today)) await things.put(t);
+  if (today === "off") await things.change("reading", { state: "off", at: null });
+  // A press counts here, but nobody hears it.
+  const press = (its) => async (name, args, thing) => { const { say, ...data } = (await its.act({ name, args, thing, now: Date.now(), owner: true })) ?? {}; if (say) console.log(`would ask: ${say}`); return things.change(thing.id, data); };
+  for (const kind of Object.keys(plugin.kinds)) things.onAct(kind, press(plugin));
+  things.onAct("change", press(past));
+  things.onAct("reading", (name, _, thing) => things.change(thing.id, name === "stop" ? { state: "off", at: null } : { state: "reading" }));
+  // As the plugin counts it again a moment later, with the price that was typed.
+  things.onAct("plan", async (name, args, thing) => { const out = await press(past)(name, args, thing), { data } = things.get(thing.id), paid = (data.month_usd === undefined ? data.price_usd : (data.month_usd * 12) / 52) * (data.count ?? data.accounts); return out.ok ? things.change(thing.id, paid > 0 ? { paid_usd: paid, earned: Math.round((data.got_usd / paid) * 10) / 10 } : { paid_usd: null, earned: null }) : out; });
   for (const t of plugin.things) await things.put({ ...t, data: { ...t.data, ...(days && t.kind !== "chart" && { days }), ...(other && t.kind === "report" && { as_other: [other] }) } });
   return { things, listeners, face, still: name !== "day" };
 }
-const get = (from) => { const set = from.get("set"), name = Object.hasOwn(SETS, set) ? set : usual, days = Number(from.get("days")) || 0, other = from.get("other"), key = `${name} ${days} ${other}`; if (!rooms.has(key)) rooms.set(key, room(name, days, other)); return rooms.get(key); };
+const get = (from) => { const set = from.get("set"), name = Object.hasOwn(SETS, set) ? set : usual, days = Number(from.get("days")) || 0, other = from.get("other"), today = from.get("today"), key = `${name} ${days} ${other} ${today}`; if (!rooms.has(key)) rooms.set(key, room(name, days, other, today)); return rooms.get(key); };
 fs.watch(HERE, (_, file) => { if (file?.endsWith(".tsx")) for (const r of rooms.values()) void r.then((x) => x.face()).catch(() => {}); });
 
 // A job at work costs a little more every now and then, as it would.
@@ -113,15 +141,15 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url), from = new URL(req.headers.get("referer") || url).searchParams;
     if (url.pathname === `${base}/`) {
-      const q = url.searchParams, night = q.has("night"), z = Number(q.get("z")) || 1, w = Number(q.get("w")) || 1000, made = (q.get("set") ?? usual) !== "real";
+      const q = url.searchParams, night = q.has("night"), z = Number(q.get("z")) || 1, w = Number(q.get("w")), made = (q.get("set") ?? usual) !== "real";
       const to = (more) => { const n = new URLSearchParams(q); for (const [k, v] of Object.entries(more)) if (v === null) n.delete(k); else n.set(k, v); return `?${n}`; };
-      return new Response(`<!doctype html><html data-theme="${night ? "night" : "day"}"><meta charset="utf-8"><title>Charts</title><style>
+      return new Response(`<!doctype html><html data-theme="${night ? "night" : "day"}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Charts</title><style>
         :root { --space-ink: #f9f2ff; --space-muted: #b7afc7; --vc-panel: #1c1929; --vc-line: #ffffff24 } :root[data-theme=day] { --space-ink: #372d49; --space-muted: #6d647d; --vc-panel: #fffefc; --vc-line: #372d4920 }
         body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 90% 72%,#292039,transparent 60%), radial-gradient(ellipse at 7% 22%,#15253b,transparent 60%), #100f1c }
         [data-theme=day] body { background: radial-gradient(ellipse at 6% 65%,#d7f6fc88,transparent 52%), radial-gradient(ellipse at 100% 31%,#ffdfef6b,transparent 50%), radial-gradient(ellipse at 50% 104%,#eee5ffb8,transparent 56%), #fffefc }
-        #canvas { zoom: ${z} } #charts { width: ${w}px; margin: 0 auto 80px } .vt { display: block; width: 100%; border: 0 }
-        nav { display: flex; gap: 20px; justify-content: center; align-items: center; font: 15px "DM Sans", system-ui, sans-serif; color: var(--space-muted); padding: 18px } nav a { color: var(--space-ink) }
-        </style><body><nav>${made ? "<b>These numbers are made up, to try the look.</b>" : "These are the real numbers so far."}
+        #canvas { zoom: ${z} } #charts { width: ${w ? `${w}px` : "min(1000px, 100%)"}; margin: 0 auto 80px } .vt { display: block; width: 100%; border: 0 }
+        nav { display: flex; flex-wrap: wrap; gap: 6px 20px; justify-content: center; align-items: center; font: 15px "DM Sans", system-ui, sans-serif; color: var(--space-muted); padding: 18px } nav a { color: var(--space-ink) }
+        </style><body><nav>${made ? "<b>These numbers are made up, to try the look.</b>" : "These are the real numbers so far. A press here asks nobody."}
         ${SETS.real ? `<a href="${to(made ? { set: null } : { set: "month" })}">${made ? "Show the real numbers" : "Show a made-up full month"}</a>` : ""}<a href="${to({ night: night ? null : "1" })}">${night ? "Day" : "Night"}</a><a href="${to({ z: z === 1 ? "0.5" : null })}">${z === 1 ? "From further away" : "Nearer"}</a></nav>
         <div id="canvas"><div id="charts" data-thing="${q.get("thing") ?? "report"}"></div></div><script type="module" src="${base}/page.js"></script>`, { headers: { "Content-Type": "text/html" } });
     }
@@ -135,7 +163,7 @@ const server = Bun.serve({
     if (!url.pathname.startsWith(`${base}/api/`)) return new Response("no", { status: 404 });
     const inner = new URL(url);
     inner.pathname = url.pathname.slice(base.length);
-    return (await r.things.handleHttp(req, inner, { human: { role: "owner", id: "owner" } })) ?? new Response("no", { status: 404 });
+    return (await r.things.handleHttp(req, inner, { human: { role: from.get("as") === "admin" ? "admin" : "owner", id: "owner" } })) ?? new Response("no", { status: 404 });
   },
 });
 console.log(`http://127.0.0.1:${server.port}${base}/`);

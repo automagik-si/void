@@ -1008,6 +1008,7 @@
   // The page's ship flies on these keys: what is typed on the field stays on it. "/" goes to the chat (matrix.js).
   field.addEventListener("keydown", (e) => {
     if (e.key === "Tab" || (e.key === "/" && e.target === viewport) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && !readingId && !formOpen) return; // it puts Claude's words away (fold.tsx)
     e.stopPropagation();
     if (e.key === "Escape") {
       if (readingId) read(null);
@@ -1362,6 +1363,29 @@
       }
     }, () => nodes.forEach((n) => { if (n.classList.contains("va-coming")) land(n); }));
   }
+  /** Claude writes in the open (web/app/src/open-words.tsx): the ship stands where `at()` says, in px of the screen, while `busy()`. Work on a card goes first. */
+  function attend(at, busy) {
+    if (still.matches || small.matches || document.hidden || !field.classList.contains("open")) return;
+    order(async () => {
+      const first = busy() && at();
+      if (!first) return;
+      side(0, 0);
+      document.body.classList.add("ship-writes"); // its line would run across the words
+      try {
+        await glide(inWorld(first), 0.45);
+        const a = mine();
+        while (a && busy() && !queue.length && frame) {
+          const until = performance.now() + 6000;
+          await frames((dt) => {
+            const p = at();
+            if (p) { const to = inWorld(p), k = Math.min(1, dt * 9); a.x += (to.x - a.x) * k; a.y += (to.y - a.y) * k; }
+            return !busy() || queue.length || performance.now() > until;
+          });
+        }
+      } finally { document.body.classList.remove("ship-writes"); }
+      if (busy() && queue.length) setTimeout(() => attend(at, busy), 300);
+    });
+  }
   function glow(node) {
     node.classList.remove("lit");
     void node.offsetWidth;
@@ -1487,7 +1511,7 @@
     },
     camera: () => ({ ...cam, ...size, velocity, flying: Boolean(engine) }),
     view: () => (size.w && size.h ? inWindow() : null),
-    middle, cards, fly, show, deploy, build, tow, showAll, pan,
+    middle, cards, fly, show, deploy, build, attend, tow, showAll, pan, mayFly: () => mayFly(),
     /** Where the projects are. A new device sees them all, a small one the first. */
     setPlaces(all, at) { const first = !places.length && all.length; places = all; column = at; if (first || small.matches) fitOnce(); },
     /** The cards that wait for the person, in the order of the queue. */

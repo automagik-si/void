@@ -314,6 +314,13 @@ try {
   await Bun.sleep(700); await still();
   await check("from far away a press on the one in front does the same", (await box(TABLE)).w > 300 && (await box(TABLE)).y >= bar && (await chat()).small, [small, await box(TABLE), await chat()]);
 
+  // ---- The report is made to be large, and says that it can also be read in one column ----
+  await things.tool("thing_put", { id: "report", data: {}, place: { x: -4000, y: 0, w: 1000 } }, "copilot");
+  const report = async () => js(`[...document.querySelectorAll(".va")].find((e) => e.getAttribute("aria-label") === "How much gets done")?.offsetWidth`);
+  await check("the report is as wide as the other cards", (await soon(report)) === W - 24, await report());
+  await things.tool("thing_put", { id: "report", data: { fits_phone: false } }, "copilot");
+  await check("a card that does not say so keeps its size, for two fingers", (await soon(report, (w) => w === 1000)) === 1000, await report());
+
   // ---- A large screen has none of this ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await Bun.sleep(1200);
   await check("on a large screen no ship stands on a card: there they fly", (await js(`document.querySelectorAll(".cd-ship").length`)) === 0 && (await js(`document.querySelectorAll(".fl-ship.out").length`)) === 2, await js(`[document.querySelectorAll(".cd-ship").length, document.querySelectorAll(".fl-ship.out").length]`));

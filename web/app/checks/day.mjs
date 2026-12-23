@@ -104,7 +104,7 @@ export async function openDay(more = {}) {
   const withLead = async (url, req) => { if (url.pathname !== "/api/crew") return null; const all = await (await crew.handleHttp(req, url, { human })).json(); return Response.json({ ...all, agents: [lead, ...all.agents] }); };
   page = await openVoid({ messages: WORDS, ...more, answer: async (url, req) => (await more.answer?.(url, req)) || (await withLead(url, req)) || (await world(url, req)) || (await crew.handleHttp(req, url, { human })) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
   const { close } = page;
-  return { ...page, things, agent, lead, room, crewTold: () => tell({ type: "crew" }), begin, close: () => { close(); crew.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { ...page, dir, canvas, things, agent, lead, room, crewTold: () => tell({ type: "crew" }), begin, who: { id: "claude", name: "Claude", color: "#E08462" }, close: () => { close(); crew.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 // ---- For a person: the page in the frame of a phone. On a phone it is the page itself ----

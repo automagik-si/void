@@ -129,7 +129,7 @@ function failed(f: Drawn, face: string, why: string) {
 }
 
 const css = (el: Element, name: string, or: string) => getComputedStyle(el).getPropertyValue(name).trim() || or;
-function look(light: unknown) {
+export function look(light: unknown) {
   const page = document.documentElement;
   return {
     "--ink": css(page, "--space-ink", "#1b1a22"), "--muted": css(page, "--space-muted", "#777"), "--paper": css(page, "--vc-panel", "#fff"), "--edge": css(page, "--vc-line", "#ddd"),
@@ -251,7 +251,7 @@ export function mount(el: HTMLIFrameElement, id: string, onSize: (h: number) => 
 const sizes = new Map<HTMLIFrameElement, (h: number) => void>();
 
 /** Even a frame that got out of its hands could go nowhere: this page may only frame Void's own files. */
-function guard() {
+export function guard() {
   if (document.querySelector('meta[data-by="things"]')) return;
   const meta = document.createElement("meta");
   meta.httpEquiv = "Content-Security-Policy";

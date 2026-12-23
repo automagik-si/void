@@ -75,6 +75,18 @@ function takeExports(code) {
   return `${out}\n${after.join("")}`;
 }
 
+/**
+ * A drawing in an answer: only JSX, or a whole component, without a word about where its helpers come from. It becomes a
+ * face on the same lines, so that an error names the line that Claude wrote.
+ */
+export function asFace(text) {
+  const own = text.replace(/^(?:\s*import\s[^;"']*?["'](?:react|void)["'];?[ \t]*(?=\n|$))+/, (all) => "\n".repeat(all.split("\n").length - 1));
+  const head = 'import * as React from "react";import { useState, useEffect, useRef, useMemo, useCallback, useReducer, useLayoutEffect, Fragment } from "react";import { useView, say } from "void";';
+  if (/^\s*</.test(own)) return `${head}export default function Draw(){const {w,day,still}=useView();return (<>${own.trimEnd().replace(/;$/, "")}\n</>)}`;
+  const name = /^\s*(?:async\s+)?function\s+([A-Z]\w*)/m.exec(own)?.[1];
+  return `${head}${own}${!/^\s*export\s+default\b/m.test(own) && name ? `\nexport default ${name};` : ""}`;
+}
+
 function compileHere(text) {
   const plain = takeImports(text);
   const bun = new Bun.Transpiler({ loader: "tsx", target: "browser", tsconfig: { compilerOptions: { jsx: "react", jsxFactory: "__h", jsxFragmentFactory: "__F" } } });

@@ -1,5 +1,5 @@
 /**
- * The conversation, and the cards on the canvas. The canvas is kept by Void (bridge/canvas.mjs) and arrives as
+ * The conversation (open-words.tsx), and the cards on the canvas. The canvas is kept by Void (bridge/canvas.mjs) and arrives as
  * `canvas` events; a reply that is still being written is drawn on top of it. `purposes.js` owns the window they
  * stand in: the camera, the dragging and the arrow. `copilot.js` owns the session, the input and the voice call; it publishes
  * `window.VoidChatState` and fires `void-chat` whenever that changes.
@@ -13,28 +13,29 @@ import { useAgents } from "./agent-log";
 import { useWayBack } from "./back";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
+import { ClaudeWords } from "./open-words";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
+import { Questions } from "./questions";
 import { registry, reply } from "./registry";
 import { Past } from "./past";
 import { assign, type Assigned } from "./places";
-import { useRooms } from "./rooms";
 import { poof } from "./poof";
 import { Ground, Project } from "./project";
 import { areaOf, column, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
 import { slopOf, useSmall, wideOf } from "./small";
 import { useSmallTop } from "./small-top";
+import { drawsOf } from "./said";
 import { thingOf, watchThings } from "./things";
-import { turnsOf } from "./tabs";
 import { Unit, useOpenTab } from "./unit";
 import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
 
-type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
+type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string } };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot; an
  * admin asks it something in a `talk` of their own. */
-type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean; talk?: string } | null;
+type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; breaks?: number[]; doing: string; since?: number | null; stuck: string; guest?: boolean; talk?: string } | null;
 /** `queue`: its number in the queue of work. `loose`: somebody took it out of there. */
 type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; project?: string; loose?: boolean };
 type Placed = Box & { el: HTMLElement; title: string };
@@ -44,13 +45,15 @@ type Field = {
   field: HTMLElement;
   viewport: HTMLElement;
   card(id: string): Placed | null;
-  camera(): { x: number; y: number; z: number };
+  camera(): { x: number; y: number; z: number; flying: boolean };
   fly(to: { x: number; y: number; z: number }): void;
   setCard(id: string, card: Placed | null): void;
   setPlaces(all: Box[], queue: { x: number; y: number; w: number }): void; needs?(cards: string[]): void;
   enter(place: Box): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
+  attend?(at: () => { x: number; y: number } | null, busy: () => boolean): void;
+  mayFly(): boolean;
   build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
   pan(dx: number, dy: number): void;
@@ -63,7 +66,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidCopilot?: { forMe(): boolean; get(): { status?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string, aside?: boolean): Promise<boolean> }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidCopilot?: { forMe(): boolean; terminal?(): void; get(): { id?: string; status?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string, aside?: boolean): Promise<boolean>; picture(color: string): Promise<string | null> }; VoidFace?: (at: HTMLElement, person: { name: string; picture?: string }) => void; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -141,7 +144,7 @@ function useCanvas(streaming: string) {
   const start = useRef<{ writing: boolean; view: Box | null }>({ writing: false, view: null });
   if (Boolean(streaming) !== start.current.writing) start.current = { writing: Boolean(streaming), view: streaming ? window.VoidField?.view() ?? null : start.current.view };
   const drawn = useMemo(() => {
-    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, readReply(text, Boolean(streaming)).patches, [...(window.VoidPurposes?.boxes?.() ?? []), ...(base.queue?.projects ?? []).map(areaOf)], { view: start.current.view });
+    const { cards, look, current } = applyPatches({ ...START, cards: base.cards }, drawsOf(text, Boolean(streaming)), [...(window.VoidPurposes?.boxes?.() ?? []), ...(base.queue?.projects ?? []).map(areaOf)], { view: start.current.view });
     return { cards: cards as Stored[], queue: base.queue, look, ready: base.ready, pen: streaming ? current : null };
   }, [text, base, streaming]);
   const chosen = streaming ? JSON.stringify(drawn.cards.filter((c) => !base.cards.some((b) => b.id === c.id)).map(({ id, x, y }) => ({ id, x, y }))) : "[]";
@@ -301,7 +304,7 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
       ))}
       {cards.map((c) => {
         const place = placeOf(c);
-        return <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...place} wide={wide ? wideOf(c.w, wide) : undefined} opened={c.id === opened && Boolean(place.form) && place.form !== "whole"} onOpen={onOpen} onTall={onTall} />;
+        return <CanvasCard key={c.id} card={c} writing={c.id === pen} fresh={Boolean(before) && before!.get(c.id) !== c.version} {...place} wide={wide ? wideOf(c.w, wide, thingIn(c)?.data.fits_phone === true) : undefined} opened={c.id === opened && Boolean(place.form) && place.form !== "whole"} onOpen={onOpen} onTall={onTall} />;
       })}
       {queue && <Past at={inOne?.end ?? { x: queue.x, y: queue.y - 60 }} standing={cards.map((c) => thingIn(c)?.id)} />}
     </>, world);
@@ -327,46 +330,17 @@ function Fleet({ cards, queue }: { cards: Stored[]; queue: Places | null }) {
   return null;
 }
 
-/** Who wrote it, when it was not the person who looks. What has no id was the owner's. */
-const otherWho = (m: Message) => { const me = window.VoidViewer?.(); return m.from === "human" && me && (m.author_id ? m.author_id !== me.id : me.role !== "owner") ? m.author : undefined; };
-const Line = memo(function Line({ from, author, text, to, about, other, color, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; other?: string; color?: string; streaming?: boolean }) {
-  // What somebody else wrote stands on their side, with their name. What was written for one of the agents, or about a card, says so.
-  if (from === "human") return <div className="vc-line human" data-other={other && true} style={other ? { "--who": color } as React.CSSProperties : undefined}>{other && <b className="vc-who">{other}</b>}{(to || about) && <span className="vc-to">{to ? `To ${to}` : `About ${about}`}</span>}{text}</div>;
-  const { prose, patches } = readReply(text, streaming);
-  const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
-  if (!prose && !drawn.length) return null;
-  return (
-    <div className="vc-line copilot">
-      <span className="vc-author">{author}</span>
-      {prose && <Markdown text={prose} streaming={streaming} />}
-      {!streaming && drawn.length > 0 && <Drawn ids={drawn} />}
-    </div>
-  );
-});
-
-/** Where a reply drew: a button per card that is still there. */
-function Drawn({ ids }: { ids: string[] }) {
-  const { cards } = useKept();
-  const there = cards.filter((c) => ids.includes(c.id));
-  if (!there.length) return null;
-  return (
-    <div className="vc-drawn">
-      {there.map((c) => <button key={c.id} type="button" className="vc-drew" onClick={() => window.VoidField?.show({ card: c.id })}>{c.title || titleOf(c.id, c.spec)} <span>{c.x}, {c.y}</span></button>)}
-    </div>
-  );
-}
-
 /** Follow new words, unless the reader has scrolled up. Another conversation (`whose`) opens at its end. */
 function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivElement | null>, whose: string) {
   useEffect(() => {
     if (!host || !body.current) return;
     let follow = true;
-    let was = 0;
+    let was = 0, tall = 0;
     // Only going up is the reader's doing: words that arrive fast also leave the end behind for a moment.
     const onScroll = () => {
       if (host.scrollHeight - host.scrollTop - host.clientHeight < 60) follow = true;
-      else if (host.scrollTop < was - 1) follow = false;
-      was = host.scrollTop;
+      else if (host.scrollTop < was - 1 && host.scrollHeight >= tall) follow = false; // a new question makes the page short: nobody went up
+      was = host.scrollTop; tall = host.scrollHeight;
     };
     const toEnd = () => { if (follow) host.scrollTop = host.scrollHeight; };
     const grown = new ResizeObserver(toEnd);
@@ -379,29 +353,6 @@ function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivE
     toEnd();
     return () => { grown.disconnect(); host.removeEventListener("scroll", onScroll); host.removeEventListener("click", onOpen, true); };
   }, [host, body, whose]);
-}
-
-/** The last exchange with Claude: what was asked last, and everything since. The rest is one press away. With `card`, only what was said about it. */
-function ClaudeWords({ chat, card }: { chat: NonNullable<ChatState>; card?: string }) {
-  const messages = card ? turnsOf(chat.messages, (m) => m.about?.id === card) : chat.messages;
-  const writing = chat.streaming && (!card || chat.messages.findLast((m) => m.from === "human")?.about?.id === card);
-  const asked = messages.findLastIndex((m) => m.from === "human");
-  const first = asked < 0 ? Math.max(0, messages.length - 1) : asked;
-  const { actors } = useRooms(), colorOf = (m: Message) => actors.find((a) => (m.author_id ? a.id === m.author_id : a.role === "owner"))?.color ?? undefined;
-  const [openedAt, setOpenedAt] = useState<string | null>(null);
-  const now = messages[first]?.id ?? "";
-  const all = openedAt === now && first > 0; // asking something new closes it again
-  useLayoutEffect(() => { document.body.classList.toggle("chat-all", all); return () => document.body.classList.remove("chat-all"); }, [all]);
-  if (card && !messages.length) return <p className="ac-quiet">{chat.name} knows which card you mean. What do you want to say about it?</p>;
-  return (
-    <>
-      {first > 0 && (
-        <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
-      )}
-      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} other={otherWho(m)} color={colorOf(m)} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
-      {writing && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
-    </>
-  );
 }
 
 function App() {
@@ -436,11 +387,12 @@ function App() {
       <Fleet cards={canvas.cards} queue={canvas.queue} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
-          <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} claude={(card) => <ClaudeWords chat={chat} card={card} />} />
+          <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} claude={(card, hidden, onAway) => <ClaudeWords key={card ?? ""} chat={chat} card={card} hidden={hidden} onAway={onAway} />} />
         </div>,
         chat.host,
       )}
       <Approvals place={chat.asks} />
+      <Questions />
     </>
   );
 }

@@ -85,8 +85,8 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   if (program.hooks) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.closeSync(fs.openSync(logPath, "a", 0o600));
-    // Only the copilot's own subagents have a card, so only they are told what to write on it.
-    const events = cfg.program ? HOOK_EVENTS : [...HOOK_EVENTS, "SubagentStart"];
+    // Only the copilot's own subagents have a card, so only they are told what to write on it. Only its questions come to the owner's page (questions.mjs).
+    const events = cfg.program ? HOOK_EVENTS : [...HOOK_EVENTS, "SubagentStart", "PermissionRequest"];
     fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath, HOOK_SCRIPT, process.execPath, events), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
   }
 
@@ -296,6 +296,43 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
     }
   }
 
+  async function screen() {
+    const r = address ? await hc(["read", address, "--json"], { env }) : null;
+    try { return r?.ok ? JSON.parse(r.stdout).text : null; } catch { return null; }
+  }
+
+  /**
+   * Presses one key at once, when `may(screen)` says yes twice in a row. `hc keys` would not do: it holds a key back while somebody types,
+   * and lets go of it later, when another question may stand there. Returns whether it was pressed.
+   */
+  async function press(key, may) {
+    const info = await inspect();
+    if (!address || info?.address !== address || !isOurs(info)) return false;
+    let painted, asked = false;
+    const there = new Promise((r) => { painted = r; });
+    const view = Bun.spawn(["hc", "attach", address], {
+      env: { ...env, TERM: "xterm-256color" },
+      terminal: { cols: info.cols || 200, rows: info.rows || 120, data(tty, bytes) {
+        if (asked) return painted(true);
+        // hc first asks what kind of terminal this is, and waits half a second when nobody says.
+        if (Buffer.from(bytes).includes("\x1b[c")) { asked = true; tty.write("\x1b[?62c"); }
+      } },
+    });
+    try {
+      if (!(await Promise.race([there, view.exited.then(() => false), new Promise((r) => setTimeout(r, 3000, false))]))) return false;
+      for (let look = 0; look < 2; look++) {
+        if (look) await new Promise((r) => setTimeout(r, 150));
+        const text = await screen();
+        if (closed || text === null || !may(text)) return false;
+      }
+      view.terminal.write(key);
+      await new Promise((r) => setTimeout(r, 60)); // hc passes it on before it is ended
+      return true;
+    } finally {
+      view.kill();
+    }
+  }
+
   const enqueue = (job) => {
     const next = queue.then(job).catch((err) => ({ ok: false, error: err?.message || String(err) }));
     queue = next;
@@ -314,6 +351,9 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
     }),
     // In the same queue: hc can hold a message for a moment, and a stop that overtakes it stops nothing.
     interrupt: () => enqueue(() => hc(["interrupt", name, "--json"], { env, timeout: 15_000 })),
+    // Not in the queue: a message that hc holds back must not keep an answer waiting.
+    screen,
+    press,
     position: () => ({ path: logPath, offset }),
     // Empties Void's own hook log once it is all handled and has grown large. Never a program's own log.
     trimLog() {

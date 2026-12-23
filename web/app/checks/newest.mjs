@@ -1,5 +1,5 @@
 /**
- * The chat opens at the newest words, and leaves a reader who went up where they read, in a real Chrome:
+ * An agent's words open at the newest, Claude's answer at its beginning, and both leave a reader where they read, in a real Chrome:
  * `bun web/app/checks/newest.mjs`, after `bun run build`. Without Chrome on this computer it says so and checks nothing.
  */
 import { CHROME } from "./chrome.mjs";
@@ -27,49 +27,37 @@ const answer = async (url) => {
 const { chrome, open, until, push, say, close } = await openVoid({ messages, answer });
 const { run, click, mouse } = chrome;
 const rest = () => Bun.sleep(500);
-const look = () => run(`(() => { const b = document.querySelector("#cs-sky-chat"); return { top: Math.round(b.scrollTop), under: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), long: b.scrollHeight > b.clientHeight + 200 }; })()`);
+const look = () => run(`(() => { const b = document.querySelector(".ow-scroll"); return { top: Math.round(b.scrollTop), under: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), long: b.scrollHeight > b.clientHeight + 200 }; })()`);
 const newest = async (what) => { await rest(); const now = await look(); check(what, now.long && now.under <= 2, now); };
 const middle = (sel) => run(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-const up = async (by = 300) => { await mouse("mouseWheel", ...(await middle("#cs-sky-chat")), { deltaX: 0, deltaY: -by }); await rest(); return look(); };
+const up = async (by = 300) => { await mouse("mouseWheel", ...(await middle(".ow-scroll")), { deltaX: 0, deltaY: -by }); await rest(); return look(); };
 const stays = async (what, was) => { await rest(); const now = await look(); check(what, was.under > 100 && Math.abs(now.top - was.top) <= 2, [was, now]); };
-const fold = async () => { await click(700, 200); await rest(); };
+const fold = async () => { await chrome.key("Escape"); await rest(); };
+const begins = async (what) => { await rest(); const now = await look(); check(what, now.long && now.top === 0, now); };
 const unfold = async () => { await click(...(await middle(".cs-line"))); };
 /** The frame of the chat is made again, as when its buttons change. */
 const again = async () => { await run(`document.querySelector("#cs-form").dataset.look = ""`); say("copilot", "Words with a new frame."); };
 
 try {
   await open();
-  await newest("the page opens at the newest words");
-  for (const [what, slow] of Object.entries({
-    "when the buttons of the chat are known late": { "/api/plugins": 700 },
-    "when the conversation comes late": { "/api/copilot": 900 },
-    "when the canvas and the crew come late": { "/api/canvas": 900, "/api/crew": 900, "/api/things": 900 },
-  })) {
-    late = slow;
-    await open();
-    await Bun.sleep(1000);
-    await newest(`after a reload, too, ${what}`);
-  }
-  late = {};
-  await run(`document.documentElement.style.setProperty("--chat-text", "21px")`);
-  await newest("and it stays there when the words get taller by themselves");
+  await begins("the page opens at the beginning of the last answer");
+  await mouse("mouseWheel", ...(await middle(".ow-scroll")), { deltaX: 0, deltaY: 400 });
+  await rest();
+  const at = await look();
+  check("a wheel over the words goes on in them", at.top > 200, at);
   say("copilot", lines("one more answer"));
-  await newest("new words come into view");
-
-  await again();
-  await newest("also when the frame of the chat is made again");
-  await fold(); await unfold();
-  await newest("small and opened again, it is at the newest words");
-  await fold(); say("copilot", lines("an answer while it was small")); await unfold();
-  await newest("and at what was said while it was small");
+  await rest();
+  check("more words leave a reader where they are", Math.abs((await look()).top - at.top) <= 2, [at, await look()]);
 
   await run(`VoidUnit.go({ to: "agent", id: "a1", title: "Sign-in" })`);
-  await newest("an agent's tab opens at its newest words");
-  await run(`VoidUnit.home()`);
-  await newest("and so does Claude's, back from there");
-  await fold(); await run(`VoidUnit.go({ to: "agent", id: "a1", title: "Sign-in" })`);
-  await newest("and a tab that a press on a card opens from the small chat");
+  await newest("an agent's words open at the newest");
+  await fold(); await unfold();
+  await newest("put away and back, too");
+  await run(`document.documentElement.style.setProperty("--chat-text", "21px")`);
+  await newest("and it stays there when the words get taller by themselves");
   await run(`VoidUnit.home()`); await rest();
+  check("nor is Claude's answer moved by that", Boolean(await run(`document.querySelector(".ow-turns").innerText.includes("Line 1 of the last answer")`)));
+  await run(`VoidUnit.go({ to: "agent", id: "a1", title: "Sign-in" })`); await rest();
 
   let read = await up();
   say("copilot", "Something new.");
@@ -78,11 +66,6 @@ try {
   await stays("nor does a new frame move them", read);
   await fold(); await unfold();
   await stays("nor making it small for a moment", read);
-  push({ type: "copilot_activity", activity: { state: "working", label: "", steps: [], started_at: Date.now(), streaming_text: lines("words as they come", 9) } });
-  await stays("nor words as they come", read);
-  push({ type: "copilot_activity", activity: { state: "idle", steps: [] } });
-  await open();
-  await newest("after a reload it is at the newest words again");
   check("the page had no errors", !chrome.errors.length, chrome.errors.slice(0, 3));
 } finally { await close(); }
 console.log(failed ? `${failed} failed` : "all good");

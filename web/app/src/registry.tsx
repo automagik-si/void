@@ -6,6 +6,7 @@ import { plain } from "./plain";
 import { Crew } from "./crew";
 import { LivePage } from "./live-page";
 import { FleetMap, MachineDetail } from "./fleet";
+import { Answer } from "./parts";
 import { Thing } from "./thing";
 import { say, threadWith } from "./rooms";
 
@@ -26,6 +27,7 @@ export const { registry, handlers } = defineRegistry(catalog, {
     Markdown: ({ props, loading }) => <Markdown text={props.content ?? ""} streaming={Boolean(loading)} />,
     Crew: ({ props }) => <Crew title={props.title} />,
     FleetMap: ({ children }) => <FleetMap>{children}</FleetMap>,
+    Answer: ({ props, loading }) => <Answer text={props.text ?? ""} writing={Boolean(loading)} say={(text) => void reply(text)} />,
     Thing: ({ props }) => <Thing id={props.id} />,
     MachineDetail: () => <MachineDetail ask={reply} />,
     // An address that is still being written is half an address.

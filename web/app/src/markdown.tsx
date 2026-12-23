@@ -1,5 +1,5 @@
-import { code } from "@streamdown/code";
-import { mermaid } from "@streamdown/mermaid";
+import type { CodeHighlighterPlugin } from "@streamdown/code";
+import type { DiagramPlugin } from "@streamdown/mermaid";
 import { memo, useSyncExternalStore } from "react";
 import { Streamdown, type Components } from "streamdown";
 
@@ -9,10 +9,28 @@ const watchTheme = (changed: () => void) => {
   seen.observe(root(), { attributes: true, attributeFilter: ["data-theme"] });
   return () => seen.disconnect();
 };
+// What colours code and draws diagrams is a third of all the page has. It comes with the first text that has some, so the page starts without it.
+let shiki: CodeHighlighterPlugin | undefined;
+const code: CodeHighlighterPlugin = {
+  name: "shiki", type: "code-highlighter", supportsLanguage: () => true, getSupportedLanguages: () => [], getThemes: () => ["github-light", "github-dark"],
+  highlight(what, tell) {
+    if (shiki) return shiki.highlight(what, tell);
+    void import("@streamdown/code").then((m) => { const now = (shiki = m.code).highlight(what, tell); if (now) tell?.(now); }).catch(() => {}); // without it the code stands there in one colour
+    return null;
+  },
+};
+const mermaid: DiagramPlugin = {
+  name: "mermaid", type: "diagram", language: "mermaid",
+  getMermaid(config) {
+    let now = config;
+    return { initialize(next) { now = next; }, render: async (id, text) => (await import("@streamdown/mermaid")).mermaid.getMermaid(now).render(id, text) };
+  },
+};
 const plugins = { code, mermaid };
 const controls = { table: false, code: { copy: true, download: false }, mermaid: { fullscreen: true, copy: false, download: false, panZoom: false } };
 
-export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+/** `components`: how links and pictures are drawn. `soft`: new words come up softly, without a block at the end. */
+export const Markdown = memo(function Markdown({ text, streaming = false, soft = false, components }: { text: string; streaming?: boolean; soft?: boolean; components?: Components }) {
   const day = useSyncExternalStore(watchTheme, () => root().dataset.theme === "day");
   return (
     <Streamdown
@@ -22,7 +40,9 @@ export const Markdown = memo(function Markdown({ text, streaming = false }: { te
       linkSafety={{ enabled: false }}
       mode={streaming ? "streaming" : "static"}
       isAnimating={streaming}
-      caret={streaming ? "block" : undefined}
+      caret={streaming && !soft ? "block" : undefined}
+      animated={soft ? { animation: "fadeIn", duration: 260, stagger: 12 } : undefined}
+      components={components}
       mermaid={{ config: { theme: day ? "neutral" : "dark", fontFamily: "DM Sans, sans-serif" } }}
     >
       {text}

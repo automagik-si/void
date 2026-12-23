@@ -3,6 +3,7 @@ html { background: transparent; color-scheme: normal; }
 body { margin: 0; font: 15px/1.45 var(--sans, system-ui, sans-serif); color: var(--ink); overflow: hidden; -webkit-font-smoothing: antialiased; user-select: none; } /* a drag moves the canvas; `user-select: text` gives a part of a face back to the selection */
 input, textarea { user-select: text; }
 button, input, textarea, select { font: inherit; color: inherit; }
+.drawing button { min-height: 36px; padding: 7px 16px; border: 0; border-radius: 99px; background: var(--ink); color: var(--paper); font-weight: 550; cursor: pointer; }
 .face { display: flow-root; }
 void-style { display: none; } /* its text is the style sheet, not words */
 canvas { display: block; max-width: 100%; }

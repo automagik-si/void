@@ -12,7 +12,7 @@ const { chrome, open, until, shell, sent, close } = await openVoid({ terminal: t
 const { run, click, key, type } = chrome;
 const rest = () => Bun.sleep(350);
 const look = () => run(`(() => { const box = document.querySelector("#copilot-strip"), r = box.getBoundingClientRect(), shown = (s) => Boolean(box.querySelector(s)?.checkVisibility()), rows = box.querySelector(".xterm-viewport");
-  return { h: Math.round(r.height), foot: Math.round(innerHeight - r.bottom), terminal: shown(".xterm"), words: shown(".vc-chat"), field: shown("#cs-input"), line: shown(".cs-line") ? box.querySelector(".cs-line").innerText.trim() : null, end: rows ? Math.round(rows.scrollHeight - rows.scrollTop - rows.clientHeight) < 4 : null, keys: Boolean(document.activeElement.closest(".xterm")) }; })()`);
+  return { h: Math.round(r.height), foot: Math.round(innerHeight - r.bottom), terminal: shown(".xterm"), words: Boolean(document.querySelector(".ow:not(.ow-gone)")?.checkVisibility()), field: shown("#cs-input"), line: shown(".cs-line") ? box.querySelector(".cs-line").innerText.trim() : null, end: rows ? Math.round(rows.scrollHeight - rows.scrollTop - rows.clientHeight) < 4 : null, keys: Boolean(document.activeElement.closest(".xterm")) }; })()`);
 const press = async (sel) => { const [x, y] = await run(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : [0, 0]; })()`); if (x) await click(x, y); await rest(); };
 const outside = async () => { await click(700, 200); await rest(); };
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${name}.png`) : null);
@@ -81,7 +81,7 @@ try {
   await shot("terminal-tabs");
   await press(".cs-term-back");
   now = await look();
-  check("its own button goes back to the chat", now.words && !now.terminal, now);
+  check("its own button goes back to the canvas", now.words && !now.terminal, now);
   check("the page had no errors", !chrome.errors.length, chrome.errors.slice(0, 3));
 } finally { await close(); }
 console.log(failed ? `${failed} failed` : "all good");

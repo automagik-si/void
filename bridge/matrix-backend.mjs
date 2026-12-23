@@ -211,13 +211,19 @@ setInterval(dropQuietPages, 10_000).unref();
 
 /**
  * One of a person's pages says where they are: what they point at, or the middle of what they look at. `view` is that
- * middle and how much of the canvas is around it, for who follows them. `away`: nobody looks at this page now.
+ * middle and how much of the canvas is around it, for who follows them. `away`: nobody looks at this page now. `writes`:
+ * they write in the Void chat, and nothing of what.
  */
-export function walkAs(human, { client_id, x, y, pose, view, away = false } = {}) {
+export function walkAs(human, { client_id, x, y, pose, view, away = false, writes = false } = {}) {
   const id = canonicalActorId(human.id), page = [...pages.values()].find((p) => p.client_id === client_id && p.who === id);
   if (!page) return { ok: false, status: 409, error: "no_such_page" };
   if (away) {
     changePages(id, () => { page.away = true; });
+    return { ok: true };
+  }
+  if (writes) {
+    page.heard_at = Date.now();
+    tellOthers(id, { type: "writes", id });
     return { ok: true };
   }
   const place = [x, y, view?.x, view?.y, view?.w];
@@ -229,9 +235,12 @@ export function walkAs(human, { client_id, x, y, pose, view, away = false } = {}
   if (!moved) return { ok: true };
   const now = { x, y, pose: pose === "point" ? "point" : "look", view: { x: view.x, y: view.y, w: view.w } };
   Object.assign(actors.get(id), now, { target_x: x, target_y: y });
-  const line = `data: ${JSON.stringify({ type: "walk", id, ...now })}\n\n`;
-  for (const send of matrixSseClients) if (send.viewer !== id) try { send(line); } catch { pageCloses(send); }
+  tellOthers(id, { type: "walk", id, ...now });
   return { ok: true };
+}
+function tellOthers(id, evt) {
+  const line = `data: ${JSON.stringify(evt)}\n\n`;
+  for (const send of matrixSseClients) if (send.viewer !== id) try { send(line); } catch { pageCloses(send); }
 }
 
 const ACTOR_CRUISE_SPEED_PX_PER_SEC = 220;

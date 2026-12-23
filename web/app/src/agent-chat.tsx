@@ -5,6 +5,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { empty, otherName, type By, type Entry, type Log } from "./agent-log";
 import { PlainMarkdown } from "./markdown";
+import { useRooms } from "./rooms";
+import { Avatar, Busy } from "./avatar";
 
 export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean; by?: By };
 
@@ -63,7 +65,7 @@ export function useStick(sent: number) {
   const tall = useRef(0); // a scroll event that a new height made is no person who leaves the end
   useLayoutEffect(() => {
     const el = box.current!;
-    if (el.clientHeight === tall.current && el.scrollTop < put.current - 1) bottom.current = false;
+    if (el.clientHeight === tall.current && el.scrollTop < put.current - 1 && el.scrollHeight - el.scrollTop - el.clientHeight > 1) bottom.current = false;
     if (sent > last.current) bottom.current = true; // their own words come into view
     last.current = sent;
     if (bottom.current) el.scrollTop = el.scrollHeight;
@@ -84,34 +86,40 @@ export function useStick(sent: number) {
 }
 
 /** What was said, and that it is at work on it. */
-export function Talk({ log, name, state = "", now = "", waits = "on its way" }: { log: Log; name: string; state?: string; now?: string; waits?: string }) {
+export function Talk({ log, name, color, state = "", now = "", waits = "on its way" }: { log: Log; name: string; color?: string | null; state?: string; now?: string; waits?: string }) {
+  const { actors } = useRooms(), face = { name, color, ship: true };
   const lines = talkOf(log, state === "done" || state === "failed");
   const typing = state === "working" && lines.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
   return (
     <>
       <ol>
-        {lines.map((l) => (
-          <li key={l.key} data-from={l.from}>
-            {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
-            {l.from === "you" && <small>{[otherName(l.by), l.delivered ? "delivered" : waits].filter(Boolean).join(" · ")}</small>}
-          </li>
-        ))}
+        {lines.map((l, i) => {
+          const other = l.from === "you" ? otherName(l.by) : undefined, was = lines[i - 1], first = was?.from !== l.from || otherName(was.by) !== other;
+          const who = l.from === "agent" ? face : other ? { ...actors.find((a) => a.id === l.by!.id), name: other, ship: false } : null;
+          return (
+            <li key={l.key} data-from={l.from} data-other={other && true} data-first={first || undefined} className={who ? "av-line" : undefined} style={{ "--who": who?.color } as React.CSSProperties}>
+              {first && who && <><Avatar {...who} /><b className="vc-author">{who.name}</b></>}
+              {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
+              {l.from === "you" && <small>{l.delivered ? "delivered" : waits}</small>}
+            </li>
+          );
+        })}
       </ol>
-      {typing && <p className="ac-typing">{now.replace(/\.$/, "") || `${name} is working on it`}<span aria-hidden="true">…</span></p>}
-      {!lines.length && now && <Said text={now} />}
+      {typing && <Busy face={face} says={now || `${name} is working on it`} />}
+      {!lines.length && now && <div className="av-line"><Avatar {...face} /><Said text={now} /></div>}
       {log.note ? <p className="ac-quiet">{log.note}</p> : !lines.length && <p className="ac-quiet">Write to it as you would to a colleague.</p>}
     </>
   );
 }
 
 /** The conversation so far, to read. They write to the agent in the one chat of the page. */
-export function ChatView({ name, log = empty, state = "", now = "" }: { name: string; log?: Log; state?: string; now?: string }) {
+export function ChatView({ name, color, log = empty, state = "", now = "" }: { name: string; color?: string | null; log?: Log; state?: string; now?: string }) {
   const stick = useStick(log.waiting.length);
   return (
     <div className="ac">
       <div ref={stick.ref} className="ac-log" role="log" tabIndex={0} aria-label={`Your conversation with ${name}`} onScroll={stick.onScroll}
         onClick={(e) => { if ((e.target as Element).closest('[aria-expanded="false"]')) stick.stay(); /* what they open stays where they read it */ }}>
-        <Talk log={log} name={name} state={state} now={now} />
+        <Talk log={log} name={name} color={color} state={state} now={now} />
       </div>
     </div>
   );

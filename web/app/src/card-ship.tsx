@@ -13,7 +13,7 @@ declare global { interface Window { VoidShipsCore?: Core } }
 
 /** One picture for each colour, however often a card is drawn anew. Null: no 3D here. */
 const pictures = new Map<string, Promise<HTMLCanvasElement | null>>();
-function pictureOf(color: string) {
+export function pictureOf(color: string) {
   let one = pictures.get(color);
   if (!one) {
     const c = document.createElement("canvas");

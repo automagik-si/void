@@ -33,10 +33,12 @@ export function useFold(box: HTMLElement | null) {
     // Over a terminal the field writes to whom the tab is for while the terminal stays out of sight: only the line brings that back.
     const terminal = () => Boolean(box.dataset.terminal);
     const field = (e: Event) => (e.target as Element).id === "cs-input" && !terminal();
+    /** Words on the canvas are in nobody's way: only a small screen puts them away by itself, and the line brings them back. */
+    const stays = () => box.hasAttribute("data-open-words") && !phone.matches && !terminal();
     /** Unless the same press opens it: one on a card or a ship brings the chat there, and that must not flicker. */
     const smallAfter = (ms: number) => { const before = opened; setTimeout(() => { if (!pressed.current && opened === before) make(true); }, ms); };
     const onDown = (e: PointerEvent) => {
-      if (box.contains(e.target as Node)) return;
+      if (box.contains(e.target as Node) || (e.target as Element).closest?.(".qn") || stays()) return; // an answer to its question leaves the chat as it is
       pressed.current = false;
       if (!(e.target as Element).closest?.(".va, .fl-ship, .fl-berth")) return smallAfter(0);
       const before = opened;
@@ -45,16 +47,16 @@ export function useFold(box: HTMLElement | null) {
     const onBlur = () => {
       away = true;
       const before = opened;
-      setTimeout(() => { const at = document.activeElement; if (at?.matches("iframe") && !box.contains(at) && opened === before) make(true); }, 180); // a press in a frame is not told to the page, one on its card comes after
+      setTimeout(() => { const at = document.activeElement; if (at?.matches("iframe") && !stays() && !at.closest(".ow") && !box.contains(at) && opened === before) make(true); }, 180); // a press in a frame is not told to the page, one on its card comes after
     };
     const onFocus = () => setTimeout(() => { away = false; });
-    const onEnter = (e: Event) => { if (field(e) && !away && !box.hasAttribute("data-quiet")) make(false); };
-    const onInput = (e: Event) => { if (field(e) && e.isTrusted) make(false); };
-    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close, .cs-fold")) make(false); };
+    const onEnter = (e: Event) => { if (field(e) && !away && !box.hasAttribute("data-quiet") && !stays()) make(false); };
+    const onInput = (e: Event) => { if (field(e) && e.isTrusted && !stays()) make(false); };
+    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() || stays() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close, .cs-fold")) make(false); };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement;
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || at?.closest(".xterm, [role=dialog], [popover]")) return;
-      if (!at || at === document.body || box.contains(at)) make(true);
+      if (!at || at === document.body || box.contains(at) || at.closest(".pf-viewport, .ow, .topbar")) make(true);
     };
     addEventListener("pointerdown", onDown, true);
     addEventListener("blur", onBlur);
@@ -99,10 +101,10 @@ export const WayBack = ({ onBack }: { onBack: () => void }) => (
 );
 
 /** The one line of the small chat: what it is doing, or how the last words begin. */
-export function OneLine({ place, doing, text, more }: { place: HTMLElement; doing: string; text: string; more: boolean }) {
+export function OneLine({ place, doing, text, more, onOpen }: { place: HTMLElement; doing: string; text: string; more: boolean; onOpen?: () => void }) {
   const line = doing || startOf(text) || "Open the chat";
   return createPortal(
-    <button type="button" className="cs-line" data-more={more || undefined} data-doing={Boolean(doing) || undefined} aria-expanded={false} title="Open the chat">
+    <button type="button" className="cs-line" data-more={more || undefined} data-doing={Boolean(doing) || undefined} aria-expanded={false} title="Show the words" onClick={onOpen}>
       <span aria-live="polite">{line}</span>{more && <i role="img" aria-label="There is more to read" />}
     </button>, place);
 }

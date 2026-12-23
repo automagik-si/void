@@ -47,7 +47,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 780]])
     await press(`document.querySelector(".rm-handle")`);
     same("one press opens it", await isOpen(), true);
     same("it begins with who is here; an overseer that is not in is the last", await who(), ["Ada: you", "Ben Stone: here", "Claude: ready", "Harbour lead: working", "Sign-in: working", "Garden lead: away (away)"]);
-    same("each has a face or a ship in a color of their own, also where nothing can be drawn in 3D", await run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.querySelector("i")?.innerText ?? getComputedStyle(li.querySelector("canvas")).backgroundColor)`), ["A", "BS", "rgb(255, 135, 84)", "rgb(233, 198, 47)", "rgb(53, 174, 239)", "rgb(242, 125, 187)"]);
+    same("each has a face or a ship in a color of their own, also where nothing can be drawn in 3D", await run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.querySelector(".av > b")?.innerText ?? getComputedStyle(li.querySelector(".av > s")).backgroundColor)`), ["A", "BS", "rgb(255, 135, 84)", "rgb(233, 198, 47)", "rgb(53, 174, 239)", "rgb(242, 125, 187)"]);
     same("the words are below, and none is hidden", await inside(`document.querySelector(".rm-words li:last-child")`), true);
     await keep("open");
     push({ type: "presence", actors: [me, { ...ben, here: false }, { ...cleo, here: true }] });

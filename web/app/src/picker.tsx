@@ -1,8 +1,9 @@
 /** What opens at a field on @ (agents and people) and on # (the rooms): a list to choose from with the arrows or a press. */
 import { useEffect, useLayoutEffect, useState } from "react";
 import { asked, type Asked } from "./tabs";
+import { Avatar, type Face } from "./avatar";
 
-export type Choice = { key: string; name: string; note: string; color?: string | null; choose(rest: string, ask: Asked): void };
+export type Choice = { key: string; name: string; note: string; color?: string | null; face?: Face; choose(rest: string, ask: Asked): void };
 
 /** `find` gives the choices for what is typed after the sign. */
 export function Picker({ input, find, label = "Who to talk to" }: { input: HTMLInputElement | HTMLTextAreaElement | null; find: (ask: Asked) => Choice[]; label?: string }) {
@@ -49,7 +50,7 @@ export function Picker({ input, find, label = "Who to talk to" }: { input: HTMLI
       {choices.map((c, i) => (
         <li key={c.key} id={`un-choice-${i}`} role="option" aria-selected={i === chosen} style={{ "--who": c.color ?? undefined } as React.CSSProperties}
           onPointerMove={() => setAt(i)} onPointerDown={(e) => e.preventDefault() /* the field keeps the keyboard */} onClick={() => take(c)}>
-          <i aria-hidden="true" /><span>{c.name}</span><small>{c.note}</small>
+          {c.face ? <Avatar {...c.face} /> : <i aria-hidden="true" />}<span>{c.name}</span><small>{c.note}</small>
         </li>
       ))}
     </ul>
