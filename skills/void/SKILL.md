@@ -40,6 +40,8 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 
 A turn that starts `[Void · <name> → agent <title> (<id>)]:` is your human talking to that subagent from its panel. At once, send the words after the colon with your `SendMessage` tool to `<id>`, exactly as written, adding nothing; an ended agent wakes up with them. Do not answer them yourself. Say one short line in the chat, no more: the agent's answer shows in its panel.
 
+A turn that starts `[Void · <name> · about the card <title> (<id>)]:` is for you. Your human wrote it while pointing at that card: "this" and "it" mean the card. Read it with `void_view({ op: "canvas", params: { id } })` when you need its words.
+
 ## Things That Draw Themselves
 
 A thing is something on the canvas that draws itself: a `face` you write, one TSX module, over `data` you keep up to date. Use one when a card is not enough: something that changes, that your human works with, or that should look like itself. Only you, their copilot, can make or change one.
@@ -105,6 +107,16 @@ One thing of kind `task` for each piece of work, on the canvas, private to your 
 - Void draws the card: how it stands, time and cost, the title and the problem, how many results are there, the live page of what is being made, the results, the agent's latest plain sentence, the links, and the way into its terminal. A press on the card brings the chat to it. All of it is what really happens, so **give such a card no face**. The one exception is a face with information your human can read and the card does not have; it draws that from `live.agents`, and repeats nothing.
 - Void itself tells every subagent, as it starts, how to speak on its card, each on a line of its own: `Now: …`, what it does and why, in plain words; `Number: 12 of 40 | pages read`, what it counts; `Preview: http://127.0.0.1:<port>/<path>`, a page to watch. In your brief say only what is special: what is worth counting, and that a small server should run when the work can be seen.
 - The board, the thing `work`, lists all tasks. It is optional: `thing_put({ id: "work", place: { x, y, w: 1050 } })`.
+
+## Charts of What Got Done
+
+The thing `all-charts` shows how much gets done, how long it takes and what it costs, for 24 hours, 7 or 30 days. Put it on the canvas with `thing_put({ id: "all-charts", place: { x: -960, y: 36, w: 1000 } })`. Each chart in it is a thing of kind `chart`, and its data says what it shows, so another chart is only data:
+
+`thing_put({ id: "chart-tests", kind: "chart", data: { title: "Tests written", as: "columns", field: "numbers.tests", order: 9 } })`
+
+- `as`: `number` (one large figure), `columns` (over time), `dots` (one for each job), `times` (who worked when) or `parts` (what it went to). `field`: what of a run to add up, `active_ms`, `cost_usd` or `numbers.<label>` that agents say; none counts the runs. `add`: `sum`, `count` or `middle` (the usual one). `where`: only runs with this data, as `{ who: "agent", state: "done" }`. `unit`: `money`, `time` or a word. `note`: one line under the title. `wide: true` takes the whole width.
+- `hide: true` takes a chart out of the group, `null` brings it back. With `shows: ["run"]`, `days` and a `place` a chart also stands alone.
+- Costs are at list prices, never a bill: say so in the note of a chart about money.
 
 ## Copilot Principles
 

@@ -469,6 +469,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
 
   return {
     cards, load, last, put, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
+    /** Changes some of a thing's data, in turn with the copilot's writes; a key that is null goes away. */
+    change: async (id, data) => { const { ok, status, error, message } = await inTurn(() => write({ id, data }, "owner")); return ok ? { ok } : { ok, status, error, message }; },
     keepPrivate: (kind) => { declared.add(kind); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
     /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */

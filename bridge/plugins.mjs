@@ -6,8 +6,10 @@
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
  *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now },
- *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs), and
- *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history), at its own pace.
+ *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
+ *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null, and
+ *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
+ *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
  */
 
 import fs from "node:fs";
@@ -151,6 +153,10 @@ export async function createPluginHost({
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
+    for (const p of bringing) if (p.act) for (const kind of Object.keys(p.kinds ?? {})) things.onAct(kind, async (name, args, thing) => {
+      const data = isEnabled(p.id) ? await p.act({ name, args, thing }) : null;
+      return data ? things.change(thing.id, data) : { ok: false, status: 400, error: "refused", message: "That did not work." };
+    });
     const given = new Map(); // plugin id -> ids it gave something live
     const watching = new Set(), keeping = new Set();
     let rows = null, readAt = -Infinity, done = true;
@@ -220,7 +226,7 @@ export async function createPluginHost({
       }
     }
 
-    async function tell(ask) {
+    async function tell(ask, onBeat) {
       const live = bringing.filter((p) => p.live || p.cards || p.keep);
       if (!live.length) return;
       const on = live.filter((p) => isEnabled(p.id));
@@ -242,24 +248,24 @@ export async function createPluginHost({
         given.set(plugin.id, after);
       }
       // It may read for long, and the cards do not wait for it.
-      if (crew) for (const plugin of on) if (plugin.keep && !keeping.has(plugin.id)) {
+      if (crew && onBeat) for (const plugin of on) if (plugin.keep && !keeping.has(plugin.id)) {
         keeping.add(plugin.id);
         void plugin.keep({ things, crew, agents }).catch((err) => console.error(`[void-plugins] ${plugin.id}: ${err.message}`)).finally(() => keeping.delete(plugin.id));
       }
     }
     let telling = Promise.resolve();
-    const refresh = (ask = false) => (telling = telling.then(() => tell(ask)).catch((err) => console.error(`[void-plugins] ${err.message}`)));
+    const refresh = (ask = false, onBeat = false) => (telling = telling.then(() => tell(ask, onBeat)).catch((err) => console.error(`[void-plugins] ${err.message}`)));
 
     host = { setup, refresh };
     things.watch({ changed: () => void refresh(), reading: () => refresh(true) });
     if (bringing.some((p) => p.live || p.cards || p.keep)) crew?.watch?.();
     // A card leaves when its time is up, also with no page open and nothing happening.
-    if (bringing.some((p) => p.cards || p.keep)) setInterval(() => void refresh(), beat).unref?.();
+    if (bringing.some((p) => p.cards || p.keep)) setInterval(() => void refresh(false, true), beat).unref?.();
     setInterval(() => { if (watched()) void refresh(); }, Math.min(every, 2000)).unref?.(); // a page that opens soon has it all
     const again = setInterval(() => { if (done) clearInterval(again); else void setup().then(() => refresh()); }, retry);
     again.unref?.();
     await setup();
-    await refresh();
+    await refresh(false, true);
   }
 
   return { list, isEnabled, toggle, handleHttp, get, bring, refresh: () => host?.refresh() };

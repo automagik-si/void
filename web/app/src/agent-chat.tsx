@@ -84,15 +84,34 @@ export function useStick(sent: number) {
 
 export type ChatProps = { id: string; name: string; compact?: boolean; log?: Log; state?: string; now?: string };
 
+/** What was said, and that it is at work on it. `short`: only from the person's last words on. */
+export function Talk({ log, name, state = "", now = "", short = false, invite = true }: { log: Log; name: string; state?: string; now?: string; short?: boolean; invite?: boolean }) {
+  const all = talkOf(log, state === "done" || state === "failed");
+  const from = all.map((l) => l.from).lastIndexOf("you");
+  const lines = short ? all.slice(from < 0 ? -1 : from) : all;
+  const typing = state === "working" && all.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
+  return (
+    <>
+      <ol>
+        {lines.map((l) => (
+          <li key={l.key} data-from={l.from}>
+            {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
+            {l.from === "you" && <small>{l.delivered ? "delivered" : "on its way"}</small>}
+          </li>
+        ))}
+      </ol>
+      {typing && <p className="ac-typing">{now.replace(/\.$/, "") || `${name} is working on it`}<span aria-hidden="true">…</span></p>}
+      {invite && !all.length && now && <Said text={now} />}
+      {log.note ? <p className="ac-quiet">{log.note}</p> : !all.length && invite && <p className="ac-quiet">Write to it as you would to a colleague.</p>}
+    </>
+  );
+}
+
 export function ChatView({ id, name, compact, log = empty, state = "", now = "" }: ChatProps) {
   const [words, setWords] = useState("");
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState("");
   const [used, setUsed] = useState(false);
-  const all = talkOf(log, state === "done" || state === "failed");
-  const from = all.map((l) => l.from).lastIndexOf("you");
-  const lines = compact && !used ? all.slice(from < 0 ? -1 : from) : all;
-  const typing = state === "working" && all.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
   const stick = useStick(log.waiting.length);
   const root = useRef<HTMLDivElement>(null);
   // In a card the canvas is behind: its keys, its drag and its zoom must not see what happens here.
@@ -126,16 +145,7 @@ export function ChatView({ id, name, compact, log = empty, state = "", now = "" 
     <div ref={root} className={compact ? "ac compact" : "ac"} data-used={used || undefined} onFocus={() => setUsed(true)}>
       <div ref={stick.ref} className="ac-log" role="log" tabIndex={0} aria-label={`Your conversation with ${name}`} onScroll={stick.onScroll}
         onClick={(e) => { if ((e.target as Element).closest('[aria-expanded="false"]')) stick.stay(); /* what they open stays where they read it */ }}>
-        <ol>
-          {lines.map((l) => (
-            <li key={l.key} data-from={l.from}>
-              {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
-              {l.from === "you" && <small>{l.delivered ? "delivered" : "on its way"}</small>}
-            </li>
-          ))}
-        </ol>
-        {typing && <p className="ac-typing">{now.replace(/\.$/, "") || `${name} is working on it`}<span aria-hidden="true">…</span></p>}
-        {log.note ? <p className="ac-quiet">{log.note}</p> : !all.length && !compact && <p className="ac-quiet">Write to it as you would to a colleague.</p>}
+        <Talk log={log} name={name} state={state} now={now} short={compact && !used} invite={!compact} />
       </div>
       <form onSubmit={send}>
         <input aria-label={`Talk to ${name}`} placeholder={`Talk to ${name}`} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />

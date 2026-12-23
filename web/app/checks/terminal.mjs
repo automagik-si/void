@@ -71,6 +71,14 @@ try {
   check("small after the page loads again, too", now.line !== null && !now.terminal, now);
   await press(".cs-line");
   check("and a press brings the terminal", (await look()).terminal, await look());
+  await run(`VoidUnit.go({ to: "agent", id: "a1", title: "Sign-in" })`);
+  await rest();
+  now = await look();
+  check("somebody else's tab shows their conversation, not the terminal", now.words && now.field && !now.terminal, now);
+  await press("[role=tab]");
+  now = await look();
+  check("Claude's tab has the terminal again, with the tabs above it", now.terminal && now.keys && await run(`document.querySelectorAll("[role=tab]").length === 2 && document.querySelector("[role=tab]").checkVisibility()`), now);
+  await shot("terminal-tabs");
   await press(".cs-term-back");
   now = await look();
   check("its own button goes back to the chat", now.words && !now.terminal, now);

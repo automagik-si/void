@@ -19,6 +19,27 @@ for (let i = 0; i < COLORS.length; i++) worn.push(colorFor("agent", worn));
 assert.equal(new Set(worn).size, COLORS.length, "nobody has the colour of another one");
 assert.equal(colorFor("agent", []), worn[0], "the same one again");
 assert.ok(COLORS.includes(colorFor("one too many", worn)));
+{
+  // After a restart everybody has the colour from before, whoever is read first, and a new one takes none of them.
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-colours-")), dir = path.join(at, "projects/p/s1/subagents"), colorsFile = path.join(at, "colours.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const joins = (id, written) => { const file = path.join(dir, `agent-${id}.jsonl`); fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), "{}"); fs.writeFileSync(file, ""); fs.utimesSync(file, written, written); };
+  const colours = async () => { const its = createCrew({ session: () => "s1", claudeDir: at, colorsFile }), list = await its.list(); its.close(); return Object.fromEntries(list.map((a) => [a.id, a.color])); };
+  const now = Date.now() / 1000, same = ["aa", "aC"]; // both would like the same colour
+  assert.equal(colorFor(same[0], []), colorFor(same[1], []));
+  joins(same[0], now - 5); joins(same[1], now - 9);
+  const before = await colours();
+  assert.notEqual(before[same[0]], before[same[1]]);
+  joins(same[1], now - 1); joins("newer", now); // now the other one is read first
+  const after = await colours();
+  assert.deepEqual([after[same[0]], after[same[1]]], [before[same[0]], before[same[1]]], "a restart changes nobody's colour");
+  assert.equal(new Set(Object.values(after)).size, 3);
+  for (const end of [".jsonl", ".meta.json"]) fs.rmSync(path.join(dir, `agent-${same[0]}${end}`));
+  assert.equal((await colours())[same[1]], before[same[1]], "nor when the colour it liked best is free again");
+  fs.writeFileSync(colorsFile, "not json");
+  assert.equal(new Set(Object.values(await colours())).size, 2, "a broken file is no harm");
+  fs.rmSync(at, { recursive: true, force: true });
+}
 assert.ok(!COLORS.some((c) => /^#d97757$/i.test(c)), "the clay is the copilot's");
 
 // ---- A made-up session ----

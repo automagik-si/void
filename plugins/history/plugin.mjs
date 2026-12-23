@@ -6,7 +6,10 @@
  * A run begins with a point at its true start and, when it is over, has one at its true end, also when both are written
  * later: `as_of` says since when a point is true. A day after its end a run leaves the world; the log keeps it.
  */
+import { isDeepStrictEqual } from "node:util";
+
 const MINUTE = 60_000, DAY = 86_400_000;
+const PAUSE = 5000; // no run is written more often, whatever seems to have changed
 const PAST_AGAIN = 60 * MINUTE; // who ended while nobody looked
 
 const runOf = (id) => `run-${id}`.slice(0, 64);
@@ -41,14 +44,16 @@ export function dataOf(a, tasks, old) {
 }
 
 /** What changes at once; time and cost move all the while. */
-const steady = ({ active_ms, cost_usd, as_of, ...rest }) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+const steady = ({ active_ms, cost_usd, as_of, ...rest }) => rest;
 
 export function createKeep({ now = Date.now, every = () => 5 * MINUTE } = {}) {
   const over = new Map(); // run -> the end the log has of it
+  const wroteAt = new Map();
   let session, readAt = -Infinity, reading = null;
 
   async function write(things, a) {
     const id = runOf(a.id);
+    if (now() - wroteAt.get(id) < PAUSE) return;
     const here = things.get(id);
     if (!here && a.ended_at && over.get(id) === a.ended_at) return;
     const old = here?.data ?? (await things.last(id));
@@ -57,12 +62,13 @@ export function createKeep({ now = Date.now, every = () => 5 * MINUTE } = {}) {
     const next = dataOf(a, things.list("task"), old);
     if (!old) {
       const { title, who, type, task, started_at } = next;
-      await put(drop({ title, who, type, task, state: "working", started_at, active_ms: 0, cost_usd: 0, as_of: started_at }));
-    } else if (steady(old) === steady(next)) {
+      await put(drop({ title, who, type, task, state: "working", started_at, active_ms: 0, cost_usd: 0, as_of: Date.parse(started_at) }));
+    } else if (isDeepStrictEqual(steady(old), steady(next))) {
       const moved = old.cost_usd !== next.cost_usd || old.active_ms !== next.active_ms;
       if (!moved || (here && now() - here.updated_at_ms < every())) return;
     }
-    await put(next.ended_at && next.ended_at !== old?.ended_at ? { ...next, as_of: next.ended_at } : next);
+    wroteAt.set(id, now());
+    await put(next.ended_at && next.ended_at !== old?.ended_at ? { ...next, as_of: Date.parse(next.ended_at) } : next);
   }
   let writing = Promise.resolve();
   /** One at a time: what is read from the past may be about an agent that is at work again. */
@@ -108,7 +114,7 @@ export default {
         required: ["title", "who", "state", "started_at"],
         properties: {
           title: text, who: { enum: ["agent", "copilot"] }, type: text, task: text, state: { enum: ["working", "quiet", "done", "failed"] },
-          started_at: text, ended_at: text, as_of: text, active_ms: { type: "number" }, cost_usd: { description: "At the API's list price; null when a price is not known." },
+          started_at: text, ended_at: text, as_of: { type: "integer", description: "In ms: since when this was true, when it was written later." }, active_ms: { type: "number" }, cost_usd: { description: "At the API's list price; null when a price is not known." },
           numbers: { type: "object" }, results: { type: "object", required: ["ready", "of"] },
         },
       },

@@ -22,6 +22,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+window.VoidViewer = () => state.viewer;
 function viewerId() { return state.viewer?.id || null; }
 function viewerKey() { return (state.viewer?.authenticated ? "id:" : "") + viewerId(); }
 

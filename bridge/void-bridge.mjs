@@ -71,6 +71,7 @@ import {
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
+import { forGuest } from "./guest-view.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
@@ -132,6 +133,7 @@ const crew = createCrew({
   session: () => { const s = copilotManager.getState(); return s?.id === "claude" ? s.conversation_id || null : null; },
   sessions: () => copilotManager.sessions("claude"),
   claudeDir: CLAUDE_DIR,
+  colorsFile: path.join(STATE_DIR, "crew-colors.json"),
   estimates,
   wrote: (id) => (copilotManager.getState()?.messages || []).filter((m) => m.to?.id === id),
   progress: (agent) => progressOf(things.list("task"), agent),
@@ -863,7 +865,7 @@ const TOOLS = [
         speak: { type: "boolean", description: "Also speak text aloud via Alexandria TTS when action='say'." },
         voice: { type: "string", enum: ["alex-en", "alex-ptbr"], description: "Optional Alexandria TTS voice (auto-detected if omitted)." },
         to: { type: "string", description: "Recipient actor ID for a DM (e.g. 'owner', 'codex') — automatically resolves the DM thread." },
-        room: { type: "string", description: "Room ID (default: 'void'; e.g. 'world-sim', 'arca-os', 'metal-river')." },
+        room: { type: "string", description: "Room ID (default: 'void'; e.g. 'world-sim', 'arca-os', 'metal-river'). A copilot's words without a room, thread, to or reply_to are for its own human only; room='void' says them in the Void chat, for everybody." },
         thread: { type: "string", description: "Optional explicit thread ID (e.g. 'dm:alex:owner' or 'room:world-sim')." },
         reply_to: { type: "string", description: "Parent message ID to reply to once in the exact parent room/thread." },
         sender_id: { type: "string", description: "Optional canonical sender ID override (defaults to your MCP session identity)." },
@@ -1198,7 +1200,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           return { ok: false, error: "human_address_reserved" };
         }
         const activeCopilot = copilotManager.getState();
-        if (activeCopilot && copilotManager.matchesActor(activeCopilot, canonId)) {
+        const toItsPerson = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, canonId));
+        if (toItsPerson) {
           copilotManager.recordCopilotSay(args.text || "", canonId, { fromMcp: true });
         }
         let voiceOut = null;
@@ -1231,6 +1234,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           sender_kind: hasExplicitSender ? null : actor.kind,
           text: args.text || "",
           move_to: null,
+          ...(toItsPerson && { aside: !(args.room || args.thread || args.to || args.reply_to) }),
         });
         return voiceOut ? { ...msgOut, voice: voiceOut } : msgOut;
       }
@@ -1884,6 +1888,8 @@ if (process.argv.includes("--stdio")) {
 
       // Matrix Real-Time API + <50ms HMR SSE + AVS-01 Screen Actions + Live hc Terminals
       if (url.pathname === "/api/matrix/events") return createMatrixSseResponse(req, human);
+      // What the owner's page shows, and moving it, is the owner's. Their agents ask without a login, through the MCP.
+      if (url.pathname.startsWith("/api/matrix/ui") && url.pathname !== "/api/matrix/ui/ack" && !isOwner) return ownerOnly();
       if (url.pathname === "/api/matrix/ui/clients" && req.method === "GET") {
         return Response.json({ ok: true, kind: "api_read", clients: listConnectedUiClients() }, { headers: corsHeaders });
       }
@@ -1926,7 +1932,7 @@ if (process.argv.includes("--stdio")) {
           oidc_issuer: OIDC_ISSUER,
         };
         recordTelemetry({ kind: "api_read", op: "api_read:/api/matrix/world", route: "/api/matrix/world", ok: true, ms: Number((performance.now() - t0).toFixed(2)) });
-        return Response.json(payload, { headers: corsHeaders });
+        return Response.json(human && !isOwner ? forGuest(payload, canonicalActorId(human.id)) : payload, { headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/say" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
@@ -1948,7 +1954,7 @@ if (process.argv.includes("--stdio")) {
           move_to: body.move_to || null,
           ...(body.reply_timeout_ms != null ? { reply_timeout_ms: body.reply_timeout_ms } : {}),
         });
-        return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+        return Response.json(human && !isOwner ? forGuest(out, canonicalActorId(human.id)) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/unfocus" && req.method === "POST") {
         return Response.json(clearActiveConversation(), { headers: corsHeaders });
@@ -2073,6 +2079,11 @@ if (process.argv.includes("--stdio")) {
         const out = await spaceManager.selectSpace(body.slug, human?.id || OWNER_ID);
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
+      // The copilot, its agents and their words are the owner's. Somebody else hears only that there is nothing here for them.
+      if (/^\/api\/copilot(\/|$)/.test(url.pathname) && !isOwner) {
+        if (url.pathname !== "/api/copilot" || req.method !== "GET") return ownerOnly();
+        return Response.json({ ok: true, guest: true, paired: null, activity: null, options: [], history: [] }, { headers: corsHeaders });
+      }
       if (url.pathname === "/api/copilot" && req.method === "GET") {
         return Response.json({
           ok: true,
@@ -2118,15 +2129,17 @@ if (process.argv.includes("--stdio")) {
         const body = await req.json().catch(() => ({}));
         const human = getHumanByCookie(req.headers.get("cookie"));
         let agent = null;
-        if (body.agent != null) { // words for one of the crew: the owner's only
-          if (!isOwner) return ownerOnly();
+        if (body.agent != null) { // words for one of the crew
           agent = (await crew.list()).find((a) => a.id === body.agent);
           if (!agent) return Response.json({ ok: false, error: "no_such_agent", message: "This agent is not in the list any more." }, { status: 404, headers: corsHeaders });
         }
+        const card = body.card == null ? null : canvas.list().find((c) => c.id === body.card);
+        if (card === undefined) return Response.json({ ok: false, error: "no_such_card", message: "This card is not on the canvas any more." }, { status: 404, headers: corsHeaders });
         const out = copilotManager.sendHumanMessage(body.text, {
           ownerName: human?.name || OWNER_NAME,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           agent,
+          card,
         });
         if (agent) await crew.list(); // the panels hear that the words are on their way
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });

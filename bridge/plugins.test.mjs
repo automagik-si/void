@@ -145,6 +145,21 @@ try {
   assert.equal(out.work.stale.find((s) => s.id === "gone").why, "no agent or terminal is called No such agent");
 }
 
+// ---- What a plugin writes to the world does not call it again ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-keep-"));
+  fs.mkdirSync(path.join(at, "plugins", "diary"), { recursive: true });
+  fs.writeFileSync(path.join(at, "plugins", "diary", "plugin.mjs"), `let n = 0;
+export default { id: "diary", name: "Diary", kinds: { page: {} }, keep: async ({ things }) => { await things.put({ id: "today", kind: "page", data: { n: ++n } }); } };`);
+  const world = createWorld(), things = createThings({ kernelUrl: "http://world", fetch: world });
+  const host = await createPluginHost({ pluginsDir: path.join(at, "plugins"), stateDir: at });
+  await host.bring({ things, beat: 200, crew: { list: async () => { await Bun.sleep(5); return []; } } });
+  await Bun.sleep(1100);
+  const written = things.get("today")?.version;
+  assert.ok(written >= 2 && written <= 7, `written ${written} times in 1.1 s, asked every 0.2 s`);
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
 // ---- The work board's live join ----
 {
   const { createLive } = await import("../plugins/work-board/plugin.mjs");
@@ -178,5 +193,27 @@ try {
   assert.ok(see([term("mac/t02", "done")]).work.stale.some((s) => s.id === "idle"));
   // When terminals cannot be read, nothing is claimed about them.
   assert.ok(!see(null).work.stale.some((s) => ["busy", "idle", "closed"].includes(s.id)));
+}
+
+// ---- What a face asks for is done by the plugin that brought its kind ----
+{
+  const { createThings } = await import("./things.mjs");
+  const { createWorld } = await import("../web/app/checks/world.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-plugins-act-"));
+  const bring = async (stateDir) => { const things = createThings({ kernelUrl: "http://world", fetch: world }); const host = await createPluginHost({ pluginsDir, stateDir }); await host.bring({ things }); return { things, host }; };
+  const world = createWorld();
+  const { things, host } = await bring(dir);
+  const days = (n, from = "all-charts") => things.act({ from, id: from, name: "days", args: { days: n } });
+  const title = things.get("all-charts").data.title;
+  assert.equal(things.get("all-charts").data.days, 7);
+  assert.deepEqual(await days(30), { ok: true });
+  assert.deepEqual([things.get("all-charts").data.days, things.get("all-charts").data.title], [30, title], "only what was asked changes");
+  assert.equal((await days(12)).ok, false, "a time nobody offers is refused");
+  const again = await bring(dir);
+  assert.equal(again.things.get("all-charts").data.days, 30, "and it is remembered after a new start");
+  assert.ok(things.isPrivate("chart") && things.isPrivate("charts"), "what the work costs is the owner's alone");
+  host.toggle({ id: "charts", enabled: false });
+  assert.equal((await days(1)).ok, false, "a plugin that is off does nothing");
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log("plugins bring things: ok");

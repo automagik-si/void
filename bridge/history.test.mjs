@@ -1,13 +1,19 @@
 /** What Void remembers of the work: plugins/history, from made-up transcripts to the record of the world. */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import plugin, { createKeep } from "../plugins/history/plugin.mjs";
 import { createWorld } from "../web/app/checks/world.mjs";
 import { createCrew } from "./crew.mjs";
+import { createPluginHost } from "./plugins.mjs";
 import { createThings } from "./things.mjs";
 
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "void-history-"));
 const project = path.join(home, "projects", "-made-up");
@@ -47,7 +53,7 @@ async function start() {
   things.keepPrivate("run");
   await things.define({ kind: "run", ...plugin.kinds.run });
   const keep = createKeep({ now: () => clock });
-  const look = async () => { await things.sync(); await (await keep({ things, crew, agents: await crew.list() }))?.reading; };
+  const look = async () => { clock += 10_000; await things.sync(); await (await keep({ things, crew, agents: await crew.list() }))?.reading; };
   return { things, crew, look };
 }
 
@@ -58,10 +64,10 @@ try {
   // ---- The past: a true first point and a true last one, and nothing invented between ----
   let [first, last, ...more] = await points("run-a1");
   assert.deepEqual(more, []);
-  assert.deepEqual(first, { title: "Paint the rooms", who: "agent", type: "builder", state: "working", started_at: stamp(-39 * HOUR), active_ms: 0, cost_usd: 0, as_of: stamp(-39 * HOUR) });
+  assert.deepEqual(first, { title: "Paint the rooms", who: "agent", type: "builder", state: "working", started_at: stamp(-39 * HOUR), active_ms: 0, cost_usd: 0, as_of: T0 - 39 * HOUR });
   assert.ok(last.cost_usd > 0);
   assert.deepEqual({ ...last, cost_usd: 0 }, {
-    title: "Paint the rooms", who: "agent", type: "builder", state: "done", started_at: stamp(-39 * HOUR), ended_at: stamp(-38 * HOUR), as_of: stamp(-38 * HOUR),
+    title: "Paint the rooms", who: "agent", type: "builder", state: "done", started_at: stamp(-39 * HOUR), ended_at: stamp(-38 * HOUR), as_of: T0 - 38 * HOUR,
     active_ms: 6.5 * 60_000, cost_usd: 0, numbers: { Rooms: "3 of 9" },
   });
   last = (await points("run-a2")).at(-1);
@@ -70,6 +76,9 @@ try {
   assert.deepEqual([last.who, last.state, last.started_at, last.ended_at], ["copilot", "done", stamp(-40 * HOUR), stamp(-30 * HOUR)]);
   assert.ok(!JSON.stringify(await events()).includes("SECRETWORDS"), "no words of a conversation");
   assert.ok(v.things.isPrivate("run"));
+
+  const chart = await v.things.tool("history", { kind: "run", until: T0 - 30 * HOUR, fields: ["state"] }, "the copilot");
+  assert.deepEqual([chart.points.map((p) => [p.id, p.at - T0]), chart.from], [[["run-old", -40 * HOUR], ["run-a1", -39 * HOUR], ["run-a1", -38 * HOUR], ["run-a2", -36 * HOUR], ["run-a2", -35 * HOUR], ["run-old", -30 * HOUR]], T0 - 40 * HOUR], "in a chart it stands when it was, not when it was written");
 
   // ---- What goes on now ----
   last = (await points("run-b1")).at(-1);
@@ -106,12 +115,15 @@ try {
   await v.look();
   last = (await points("run-b1")).at(-1);
   assert.deepEqual([last.task, last.results], ["doors", { ready: 1, of: 2 }]);
+  head = (await events()).length;
+  await v.look();
+  assert.equal((await events()).length, head, "the same again is not written, in whatever order the world gives it back");
 
   // ---- It ends, and wakes up again: one run goes on ----
   transcript(agentFile("now", "b1"), [[6 * 60_000 + 5, "All done here.", { end: true }]]);
   await v.look();
   last = (await points("run-b1")).at(-1);
-  assert.deepEqual([last.state, last.ended_at, last.as_of], ["done", stamp(6 * 60_000 + 5), stamp(6 * 60_000 + 5)]);
+  assert.deepEqual([last.state, last.ended_at, last.as_of], ["done", stamp(6 * 60_000 + 5), T0 + 6 * 60_000 + 5]);
   await v.things.remove("run-b1"); // as after a day
   await v.things.put({ id: "doors", kind: "task", data: { ...v.things.get("doors").data, results: [{ text: "a", state: "shown" }, { text: "b", state: "shown" }] } });
   head = (await events()).length;
@@ -134,6 +146,38 @@ try {
   // ---- A world that does not answer is asked again, and is not taken for one that knows nothing ----
   const dead = createThings({ kernelUrl: "http://world", fetch: async (address, o) => (String(address).includes("object=") ? new Response("", { status: 500 }) : world(address, o)) });
   await assert.rejects(dead.last("run-a1"));
+  // ---- A world that gives back something else than it was given: nothing runs away ----
+  let odd = 0;
+  const strange = createWorld(() => clock), changing = async (address, o) => new Response((await (await strange(address, o)).text()).replaceAll('"who":"agent"', () => `"who":"agent","odd":${++odd}`));
+  const it = createThings({ kernelUrl: "http://world", fetch: changing });
+  await it.define({ kind: "run", ...plugin.kinds.run });
+  const busy = { id: "c1", title: "Busy", state: "working", started_at: stamp(0), last_at: stamp(0), ended_at: null, active_ms: 1, tokens: 1, cost_usd: 1 };
+  const nobody = { copilot: async () => null, async *past() {} }, again = createKeep({ now: () => clock });
+  for (let i = 0; i < 100; i++, clock += 100) await again({ things: it, crew: nobody, agents: [busy] });
+  assert.equal((await (await strange("http://world/events?object=run-c1")).json()).events.length, 3, "a start, its state, and one more in ten seconds");
+
+  // ---- The real kernel, and the plugin where it lives: what is written once stays as it is ----
+  const kernelBin = process.env.VOID_KERNEL_BIN || path.join(import.meta.dirname, "../kernel/target/release/void-kernel");
+  assert.ok(fs.existsSync(kernelBin), "build void-kernel first");
+  const at = `127.0.0.1:${await freePort()}`, kernelUrl = `http://${at}`, T = Date.now();
+  const kernel = spawn(kernelBin, ["serve", "--bind", at], { stdio: "ignore" });
+  try {
+    while (!(await fetch(`${kernelUrl}/health`).catch(() => null))) await Bun.sleep(20);
+    const real = createThings({ kernelUrl }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
+    await real.define({ kind: "task", schema: { type: "object" } });
+    await real.put({ id: "t1", kind: "task", data: { title: "T", state: "now", agent: "d1", results: [{ text: "x", state: "open" }, { text: "y", state: "shown" }] } });
+    const one = { id: "d1", title: "Zo\u00eb \u{1f6aa} \"quoted\"", type: null, state: "working", started_at: new Date(T - HOUR).toISOString(), last_at: new Date(T).toISOString(), ended_at: null, active_ms: 1234, tokens: 1, cost_usd: 8.3247, numbers: [{ label: "Rooms", value: "3 of 9" }, { label: "Doors", value: "2" }] };
+    const crowd = [one, { ...one, id: "d2", cost_usd: null, numbers: [] }, { ...one, id: "d3", state: "done", cost_usd: 0.3, ended_at: new Date(T - HOUR / 2).toISOString() }];
+    let looked = 0;
+    await host.bring({ things: real, beat: 100, crew: { ...nobody, list: async () => { looked++; await Bun.sleep(10); return structuredClone(crowd); } } });
+    const until = Date.now() + 7000; // longer than the pause between two writes
+    while (Date.now() < until) await Bun.sleep(100);
+    const { events: kept } = await (await fetch(`${kernelUrl}/events?since=0`)).json();
+    assert.ok(looked > 20);
+    assert.deepEqual(kept.filter((e) => e.payload.object?.kind === "run").map((e) => e.object_id).sort(), ["run-d1", "run-d1", "run-d2", "run-d2", "run-d3", "run-d3"], "a start and how it stands, once each");
+    const { points: drawn } = await real.tool("history", { id: "run-d3", fields: ["state"] }, "the copilot");
+    assert.deepEqual(drawn.map((p) => [T - p.at, p.data.state]), [[HOUR, "working"], [HOUR / 2, "done"]], "at the times it was so");
+  } finally { kernel.kill(); }
   console.log("ALL HISTORY TESTS PASSED");
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

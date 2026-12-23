@@ -23,8 +23,8 @@ const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelP
 const expiresAt = Date.now() + 600_000;
 const person = (id, role) => ({ id, name: id, role, kind: "human", auth: "automagik-id", expiresAt });
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner"), ["b".repeat(32)]: person("visitor", "collaborator") }));
-// This is about things by themselves: the board Void brings along stays out of this world.
-fs.writeFileSync(path.join(dir, "plugins.json"), JSON.stringify({ "work-board": { enabled: false } }));
+// This is about things by themselves: what Void brings along stays out of this world.
+fs.writeFileSync(path.join(dir, "plugins.json"), JSON.stringify({ "work-board": { enabled: false }, charts: { enabled: false } }));
 // The owner's copilot, as Void keeps it while one is paired.
 fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [] }));
 const owner = { cookie: `void_session=${"a".repeat(32)}` }, visitor = { cookie: `void_session=${"b".repeat(32)}` };

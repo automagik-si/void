@@ -1,0 +1,100 @@
+/** The chat of this Void, for everybody in it: a panel at the side, behind a small handle that says how much is new. */
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useStick } from "./agent-chat";
+import { PlainMarkdown } from "./markdown";
+import { newSince, ROOM_THREAD, say, type Words } from "./rooms";
+import { showRoom } from "./unit";
+
+const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
+const when = (ms: number) => new Date(ms).toLocaleString([], { ...(today(ms) ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+const SENT: Record<string, string> = { pending: "on its way", queued: "on its way", unconfirmed: "maybe not delivered", delivered: "delivered", timeout: "no answer yet", failed: "not delivered" };
+
+/** Who wrote, when, and the words. */
+export function RoomTalk({ words, quiet }: { words: Words[]; quiet: string }) {
+  const me = window.VoidViewer?.()?.id;
+  if (!words.length) return <p className="ac-quiet">{quiet}</p>;
+  return (
+    <ol className="rm-words">
+      {words.map((m) => (
+        <li key={m.id} data-mine={m.sender_id === me || undefined}>
+          <p className="rm-by"><b>{m.sender_id === me ? "You" : m.sender_name}</b> <time dateTime={new Date(m.ts).toISOString()}>{when(m.ts)}</time></p>
+          <div className="vc"><PlainMarkdown text={m.text} /></div>
+          {m.sender_id === me && SENT[m.delivery ?? ""] && <small>{SENT[m.delivery!]}</small>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Until when the person has read, kept in this browser. Somebody who opens Void for the first time has nothing to catch up on. */
+function useRead(words: Words[], reading: boolean) {
+  const me = window.VoidViewer?.()?.id;
+  const key = `void.room.read:${me ?? ""}`;
+  const [read, setRead] = useState<number | null>(null);
+  const last = words.at(-1)?.ts ?? 0;
+  useEffect(() => {
+    if (!me) return;
+    let at = Number(localStorage.getItem(key)) || 0;
+    if (!at || (reading && !document.hidden)) { at = Math.max(at, last) || Date.now(); try { localStorage.setItem(key, String(at)); } catch { /* private window */ } }
+    setRead(at);
+  }, [me, key, last, reading]);
+  return read === null || reading ? 0 : newSince(words, read, me);
+}
+
+export function Drawer({ title, words, open }: { title: string; words: Words[]; open: boolean }) {
+  const fresh = useRead(words, open);
+  useLayoutEffect(() => { document.body.classList.toggle("room-open", open); return () => document.body.classList.remove("room-open"); }, [open]);
+  return createPortal(
+    <>
+      <button type="button" className="rm-handle" aria-expanded={open} aria-controls="void-room" onClick={() => showRoom(!open)}
+        aria-label={open ? `Close ${title}` : `Open ${title}${fresh ? `, ${fresh} new` : ""}`} title={open ? `Close ${title}` : `Open ${title}`}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {open ? <path d="M9 5l7 7-7 7" /> : <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" />}
+        </svg>
+        {fresh > 0 && <span>{fresh > 99 ? "99+" : fresh}</span>}
+      </button>
+      <Panel title={title} words={words} open={open} />
+    </>, document.body);
+}
+
+const DRAFT = "void.draft:room";
+const kept = () => { try { return sessionStorage.getItem(DRAFT) ?? ""; } catch { return ""; } };
+function Panel({ title, words, open }: { title: string; words: Words[]; open: boolean }) {
+  const stick = useStick(words.filter((m) => m.sender_id === window.VoidViewer?.()?.id).length);
+  const [text, setText] = useState(kept);
+  const [failed, setFailed] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const before = useRef(open);
+  useEffect(() => {
+    if (open && !before.current && !matchMedia("(pointer: coarse)").matches) input.current?.focus({ preventScroll: true });
+    before.current = open;
+  }, [open]);
+  useEffect(() => { try { sessionStorage.setItem(DRAFT, text); } catch { /* private window */ } }, [text]);
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const said = text.trim();
+    if (!said) return;
+    setText(""); setFailed("");
+    try { if (!(await say(ROOM_THREAD, said))) throw new Error("It was not sent. Try again."); }
+    catch (err) {
+      setText((now) => now || said);
+      setFailed(err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.");
+    }
+  }
+  return (
+    <aside id="void-room" className="rm" data-open={open || undefined} inert={!open} aria-label={title}>
+      <header><h2>{title}</h2><small>Everybody in this Void reads this.</small></header>
+      <div ref={stick.ref} onScroll={stick.onScroll} className="rm-log" role="log" tabIndex={0} aria-label={`What was said in ${title}`}>
+        <RoomTalk words={words} quiet="Nothing said here yet." />
+      </div>
+      <form onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
+        {failed && <p className="un-failed" role="alert">{failed}</p>}
+        <input ref={input} value={text} onChange={(e) => { setText(e.target.value); setFailed(""); }} placeholder={`Write in ${title}…`} aria-label={`Write in ${title}`} autoComplete="off" />
+        <button type="submit" aria-label="Send" disabled={!text.trim()}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+        </button>
+      </form>
+    </aside>
+  );
+}

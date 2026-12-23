@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
+import { forGuest } from "./guest-view.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
@@ -557,6 +558,7 @@ export function postMatrixMessage({
   account_source = null,
   move_to = null,
   reply_timeout_ms = DEFAULT_REPLY_TIMEOUT_MS,
+  aside = null, // true: words of a copilot for its own person, which nobody said to the room
 } = {}) {
   const clean = String(text || "").trim();
   if (!clean) return { ok: false, status: 400, error: "empty message" };
@@ -707,6 +709,7 @@ export function postMatrixMessage({
     time: new Date().toTimeString().slice(0, 5),
     ts: Date.now(),
     ...(parentMsg ? { reply_to: parentMsg.id } : {}),
+    ...(aside === null ? {} : { aside }),
     ...(pingTargets.length > 0 ? { delivery: "pending", target_agent: pingTargets[0].id } : {}),
   };
 
@@ -1070,17 +1073,16 @@ export function subscribeMatrixEventsForTests(fn) {
   return () => matrixEventListeners.delete(fn);
 }
 
-/** `others` is what pages of people who are not the owner get instead of `evt`; null: nothing. */
+/** `others` is what pages of people who are not the owner get instead of `evt`, as each may have it; null: nothing. */
 export function broadcastMatrixEvent(evt, others = evt) {
   for (const fn of matrixEventListeners) {
     try { fn(evt); } catch {}
   }
   const payload = `data: ${JSON.stringify(evt)}\n\n`;
-  const rest = others === evt ? payload : others && `data: ${JSON.stringify(others)}\n\n`;
   for (const send of matrixSseClients) {
-    const mine = send.owner ? payload : rest;
-    if (!mine) continue;
-    try { send(mine); } catch { matrixSseClients.delete(send); }
+    const theirs = send.owner ? evt : forGuest(others, send.viewer);
+    if (!theirs) continue;
+    try { send(send.owner ? payload : `data: ${JSON.stringify(theirs)}\n\n`); } catch { matrixSseClients.delete(send); }
   }
 }
 
@@ -1138,6 +1140,7 @@ export function createMatrixSseResponse(req, human = null) {
       const enc = new TextEncoder();
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
       sendFn.owner = human?.role === "owner";
+      sendFn.viewer = human && canonicalActorId(human.id);
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);
         matrixSseClients.delete(sendFn);
@@ -1152,15 +1155,16 @@ export function createMatrixSseResponse(req, human = null) {
         last_ack_at: Date.now(),
         last_ui_state: null,
       });
-      sendFn(`data: ${JSON.stringify({
+      const init = {
         type: "init",
         client_id: clientId,
         viewer: matrixViewer(human),
         actors: listActors(),
         ...listRoomsSummary(),
         messages: threadStore.messages.slice(-50),
-      })}\n\n`);
-      if (lastActivity) sendFn(`data: ${JSON.stringify(lastActivity)}\n\n`);
+      };
+      sendFn(`data: ${JSON.stringify(sendFn.owner ? init : forGuest(init, sendFn.viewer))}\n\n`);
+      if (lastActivity && sendFn.owner) sendFn(`data: ${JSON.stringify(lastActivity)}\n\n`);
       if (!activityTimer && process.env.ARCA_VOID_DISABLE_WATCH !== "1") {
         activityTimer = setInterval(pollActivity, 3000);
         activityTimer.unref();

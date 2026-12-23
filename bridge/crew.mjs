@@ -381,6 +381,7 @@ export function createCrew({
   wrote = () => [], // (agent id) => what the person wrote to it: [{ text, ts }]
   progress = () => null, // ({ id, title }) => { ready, of } of the results its tasks have, or null
   onEvent = () => {},
+  colorsFile = null, // who has which colour, for after a restart
   now = Date.now,
 }) {
   const root = path.join(claudeDir, "projects");
@@ -388,6 +389,8 @@ export function createCrew({
   let mine = null; // { id, file, record }: the copilot's own transcript
   let agents = [];
   let told = "[]";
+  let kept = {}; // agent id -> its colour, as it was before a restart
+  if (colorsFile) try { kept = JSON.parse(fs.readFileSync(colorsFile, "utf8")); } catch {}
   let running = null, pending = null, tick = null, looking = null, readAt = -Infinity, learnedAt = -Infinity;
 
   async function folder(id) {
@@ -498,12 +501,20 @@ export function createCrew({
       if (here.dir) try { here.watcher = fs.watch(here.dir, poke); here.watcher.on("error", () => {}); } catch {} // the tick still reads
     }
     const next = [], picked = here.dir ? await pick(here.dir) : [];
-    const worn = () => picked.map((p) => here.records.get(p.id)?.color); // by those listed: one that left gives its colour back
+    const colorOf = ({ id }) => here.records.get(id)?.color ?? kept[id], fresh = picked.some((p) => !here.records.has(p.id));
     for (const { id: agent, file, meta, at } of picked) {
       let a = here.records.get(agent);
-      if (!a) here.records.set(agent, (a = { ...blank(), color: colorFor(agent, worn()) }));
+      if (!a) {
+        const worn = picked.filter((p) => p.id !== agent).map(colorOf); // by those listed: one that left gives its colour back
+        const before = COLORS.includes(kept[agent]) && !worn.includes(kept[agent]) ? kept[agent] : null;
+        here.records.set(agent, (a = { ...blank(), color: before ?? colorFor(agent, worn) }));
+      }
       try { await readAdded(file, a, ownPorts); } catch (err) { if (err.code !== "ENOENT") console.error(`[crew] ${err.message}`); }
       next.push(view(agent, meta, a, at));
+    }
+    if (fresh && colorsFile) {
+      kept = Object.fromEntries(picked.map((p) => [p.id, colorOf(p)]));
+      try { fs.writeFileSync(`${colorsFile}.tmp`, JSON.stringify(kept), { mode: 0o600 }); fs.renameSync(`${colorsFile}.tmp`, colorsFile); } catch (err) { console.error(`[crew] ${err.message}`); }
     }
     const ended = next.filter((a) => a.ended_at).sort((a, b) => b.ended_at.localeCompare(a.ended_at)).slice(0, RECENT);
     agents = [...next.filter((a) => !a.ended_at), ...ended];

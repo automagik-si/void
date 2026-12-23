@@ -9,6 +9,7 @@
     "check:card": "bun checks/card.mjs",
     "check:dash": "bun checks/dash.mjs",
     "check:fold": "bun checks/fold.mjs",
+    "check:tabs": "bun checks/tabs.mjs",
     "check:terminal": "bun checks/terminal.mjs"
   },
   "dependencies": {

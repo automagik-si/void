@@ -23,7 +23,7 @@ const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelP
 const expiresAt = Date.now() + 600_000;
 const person = (id, role) => ({ id, name: id, role, kind: "human", auth: "automagik-id", expiresAt });
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner"), ["b".repeat(32)]: person("visitor", "collaborator") }));
-fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [], conversation_id: "s1" }));
+fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [{ id: "h1", from: "human", text: "words hush-7f3a", to: { id: "a1", title: "Agent hush-7f3a" } }], conversation_id: "s1" }));
 const owner = { cookie: `void_session=${"a".repeat(32)}` }, visitor = { cookie: `void_session=${"b".repeat(32)}` };
 
 // A crew of one, with a secret in its words, and an `hc` that knows one terminal.
@@ -179,6 +179,37 @@ try {
   assert.equal((await guest("void_view", { op: "history", params: { kind: "task" } })).ok, false, "another agent");
   const told = await copilot("void_view", { op: "history", params: { id: "t-agent", since: "2020-01-01", fields: ["note"] } });
   assert.deepEqual([told.points.map((p) => p.data), told.more], [[{}, { note: SECRET }], false]);
+  // The Void chat is for everybody who is signed in. The agents, and what is said with them, are the owner's.
+  const say = (who, headers, body) => send("/api/matrix/say", headers, { room: "void", thread: "room:void", account_id: who, authenticated: true, operator_mode: "self", ...body });
+  assert.equal((await say("visitor", visitor, { text: "Hello from the visitor" })).ok, true);
+  await say("owner", owner, { text: "Hello from the owner" });
+  await guest("void_talk", { action: "say", room: "void", text: "Hello from an agent" });
+  await copilot("void_talk", { action: "say", room: "void", text: "Hello from the copilot" });
+  await copilot("void_talk", { action: "say", text: `Only for you: ${SECRET}` });
+  await guest("void_talk", { action: "say", to: "owner", text: `Between us: ${SECRET}` });
+  await say("owner", owner, { thread: "dm:owner:visitor", text: "For the visitor alone" });
+  await until("the owner hears all of it", async () => mine.text.includes("Between us") && mine.text.includes("For the visitor alone"));
+  await until("the visitor hears the last words for them", async () => theirs.text.includes("For the visitor alone"));
+  const HELLOS = ["visitor", "the owner", "an agent", "the copilot"];
+  const later = await page(visitor); // somebody who opens the page now
+  await until("a new page", async () => later.text.includes('"type":"init"'));
+  const room = await get("/api/matrix/world?room=void&thread=room:void", visitor);
+  for (const [what, text] of [["the stream", theirs.text], ["a new page", later.text], ["the history", JSON.stringify(room)]]) {
+    for (const words of HELLOS) assert.ok(text.includes(`Hello from ${words === "visitor" ? "the visitor" : words}`), `${what} has the words of ${words}`);
+    for (const word of [SECRET, "copilot_", '"seats"', "server_join", "paired_agents", '"kind":"agent"', "active_conversation"]) assert.ok(!text.includes(word), `${what} says ${word}: ${text.slice(Math.max(0, text.indexOf(word) - 200), text.indexOf(word) + 100)}`);
+  }
+  const dm = await get("/api/matrix/world?room=void&thread=dm:owner:somebody", visitor);
+  assert.deepEqual(dm.messages, [], "a conversation of others");
+  assert.equal((await get("/api/matrix/world?room=void&thread=dm:owner:visitor", visitor)).messages.length, 1);
+  const asVisitor = await get("/api/copilot", visitor);
+  assert.deepEqual([asVisitor.guest, asVisitor.paired, asVisitor.activity, asVisitor.history], [true, null, null, []]);
+  nothing("the visitor's copilot", asVisitor);
+  assert.equal((await get("/api/copilot", owner)).paired.messages[0].to.id, "a1", "the owner has it");
+  for (const [method, route] of [["GET", "copilot/stats"], ["GET", "copilot/status"], ["GET", "crew"], ["GET", "crew/a1/log"], ["GET", "matrix/ui/clients"], ["POST", "copilot/message"], ["POST", "copilot/launch"], ["POST", "copilot/cancel"], ["POST", "copilot"], ["DELETE", "copilot"], ["POST", "matrix/ui"]]) {
+    const r = await fetch(`${here}/api/${route}`, { method, headers: visitor, body: method === "POST" ? JSON.stringify({ text: "hi", op: "read_ui_state" }) : undefined });
+    assert.deepEqual([route, r.status], [route, 403]);
+  }
+  later.close();
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);
   assert.equal((await get("/api/plugins", owner)).plugins.find((p) => p.id === "work-board").enabled, true);

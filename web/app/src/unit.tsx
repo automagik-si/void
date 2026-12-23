@@ -1,0 +1,287 @@
+/**
+ * The one chat of the page. It stays where it is and talks to Claude; a press on a card opens a tab on it for that card's
+ * agent, and the chat takes the agent's colour. copilot.js builds its field and its box, tabs.ts has the rules, fold.tsx
+ * makes it small. The chat of this Void has a panel of its own (void-chat.tsx).
+ */
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { Talk } from "./agent-chat";
+import { readAgents, useAgents, useLog } from "./agent-log";
+import type { Agent } from "./crew";
+import { OneLine, unfold, useFold } from "./fold";
+import { Picker, type Choice } from "./picker";
+import { assign } from "./places";
+import { latestOf } from "./start-of";
+import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
+import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
+import { Drawer, RoomTalk } from "./void-chat";
+
+// ---- Whom it is for ----
+/** `seen`: for each tab, the last thing in it that was in front of the person. `room`: the panel of the Void chat is open. */
+type State = { tabs: Tabs; room: boolean | null; seen: Record<string, string>; failed: string };
+const KEPT = "void.tabs", DRAFT = "void.draft:";
+const saved = (): Partial<State> => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}"); } catch { return {}; } };
+let state: State = { tabs: { list: [], at: keyOf(CLAUDE) }, room: null, seen: {}, ...saved(), failed: "" };
+const watchers = new Set<() => void>();
+function set(next: Partial<State>) {
+  state = { ...state, ...next };
+  const { failed: _, ...rest } = state;
+  try { sessionStorage.setItem(KEPT, JSON.stringify(rest)); } catch { /* private window */ }
+  watchers.forEach((f) => f());
+}
+const useUnit = () => useSyncExternalStore((f) => { watchers.add(f); return () => watchers.delete(f); }, () => state);
+export const useOpenTab = () => useUnit().tabs.at;
+
+const field = () => document.getElementById("cs-input") as HTMLInputElement | null;
+const draftOf = (key: string) => { try { return sessionStorage.getItem(DRAFT + key) ?? ""; } catch { return ""; } };
+function keep(key: string, words: string) {
+  try { if (words) sessionStorage.setItem(DRAFT + key, words); else sessionStorage.removeItem(DRAFT + key); } catch { /* private window */ }
+}
+function write(words: string) {
+  const input = field();
+  if (!input || input.value === words) return;
+  input.value = words;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+addEventListener("input", (e) => { if (e.target === field()) { keep(state.tabs.at, field()!.value); if (state.failed) set({ failed: "" }); } });
+
+const guest = () => Boolean(window.VoidChatState?.guest);
+/** Changes the tabs. Half-written words stay with those they are for, also when their tab closes. */
+function turn(tabs: Tabs) {
+  const before = state.tabs.at, input = field(), moved = tabs.at !== before;
+  if (input && moved) keep(before, input.value);
+  set({ tabs, ...(moved && { failed: "" }) });
+  if (!moved) return;
+  dispatchEvent(new Event("void-aim")); // dictation belongs to whom it was begun for
+  if (input) { input.value = draftOf(tabs.at); input.dispatchEvent(new Event("input", { bubbles: true })); }
+}
+const toField = () => { if (!matchMedia("(pointer: coarse)").matches) field()?.focus({ preventScroll: true }); };
+/** Opens somebody's tab, or goes to it. `typing`: the person goes on in the field. */
+export function go(aim: Aim, typing = true) {
+  turn(openTab(state.tabs, aim));
+  unfold();
+  if (typing) toField();
+}
+export const home = () => go(CLAUDE);
+function close(key: string) { turn(closeTab(state.tabs, key)); toField(); }
+export const showRoom = (room: boolean) => set({ room });
+
+async function post(aim: Aim, text: string) {
+  if (aim.to === "person") return say(threadWith(aim.id), text);
+  const whom = aim.to === "agent" ? { agent: aim.id } : { card: aim.card?.id };
+  const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom }) });
+  const d = await r.json();
+  if (!d.ok && d.message) throw new Error(d.message);
+  if (d.ok && aim.to === "agent") void readAgents();
+  return d.ok as boolean;
+}
+/** Sends the words to the open tab. When that fails they are back in the field, or wait in that tab. */
+async function deliver(text: string) {
+  const aim = openOf(state.tabs), key = keyOf(aim);
+  try {
+    if (await post(aim, text)) return;
+    throw new Error("It was not sent. Try again.");
+  } catch (err) {
+    const why = err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.";
+    const here = state.tabs.at === key;
+    if (here && !field()?.value) write(text); else if (!here && !draftOf(key)) keep(key, text);
+    if (here) set({ failed: why });
+  }
+}
+declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; deliver: typeof deliver; draft(aim: Aim, words?: string): string } } }
+window.VoidUnit = {
+  aim: () => openOf(state.tabs), atHome: () => state.tabs.at === keyOf(CLAUDE), go, home, deliver,
+  /** What waits unsent for somebody; with `words` it is written there first. */
+  draft(aim, words) {
+    const key = keyOf(aim), here = key === state.tabs.at;
+    if (words !== undefined) { keep(key, words); if (here) write(words); }
+    return here ? field()?.value ?? "" : draftOf(key);
+  },
+};
+watchRooms();
+
+// ---- A press on a card ----
+const CONTROLS = "button, a, input, textarea, select, label, summary, video, audio, [role=button], [contenteditable], .lp-screen, .va-ask";
+type Pressed = { id: string; title: string; data: Record<string, unknown> | null };
+
+/** The card answers once, in the colour the chat takes, so that it is clear which one they are connected to. */
+function pulse(card: string, color?: string) {
+  const el = window.VoidField?.card(card)?.el, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el?.animate([{ outline: `2px solid ${color ?? "var(--space-accent)"}`, outlineOffset: "0px" }, { outline: "2px solid transparent", outlineOffset: still ? "0px" : "9px" }], { duration: 520, easing: "ease-out" });
+}
+function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
+  const now = useRef({ find, agents }); now.current = { find, agents };
+  useEffect(() => {
+    const world = window.VoidField?.viewport;
+    if (!world) return;
+    let down = { x: 0, y: 0 };
+    const press = (id: string | undefined, named?: string | null) => {
+      const card = id && !guest() ? now.current.find(id) : null;
+      if (!card) return false;
+      const { agents } = now.current;
+      go(aimAt({ id: card.id, title: card.title }, named === undefined ? card.data : { agent: named }, agents));
+      return true;
+    };
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      // A click that the canvas took hold of names the canvas, not the card under it. One from inside a face has no place.
+      const from = e.target as Element, target = from.closest(".va") || !e.detail ? from : document.elementFromPoint(e.clientX, e.clientY);
+      if (!target || target.closest(CONTROLS) || (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) || !getSelection()?.isCollapsed) return;
+      press(target.closest<HTMLElement>(".va")?.dataset.id);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.target as Element).matches(".va-head")) { e.preventDefault(); press((e.target as Element).closest<HTMLElement>(".va")?.dataset.id); } };
+    // A card that says itself whom it is about (worker.tsx).
+    const onAttach = (e: Event) => { const { card, agent } = (e as CustomEvent).detail ?? {}; if (press(card, agent)) e.preventDefault(); };
+    world.addEventListener("pointerdown", onDown, true);
+    world.addEventListener("click", onClick);
+    world.addEventListener("keydown", onKey);
+    addEventListener("void-attach", onAttach);
+    return () => { world.removeEventListener("pointerdown", onDown, true); world.removeEventListener("click", onClick); world.removeEventListener("keydown", onKey); removeEventListener("void-attach", onAttach); };
+  }, []);
+}
+/** A press on Claude's ship goes to Claude's tab. There, the next one shows its numbers, as ever. */
+function useShip() {
+  useEffect(() => {
+    const onShip = (e: MouseEvent) => {
+      if (!(e.target as Element).closest?.(".dk-ship") || state.tabs.at === keyOf(CLAUDE)) return;
+      e.stopPropagation();
+      home();
+    };
+    addEventListener("click", onShip, true);
+    return () => removeEventListener("click", onShip, true);
+  }, []);
+}
+
+// ---- The tabs ----
+/** What a tab says about itself: `color` is what the whole chat takes, `dot` only the tab's own point; `mark` changes when somebody wrote in it, `line` is how the last words begin. */
+type Shown = { aim: Aim; key: string; name: string; color?: string; dot?: string; mark: string; doing: string; line: string; sign?: "new" | "done" | "failed" };
+const ENDED: Record<string, string> = { done: "finished", failed: "stopped" };
+
+function TabRow({ tabs, at, small }: { tabs: Shown[]; at: string; small: boolean }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { row.current?.querySelector(".un-tab[data-open]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [at, tabs.length, small]);
+  const onKey = (e: React.KeyboardEvent, i: number) => {
+    const to = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to !== undefined) { go(tabs[to]!.aim, false); row.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus(); }
+    else if (e.key === "Delete" && tabs[i]!.key !== keyOf(CLAUDE)) close(tabs[i]!.key);
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <div ref={row} className="un-tabs" role="tablist" aria-label="Who you talk to" onWheel={(e) => { if (!e.deltaX) row.current!.scrollLeft += e.deltaY; }}>
+      {tabs.map((t, i) => {
+        const says = t.sign === "new" ? "something new" : ENDED[t.sign ?? ""];
+        return (
+          <div key={t.key} role="presentation" className="un-tab" data-open={t.key === at || undefined} style={{ "--who": t.color ?? t.dot ?? "var(--space-accent)" } as React.CSSProperties}
+            onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); /* no scrolling cross */ }}
+            onAuxClick={(e) => { if (e.button === 1 && t.key !== keyOf(CLAUDE)) close(t.key); }}>
+            <button type="button" role="tab" id={`un-tab-${i}`} aria-selected={t.key === at} aria-controls="cs-sky-chat" tabIndex={t.key === at ? 0 : -1} title={t.name}
+              aria-label={says ? `${t.name}, ${says}` : t.name} onClick={() => go(t.aim)} onKeyDown={(e) => onKey(e, i)}>
+              <i data-sign={t.sign} aria-hidden="true">{{ new: "", done: "✓", failed: "!" }[t.sign ?? "new"]}</i><span>{t.name}</span>
+            </button>
+            {t.key !== keyOf(CLAUDE) && <button type="button" className="un-close" tabIndex={-1} aria-label={`Close ${t.name}`} title="Close" onClick={() => close(t.key)}>×</button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function AgentWords({ agent, id, title }: { agent?: Agent; id: string; title: string }) {
+  const log = useLog(id, agent?.news ?? "");
+  return <div className="ac un-talk"><Talk log={log} name={title} state={agent?.state} now={agent?.now} /></div>;
+}
+
+type Chat = NonNullable<Window["VoidChatState"]>;
+/** Claude's own tab has the answers that no card's tab has. That words were passed on to an agent is no answer. */
+function shownOf(aim: Aim, tabs: Tabs, chat: Chat, agents: Agent[], threads: Map<string, Words[]>): Omit<Shown, "sign"> {
+  const key = keyOf(aim);
+  if (aim.to === "claude") {
+    const cards = tabs.list.flatMap((a) => (a.to === "claude" && a.card ? [a.card.id] : [])), { card } = aim;
+    const last = turnsOf(chat.messages, (m) => (card ? m.about?.id === card.id : !m.to && !cards.includes(m.about?.id ?? "")), !card).findLast((m) => m.from === "copilot");
+    return { aim, key, name: aim.card?.title ?? chat.name, dot: card ? undefined : chat.color, mark: last?.id ?? "", doing: !card || chat.messages.findLast((m) => m.from === "human")?.about?.id === card.id ? chat.stuck || latestOf(chat.streaming) || chat.doing : "", line: last?.text ?? "" };
+  }
+  if (aim.to === "person") {
+    const last = threads.get(threadWith(aim.id))?.findLast((m) => m.sender_id === aim.id);
+    return { aim, key, name: aim.title, mark: last?.id ?? "", doing: "", line: last?.text ?? "" };
+  }
+  const agent = agents.find((a) => a.id === aim.id), said = agent?.now ?? agent?.report ?? "";
+  return { aim, key, name: agent?.title ?? aim.title, color: agent?.color, mark: said, doing: "", line: said || ENDED[agent?.state ?? ""] || "" };
+}
+
+/** Whom @ can mean: agents at work, then those that ended, then the others in this Void. */
+function whoIs({ query }: Asked, at: string, chat: Chat, agents: Agent[], actors: Actor[], cards: ReturnType<Parameters<typeof Unit>[0]["cards"]>): Choice[] {
+  const pick = (aim: Aim, more: Partial<Choice>): Choice => ({ key: keyOf(aim), name: "", note: "", ...more, choose: (rest) => { write(""); go(aim); if (rest) write([draftOf(keyOf(aim)), rest].filter(Boolean).join(" ")); } });
+  const placed = assign(agents, cards).sort((a, b) => Number(Boolean(a.ended_at)) - Number(Boolean(b.ended_at)) || a.title.localeCompare(b.title));
+  return [
+    ...(at === keyOf(CLAUDE) ? [] : [pick(CLAUDE, { name: chat.name, color: chat.color })]),
+    ...placed.map((a) => {
+      const card = cards.find((c) => c.id === a.card);
+      const one = pick({ to: "agent", id: a.id, title: a.title, ...(card && { card: { id: card.id, title: card.title } }) }, { name: a.title, color: a.color, note: ENDED[a.state] ?? "at work" });
+      return { ...one, choose: (rest: string) => { one.choose(rest); if (card) window.VoidField?.show({ card: card.id }); } };
+    }),
+    ...actors.filter((a) => a.id !== window.VoidViewer?.()?.id && !/^copilot-/.test(a.id)).map((a) => pick({ to: "person", id: a.id, title: a.name }, { name: a.name, color: a.color, note: a.kind === "human" ? "person" : "agent" })),
+  ].filter((c) => c.name.toLowerCase().includes(query));
+}
+
+/** Everything in the chat that changes with whom it is for. `claude` draws what was said with Claude, about a card or not. */
+export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card?: string) => React.ReactNode }) {
+  const { tabs, room, seen, failed } = useUnit();
+  const { agents } = useAgents();
+  const rooms = useRooms();
+  const box = chat.host.parentElement;
+  const { small, inside } = useFold(box);
+  const aim = openOf(tabs), person = aim.to === "person" ? aim.id : null;
+  const all = allOf(tabs).filter((a) => !chat.guest || a.to === "person").map((a): Shown => {
+    const shown = shownOf(a, tabs, chat, agents, rooms.threads), known = seen[shown.key];
+    const state = a.to === "agent" && agents.find((g) => g.id === a.id)?.state;
+    return { ...shown, sign: known !== undefined && known !== shown.mark ? "new" : state === "done" || state === "failed" ? state : undefined };
+  });
+  const open = all.find((t) => t.key === tabs.at);
+  const about = aim.to === "claude" && aim.card;
+  const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
+
+  usePresses(find, agents);
+  useShip();
+  useEffect(() => { if (person) void readThread(threadWith(person)); }, [person]);
+  useEffect(() => {
+    const onPoof = (e: Event) => turn(withoutCard(state.tabs, (e as CustomEvent).detail.card, (key) => Boolean(key === state.tabs.at ? field()?.value : draftOf(key))));
+    addEventListener("void-poof", onPoof);
+    return () => removeEventListener("void-poof", onPoof);
+  }, []);
+  useEffect(() => {
+    const now = Object.fromEntries(all.filter((t) => seen[t.key] === undefined || (t.key === tabs.at && !small && seen[t.key] !== t.mark)).map((t) => [t.key, t.mark]));
+    if (Object.keys(now).length) set({ seen: { ...seen, ...now } });
+  });
+  const card = "card" in aim ? aim.card?.id : undefined;
+  const was = useRef(tabs.at);
+  useEffect(() => { if (was.current !== tabs.at && card) pulse(card, open?.color); was.current = tabs.at; }, [tabs.at]);
+  // The field is built again now and then (copilot.js): it says whom it is for, and has their words, each time.
+  useLayoutEffect(() => {
+    if (!box) return;
+    box.dataset.to = chat.guest && aim.to !== "person" ? "nobody" : about ? "card" : aim.to;
+    if (open?.color) box.style.setProperty("--who", open.color); else box.style.removeProperty("--who");
+    chat.host.setAttribute("role", "tabpanel");
+    const input = field();
+    if (!input) return;
+    input.placeholder = label;
+    input.setAttribute("aria-label", label);
+    if (!input.value) write(draftOf(tabs.at));
+  });
+
+  return (
+    <>
+    <div style={{ display: "contents" }} {...inside}>
+      {createPortal(<>{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
+        <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
+          : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "everybody in this Void", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
+      {aim.to === "claude" ? claude(aim.card?.id)
+        : aim.to === "agent" ? <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />
+        : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
+      <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
+    </div>
+    <Drawer title={rooms.title} words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} />
+    </>
+  );
+}

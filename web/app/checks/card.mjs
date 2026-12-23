@@ -126,6 +126,24 @@ try {
   await still();
   await shot("day-or-night");
 
+  // ---- Its ship ----
+  const look = (color) => js(`(() => {
+    window.tellShips ??= window.VoidShips.tell; window.VoidShips.tell = () => {}; // only what is said here
+    window.tellShips([{ id: "x1", title: "Painter", state: "working", started_at: new Date().toISOString(), last_at: new Date().toISOString(), recent: [], card: "mine", color: ${JSON.stringify(color)} }]);
+  })() ?? null`);
+  const mostly = (selector) => `(() => { const c = document.querySelector(${JSON.stringify(selector)}), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, sum = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) for (const k of [0, 1, 2]) sum[k] += d[i + k]; const [r, g, b] = sum; return !r && !g && !b ? "nothing" : b > 1.4 * r ? "blue" : r > 1.4 * b ? "yellow" : "grey"; })()`;
+  const worn = async () => [await js(mostly(".fl-ship .fl-pic")), await js(mostly(".fl-berth .fl-pic")), await js(mostly(".fl-cone")), await js(`document.querySelector('.va[data-id="mine"]').style.getPropertyValue("--agent")`)].join();
+  for (const [when, color, want] of [["an agent whose colour is not known yet has a grey ship", undefined, "grey,grey,grey,#8a8f9e"], ["when its colour comes, ship, berth, ray and card take it", "#35AEEF", "blue,blue,blue,#35AEEF"], ["and another one after a restart, too", "#E9C62F", "yellow,yellow,yellow,#E9C62F"]]) {
+    await look(color);
+    const has = await until(worn, (w) => w === want, 8000);
+    await check(when, has === want, has);
+  }
+  await check("a ship at plain work has no word beside it", (await js(`document.querySelector(".fl-word").textContent`)) === "");
+  await shot("ship");
+  await chrome.run(`window.VoidShips.tell = window.tellShips`);
+
+  /** Whose tab is open on the chat (tabs.mjs checks the tabs themselves). */
+  const talksTo = () => js(`document.querySelector('.un-tab [role="tab"][aria-selected="true"]')?.title ?? null`);
   // ---- A press on the line, on a canvas that was moved and zoomed ----
   for (const [how, dx, zoom] of [["as it opens", 0, 0], ["moved and nearer", 60, -260], ["moved and farther", -50, 700]]) {
     await still();
@@ -139,8 +157,13 @@ try {
     await chrome.mouse("mousePressed", at[0], at[1], { button: "left", buttons: 1, clickCount: 1 });
     await chrome.mouse("mouseMoved", at[0] + 6, at[1] + 1, { button: "left", buttons: 1 }); // a hand is never quite still
     await chrome.mouse("mouseReleased", at[0] + 6, at[1] + 1, { button: "left", clickCount: 1 });
-    const opened = await until(panel, Boolean, 5000);
-    await check(`a press on the line opens the agent, ${how}`, /Light the way/.test(opened), opened);
+    if (zoom > 0) {
+      const name = await until(talksTo, (v) => /door|way/.test(v ?? ""), 5000);
+      await check(`a press on the title opens its tab on the chat, ${how}, and nothing else`, /door|way/.test(name ?? "") && (await panel()) === null, [name, await panel()]);
+    } else {
+      const opened = await until(panel, Boolean, 5000);
+      await check(`a press on the line opens the agent, ${how}`, /Light the way/.test(opened), opened);
+    }
     await check("and the card stays where it is", (await place("mine")) === before, [before, await place("mine")]);
     if (how === "moved and nearer") await shot("panel");
     await shut();
@@ -212,7 +235,8 @@ try {
   await chrome.run(`window.asked = []; window.take = false; addEventListener("void-attach", (e) => { window.asked.push(e.detail); if (window.take) e.preventDefault(); })`);
   const ground = async () => { const [x, y] = await js(`(() => { const r = document.querySelector('.va[data-id="many"] .vt-top').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`); await chrome.click(x, y); };
   await ground();
-  await check("a press on the card's ground asks for the chat, and until somebody brings it the agent opens", /Count the steps/.test(await until(panel, Boolean, 5000)) && (await js("window.asked").then(JSON.stringify)) === '[{"card":"many","agent":"c3"}]', await js("window.asked"));
+  const comes = await until(talksTo, (v) => /steps|once/.test(v ?? ""), 5000);
+  await check("a press on the card's ground brings the chat to it, and nothing else opens", /steps|once/.test(comes ?? "") && (await panel()) === null && (await js("window.asked").then(JSON.stringify)) === '[{"card":"many","agent":"c3"}]', [comes, await panel(), await js("window.asked")]);
   await shut();
   await chrome.run("window.take = true");
   await ground();

@@ -91,6 +91,14 @@ try {
   assert.deepEqual([forIt.message.text, forIt.message.to], ["/stop and tell me", agent]);
   assert.deepEqual(mgr.getState().messages.at(-1).to, agent);
 
+  // Words about a card say which one it is, to the copilot and in the chat. A command stays a command.
+  const card = { id: "sign-in", title: "The [new] sign-in (web)" };
+  const aboutIt = mgr.sendHumanMessage("make it blue", { ownerName: "Captain", card });
+  assert.equal(fake.turns.at(-1), "[Void · Captain · about the card The new sign-in web (sign-in)]: make it blue");
+  assert.deepEqual([aboutIt.message.about, aboutIt.message.to], [card, undefined]);
+  mgr.sendHumanMessage("/model", { ownerName: "Captain", card });
+  assert.equal(fake.turns.at(-1), "/model");
+
   // 2. Copilot calls eject (including agy-doctor alias match!)
   assert.equal(mgr.matchesActor(mgr.getState(), "agy-doctor"), true);
   assert.equal(mgr.matchesActor(mgr.getState(), "copilot-antigravity"), true);

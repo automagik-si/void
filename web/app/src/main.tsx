@@ -11,21 +11,28 @@ import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
 import { useAgents } from "./agent-log";
 import type { CrewHost } from "./crew";
-import { OneLine, useFold } from "./fold";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
 import { registry, reply } from "./registry";
 import { assign, type Assigned } from "./places";
 import { thingOf, watchThings } from "./things";
+import { turnsOf } from "./tabs";
+import { Unit, useOpenTab } from "./unit";
 
-type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string } };
-/** `line` is what the small chat shows of it (fold.tsx), `doing` what the copilot is at while it works. */
-type ChatState = { host: HTMLElement; line: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string; doing: string } | null;
+type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
+/** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
+ * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot. */
+type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
 type Stored = Card & { by?: { name?: string; color?: string } | null };
 type Placed = Box & { el: HTMLElement; title: string };
 type Field = {
   world: HTMLElement;
+  field: HTMLElement;
+  viewport: HTMLElement;
+  card(id: string): Placed | null;
+  camera(): { x: number; y: number; z: number };
+  fly(to: { x: number; y: number; z: number }): void;
   setCard(id: string, card: Placed | null): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
@@ -169,7 +176,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh }: { card: St
   return (
     <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} aria-label={title}
       style={{ width: card.w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
-      <header ref={head} className="va-head" tabIndex={0} title="Drag to move. With the keyboard: arrow keys.">
+      <header ref={head} className="va-head" tabIndex={0} title="Press to talk about it, drag to move it. With the keyboard: Enter and the arrow keys.">
         <span className="va-title">{title}</span>
         <span className="va-at">{Math.round(x)}, {Math.round(y)}</span>
         {asking
@@ -205,23 +212,24 @@ function Canvas({ cards: all, look, ready, pen }: ReturnType<typeof useCanvas>) 
     )), world);
 }
 
+const dataOf = ({ spec }: Stored) => { const root = spec.elements[spec.root], thing = root?.type === "Thing" ? thingOf(String(root.props?.id)) : null; return thing?.data ?? null; };
+
+const placesOf = (cards: Stored[]) => cards.flatMap((c) => { const data = dataOf(c); return data ? [{ id: c.id, title: c.title || titleOf(c.id, c.spec), data }] : []; });
+
 /** Tells the fleet (web/matrix/fleet.js) who is there and which card each agent works on. */
 function Fleet({ cards }: { cards: Stored[] }) {
   const { agents } = useAgents();
   const [, again] = useState(0);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   useEffect(() => {
-    window.VoidShips?.tell(assign(agents, cards.flatMap(({ id, spec }) => {
-      const root = spec.elements[spec.root], thing = root?.type === "Thing" ? thingOf(String(root.props?.id)) : null;
-      return thing ? [{ id, data: thing.data }] : [];
-    })));
+    window.VoidShips?.tell(assign(agents, placesOf(cards)));
   });
   return null;
 }
 
-const Line = memo(function Line({ from, author, text, to, streaming = false }: { from: string; author: string; text: string; to?: string; streaming?: boolean }) {
-  // What was written for one of the agents says so.
-  if (from === "human") return <div className="vc-line human">{to && <span className="vc-to">To {to}</span>}{text}</div>;
+const Line = memo(function Line({ from, author, text, to, about, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; streaming?: boolean }) {
+  // What was written for one of the agents, or about a card, says so.
+  if (from === "human") return <div className="vc-line human">{(to || about) && <span className="vc-to">{to ? `To ${to}` : `About ${about}`}</span>}{text}</div>;
   const { prose, patches } = readReply(text, streaming);
   const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
   if (!prose && !drawn.length) return null;
@@ -246,8 +254,8 @@ function Drawn({ ids }: { ids: string[] }) {
   );
 }
 
-/** Follow new words, unless the reader has scrolled up. */
-function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivElement | null>) {
+/** Follow new words, unless the reader has scrolled up. Another conversation (`whose`) opens at its end. */
+function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivElement | null>, whose: string) {
   useEffect(() => {
     if (!host || !body.current) return;
     let follow = true;
@@ -262,17 +270,42 @@ function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivE
     const grown = new ResizeObserver(toEnd);
     grown.observe(body.current);
     grown.observe(host);
+    // What they open stays where they read it.
+    const onOpen = (e: Event) => { if ((e.target as Element).closest('.ac-more[aria-expanded="false"]')) follow = false; };
     host.addEventListener("scroll", onScroll, { passive: true });
+    host.addEventListener("click", onOpen, true);
     toEnd();
-    return () => { grown.disconnect(); host.removeEventListener("scroll", onScroll); };
-  }, [host, body]);
+    return () => { grown.disconnect(); host.removeEventListener("scroll", onScroll); host.removeEventListener("click", onOpen, true); };
+  }, [host, body, whose]);
+}
+
+/** The last exchange with Claude: what was asked last, and everything since. The rest is one press away. With `card`, only what was said about it. */
+function ClaudeWords({ chat, card }: { chat: NonNullable<ChatState>; card?: string }) {
+  const messages = card ? turnsOf(chat.messages, (m) => m.about?.id === card) : chat.messages;
+  const writing = chat.streaming && (!card || chat.messages.findLast((m) => m.from === "human")?.about?.id === card);
+  const asked = messages.findLastIndex((m) => m.from === "human");
+  const first = asked < 0 ? Math.max(0, messages.length - 1) : asked;
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const now = messages[first]?.id ?? "";
+  const all = openedAt === now && first > 0; // asking something new closes it again
+  useLayoutEffect(() => { document.body.classList.toggle("chat-all", all); return () => document.body.classList.remove("chat-all"); }, [all]);
+  if (card && !messages.length) return <p className="ac-quiet">{chat.name} knows which card you mean. What do you want to say about it?</p>;
+  return (
+    <>
+      {first > 0 && (
+        <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
+      )}
+      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
+      {writing && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
+    </>
+  );
 }
 
 function App() {
   const chat = useSyncExternalStore(subscribe, () => window.VoidChatState ?? null);
   const body = useRef<HTMLDivElement>(null);
   const [start] = useState(() => ({ ...START, layout: savedLayout() }));
-  useFollow(chat?.host, body);
+  useFollow(chat?.host, body, useOpenTab());
 
   const layout = useMemo(
     () => [...(chat?.messages ?? []).filter((m) => m.from === "copilot").map((m) => readReply(m.text).patches), chat?.streaming ? readReply(chat.streaming, true).patches : []]
@@ -280,15 +313,6 @@ function App() {
     [chat?.messages, chat?.streaming, start],
   );
   const canvas = useCanvas(chat?.streaming ?? "");
-
-  // The panel shows the last exchange: what was asked last, and everything since. The rest is one press away.
-  const messages = chat?.messages ?? [];
-  const asked = messages.findLastIndex((m) => m.from === "human");
-  const first = asked < 0 ? Math.max(0, messages.length - 1) : asked;
-  const [openedAt, setOpenedAt] = useState<string | null>(null);
-  const now = messages[first]?.id ?? "";
-  const all = openedAt === now && first > 0; // asking something new closes it again
-  useLayoutEffect(() => { document.body.classList.toggle("chat-all", all); }, [all]);
 
   useLayoutEffect(() => {
     const css = document.documentElement.style;
@@ -298,25 +322,21 @@ function App() {
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* private window */ }
   }, [layout.chatWidth, layout.textSize, layout.chatHeight]);
 
-  const answer = messages.findLast((m) => m.from === "copilot");
-  const { more, inside } = useFold(chat?.host.parentElement ?? null, answer?.id ?? "");
-
   if (!chat) return null;
+  const find = (id: string) => {
+    const card = canvas.cards.find((c) => c.id === id);
+    return card ? { id, title: card.title || titleOf(card.id, card.spec), data: dataOf(card) } : null;
+  };
   return (
     <>
       <Canvas {...canvas} />
       <Fleet cards={canvas.cards} />
       {createPortal(
-        <div ref={body} className="vc vc-chat" {...inside}>
-          {first > 0 && (
-            <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
-          )}
-          {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} to={m.to?.title} />)}
-          {chat.streaming && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
+        <div ref={body} className="vc vc-chat">
+          <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} claude={(card) => <ClaudeWords chat={chat} card={card} />} />
         </div>,
         chat.host,
       )}
-      <OneLine place={chat.line} doing={chat.doing} text={answer?.text ?? ""} more={more} />
       <Approvals place={chat.asks} />
     </>
   );

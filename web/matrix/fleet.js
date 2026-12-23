@@ -40,7 +40,8 @@
     return { seen: last, acts: recent ? recent.filter((r) => r.n > seen) : [{ n: last, kind: "other", what: a.doing || "" }] };
   }
 
-  const WORDS = { works: "Working", thinks: "Thinking", asks: "Needs you", stopped: "Stopped", done: "Finished" };
+  // Plain work needs no word: its card says so already.
+  const WORDS = { works: "", thinks: "Thinking", asks: "Needs you", stopped: "Stopped", done: "Finished" };
   const DOES = { read: "It is reading.", write: "It is building.", run: "It is trying something out.", check: "It is checking its work." };
   const IS = { works: "It is at work.", thinks: "It is thinking.", asks: "It waits for your answer.", stopped: "It stopped before it was done.", done: "It is finished." };
   /** The same in one sentence, for who points at it: never a command, a file or a tool. */
@@ -119,6 +120,7 @@
     try { s.sheet = made.poses(s.color, TURNS, CELL); } catch { berths.classList.add("flat"); layer.classList.add("flat"); return; }
     s.shown = "";
     show(s, AHEAD, 0);
+    s.rest.getContext("2d").clearRect(0, 0, CELL, CELL);
     s.rest.getContext("2d").drawImage(s.sheet, AHEAD * CELL, 0, CELL, CELL, 0, 0, CELL, CELL);
   }
   function show(s, turn, row) {
@@ -130,10 +132,8 @@
   }
 
   function build(a) {
-    const color = /^#[0-9a-f]{6}$/i.test(a.color ?? "") ? a.color : "#8a8f9e";
     const berth = el("button", "fl-berth", berths), rig = el("div", "fl-rig", layer), ray = drawing(rig), node = el("button", "fl-ship", rig);
-    for (const n of [berth, rig]) n.style.setProperty("--light", color);
-    const s = { id: a.id, a, color, berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
+    const s = { id: a.id, a, color: "", berth, rig, ray, node, rest: picture(berth), pic: picture(node), seen: null, mood: "", heard: "", alive: 0, spot: null, trip: null, leaves: null, at: null, sheet: null, shown: "" };
     for (const n of [berth, node]) el("i", "fl-mark", n);
     s.word = el("span", "fl-word", node);
     const look = () => dispatchEvent(new CustomEvent("void-look", { detail: { agent: s.id } }));
@@ -146,8 +146,16 @@
       n.addEventListener("blur", hush);
     }
     ships.set(a.id, s);
-    dress(s);
     return s;
+  }
+  /** Takes the colour the bridge gives its agent, also when that comes late or is another one after a restart. */
+  function wear(s, color) {
+    const next = /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : s.color || "#8a8f9e";
+    if (next === s.color) return;
+    s.color = next;
+    for (const n of [s.berth, s.rig]) n.style.setProperty("--light", next);
+    s.ray.size = ""; // to be drawn anew
+    dress(s);
   }
   function scrap(s) {
     if (told?.s === s) hush();
@@ -456,6 +464,7 @@
       here.add(a.id);
       const s = ships.get(a.id) || build(a), quick = opening || !watched();
       s.a = a;
+      wear(s, a.color);
       if (s.heard !== a.last_at) { s.alive = s.heard ? now : Math.min(now, Date.parse(a.last_at) || 0); s.heard = a.last_at; }
       const was = s.mood, mood = (s.mood = moodOf(a, now - s.alive));
       if (mood === "works") next = Math.min(next, Math.max(200, s.alive + THINKS - now)); // unless it does something first

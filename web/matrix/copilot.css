@@ -439,7 +439,7 @@ body.copilot-strip-active #composer-dock {
 
 /* The copilot's own terminal, in place of the chat */
 .cs-term { display: none; }
-body.chat-terminal #copilot-strip > :not(.cs-term) { display: none !important; }
+body.chat-terminal #copilot-strip > :not(.cs-term, .cs-head) { display: none !important; }
 body.chat-terminal .cs-term {
   position: relative;
   display: block;

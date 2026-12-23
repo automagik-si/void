@@ -329,18 +329,21 @@ const tick = () => setTimeout(() => { if (!document.hidden) watch(); tick(); }, 
 tick();
 
 // ---- The pointer over a frame still moves the canvas ----
-let held: { x: number; y: number } | null = null;
+let held: { x: number; y: number; far: number } | null = null; // far: how much it has moved since it went down
 function canvas(f: Drawn, m: Record<string, number> & { how: string; ctrl?: boolean }) {
   if (!f.el) return;
   const r = f.el.getBoundingClientRect(), z = r.width / (f.el.offsetWidth || 1);
   if (m.how === "wheel") {
     if (![m.x, m.y, m.dx, m.dy].every(Number.isFinite)) return;
     f.el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: r.left + m.x! * z, clientY: r.top + m.y! * z, deltaX: m.dx, deltaY: m.dy, deltaMode: m.mode, ctrlKey: Boolean(m.ctrl) }));
-  } else if (m.how === "down") held = { x: m.sx!, y: m.sy! };
-  else if (m.how === "up") held = null;
+  } else if (m.how === "down") held = { x: m.sx!, y: m.sy!, far: 0 };
+  else if (m.how === "up") {
+    if (held && held.far <= 4) f.el.dispatchEvent(new MouseEvent("click", { bubbles: true })); // a press on the card, like anywhere else on it
+    held = null;
+  }
   else if (m.how === "move" && held && Number.isFinite(m.sx) && Number.isFinite(m.sy)) {
     window.VoidField?.pan(m.sx! - held.x, m.sy! - held.y);
-    held = { x: m.sx!, y: m.sy! };
+    held = { x: m.sx!, y: m.sy!, far: held.far + Math.abs(m.sx! - held.x) + Math.abs(m.sy! - held.y) };
   }
 }
 

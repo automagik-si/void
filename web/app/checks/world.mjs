@@ -4,7 +4,9 @@ export function createWorld() {
   const record = (kind, object_id, payload) => events.push({ seq: events.length + 1, kind, object_id, payload, occurred_at_ms: Date.now() });
   return async (address, { body } = {}) => {
     const { pathname, searchParams } = new URL(address), b = body ? JSON.parse(body) : {};
-    const answer = (d, status = 200) => Response.json({ ok: status === 200, ...d }, { status });
+    // The real one keeps the names in an object in the order of the alphabet, not in the order they came in.
+    const sorted = (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v);
+    const answer = (d, status = 200) => new Response(JSON.stringify({ ok: status === 200, ...d }, sorted), { status, headers: { "content-type": "application/json" } });
     if (pathname === "/world") return answer({ objects: [...objects.values()], events_count: events.length });
     if (pathname === "/events") {
       const about = searchParams.get("object"), last = Number(searchParams.get("last") ?? events.length);

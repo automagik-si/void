@@ -100,6 +100,8 @@ try {
   assert.deepEqual([refused.status, (await refused.json()).error], [403, "owner_only"]);
   const unknown = await send("/api/copilot/message", signedIn, forAgent);
   assert.deepEqual([unknown.status, (await unknown.json()).error], [404, "no_such_agent"]);
+  const gone = await send("/api/copilot/message", signedIn, { text: "hello", card: "not-there" });
+  assert.deepEqual([gone.status, (await gone.json()).error], [404, "no_such_card"]);
 
   // 2. Scripts need a login, and run as the person who signed in
   const code = { code: "return world.me", author: "someone-else" };

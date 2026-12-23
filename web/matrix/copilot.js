@@ -10,6 +10,7 @@
 (() => {
   let options = [];
   let session = null;
+  let guest = false; // signed in, and not the owner: no copilot, only the chat of this Void
   let activity = null;
   let traceOpen = false;
   let elapsedTimer = null;
@@ -37,21 +38,27 @@
   const chatEl = document.createElement("div");
   chatEl.id = "cs-sky-chat";
   chatEl.className = "cs-sky-chat";
+  const headEl = document.createElement("div"); // the tabs (web/app/src/unit.tsx)
+  headEl.className = "cs-head";
   const lineEl = document.createElement("div"); // all that is left of the conversation while the chat is small (web/app/src/fold.tsx)
   const asksEl = document.createElement("div"); // what waits for the person's yes: right above the line they type in
   asksEl.className = "cs-asks";
 
-  const stateLabel = () => activity.label || (activity.state === "working" ? "Thinking…" : "Turn failed");
+  const stuckLabel = () => (activity?.state === "error" ? activity.label || "Turn failed" : activity?.phase === "blocked" ? activity.label : "");
 
   function publishChat() {
-    window.VoidChatState = session && phase === "connected" ? {
+    window.VoidChatState = (session || guest) && phase === "connected" ? {
       host: chatEl,
+      head: headEl,
       line: lineEl,
       asks: asksEl,
-      name: session.name || "Copilot",
-      messages: session.messages || [],
+      guest,
+      name: session?.name || "Copilot",
+      color: session?.color,
+      messages: session?.messages || [],
       streaming: activity?.state === "working" ? String(activity.streaming_text || "").trim() : "",
-      doing: activity?.state === "working" || activity?.state === "error" ? stateLabel() : "",
+      doing: activity?.state === "working" ? "Working…" : "",
+      stuck: stuckLabel(),
     } : null;
     document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
     window.dispatchEvent(new Event("void-chat"));
@@ -206,12 +213,13 @@
       });
       if (!r.ok) return;
       const d = await r.json();
-      if (d.ok && typeof d.text === "string" && d.text.trim()) {
+      if (d.ok && !rec.gone && typeof d.text === "string" && d.text.trim()) {
         const inp = stripEl?.querySelector("#cs-input");
         const form = stripEl?.querySelector("#cs-form");
         if (inp) {
           const joined = [rec.prefix, d.text.trim()].filter(Boolean).join(" ");
           inp.value = joined;
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
           form?.classList.toggle("has-text", Boolean(joined));
           inp.focus();
           inp.setSelectionRange(joined.length, joined.length);
@@ -447,6 +455,13 @@
       await flushAlexandriaTranscript(rec, true);
     }
   }
+
+  // The chat turned to somebody else: what was dictated so far stays with whom it was for.
+  addEventListener("void-aim", () => {
+    if (!voiceRec) return;
+    voiceRec.gone = true;
+    void stopVoiceTyping(false);
+  });
 
   async function toggleVoiceTyping(mode = "stt") {
     if (mode === "duplex") {
@@ -847,7 +862,7 @@
     const accent = session?.color || "#24D7B2";
     const elapsed = activity?.started_at ? fmtElapsed(Date.now() - activity.started_at) : "0.0s";
     const steps = Array.isArray(activity?.steps) ? activity.steps : [];
-    const label = working || errored ? stateLabel() : "Details";
+    const label = stuckLabel() || (working ? "Working…" : "Details"); // which commands, only inside
     const tokens = activity?.usage?.total_tokens || 0;
 
     slot.hidden = false;
@@ -917,7 +932,7 @@
   // The copilot is a real program in a real terminal: this puts that terminal in the chat's place.
   function setTerminalView(on) {
     terminalView = on;
-    if (on) window.dispatchEvent(new Event("void-chat-unfold"));
+    if (on) window.VoidUnit.home(); // it is in Claude's own tab, open
     try { localStorage.setItem(VIEW_KEY, on ? "terminal" : "chat"); } catch {}
     syncTerminalView();
     setTimeout(() => { // once it is on screen, unless the click that closed it went to another field
@@ -925,17 +940,19 @@
     }, 60);
   }
 
+  // The terminal is in Claude's own tab.
+  window.addEventListener("void-aim", () => { syncTerminalView(); if (document.body.classList.contains("chat-terminal")) chatTerm.focus(); });
   // A small chat keeps its terminal running out of sight. The press that opens it goes on there.
   window.addEventListener("void-chat-fold", (e) => {
     syncTerminalView();
-    if (e.detail.small || e.detail.first || !chatTerm) return;
+    if (e.detail.first || !document.body.classList.contains("chat-terminal")) return;
     chatTerm.toEnd();
     chatTerm.focus();
   });
 
   function syncTerminalView() {
     const hcId = terminalView && phase === "connected" && window.VoidWorkbench ? session?.hc_id : null;
-    document.body.classList.toggle("chat-terminal", Boolean(hcId) && !stripEl.classList.contains("small"));
+    document.body.classList.toggle("chat-terminal", Boolean(hcId) && !stripEl.classList.contains("small") && window.VoidUnit?.atHome() !== false);
     if (chatTerm && (chatTerm.hcId !== hcId || !chatTerm.el.isConnected)) {
       chatTerm.close();
       chatTerm.el.remove();
@@ -966,7 +983,7 @@
     document.body.classList.add("cruise-up", "copilot-strip-active");
 
     const msgs = Array.isArray(sess.messages) ? sess.messages : [];
-    const connected = sess.status === "connected" || msgs.length > 0;
+    const connected = guest || sess.status === "connected" || msgs.length > 0;
     phase = connected ? "connected" : "connecting";
     if (connected) disposeLoginTerm();
     setHangarState({ mode: connected ? "off" : "hero", selected: sess.id, hovered: null });
@@ -984,7 +1001,7 @@
     }
 
     const sttOn = pluginCap("alexandria-voice", "stt");
-    const voiceOn = pluginCap("alexandria-voice", "voice") && sttOn;
+    const voiceOn = !guest && pluginCap("alexandria-voice", "voice") && sttOn;
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
     const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);
@@ -997,7 +1014,7 @@
     stripEl.innerHTML = `
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
-        <input id="cs-input" type="text" autofocus placeholder="${activeSpace ? `Talk to ${esc(sess.name)}…` : `Say anything to ${esc(sess.name)}…`}" autocomplete="off" />
+        <input id="cs-input" type="text" autofocus autocomplete="off" />
         ${sttOn ? `
           <button type="button" class="cs-mic-btn ${voiceRec?.mode === "stt" ? "recording" : ""}" id="cs-mic-btn" title="Voice typing · alex-stt (Alt+V)" aria-label="Voice typing">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
@@ -1014,7 +1031,7 @@
       </form>
     `;
 
-    stripEl.prepend(chatEl, lineEl);
+    stripEl.prepend(headEl, chatEl, lineEl);
     stripEl.querySelector("#cs-form").before(asksEl);
 
     const form = stripEl.querySelector("#cs-form");
@@ -1031,22 +1048,25 @@
       const text = inp.value.trim();
       if (!text) return;
       inp.value = "";
-      if (liveCall?.client) {
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      const toCopilot = window.VoidUnit.aim().to === "claude";
+      if (toCopilot && liveCall?.client) {
         appendLocalSkyMessage("human", session?.owner_name || "You", text);
         liveCall.client.sendUtterance(text);
         return;
       }
       // A slash command answers in the terminal, not in the chat.
-      if (/^\/[a-z]/i.test(text)) setTerminalView(true);
-      await fetch("/api/copilot/message", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
+      if (toCopilot && /^\/[a-z]/i.test(text)) setTerminalView(true);
+      await window.VoidUnit.deliver(text);
     };
     requestAnimationFrame(focusChatBar);
     setTimeout(focusChatBar, 120);
     renderLiveActivity();
+  }
+
+  function renderWhoever() {
+    if (session || guest) renderSession(session || {});
+    else renderSelect();
   }
 
   async function boot() {
@@ -1071,8 +1091,8 @@
         options = copRes.options || [];
         session = copRes.paired || null;
         activity = copRes.activity || null;
-        if (session) renderSession(session);
-        else renderSelect();
+        guest = Boolean(copRes.guest);
+        renderWhoever();
       }
     } catch {}
   }
@@ -1088,8 +1108,8 @@
           options = res.options || options;
           session = res.paired || null;
           activity = res.activity || null;
-          if (session) renderSession(session);
-          else renderSelect();
+          guest = Boolean(res.guest);
+          renderWhoever();
         })
         .catch(() => {});
     } else if (d.type === "server_join") {

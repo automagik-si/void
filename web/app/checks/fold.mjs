@@ -45,10 +45,18 @@ try {
   check("a press on it opens it", (await look()).words);
 
   await outside();
-  push({ type: "copilot_activity", activity: { state: "working", label: "Reading the plan", steps: [], started_at: Date.now(), streaming_text: "" } });
-  await until(async () => (await look()).line === "Reading the plan", "what it is doing").catch(() => {});
+  push({ type: "copilot_activity", activity: { state: "working", label: "Running cat /tmp/plan", steps: [], started_at: Date.now(), streaming_text: "" } });
+  await until(async () => (await look()).line === "Working…", "that it works").catch(() => {});
   now = await look();
-  check("while it works the line says what it is doing", now.line === "Reading the plan" && !now.words, now);
+  check("while it works the line says so in a plain word, never with a command", now.line === "Working…" && !now.words, now);
+  push({ type: "copilot_activity", activity: { state: "working", label: "Running cat /tmp/plan", steps: [], started_at: Date.now(), streaming_text: "I look for the plan.\n\nI **read** it now." } });
+  await until(async () => (await look()).line === "I read it now.", "its latest words").catch(() => {});
+  now = await look();
+  check("and once it speaks, its latest words", now.line === "I read it now." && !now.words, now);
+  await press(".cs-line");
+  const whole = await run(`document.querySelector("#copilot-strip").innerText`);
+  check("open, commands are behind Details, too", whole.includes("Working…") && !whole.includes("/tmp/plan"), whole);
+  await outside();
   push({ type: "copilot_activity", activity: { state: "idle", steps: [] } });
   say("copilot", "The plan is ready. It has three parts.\n\nThe first one is short.");
   await until(async () => (await look()).more, "the sign").catch(() => {});

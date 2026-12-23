@@ -6,8 +6,8 @@ import { openChrome } from "./chrome.mjs";
 const WEB = path.resolve(import.meta.dir, "../../matrix");
 const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 
-/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `terminal`: the copilot has one; `shell` is its other end. */
-export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false } = {}) {
+/** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is its other end. */
+export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [] } = {}) {
   if (!fs.existsSync(path.join(WEB, "dist/chat.js"))) throw new Error("run `bun run build` in web/app first");
   const pages = new Set(), sent = [];
   const push = (e) => { for (const tell of [...pages]) tell(e); };
@@ -16,7 +16,7 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
   const shell = { opened: 0, open: 0, typed: "", sizes: [], print: (text) => lines.forEach((ws) => ws.send(text)) }, lines = new Set();
   const plain = {
     "/api/copilot": () => ({ paired: session, activity: null, options: [], history: [] }),
-    "/api/matrix/world": () => ({ actors: [me], rooms: [], threads: [], messages: [] }),
+    "/api/matrix/world": () => ({ actors: [me, ...others], rooms: [], threads: [], messages: [] }),
     "/api/canvas": () => ({ cards: [] }), "/api/things": () => ({ things: [], kinds: [], live: {} }), "/api/purposes": () => ({ purposes: [] }), "/api/crew": () => ({ agents: [] }),
   };
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, websocket: {
@@ -31,11 +31,11 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     if (p === "/api/matrix/events") {
       let tell;
       return new Response(new ReadableStream({
-        start(c) { tell = (e) => { try { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)); } catch { pages.delete(tell); } }; pages.add(tell); tell({ type: "init", client_id: "check", viewer: me, actors: [me], rooms: [], threads: [], messages: [] }); },
+        start(c) { tell = (e) => { try { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)); } catch { pages.delete(tell); } }; pages.add(tell); tell({ type: "init", client_id: "check", viewer: me, actors: [me, ...others], rooms: [], threads: [], messages: [] }); },
         cancel() { pages.delete(tell); },
       }), { headers: { "Content-Type": "text/event-stream" } });
     }
-    if (p === "/api/copilot/message") { const body = await req.json(); sent.push(body); say("human", body.text); return Response.json({ ok: true }); }
+    if (p === "/api/copilot/message") { const body = await req.json(); sent.push(body); say("human", body.text, body.card && { about: { id: body.card } }); return Response.json({ ok: true }); }
     if (p.startsWith("/api/approvals")) return Response.json({ ok: false }, { status: 404 });
     if (p.startsWith("/api/")) return Response.json({ ok: true, ...plain[p]?.() });
     if (p === "/matrix/stage.js") return new Response("", { headers: { "Content-Type": "text/javascript" } }); // it needs a library from outside, and a page whose script fails loads itself again
@@ -45,8 +45,8 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     return full && fs.existsSync(full) ? new Response(Bun.file(full)) : new Response("no", { status: 404 });
   } });
   let n = 0;
-  function say(from, text) {
-    session.messages = [...session.messages, { id: `m${++n}`, from, author: from === "human" ? "Ada" : "Claude", text }];
+  function say(from, text, more) {
+    session.messages = [...session.messages, { id: `m${++n}`, from, author: from === "human" ? "Ada" : "Claude", text, ...more }];
     push({ type: "copilot_message", session });
   }
   const chrome = await openChrome({ width, height, args: [NO_NETWORK] });
