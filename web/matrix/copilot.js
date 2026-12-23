@@ -1007,7 +1007,11 @@
     }
     const draft = stripEl.querySelector("#cs-input")?.value || "";
 
-    stripEl.innerHTML = `
+    // Only the line to write in is made again. A conversation that leaves the page for a moment comes back at its top.
+    const stay = [headEl, chatEl, lineEl, asksEl, chatTerm?.el];
+    for (const el of [...stripEl.children]) if (!stay.includes(el)) el.remove();
+    if (chatEl.parentElement !== stripEl) stripEl.prepend(headEl, chatEl, lineEl);
+    lineEl.insertAdjacentHTML("afterend", `
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <form class="cs-unfold-bar" id="cs-form">
         <input id="cs-input" type="text" autofocus autocomplete="off" />
@@ -1025,9 +1029,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
       </form>
-    `;
-
-    stripEl.prepend(headEl, chatEl, lineEl);
+    `);
     stripEl.querySelector("#cs-form").before(asksEl);
 
     const form = stripEl.querySelector("#cs-form");

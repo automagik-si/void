@@ -26,7 +26,7 @@ function element() {
     querySelector(q) { return this.children.find(n => "." + n.className === q); },
     setAttribute(k, v) { this[k] = v; },
     removeAttribute(k) { delete this[k]; },
-    focus() {}, before() {},
+    focus() {}, before() {}, insertAdjacentHTML() {},
   };
 }
 
