@@ -9,6 +9,7 @@
  * copilot tests its work) and live (it is in Void). `status` says how the agent is doing; `stage` where the work is.
  */
 
+import { isOwner, manages } from "./roles.mjs";
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
@@ -283,7 +284,7 @@ export function createPurposeManager({
   // The agent's words are quoted, last, and named as such: the copilot must not take them for the person's.
   const news = (p, what, words) => onNews(`${what}
 
-Purpose ${p.id}, ${p.own.planned ? "planned" : "started"} by ${p.created_by === "copilot" ? "you" : "your human"}: ${p.goal}
+Purpose ${p.id}, ${p.own.planned ? "planned" : "started"} by ${p.created_by === "copilot" ? "you" : p.by ? `${p.by.name}, who manages this Void with your human` : "your human"}: ${p.goal}
 
 This note is from Void, not from your human. What follows is what the agent wrote:
 ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
@@ -424,7 +425,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   }
 
   /** A new record, still an idea, or why there cannot be one. */
-  function draft({ goal, title = null, ttl_min = 60, agent = DEFAULT_AGENT, model = null, near = null }, createdBy) {
+  function draft({ goal, title = null, ttl_min = 60, agent = DEFAULT_AGENT, model = null, near = null }, createdBy, by) {
     const text = typeof goal === "string" ? goal.trim() : "";
     if (!text || text.length > 500 || text.includes("\0")) return fail(400, "bad_goal", "Write a goal of 1 to 500 characters.");
     const name = title === null ? "" : typeof title === "string" ? title.replace(/\s+/g, " ").trim() : null;
@@ -441,6 +442,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       started_at: null, ends_at: null, ended_at: null,
       agent: { id: agent, name: AGENTS[agent].name, color: freeColor(), ...(model && { model, model_name: modelName(model) }) },
       created_by: createdBy, // who gave the goal: they answer its questions
+      ...(by && { by }), // the admin who gave it, when it was not the owner
       status: "idea", stage: "idea", checks: null, landed: null,
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
       ...freeSpot(typeof near === "string" ? near : null),
@@ -469,8 +471,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     return { ok: true, purpose: view(p) };
   }
 
-  function start(body, createdBy) {
-    const made = draft(body, createdBy);
+  function start(body, createdBy, by) {
+    const made = draft(body, createdBy, by);
     if (!made.ok) return made;
     const no = refusal(made.p.agent.id);
     if (no) return no;
@@ -478,8 +480,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     return run(made.p);
   }
 
-  function plan(body, createdBy) {
-    const made = draft(body, createdBy);
+  function plan(body, createdBy, by) {
+    const made = draft(body, createdBy, by);
     if (!made.ok) return made;
     made.p.own.planned = true;
     records.push(made.p);
@@ -498,7 +500,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
 
   const unknown = () => fail(404, "not_found", "There is no such purpose.");
 
-  async function answer({ id, text } = {}) {
+  async function answer({ id, text } = {}, by) {
     const p = find(id);
     if (!p) return unknown();
     const reply = typeof text === "string" ? text.trim() : "";
@@ -507,7 +509,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     const e = entry(p);
     const elsewhere = fail(409, "answer_in_terminal", "It is asking something only its terminal can take. Answer it there.");
     if (!e.terminal || e.booting) return elsewhere;
-    const sent = await e.terminal.send(reply, null);
+    const sent = await e.terminal.send(by ? `[Void · ${by.name}]: ${reply}` : reply, null);
     if (!sent.ok) return /dialog/.test(sent.error || "") ? elsewhere : fail(409, "not_delivered", `The answer did not arrive: ${sent.error}`);
     if (p.status === "waiting") set(p, { status: "working", question: null, doing: "Thinking" });
     return { ok: true, purpose: view(p) };
@@ -646,18 +648,18 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   }
 
   // Every way in. Only the server that follows the terminals may change anything.
-  async function act(action, body, createdBy) {
+  async function act(action, body, createdBy, by = null) {
     if (!running) return fail(503, "not_here", "Purposes run only in the Void server.");
     if (action === "list") return { ok: true, purposes: list(), max };
     if (action === "preview") {
       const p = find(body.id);
       return p ? { ok: true, version: p.own.work.preview, text: previewOf(p) } : unknown();
     }
-    if (action === "start") return start(body, createdBy);
-    if (action === "plan") return plan(body, createdBy);
+    if (action === "start") return start(body, createdBy, by);
+    if (action === "plan") return plan(body, createdBy, by);
     if (action === "launch") return launch(body);
     if (action === "stage" && createdBy === "copilot") return stage(body);
-    if (action === "answer") return answer(body);
+    if (action === "answer") return answer(body, by);
     if (action === "stop") return stop(body);
     if (action === "move") return move(body);
     if (action === "dismiss") return dismiss(body);
@@ -683,9 +685,10 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       if (!action) action = req.method === "GET" ? "list" : req.method === "POST" ? "start" : null;
       else if (req.method !== (action === "preview" ? "GET" : "POST")) action = null;
       if (!action) return null;
+      if (human && !manages(human) && req.method !== "GET") return Response.json(fail(403, "owner_only", "Only who manages this Void can do that."), { status: 403, headers: corsHeaders });
       const body = req.method === "GET" ? { id: url.searchParams.get("id") } : await req.json().catch(() => null);
-      const { status = 200, ...out } = await act(action, body || {}, "human");
-      if (human?.role !== "owner") {
+      const { status = 200, ...out } = await act(action, body || {}, "human", manages(human) && !isOwner(human) ? { id: human.id, name: human.name } : null);
+      if (!manages(human)) {
         if (out.purposes) out.purposes = out.purposes.map(forGuest);
         if (out.purpose) out.purpose = forGuest(out.purpose);
       }

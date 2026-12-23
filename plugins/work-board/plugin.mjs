@@ -81,13 +81,13 @@ export function createLive({ now = Date.now } = {}) {
 }
 
 /** Happy: the card goes (cards.mjs) and the task stays to be read again. Not yet: it is open again, with what is missing. */
-function verdict({ data }, now, { happy, words }) {
+function verdict({ data }, now, { happy, words }, by) {
   if (data.auto || !isFinished(data)) return null;
   const at = new Date(Math.max(now, finishedAt(data))).toISOString(), said = typeof words === "string" ? words.trim() : "", verdicts = data.verdicts ?? [];
-  if (happy === true) return { data: { state: "done", done_at: new Date(finishedAt(data) || now).toISOString(), verdicts: [...verdicts, { happy, at }] } };
+  if (happy === true) return { data: { state: "done", done_at: new Date(finishedAt(data) || now).toISOString(), verdicts: [...verdicts, { happy, at, ...(by && { by }) }] } };
   if (happy !== false || !said || said.length > WORDS) return { wrong: `Say what is missing, in at most ${WORDS} letters.` };
   return {
-    data: { state: "now", done_at: null, proof: null, report: null, note: null, spent: null, problem: said, results: [...(data.results ?? []).filter((r) => r.text !== MISSING).slice(-7), { text: MISSING, state: "open" }], verdicts: [...verdicts, { happy, at, words: said }] },
+    data: { state: "now", done_at: null, proof: null, report: null, note: null, spent: null, problem: said, results: [...(data.results ?? []).filter((r) => r.text !== MISSING).slice(-7), { text: MISSING, state: "open" }], verdicts: [...verdicts, { happy, at, words: said, ...(by && { by }) }] },
     say: `Not yet. What is missing: ${said}`,
   };
 }
@@ -121,8 +121,8 @@ export default {
           // What shows that it is really there. Only op proof writes it (bridge/proofs.mjs).
           proof: { type: "array", maxItems: 3, items: { type: "object", required: ["label"], properties: { label: { type: "string", maxLength: 60 }, image: text, video: text, url: text } } },
           problem: { type: "string", maxLength: WORDS }, // what it solves, as the person would say it
-          // What the person said of it, oldest first.
-          verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS } } } },
+          // What the person said of it, oldest first. `by` is an admin (bridge/roles.mjs); without it, it was the owner.
+          verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS }, by: { type: "object" } } } },
           links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" }, from: text } }, // from: the overseer who asks
         },

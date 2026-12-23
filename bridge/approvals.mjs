@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isOwner } from "./roles.mjs";
 import { callArcaSocket } from "../plugins/arca-fleet/plugin.mjs";
 
 const EVERY_MS = 3000, STATEMENT_MS = 15 * 60_000, FRESH_MS = 10 * 60_000, RUN_MS = 310_000;
@@ -146,7 +147,7 @@ export function createApprovals({ stateDir, call = callArcaSocket, onEvent = () 
       const action = /^\/api\/approvals(?:\/(approve|decline))?$/.exec(url.pathname);
       if (!action) return null;
       const reply = (out) => Response.json(out, { status: out.status || 200, headers: { ...corsHeaders, "Cache-Control": "no-store" } });
-      if (human?.role !== "owner") return reply(fail(403, "owner_only", "Only the owner of this Void sees its approvals."));
+      if (!isOwner(human)) return reply(fail(403, "owner_only", "Only the owner of this Void sees its approvals."));
       if (!action[1]) return req.method === "GET" ? reply(await list()) : reply(fail(405, "method", "GET only."));
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return reply(fail(405, "method", "POST JSON only."));
       if (req.headers.get("origin") !== readConfig()?.origin) return reply(fail(403, "other_window", "Open Void at its own address to approve."));

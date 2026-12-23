@@ -6,6 +6,7 @@
  * written shows exactly what is kept once it ends.
  */
 
+import { isOwner, manages } from "./roles.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { applyPatches, CARD_WIDTH, FAR_AWAY, freeSpot, readReply, START, titleOf } from "../web/app/src/protocol.ts";
@@ -42,7 +43,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     if (err.code !== "ENOENT") try { fs.renameSync(file, `${file}.unreadable-${Date.now()}`); } catch {}
   }
 
-  let view = null; // what a person sees of the canvas now: {x, y, w, h}. The page that moved last says it.
+  let view = null; // what the owner sees of the canvas now: {x, y, w, h}. The page of theirs that moved last says it.
   const places = new Map(); // card id -> where a page already draws it while its reply is being written
   const find = (id) => state.cards.find((c) => c.id === id);
   const titled = (c) => ({ ...c, title: c.title || titleOf(c.id, c.spec) });
@@ -362,7 +363,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     tool: (op, params, trusted = true) => (!Object.hasOwn(OPS, op) ? null : !trusted && reaches(op, params || {}) ? NONE() : OPS[op](params || {}, trusted)),
     /** The /api/canvas routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
-      const owner = human?.role === "owner";
+      const owner = manages(human);
       const action = /^\/api\/canvas(?:\/(move|measure|remove|view|place))?$/.exec(url.pathname);
       if (!action) return null;
       let out;
@@ -372,7 +373,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => (b.project === undefined ? move(b) : owner ? moveProject(b) : NONE()), measure, remove: (b) => remove(b), view: look, place: choose }[action[1]](body);
+        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => (b.project === undefined ? move(b) : owner ? moveProject(b) : NONE()), measure, remove: (b) => remove(b), view: isOwner(human) || !human ? look : () => ({ ok: true }), place: choose }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });

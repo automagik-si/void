@@ -52,11 +52,12 @@ function setOperator(mode) {
   $("profile-source").textContent = signedIn ? (account.email || "") :
     "Activate Automagik ID to see your profile and photo.";
   $("logout").hidden = !signedIn;
+  $("btn-pair").hidden = account.role !== "owner"; // who is invited is the owner's
   $("pair-account").textContent = signedIn ? account.name+" · Automagik ID" : "Sign in with Automagik ID to access your profile.";
   const details = $("profile-details");
   details.replaceChildren();
   if (signedIn) {
-    const role = {owner:"Owner", collaborator:"Collaborator", guest:"Guest"}[account.role] || account.role;
+    const role = {owner:"Owner", admin:"Admin", collaborator:"Collaborator", guest:"Guest"}[account.role] || account.role;
     const since = Date.parse(account.joinedAt);
     for (const [label,value] of [["Username",account.username],["Access",role],["Signed in",Number.isFinite(since) && new Date(since).toLocaleString("en-US",{dateStyle:"short",timeStyle:"short"})]]) {
       if (!value) continue;
@@ -342,7 +343,7 @@ function connectMatrixSse() {
     applyActivity([]);
     if (es.readyState === EventSource.CLOSED) {
       fetch("/auth/session").then(r => {
-        if (r.status === 401) location.replace("/matrix");
+        if (r.status === 401 || r.status === 403) location.replace("/matrix");
       }).catch(()=>{});
     }
   };
@@ -486,6 +487,8 @@ function initControls() {
   });
   $("btn-human-invite").addEventListener("click", async () => {
     const out = $("pair-result");
+    out.hidden = true;
+    if (await window.VoidPeople?.invite().catch(() => false)) return; // for one person, at the private address
     out.hidden = false;
     const inv = await (await fetch("/invites", {
       method: "POST",

@@ -3,6 +3,7 @@
  * nothing and asks them for nothing. In <claude config>/projects/<project>/<session>/subagents/ each has
  * agent-<id>.meta.json and a transcript agent-<id>.jsonl, which only grows: only what was added is read.
  */
+import { manages } from "./roles.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -365,18 +366,19 @@ async function readAdded(file, a, ownPorts) {
  * which shows how each begins.
  */
 function logOf(a, wrote, after, printed = false) {
-  const yours = new Map(); // entry number -> the words as the person typed them
+  const yours = new Map(); // entry number -> the words as the person typed them, and who that was
   const waiting = [];
-  for (const { text, ts } of wrote) {
+  for (const { text, ts, author, author_id } of wrote) {
+    const by = author_id && { by: { id: author_id, name: author } };
     const words = oneLine(text).slice(0, WORDS);
     const heard = (h) => oneLine(h.words.replace(SHORT, ""));
     const found = a.heard.find((h) => !yours.has(h.n) && Date.parse(h.at) >= Date.parse(ts) - 1000 && (heard(h) === words || heard(h).endsWith(`]: ${words}`)));
-    if (found) yours.set(found.n, text);
-    else if (a.heard.length < HEARD || Date.parse(ts) >= Date.parse(a.heard[0].at)) waiting.push({ at: ts, words: text.slice(0, WORDS) });
+    if (found) yours.set(found.n, { text, by });
+    else if (a.heard.length < HEARD || Date.parse(ts) >= Date.parse(a.heard[0].at)) waiting.push({ at: ts, words: text.slice(0, WORDS), ...by });
   }
   const reset = !(after > 0 && after <= a.seq);
   const entries = a.log.filter((e) => reset || e.v > after).map(({ n, at, kind, tool, text, failed, input, printed: begins }) =>
-    ({ n, at, kind, tool, text: yours.get(n) ?? text, failed, ...(printed && kind === "tool" && { ...(tool === "Bash" && { command: clip(input, WIDE) }), ...begins }), ...(kind === "heard" && { from: yours.has(n) ? "you" : "copilot" }) }));
+    ({ n, at, kind, tool, text: yours.get(n)?.text ?? text, ...yours.get(n)?.by, failed, ...(printed && kind === "tool" && { ...(tool === "Bash" && { command: clip(input, WIDE) }), ...begins }), ...(kind === "heard" && { from: yours.has(n) ? "you" : "copilot" }) }));
   return { at: a.seq, reset, entries, waiting };
 }
 
@@ -573,7 +575,7 @@ export function createCrew({
       if (!route || req.method !== "GET") return null;
       const [, id, entry] = route;
       const headers = { ...corsHeaders, "Cache-Control": "no-store" };
-      if (human?.role !== "owner") return Response.json({ ok: false, error: "owner_only", message: "Only the owner of this Void sees the crew." }, { status: 403, headers });
+      if (!manages(human)) return Response.json({ ok: false, error: "owner_only", message: "Only who manages this Void sees the crew." }, { status: 403, headers });
       watch();
       const all = await list();
       if (!id) return Response.json({ ok: true, agents: all }, { headers });

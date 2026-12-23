@@ -1,7 +1,9 @@
 /**
- * The owner's answer on a card goes to whoever works on it, by the way words in an agent's panel take: a turn of the
- * copilot, which passes them on. The card sees how far it got as `live.answer`: { text, at, state }.
+ * The answer on a card, of the owner or an admin, goes to whoever works on it, by the way words in an agent's panel take: a turn of the
+ * copilot, which passes them on. The card sees how far it got as `live.answer`: { text, at, state, by }; `by` is an admin's name.
  */
+import { isOwner, manages } from "./roles.mjs";
+
 const MAX_ANSWER = 4000;
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 
@@ -25,7 +27,7 @@ export function createCardAnswers({
   return {
     /** `pressed`: with a button of the page itself, not from a face, whose words an agent may have written. */
     async act(_name, { text, question }, thing, human, pressed = false) {
-      if (human?.role !== "owner") return fail(403, "owner_only", "Only the owner of this Void can answer.");
+      if (!manages(human)) return fail(403, "owner_only", "Only who manages this Void can answer.");
       const said = typeof text === "string" ? text.trim() : "";
       if (!said) return fail(400, "text_required", "There was nothing to send.");
       if (said.length > MAX_ANSWER) return fail(400, "too_long", `An answer has at most ${MAX_ANSWER} letters.`);
@@ -38,7 +40,7 @@ export function createCardAnswers({
       const agent = its.find((a) => !a.ended_at) ?? its[0] ?? null;
       const title = String(thing.data?.title ?? thing.id).replace(/\s+/g, " ").trim().slice(0, 120);
       const words = `Answer on the card “${title}”: ${said}`;
-      const one = { to: agent?.id ?? null, words, answer: { text: said, at: new Date().toISOString(), state: "on its way" } };
+      const one = { to: agent?.id ?? null, words, answer: { text: said, at: new Date().toISOString(), state: "on its way", ...(!isOwner(human) && { by: human.name }) } };
       const out = send(words, { human, agent, sent: (ok) => { if (!ok) move(thing.id, one, "not sent"); else if (!agent) move(thing.id, one, "delivered"); } });
       if (!out.ok || !out.delivered) return fail(503, "not_sent", "Your copilot is not there, so nobody got it.");
       last.set(thing.id, one);

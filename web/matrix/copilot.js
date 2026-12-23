@@ -968,6 +968,7 @@
     el.innerHTML = `<button type="button" class="cs-term-back" title="Back to the chat">Chat</button><div class="cs-term-mount"></div>`;
     el.querySelector("button").onclick = () => setTerminalView(false);
     stripEl.append(el);
+    if (window.VoidViewer?.()?.role !== "owner") el.append(Object.assign(document.createElement("p"), { className: "cs-term-note", textContent: "You can only watch here. To write to it, press Chat." }));
     chatTerm = { hcId, el, ...window.VoidWorkbench.mountTerminal(el.querySelector(".cs-term-mount"), hcId) };
   }
 
@@ -1004,7 +1005,7 @@
     }
 
     const sttOn = pluginCap("alexandria-voice", "stt");
-    const voiceOn = !guest && pluginCap("alexandria-voice", "voice") && sttOn;
+    const voiceOn = !guest && window.VoidViewer?.()?.role === "owner" && pluginCap("alexandria-voice", "voice") && sttOn;
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
     const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace)]);

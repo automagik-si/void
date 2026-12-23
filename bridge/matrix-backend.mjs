@@ -12,7 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
-import { forGuest } from "./guest-view.mjs";
+import { viewFor } from "./guest-view.mjs";
+import { isOwner, manages } from "./roles.mjs";
 
 const HOME = process.env.HOME || os.homedir() || "/tmp";
 const LOCAL_HOST = os.hostname() || "localhost";
@@ -151,7 +152,7 @@ export function syncPairedIdentitiesIntoActors() {
   for (const [id, h] of humans) {
     const actor = actors.get(id) || {
       id, kind:"human", pet:h.pet, color:h.color,
-      purpose:"Ship Captain · Alex Copilot", hc_id:null, paired:true,
+      purpose: h.role === "admin" ? "Admin of this Void" : "Ship Captain · Alex Copilot", hc_id:null, paired:true,
       x:0, y:0, target_x:0, target_y:0, pose:"idle",
       speech:null, speech_at:0, room:"void",
     };
@@ -1097,16 +1098,19 @@ export function subscribeMatrixEventsForTests(fn) {
   return () => matrixEventListeners.delete(fn);
 }
 
-/** `others` is what pages of people who are not the owner get instead of `evt`, as each may have it; null: nothing. */
+/** Whether anybody has Void open. */
+export const isWatched = () => matrixSseClients.size > 0;
+
+/** `others` is what pages of people who do not manage this Void get instead of `evt`, as each may have it; null: nothing. */
 export function broadcastMatrixEvent(evt, others = evt) {
   for (const fn of matrixEventListeners) {
     try { fn(evt); } catch {}
   }
   const payload = `data: ${JSON.stringify(evt)}\n\n`;
   for (const send of matrixSseClients) {
-    const theirs = send.owner ? evt : forGuest(others, send.viewer);
+    const theirs = viewFor(send.human, send.viewer, evt, others);
     if (!theirs) continue;
-    try { send(send.owner ? payload : `data: ${JSON.stringify(theirs)}\n\n`); } catch { matrixSseClients.delete(send); }
+    try { send(theirs === evt ? payload : `data: ${JSON.stringify(theirs)}\n\n`); } catch { matrixSseClients.delete(send); }
   }
 }
 
@@ -1163,7 +1167,7 @@ export function createMatrixSseResponse(req, human = null) {
     start(controller) {
       const enc = new TextEncoder();
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
-      sendFn.owner = human?.role === "owner";
+      sendFn.human = human;
       sendFn.viewer = human && canonicalActorId(human.id);
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);
@@ -1172,7 +1176,8 @@ export function createMatrixSseResponse(req, human = null) {
         try { sendFn('data: {"type":"signed_out"}\n\n'); controller.close(); } catch {}
       }, {once:true, signal:req.signal});
       matrixSseClients.add(sendFn);
-      uiClients.set(clientId, {
+      // An agent looks at and moves the owner's page, never another person's.
+      if (!human || isOwner(human)) uiClients.set(clientId, {
         client_id: clientId,
         sendFn,
         connected_at: Date.now(),
@@ -1187,8 +1192,8 @@ export function createMatrixSseResponse(req, human = null) {
         ...listRoomsSummary(),
         messages: threadStore.messages.slice(-50),
       };
-      sendFn(`data: ${JSON.stringify(sendFn.owner ? init : forGuest(init, sendFn.viewer))}\n\n`);
-      if (lastActivity && sendFn.owner) sendFn(`data: ${JSON.stringify(lastActivity)}\n\n`);
+      sendFn(`data: ${JSON.stringify(viewFor(human, sendFn.viewer, init))}\n\n`);
+      if (lastActivity && manages(human)) sendFn(`data: ${JSON.stringify(lastActivity)}\n\n`);
       if (!activityTimer && process.env.ARCA_VOID_DISABLE_WATCH !== "1") {
         activityTimer = setInterval(pollActivity, 3000);
         activityTimer.unref();
@@ -1373,6 +1378,8 @@ export const ptyWebsocketHandlers = {
   message(ws, msg) {
     const proc = ws.data?.proc;
     if (!proc?.terminal) return;
+    // Who only watches can still make it fit their screen.
+    if (ws.data.watches && !(typeof msg === "string" && msg.startsWith('{"type":"resize"'))) return;
     if (typeof msg === "string" && msg.startsWith('{"type":"resize"')) {
       try {
         const j = JSON.parse(msg);
@@ -1382,7 +1389,7 @@ export const ptyWebsocketHandlers = {
         }
       } catch {}
     }
-    proc.terminal.write(msg);
+    if (!ws.data.watches) proc.terminal.write(msg);
   },
   close(ws) {
     const proc = ws.data?.proc;

@@ -3,8 +3,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Agent } from "./crew";
 
 /** One line of an agent's transcript. `n` stays while its result comes in. A terminal also has the `command`, how what came back begins (`out`), and how many lines `more` there are. */
-export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot"; command?: string; out?: string[]; more?: number };
-export type Log = { entries: Entry[]; waiting: { at: string; words: string }[]; note?: string };
+/** A person who wrote to an agent. */
+export type By = { id: string; name: string };
+/** Their name, when it is not who looks at the page. */
+export const otherName = (by?: By) => (by && by.id !== window.VoidViewer?.()?.id ? by.name : undefined);
+export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot"; by?: By; command?: string; out?: string[]; more?: number };
+export type Log = { entries: Entry[]; waiting: { at: string; words: string; by?: By }[]; note?: string };
 export const empty: Log = { entries: [], waiting: [] };
 
 // Read when somebody looks, and again when Void says they changed.

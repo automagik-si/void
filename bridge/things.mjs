@@ -10,6 +10,7 @@
  *   world  what others write there is read from its record of changes, while a page is open.
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
+import { manages } from "./roles.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
 import { settingOf } from "./settings.mjs";
@@ -561,11 +562,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     /** The /api/things routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
       const file = /^\/api\/things\/proof\/([^/]+)$/.exec(url.pathname)?.[1];
-      if (file && proofs && req.method === "GET") return human?.role === "owner" ? proofs.serve(file, req) : new Response("Not here", { status: 404 });
+      if (file && proofs && req.method === "GET") return manages(human) ? proofs.serve(file, req) : new Response("Not here", { status: 404 });
       const route = /^\/api\/things(?:\/(face|act|said|history|proof))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
       if (!route || req.method !== (route === "act" || route === "said" ? "POST" : "GET")) return null;
       let out;
-      const owner = human?.role === "owner";
+      const owner = manages(human);
       const sees = (kind) => owner || !isPrivate(kind);
       const shown = () => [...things.values()].filter((t) => sees(t.kind));
       if (route === "list") {

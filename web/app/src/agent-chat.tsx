@@ -3,10 +3,10 @@
  * words. What the copilot tells it, its commands and its files are not part of it: the panel's other view has those.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { empty, type Entry, type Log } from "./agent-log";
+import { empty, otherName, type By, type Entry, type Log } from "./agent-log";
 import { PlainMarkdown } from "./markdown";
 
-export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean };
+export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean; by?: By };
 
 /**
  * Their words, and for each the first thing it said after and, once it has gone on, the last. Of what the copilot
@@ -24,7 +24,7 @@ export function talkOf({ entries, waiting }: Log, ended: boolean): Line[] {
       later = null;
       yours = e.from === "you";
       answered = false;
-      if (yours) lines.push({ key: `${e.n}`, from: "you", text: e.text, delivered: true });
+      if (yours) lines.push({ key: `${e.n}`, from: "you", text: e.text, delivered: true, by: e.by });
       else lines = [...lines.filter((l) => l.from !== "work"), { key: `${e.n}`, from: "work", text: "Claude gave it new work" }];
     } else if (e.kind === "say") {
       if (yours && !answered) { agent(e); answered = true; }
@@ -32,7 +32,7 @@ export function talkOf({ entries, waiting }: Log, ended: boolean): Line[] {
     }
   }
   if (ended) { if (later) agent(later); }
-  for (const w of waiting) lines.push({ key: w.at, from: "you", text: w.words, delivered: false });
+  for (const w of waiting) lines.push({ key: w.at, from: "you", text: w.words, delivered: false, by: w.by });
   return lines;
 }
 
@@ -92,7 +92,7 @@ export function Talk({ log, name, state = "", now = "" }: { log: Log; name: stri
         {lines.map((l) => (
           <li key={l.key} data-from={l.from}>
             {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
-            {l.from === "you" && <small>{l.delivered ? "delivered" : "on its way"}</small>}
+            {l.from === "you" && <small>{[otherName(l.by), l.delivered ? "delivered" : "on its way"].filter(Boolean).join(" · ")}</small>}
           </li>
         ))}
       </ol>

@@ -64,6 +64,7 @@ import {
   setOverseers,
   clearActiveConversation,
   createMatrixSseResponse,
+  isWatched,
   readHcTerminalStates,
   readRunningHcTerminals,
   ptyWebsocketHandlers,
@@ -73,7 +74,8 @@ import {
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
-import { forGuest, isAside } from "./guest-view.mjs";
+import { isAside, viewFor } from "./guest-view.mjs";
+import { isOwner as ownsVoid, manages } from "./roles.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
@@ -86,6 +88,7 @@ import { createEstimates, progressOf } from "./estimate.mjs";
 import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createAway } from "./away.mjs";
+import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
@@ -168,11 +171,16 @@ const approvals = createApprovals({
     if (evt.type === "approval") void copilotManager.tell("approvals", `The owner ${evt.outcome} in Arca: ${evt.summary} (${evt.id}). ${evt.outcome === "approved" ? "If you asked for it, go on with what waited for it." : "If you asked for it, do not ask again unless they want it."}`);
   },
 });
-// Void at its private address, for the owner's own devices.
+// Void at its private address, for the owner's own devices and the people they invited.
+const people = createPeople({ file: PRACTICE ? "" : path.join(STATE_DIR, "people.json"), owner: process.env.VOID_AWAY_LOGIN, taken: [OWNER_NAME] });
 const away = createAway({
+  people, diary: path.join(STATE_DIR, "people-log.jsonl"),
   origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   onEvent: (evt) => { broadcastMatrixEvent(evt, null); refreshHumanPresence(); },
 });
+/** The owner's name as they signed in, or as the settings say it. */
+const ownerNameNow = () => listAuthenticatedHumans().find(ownsVoid)?.name || OWNER_NAME;
+setInterval(() => away.tick(), 15_000).unref();
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
   stateDir: STATE_DIR,
@@ -197,15 +205,17 @@ const purposeManager = createPurposeManager({
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
+/** Who speaks to the copilot. An admin speaks as themselves. */
+const speaker = (human) => ({ ownerName: human?.name || OWNER_NAME, authorId: human?.id ?? null, asOwner: !human || ownsVoid(human) });
 const cardAnswers = createCardAnswers({
   agents: () => crew.list(),
   waiting: (id) => crew.waiting(id),
-  send: (words, { human, agent, sent }) => copilotManager.sendHumanMessage(words, { ownerName: human?.name || OWNER_NAME, agent, sent }),
+  send: (words, { human, agent, sent }) => copilotManager.sendHumanMessage(words, { ...speaker(human), agent, sent }),
   show: (id, answer) => things.setAnswer(id, answer),
   overseer: (human, thing, words) => overseers.answered(human, thing, words),
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
-const things = createThings({ proofs, kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: () => listConnectedUiClients().length > 0 });
+const things = createThings({ proofs, kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched });
 // The page an agent makes, at a name of its own.
 const previews = createPreviews({ file: path.join(STATE_DIR, "previews.json"), port: PORT, ownPorts: OWN_PORTS, task: (id) => things.get(id), signedIn: (cookie) => Boolean(getHumanByCookie(cookie)) });
 const overseers = createOverseers({
@@ -248,7 +258,7 @@ pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, previews, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
+if (!practice) void pluginHost.bring({ things, crew, previews, terminals: readHcTerminalStates, watched: isWatched });
 
 function kernelSyncGet(endpoint) {
   try {
@@ -288,7 +298,9 @@ const scriptEngine = createScriptEngine({
   getWorldState: (scope, actorId) => {
     const actors = listActors();
     if (scope === "actors") return { actors };
-    return { me: actorId, actors, ...listRoomsSummary() };
+    // A person's script knows what the person may know: not what others say to each other.
+    const mine = isHumanAddress(actorId) && canonicalActorId(actorId) !== OWNER_ID ? (all) => viewFor({ role: "admin" }, canonicalActorId(actorId), all) : (all) => all;
+    return { me: actorId, actors, ...mine(listRoomsSummary()) };
   },
   // A face is code that runs in a person's page: it comes in only through void_view, which asks who is there.
   // A script of anybody but the owner or their copilot neither reads nor touches what is private.
@@ -1829,11 +1841,11 @@ if (process.argv.includes("--stdio")) {
         return new Response(null, {status:303,headers:{Location:"/signin","Set-Cookie":"void_session=; Max-Age=0; "+cookieFlags}});
       }
 
-      // A terminal is a shell on this computer: only the owner may list or open one.
-      const isOwner = human?.role === "owner";
+      // A terminal is a shell on this computer: only who manages this Void may list or open one.
+      const isOwner = ownsVoid(human), isManager = manages(human); // roles.mjs says what each is for
       const ownerOnly = () => Response.json({ok:false,error:"owner_only"}, {status:403});
       if (url.pathname === "/api/hc/terminals" && req.method === "GET") {
-        if (!isOwner) return ownerOnly();
+        if (!isManager) return ownerOnly();
         const terminals = await readRunningHcTerminals();
         return Response.json(terminals ? {ok:true, terminals} : {ok:false, error:"hc_unavailable"},
           {status: terminals ? 200 : 503, headers:{"Cache-Control":"no-store"}});
@@ -1841,23 +1853,27 @@ if (process.argv.includes("--stdio")) {
 
       // WebSocket Live `hc attach <id>` PTY Bridge — Matrix HMR reloads NEVER kill `hc` terminals!
       if (url.pathname.startsWith("/ws/hc/")) {
-        if (!isOwner) return ownerOnly();
+        if (!isManager) return ownerOnly();
         const hcId = decodeURIComponent(url.pathname.slice("/ws/hc/".length));
+        // What is typed in the copilot's own terminal reads as the owner's words. An admin writes to it in the chat, by name.
+        const its = isOwner ? null : copilotManager.getState(), watches = Boolean(its && [its.hc_id, its.term_name].includes(hcId));
         const cols = Number(url.searchParams.get("cols") || 100);
         const rows = Number(url.searchParams.get("rows") || 32);
-        if (srv.upgrade(req, { data: { hcId, cols, rows, signedOut: human.disconnect?.signal } })) return;
+        if (srv.upgrade(req, { data: { hcId, cols, rows, watches, signedOut: human.disconnect?.signal } })) return;
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
-      // A page on the canvas is a browser on this computer: only the owner may look or type in it.
+      // A page on the canvas is a browser on this computer: only who manages this Void may look or type in it.
       if (url.pathname === "/ws/tab") {
-        if (!isOwner) return ownerOnly();
+        if (!isManager) return ownerOnly();
         if (srv.upgrade(req, { data: { kind: "tab", signedOut: human.disconnect?.signal } })) return;
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
       // Alex Studio Voice v2 (`/v1/live`) Full-Duplex Hands + Mouth + Ears WebSocket Proxy
+      // It acts on what it hears and knows nobody but the owner, so it is theirs alone.
       if (url.pathname === "/v1/live") {
+        if (!isOwner) return ownerOnly();
         if (!pluginHost.isEnabled("alexandria-voice", "voice")) {
           return Response.json({ ok: false, error: "plugin_disabled: alexandria-voice.voice" }, { status: 403, headers: corsHeaders });
         }
@@ -1987,7 +2003,7 @@ if (process.argv.includes("--stdio")) {
           oidc_issuer: OIDC_ISSUER,
         };
         recordTelemetry({ kind: "api_read", op: "api_read:/api/matrix/world", route: "/api/matrix/world", ok: true, ms: Number((performance.now() - t0).toFixed(2)) });
-        return Response.json(human && !isOwner ? forGuest(payload, canonicalActorId(human.id)) : payload, { headers: corsHeaders });
+        return Response.json(human ? viewFor(human, canonicalActorId(human.id), payload) : payload, { headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/say" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
@@ -2014,7 +2030,7 @@ if (process.argv.includes("--stdio")) {
           const { id, thread, text } = out.message, direct = thread.startsWith("dm:") && overseers.get(thread.split(":").find((x) => overseers.get(x)));
           for (const o of direct ? [direct] : thread === "room:void" ? overseers.named(text) : []) if (overseers.said(human, o, { where: direct ? "direct" : "chat", text, message: id })) setDelivery(id, "waiting");
         }
-        return Response.json(human && !isOwner ? forGuest(out, canonicalActorId(human.id)) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
+        return Response.json(human ? viewFor(human, canonicalActorId(human.id), out) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/unfocus" && req.method === "POST") {
         return Response.json(clearActiveConversation(), { headers: corsHeaders });
@@ -2053,14 +2069,15 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname.startsWith("/api/kernel/")) {
         const sub = url.pathname.slice("/api/kernel".length);
-        if (!isOwner && req.method !== "GET" && /^\/(objects|ontology)/.test(sub)) return ownerOnly();
-        if (!isOwner && sub.startsWith("/history")) return ownerOnly(); // its points do not say what is private: /api/things/history does
+        // The world's own way in takes any name for who did it. An admin changes things where Void writes down theirs.
+        if (!isOwner && req.method !== "GET" && (isManager || /^\/(objects|ontology)/.test(sub))) return ownerOnly();
+        if (!isManager && sub.startsWith("/history")) return ownerOnly(); // its points do not say what is private: /api/things/history does
         const query = req.method === "GET" ? url.search : "";
         try {
           const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };
           if (req.method === "POST") opts.body = await req.text();
-          // Anybody but the owner gets the world without what is private, so it must be known what is.
-          if (!isOwner) {
+          // Who does not manage it gets the world without what is private, so it must be known what is.
+          if (!isManager) {
             const there = await things.sync();
             if (!there.ok) return Response.json({ ok: false, error: there.error }, { status: there.status, headers: corsHeaders });
             let named = null;
@@ -2069,7 +2086,7 @@ if (process.argv.includes("--stdio")) {
           }
           const kr = await fetch(`${KERNEL_URL}${sub}${query}`, opts);
           let text = await kr.text(), status = kr.status;
-          if (!isOwner) {
+          if (!isManager) {
             const said = JSON.parse(text), left = things.redact(said);
             if (said.object && !left.object) return Response.json({ ok: false, error: "object_not_found" }, { status: 404, headers: corsHeaders });
             text = JSON.stringify(left);
@@ -2092,7 +2109,7 @@ if (process.argv.includes("--stdio")) {
         return Response.json({ ok: true, plugins: pluginHost.list() }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/plugins/toggle" && req.method === "POST") {
-        if (!isOwner) return ownerOnly();
+        if (!isManager) return ownerOnly();
         const body = await req.json().catch(() => ({}));
         const out = pluginHost.toggle({
           id: body.id,
@@ -2102,6 +2119,7 @@ if (process.argv.includes("--stdio")) {
         });
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
+      if (url.pathname === "/api/voice/config" && req.method !== "GET" && !isManager) return ownerOnly();
       const pluginResp = await pluginHost.handleHttp(req, url, {
         corsHeaders,
         interactive,
@@ -2123,7 +2141,7 @@ if (process.argv.includes("--stdio")) {
       if (thingResp) return thingResp;
       const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });
       if (approvalResp) return approvalResp;
-      const phoneResp = away.handleHttp(req, url, { human, corsHeaders });
+      const phoneResp = away.handleHttp(req, url, { human, corsHeaders }) || (await away.invitations(req, url, { human, corsHeaders }));
       if (phoneResp) return phoneResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));
       if (serverResp) return serverResp;
@@ -2140,8 +2158,8 @@ if (process.argv.includes("--stdio")) {
         const out = await spaceManager.selectSpace(body.slug, human?.id || OWNER_ID);
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
-      // The copilot, its agents and their words are the owner's. Somebody else hears only that there is nothing here for them.
-      if (/^\/api\/copilot(\/|$)/.test(url.pathname) && !isOwner) {
+      // The copilot, its agents and their words are for who manages this Void. Somebody else hears only that there is nothing here for them.
+      if (/^\/api\/copilot(\/|$)/.test(url.pathname) && !isManager) {
         if (url.pathname !== "/api/copilot" || req.method !== "GET") return ownerOnly();
         return Response.json({ ok: true, guest: true, paired: null, activity: null, options: [], history: [] }, { headers: corsHeaders });
       }
@@ -2155,7 +2173,7 @@ if (process.argv.includes("--stdio")) {
         }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/copilot/stats" && req.method === "GET") {
-        return Response.json({ ok: true, stats: copilotManager.getStats({ mine: human?.role === "owner" }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+        return Response.json({ ok: true, stats: copilotManager.getStats({ mine: isManager }) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/api/copilot/cancel" && req.method === "POST") {
         return Response.json(copilotManager.cancelTurn(), { headers: corsHeaders });
@@ -2177,8 +2195,9 @@ if (process.argv.includes("--stdio")) {
         const body = await req.json().catch(() => ({}));
         const activeSpace = spaceManager.getActiveSpace();
         const out = await copilotManager.launch(body.id, {
-          ownerId: human?.id || OWNER_ID,
-          ownerName: human?.name || OWNER_NAME,
+          // It is the owner's copilot, whoever starts it.
+          ownerId: isOwner ? human.id : OWNER_ID,
+          ownerName: isOwner ? human.name : ownerNameNow(),
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           spaceSlug: activeSpace?.slug || "ship",
           spaceCwd: activeSpace?.folder || REPO_ROOT,
@@ -2195,7 +2214,7 @@ if (process.argv.includes("--stdio")) {
         const card = body.card == null ? null : canvas.list().find((c) => c.id === body.card);
         if (card === undefined) return Response.json({ ok: false, error: "no_such_card", message: "This card is not on the canvas any more." }, { status: 404, headers: corsHeaders });
         const out = copilotManager.sendHumanMessage(body.text, {
-          ownerName: human?.name || OWNER_NAME,
+          ...speaker(human),
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           agent,
           card,
@@ -2212,7 +2231,7 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/world/scripts" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        const trusted = human?.role === "owner";
+        const trusted = isManager;
         if (!trusted) await things.sync();
         const out = await scriptEngine.runScript({
           trusted,
@@ -2291,7 +2310,7 @@ if (process.argv.includes("--stdio")) {
         return Response.json(minted, { headers: corsHeaders });
       }
       if (url.pathname === "/telemetry") return Response.json(getTelemetrySummary(Number(url.searchParams.get("limit") || 30)), { headers: corsHeaders });
-      if (url.pathname === "/people") return Response.json({ ok: true, owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: listInvites() }, { headers: corsHeaders });
+      if (url.pathname === "/people") return Response.json({ ok: true, owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: isOwner ? listInvites() : [] }, { headers: corsHeaders });
 
       // Void Messenger HTTP API
       if (url.pathname === "/chat" && req.method === "GET") {
@@ -2311,13 +2330,15 @@ if (process.argv.includes("--stdio")) {
         return Response.json(out, { headers: corsHeaders });
       }
 
-      // Signed Invitations HTTP API
+      // Signed Invitations HTTP API. The links are in the list, so only who may give them sees them.
+      if (url.pathname === "/invites" && !isOwner) return ownerOnly();
       if (url.pathname === "/invites" && req.method === "GET") {
         return Response.json({ ok: true, invites: listInvites() }, { headers: corsHeaders });
       }
       if (url.pathname === "/invites" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        return Response.json(createInvite(body), { headers: corsHeaders });
+        const out = createInvite(body);
+        return Response.json(out, { status: out.ok ? 200 : 400, headers: corsHeaders });
       }
 
       // Human Invitation Landing Page

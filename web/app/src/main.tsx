@@ -26,7 +26,7 @@ import { Unit, useOpenTab } from "./unit";
 import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
 
-type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
+type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; to?: { title: string }; about?: { id: string; title: string } };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot. */
 type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; doing: string; stuck: string; guest?: boolean } | null;
@@ -302,9 +302,11 @@ function Fleet({ cards }: { cards: Stored[] }) {
   return null;
 }
 
-const Line = memo(function Line({ from, author, text, to, about, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; streaming?: boolean }) {
+/** Who wrote it, when it was not the person who looks. What has no id was the owner's. */
+const otherWho = (m: Message) => { const me = window.VoidViewer?.(); return m.from === "human" && me && (m.author_id ? m.author_id !== me.id : me.role !== "owner") ? m.author : undefined; };
+const Line = memo(function Line({ from, author, text, to, about, other, streaming = false }: { from: string; author: string; text: string; to?: string; about?: string; other?: string; streaming?: boolean }) {
   // What was written for one of the agents, or about a card, says so.
-  if (from === "human") return <div className="vc-line human">{(to || about) && <span className="vc-to">{to ? `To ${to}` : `About ${about}`}</span>}{text}</div>;
+  if (from === "human") return <div className="vc-line human">{(other || to || about) && <span className="vc-to">{[other, to ? `To ${to}` : about && `About ${about}`].filter(Boolean).join(" · ")}</span>}{text}</div>;
   const { prose, patches } = readReply(text, streaming);
   const drawn = [...new Set(patches.filter((p) => (p.path === "/root" || p.path === "/card") && typeof p.value === "string").map((p) => String(p.value)))];
   if (!prose && !drawn.length) return null;
@@ -370,7 +372,7 @@ function ClaudeWords({ chat, card }: { chat: NonNullable<ChatState>; card?: stri
       {first > 0 && (
         <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
       )}
-      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
+      {messages.slice(all ? 0 : first).map((m) => <Line key={m.id} from={m.from} author={m.author || chat.name} text={m.text} other={otherWho(m)} to={m.to?.title} about={card ? undefined : m.about?.title} />)}
       {writing && <Line from="copilot" author={chat.name} text={chat.streaming} streaming />}
     </>
   );

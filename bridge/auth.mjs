@@ -10,6 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { OPEN_ROLES } from "./roles.mjs";
 
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(process.env.HOME || "/tmp", ".local/state/void");
 const SECRET_FILE = path.join(STATE_DIR, "void-secret.key");
@@ -107,6 +108,7 @@ export function createInvite({
   allowed_sheets = null,
   created_by = "owner",
 } = {}) {
+  if (!OPEN_ROLES.includes(role)) return { ok: false, error: "bad_role", message: `Choose the role: ${OPEN_ROLES.join(", ")}.` };
   const id = `inv_${crypto.randomBytes(6).toString("hex")}`;
   const now = Math.floor(Date.now() / 1000);
   const payload = {
@@ -375,7 +377,7 @@ export async function finishOidcCallback({ code, state }) {
   let role = "owner";
   if (!isOwner) {
     const inv = flow.inviteToken && verifyInviteToken(flow.inviteToken);
-    if (!inv?.ok || inv.invite.role === "owner") throw new Error("Invitation required");
+    if (!inv?.ok || !OPEN_ROLES.includes(inv.invite.role)) throw new Error("Invitation required");
     role = inv.invite.role;
     consumeInvite(inv.invite.id);
   }
@@ -446,6 +448,31 @@ export function startPhoneSession(owner) {
 export function endPhoneSession(sid = null) {
   for (const [key, person] of [...humanSessions]) if (sid === null ? key.startsWith(PHONE) : key === PHONE + sid) { person.disconnect.abort(); humanSessions.delete(key); }
   saveHumanSessions();
+}
+
+/* People the owner invited to the private address (people.mjs). Their keys are out of reach of the other cookies in the same way. */
+const INVITED = "invited.";
+
+/** A Tailscale login as Void keeps it, or "" when it is none. */
+export const canonicalLogin = (login) => (typeof login === "string" && /^[\x21-\x7e]+@[\x21-\x7e]+$/.test(login.trim()) && !/[,;"<>]/.test(login) ? login.trim().toLowerCase() : "");
+/** The same person at every invitation, and nobody else: no agent and no other sign-in has such an id. */
+export const personId = (login) => "human-" + crypto.createHmac("sha256", HMAC_SECRET).update(JSON.stringify(["tailscale", login])).digest("hex").slice(0, 24);
+
+const invited = () => [...humanSessions].filter(([key]) => key.startsWith(INVITED));
+export const invitedSessions = () => invited().map(([, person]) => person);
+export const invitedSession = (sid) => humanSessions.get(INVITED + sid) || null;
+export function startInvitedSession({ id, name, role, color, login, until }) {
+  const sid = b64url(crypto.randomBytes(24));
+  humanSessions.set(INVITED + sid, { id, name, role, color, login, email: login, username: "", picture: "", pet: "human", kind: "human", auth: "tailscale", joinedAt: new Date().toISOString(), expiresAt: until, disconnect: new AbortController() });
+  saveHumanSessions();
+  return sid;
+}
+/** Those `which(person, sid)` means, with everything they have open. How many it were. */
+export function endInvitedSessions(which) {
+  const over = invited().filter(([key, person]) => which(person, key.slice(INVITED.length)));
+  for (const [key, person] of over) { person.disconnect.abort(); humanSessions.delete(key); }
+  if (over.length) saveHumanSessions();
+  return over.length;
 }
 
 export function listAuthenticatedHumans() {

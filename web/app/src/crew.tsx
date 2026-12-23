@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "rea
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChatView, useStick } from "./agent-chat";
-import { empty, useAgents, useLog, type Entry, type Log } from "./agent-log";
+import { otherName, empty, useAgents, useLog, type Entry, type Log } from "./agent-log";
 import { LivePage } from "./live-page";
 import { PlainMarkdown } from "./markdown";
 
@@ -178,7 +178,7 @@ function Heard({ entry }: { entry: Entry }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <p className="cr-about">{entry.from === "you" ? "You" : "Your copilot"}</p>
+      <p className="cr-about">{entry.from === "you" ? otherName(entry.by) ?? "You" : "Your copilot"}</p>
       <button type="button" className="cr-words" aria-expanded={open} onClick={() => setOpen(!open)}>{entry.text}</button>
     </>
   );

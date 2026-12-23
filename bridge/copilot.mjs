@@ -269,8 +269,8 @@ export function createCopilotManager({
     return true;
   }
 
-  function addHumanMessage(cur, { id, text, ownerName, to = null, about = null }) {
-    const msg = { id, from: "human", author: ownerName, text, ts: new Date().toISOString(), ...(to && { to }), ...(about && { about }) };
+  function addHumanMessage(cur, { id, text, ownerName, authorId = null, to = null, about = null }) {
+    const msg = { id, from: "human", author: ownerName, ...(authorId && { author_id: authorId }), text, ts: new Date().toISOString(), ...(to && { to }), ...(about && { about }) };
     cur.messages = [...(cur.messages || []), msg].slice(-60);
     writeState(cur);
     onEvent({ type: "copilot_message", message: msg, session: cur });
@@ -703,22 +703,25 @@ export function createCopilotManager({
   }
 
   /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `card` is what they are about. `sent` hears whether its terminal took them. */
-  function sendHumanMessage(text, { ownerName = "Captain", agent = null, card = null, sent = () => {} } = {}) {
+  /** `ownerName` is who says it. `asOwner` false: somebody else than the owner, and the copilot always hears so. */
+  function sendHumanMessage(text, { ownerName = "Captain", authorId = null, asOwner = true, agent = null, card = null, sent = () => {} } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
     if (!clean) return { ok: false, status: 400, error: "text_required" };
     if (cur.transport !== "terminal") useTerminal(cur);
     const id = `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const msg = addHumanMessage(cur, { id, text: clean, ownerName, to: agent && { id: agent.id, title: agent.title }, about: card && { id: card.id, title: card.title } });
+    const msg = addHumanMessage(cur, { id, text: clean, ownerName, authorId, to: agent && { id: agent.id, title: agent.title }, about: card && { id: card.id, title: card.title } });
 
     // In a real session a slash command is a command, so it goes in exactly as typed. Not one meant for an agent.
-    const isCommand = !agent && /^\/[a-z]/i.test(clean);
+    const isCommand = asOwner && !agent && /^\/[a-z]/i.test(clean);
     // A title is free text: it must not end the header early.
     const named = ({ id, title }) => `${title.replace(/[[\]()\s]+/g, " ").trim()} (${id})`;
     const who = agent ? `${ownerName} → agent ${named(agent)}` : card ? `${ownerName} · about the card ${named(card)}` : ownerName;
+    // Nobody else's words can look like a header of their own.
+    const words = asOwner ? clean : clean.replace(/\[(\s*Void\b)/gi, "($1");
     // The config lets a restarted bridge attach to, or resume, this conversation.
-    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur));
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${words}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur));
     void r.sent?.then((t) => sent(Boolean(t.ok)));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
   }

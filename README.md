@@ -143,6 +143,31 @@ Put that example in `~/.config/void/services.env`, `chmod 600` it, make it say w
 - For a start at boot, not at your login, lingering must be on: `loginctl enable-linger`. The script tells you when it is off.
 - For `scripts/land.sh` to restart the bridge: `git config void.service arca-void-mcp`.
 
+## On Your Phone
+
+Void can be opened from the owner's phone and other computers, over [Tailscale](https://tailscale.com), at one private https address. It is off until the settings file has both lines and `tailscale serve` runs:
+
+```bash
+# in ~/.config/void/services.env; VOID_HOST must stay 127.0.0.1
+VOID_AWAY_ORIGIN=https://<this computer's name in your network>:7777
+VOID_AWAY_LOGIN=<your Tailscale login>
+# only for your devices that carry a tag, which Tailscale names no person for: their Tailscale addresses, IPv4 and IPv6
+# VOID_AWAY_DEVICES=<address>,<address>
+
+scripts/install-services.sh && systemctl --user restart arca-void-mcp
+tailscale serve --bg --https=7777 http://127.0.0.1:7777     # never `tailscale funnel`
+```
+
+On the computer, press your picture, then **Open on your phone or Mac**, and scan the code, or open the address and type the short one. It works once, for two minutes, five tries, and only on a device Tailscale knows under that login or that you listed. Each device needs a code of its own and stays signed in for 30 days, or until it signs out or you sign them all out in the same place. A listed device stands for whoever uses it.
+
+Being in the network is not enough: every other login, every tagged device that is not listed and the open internet get one short refusal for everything. The agents' ways in and the Automagik ID sign-in stay on the computer, and so do Arca's approvals and the addresses of previews. If you lose a device while you are away, remove it in Tailscale's admin page.
+
+**Inviting somebody.** Press your picture, **Invite / Pair**, then **Create Human Invite Link**, on the computer or on any device of yours that is signed in. Give their Tailscale login and choose what they may do. The link works once, for a day, and only with that login; who comes in is a person of their own until the date you chose. A new link for the same login signs in another of their devices. The list below the button says who is in, and **End** closes everything they have open at once.
+
+An **admin** manages this Void with you: canvas, cards, work, the copilot, its agents and the terminals of this computer. What they write and press carries their name, also for the copilot, and `people-log.jsonl` in the state folder says what they did. Yours alone stay Arca's approvals, your devices, what you say to one other person, live voice and inviting people. Somebody with a terminal can do what you can do on this computer: ending them does not undo what they did there.
+
+To turn it off: `tailscale serve --https=7777 off`, take the lines out, run the script again and restart the bridge.
+
 ## Configuration (Environment Variables)
 
 | Variable | Default | Purpose |

@@ -14,6 +14,7 @@
  *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
  */
 
+import { isOwner, manages } from "./roles.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -163,11 +164,12 @@ export async function createPluginHost({
     });
     for (const p of bringing) for (const [kind, acts] of Object.entries(p.acts ?? {})) for (const [name, run] of Object.entries(acts)) {
       things.onAct(kind, async (_name, args, thing, human) => {
-        if (human?.role !== "owner") return { ok: false, status: 403, error: "owner_only", message: "Only the owner of this Void can do that." };
+        if (!manages(human)) return { ok: false, status: 403, error: "owner_only", message: "Only who manages this Void can do that." };
+        const by = isOwner(human) ? null : { id: human.id, name: human.name }; // an admin's press is never the owner's
         for (let left = 5; ; left--) {
-          const t = things.get(thing.id), out = t && isEnabled(p.id) ? run(t, now(), args) : null;
+          const t = things.get(thing.id), out = t && isEnabled(p.id) ? run(t, now(), args, by) : null;
           if (!out || out.wrong) return { ok: false, status: out ? 400 : 409, error: out ? "bad_words" : "not_now", message: out?.wrong ?? "That is not possible now." };
-          const done = await things.patch(t.id, t.kind, out.data, t.version);
+          const done = await things.patch(t.id, t.kind, out.data, t.version, by?.id);
           if (done.error === "changed" && left) continue; // something else was written in between: the press still counts
           if (done.ok && out.say) await things.tell(t, out.say, human);
           return done;

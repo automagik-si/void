@@ -2,6 +2,8 @@
  * What the page of somebody who is not the owner hears about people and conversations: who is there, what is said in the
  * rooms, and the direct conversations they are in themselves. The copilot, its agents and what they say stay with the owner.
  */
+import { isOwner, manages } from "./roles.mjs";
+
 const OWNERS = /^(copilot_|crew$|approvals?$|activity$|server_join$|voice_audio$|actor_left$)/;
 const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose"];
 
@@ -10,6 +12,26 @@ const person = (actor) => Object.fromEntries(PERSON.filter((k) => k in actor).ma
 const isIn = (thread, id) => String(thread).startsWith("room:") || (/^dm:/.test(thread) && thread.slice(3).split(":").includes(id));
 /** A copilot's words for its own person also reach the room. They are not said to the room, unless it chose the room itself. */
 export const isAside = (m) => m.aside ?? /^copilot-/.test(m.sender_id || "");
+
+const THEIRS = /^(approvals?|phone|people)$/; // Arca's cards, the owner's devices and who is invited
+
+/** `evt` for an admin (roles.mjs): all but what is the owner's alone, and what others say to each other. */
+export function forAdmin(evt, id) {
+  if (!evt || THEIRS.test(evt.type)) return null;
+  if ((evt.type === "message" && !isIn(evt.message.thread, id)) || (evt.type === "delivery" && !isIn(evt.thread, id))) return null;
+  const { active_conversation, ...rest } = evt; // who talks with whom
+  const quiet = ({ speech, speech_at, ...actor }) => actor; // a person's last words, also those to one other person
+  if (rest.actors) rest.actors = rest.actors.map(quiet);
+  if (rest.type === "actor") rest.actor = quiet(rest.actor);
+  if (rest.messages) rest.messages = rest.messages.filter((m) => isIn(m.thread, id));
+  if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id));
+  return rest;
+}
+
+/** `evt` as `human` may have it. `others` is what it is for people who do not manage. */
+export function viewFor(human, id, evt, others = evt) {
+  return isOwner(human) ? evt : manages(human) ? forAdmin(evt, id) : forGuest(others, id);
+}
 
 /** `evt` as `id` may have it; null: nothing. */
 export function forGuest(evt, id) {
