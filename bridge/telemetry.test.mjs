@@ -5,7 +5,8 @@ import path from "node:path";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-telemetry-"));
 const file = path.join(dir, "telemetry.jsonl");
-const port = 27000 + Math.floor(Math.random() * 10000);
+const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }), port = free.port;
+await free.stop(true);
 const base = `http://127.0.0.1:${port}`;
 const limit = 10 * 1024 * 1024;
 

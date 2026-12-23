@@ -50,8 +50,8 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     push({ type: "copilot_message", session });
   }
   const chrome = await openChrome({ width, height, args: [NO_NETWORK] });
-  const open = async () => {
-    await chrome.go(`${server.url}matrix`);
+  const open = async (query = "") => {
+    await chrome.go(`${server.url}matrix${query}`);
     await until(() => chrome.run(`Boolean(document.body?.classList.contains("field-open") && document.querySelector(".vc-chat"))`), "the page");
     await Bun.sleep(400); // what moves at the start has come to rest
   };
@@ -59,5 +59,5 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (await Promise.resolve(is()).catch(() => false)) return;
     throw new Error(`not in time: ${what}`);
   }
-  return { chrome, open, until, push, say, sent, session, shell, close: () => { chrome.close(); server.stop(true); } };
+  return { chrome, open, until, push, say, sent, session, me, shell, close: () => { chrome.close(); server.stop(true); } };
 }

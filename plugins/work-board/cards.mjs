@@ -4,19 +4,20 @@
  *
  * In: `things` (kind => [{ id, data, updated_at_ms, card: { id, x, y, since } | null, dropped: "self" | "person" | null,
  * placed: whether its writer said where it stands }]),
- * `agents` (the crew), `now`, `since` (when the bridge started) and `shown(kind)` (something on the canvas shows these).
+ * `agents` (the crew), `now`, `since` (when the bridge started), `shown(kind)` (something on the canvas shows these) and `setting(name)`.
  * Out, one for each thing to act on: { id, remove: true }, or { id, kind, data?, show?, title?, near?, at? }. `data` is
  * laid over what is there, `show` says whether it has a card, and `at` is the card whose place it takes.
  */
 import { humanSentence } from "../../bridge/crew.mjs";
+import { settingOf } from "../../bridge/settings.mjs";
 
-export const LEAVES_AFTER = 10 * 60_000;
 const AT_WORK = new Set(["working", "quiet"]);
 
 const namesOf = (data) => [data.agent].flat().map((n) => (typeof n === "string" ? n : n?.id)).filter((n) => typeof n === "string" && n);
 const doneAt = (task) => Math.max(Date.parse(task.data.done_at) || task.updated_at_ms || 0, Date.parse(task.card?.since) || 0);
 
-export function cards({ things, agents, now, since, shown = () => false }) {
+export function cards({ things, agents, now, since, shown = () => false, setting = (name) => settingOf(null, name) }) {
+  const leavesAfter = setting("finished_card_minutes") * 60_000;
   const tasks = things("task"), written = tasks.filter((t) => !t.data.auto), own = tasks.filter((t) => t.data.auto);
   const boardUp = shown("task"); // the board lists the agents itself, so no card is added beside it
   const names = (task, a) => namesOf(task.data).some((n) => n === a.id || n === a.title);
@@ -42,7 +43,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
     else if (a.state === "done") data = { state: "done", done_at: a.ended_at, note: humanSentence(a.report) || "It is done." };
     else data = { state: "waiting", done_at: null, note: ["It stopped before it was done.", humanSentence(a.report)].filter(Boolean).join(" ") };
     const next = { ...task.data, ...data };
-    if (next.state === "done" && now - (Date.parse(next.done_at) || task.updated_at_ms) >= LEAVES_AFTER) out.push({ id: task.id, remove: true });
+    if (next.state === "done" && now - (Date.parse(next.done_at) || task.updated_at_ms) >= leavesAfter) out.push({ id: task.id, remove: true });
     else out.push({ id: task.id, kind: "task", data, show: !boardUp || undefined, title: next.title, near: beside });
   }
 
@@ -51,7 +52,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
     if (covering(a) || own.some((t) => t.id === id) || boardUp) continue;
     // Only one that is at work, or that ended while the bridge was there to see it.
     const ended = Date.parse(a.ended_at);
-    if (!AT_WORK.has(a.state) && !(ended >= since && (a.state !== "done" || now - ended < LEAVES_AFTER))) continue;
+    if (!AT_WORK.has(a.state) && !(ended >= since && (a.state !== "done" || now - ended < leavesAfter))) continue;
     const data = { title: a.title, state: "now", agent: a.id, auto: true };
     if (a.state === "done") Object.assign(data, { state: "done", done_at: a.ended_at, note: humanSentence(a.report) || "It is done." });
     else if (!AT_WORK.has(a.state)) Object.assign(data, { state: "waiting", note: ["It stopped before it was done.", humanSentence(a.report)].filter(Boolean).join(" ") });
@@ -61,7 +62,7 @@ export function cards({ things, agents, now, since, shown = () => false }) {
   for (const task of written) {
     const working = agents.some((a) => AT_WORK.has(a.state) && names(task, a));
     const at = place.get(task.id);
-    if (task.data.state === "done" && !working && now - doneAt(task) >= LEAVES_AFTER) {
+    if (task.data.state === "done" && !working && now - doneAt(task) >= leavesAfter) {
       if (task.card) out.push({ id: task.id, show: false });
     } else if (at || (!task.card && (task.dropped === "self" || (working && !boardUp)))) {
       out.push({ id: task.id, show: at && !task.card && boardUp ? undefined : true, title: task.data.title, near: beside, at });

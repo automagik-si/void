@@ -1,7 +1,8 @@
 //! The part of JSON Schema a world's ontology may use, and the check of data against it.
 //!
 //! Supported: `type`, `required`, `properties`, `enum`, `additionalProperties` (true or false),
-//! `items`, `maxItems`, `maxLength` (in characters). `title` and `description` are allowed as notes. Any other keyword is refused when a type is
+//! `items`, `maxItems`, `maxLength` (in characters), `minimum`, `maximum`. `title`, `description` and `default` are
+//! allowed as notes. Any other keyword is refused when a type is
 //! defined, so a rule is never accepted and then silently ignored.
 
 use serde_json::Value;
@@ -57,7 +58,12 @@ pub fn check_schema(schema: &Value, path: &str) -> Result<(), Violation> {
                     return Err(violation(&here, "must be a whole number, zero or more"));
                 }
             }
-            "title" | "description" => {}
+            "minimum" | "maximum" => {
+                if !rule.is_number() {
+                    return Err(violation(&here, "must be a number"));
+                }
+            }
+            "title" | "description" | "default" => {}
             _ => return Err(violation(&here, "keyword not supported")),
         }
     }
@@ -94,6 +100,15 @@ pub fn check_data(schema: &Value, value: &Value, path: &str) -> Result<(), Viola
         && text.chars().count() > n
     {
         return Err(violation(path, format!("must be at most {n} characters")));
+    }
+    if let Some(n) = value.as_f64() {
+        let bound = |key: &str| schema.get(key).filter(|b| b.is_number());
+        if let Some(least) = bound("minimum").filter(|b| b.as_f64().is_some_and(|b| n < b)) {
+            return Err(violation(path, format!("must be {least} or more")));
+        }
+        if let Some(most) = bound("maximum").filter(|b| b.as_f64().is_some_and(|b| n > b)) {
+            return Err(violation(path, format!("must be {most} or less")));
+        }
     }
     if let Some(list) = value.as_array() {
         if let Some(n) = most("maxItems")
@@ -181,10 +196,22 @@ mod tests {
     }
 
     #[test]
+    fn a_number_can_be_bounded() {
+        let schema = json!({ "properties": { "days": { "type": "integer", "minimum": 1, "maximum": 30, "default": null, "description": "How long." } } });
+        check_schema(&schema, "schema").unwrap();
+        for good in [1, 30] {
+            assert_eq!(check_data(&schema, &json!({ "days": good }), "data"), Ok(()));
+        }
+        for (bad, reason) in [(0, "must be 1 or more"), (-3, "must be 1 or more"), (31, "must be 30 or less")] {
+            assert_eq!(check_data(&schema, &json!({ "days": bad }), "data"), Err(violation("data.days", reason)));
+        }
+    }
+
+    #[test]
     fn a_rule_the_kernel_cannot_enforce_is_refused() {
         for (schema, path) in [
             (json!("string"), "schema"),
-            (json!({ "minimum": 1 }), "schema.minimum"),
+            (json!({ "minimum": "1" }), "schema.minimum"),
             (json!({ "type": "text" }), "schema.type"),
             (json!({ "properties": { "a": { "pattern": "x" } } }), "schema.properties.a.pattern"),
             (json!({ "additionalProperties": {} }), "schema.additionalProperties"),

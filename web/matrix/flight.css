@@ -51,11 +51,10 @@ body {
   color:var(--space-ink); background:var(--hair);
 }
 #hmr-badge:not(.pending) { display:none; }
-#room-attention, #room-stream {
+#room-attention {
   top:90px; left:28px; border:0; color:var(--space-muted); background:transparent;
   padding:0; font:500 14px/1.5 "DM Sans",sans-serif;
 }
-#room-stream { top:auto; bottom:155px; background:var(--glass); padding:10px; border-radius:12px; }
 #authorship {
   position: fixed; z-index: 56; border:0; box-shadow:none; background:transparent; padding:0; bottom:24px; left:22px;
 }
@@ -66,16 +65,6 @@ body {
 #authorship #author-pet { flex:none; width:38px; height:38px; border-radius:50%; border:0; background:none; }
 #authorship strong { display:block; font:650 14px/1.2 "DM Sans",sans-serif; color:var(--space-ink); }
 #authorship small { display:block; font:400 12px/1.2 "DM Sans",sans-serif; color:var(--space-muted); }
-#composer-dock { bottom:20px; }
-#composer-dock .chatbar {
-  background:var(--glass); box-shadow:var(--lift); border:1px solid var(--hair); padding:9px 12px 9px 16px;
-  border-radius:32px;
-}
-#composer-dock .chatbar textarea { font:400 16px/24px "DM Sans",sans-serif; padding-block:10px; }
-#target-chip { border:0; font:600 13px/1.2 "DM Sans",sans-serif; color:var(--space-accent); background:none; }
-#composer-hint { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px 14px; }
-#composer-hint, #composer-hint kbd { font:400 13px "DM Sans",sans-serif; color:var(--space-muted); }
-#composer-hint kbd { color:var(--space-ink); }
 #term-sheet { border:1px solid var(--hair); border-radius:20px; box-shadow:var(--lift); overflow:hidden; }
 @media(max-width:1250px) { .topbar { height:62px; } }
 @media(max-width:1100px) {
@@ -87,7 +76,6 @@ body {
   .topbar { overflow:visible; }
   .topbar .quiet-pill { padding:7px; }
   .brand .wordmark { font-size:26px; padding:0; }
-  #composer-dock { width:calc(100vw - 24px); left:50%; bottom:8px; }
   #authorship { bottom:114px; width:auto; background:var(--glass); }
   #authorship[data-mode]:not([data-mode=""]) #inspect-author { padding:0; }
   #authorship[data-mode]:not([data-mode=""]) #inspect-author strong,
@@ -98,8 +86,6 @@ body {
   .topbar { padding-inline:10px; }
   .brand .wordmark { display:none; }
   .topbar .quiet-pill { font-size:12px; padding:5px; }
-  #composer-dock .chatbar { gap:5px; padding-inline:8px; }
-  #composer-dock textarea:placeholder-shown { white-space:nowrap; text-overflow:ellipsis; }
 }
 
 #authorship :is(#author-pet,#profile-photo) {
@@ -126,6 +112,6 @@ body #authorship #profile-panel {
 #profile-details dt { color:var(--space-muted); }
 #profile-details dd { text-align:right; margin:0; }
 @media (max-width:760px) {
-  body #authorship #profile-panel,body.slider-open #authorship #profile-panel { bottom:178px; max-height:calc(100dvh - 202px); }
+  body #authorship #profile-panel { bottom:178px; max-height:calc(100dvh - 202px); }
 }
 #authorship #logout button { margin-top:14px; border:1px solid var(--hair); font:500 14px "DM Sans",sans-serif; color:var(--space-muted); }

@@ -118,7 +118,7 @@ export function createTabs({ dir, ownPorts, chrome = findChrome(), gpu = true, i
 
   function rest() {
     clearTimeout(idle);
-    if (holding().length || !browser) return;
+    if ([...views].some((v) => v.tab || v.opening) || !browser) return; // a tab still opening uses it too
     idle = setTimeout(() => void close(), idleMs);
   }
   async function close() {

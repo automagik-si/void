@@ -854,9 +854,9 @@
     });
   }
 
-  // The page's ship flies on these keys: what is typed on the field stays on it.
+  // The page's ship flies on these keys: what is typed on the field stays on it. "/" goes to the chat (matrix.js).
   field.addEventListener("keydown", (e) => {
-    if (e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Tab" || (e.key === "/" && e.target === viewport) || e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopPropagation();
     if (e.key === "Escape") {
       if (readingId) read(null);

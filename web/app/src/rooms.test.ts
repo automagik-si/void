@@ -8,6 +8,13 @@ test("words that come twice stay once, as they are now, in the order they were s
   expect(all.map((m) => [m.id, m.delivery])).toEqual([["a", undefined], ["b", undefined], ["c", "delivered"]]);
 });
 
+test("a receipt never goes back, whichever way the news comes", () => {
+  const had = [words("a", 1, { delivery: "delivered" })];
+  expect(merge(had, [words("a", 1, { delivery: "pending" })])[0]!.delivery).toBe("delivered");
+  expect(merge(had, [words("a", 1, { delivery: "replied" })])[0]!.delivery).toBe("replied");
+  expect(merge(had, [words("a", 1)])[0]!.delivery).toBe("delivered");
+});
+
 test("what a copilot tells its own person is not in the room, what it says to the room is", () => {
   const from = { sender_id: "copilot-claude" };
   expect(merge([], [words("old", 1, from), words("own", 2, { ...from, aside: true }), words("said", 3, { ...from, aside: false }), words("agent", 4, { sender_id: "scout" })]).map((m) => m.id)).toEqual(["said", "agent"]);

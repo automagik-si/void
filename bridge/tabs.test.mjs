@@ -47,6 +47,41 @@ assert.equal(pageUrl("http://example.com/", [80]), null, "a default port is a po
   fs.rmSync(stand, { recursive: true, force: true });
 }
 
+// ...and Chrome does not end under a tab still opening, when another view is done with it in the meantime. The second tab is slow to attach.
+{
+  const stand = fs.mkdtempSync(path.join(os.tmpdir(), "void-tabs-stand-"));
+  const program = path.join(stand, "chrome");
+  fs.writeFileSync(program, `#!${process.execPath}
+    const fs = require("node:fs");
+    const say = (m) => fs.writeSync(4, JSON.stringify(m) + "\\0");
+    let attached = 0, rest = "";
+    fs.createReadStream(null, { fd: 3, encoding: "utf8" }).on("end", () => process.exit(0)).on("data", (data) => {
+      const parts = (rest + data).split("\\0");
+      rest = parts.pop();
+      for (const part of parts) {
+        const { id, method, sessionId } = JSON.parse(part);
+        const result = { "Target.createTarget": { targetId: "t" }, "Target.attachToTarget": { sessionId: "s" + attached }, "Browser.getWindowForTarget": { windowId: 1 } }[method] || {};
+        const answer = () => {
+          say({ id, result });
+          if (method === "Page.startScreencast") say({ method: "Page.screencastFrame", params: { sessionId: 1, data: "aGk=" }, sessionId });
+        };
+        if (method === "Target.attachToTarget" && ++attached === 2) setTimeout(answer, 500); else answer();
+      }
+    });
+  `, { mode: 0o700 });
+  const tabs = createTabs({ dir: path.join(stand, "profile"), ownPorts: own, chrome: program, gpu: false, idleMs: 50, log: () => {} });
+  let pictures = 0;
+  const open = JSON.stringify({ type: "open", url: "https://example.com/", w: 640, h: 400, scale: 1, dpr: 1 });
+  const first = tabs.view(() => {}), second = tabs.view((data) => { if (typeof data !== "string") pictures++; });
+  first.message(open);
+  second.message(open);
+  first.close();
+  for (const end = Date.now() + 15_000; !pictures && Date.now() < end;) await Bun.sleep(25);
+  assert.equal(pictures, 1, "Chrome ended under a tab still opening");
+  await tabs.close();
+  fs.rmSync(stand, { recursive: true, force: true });
+}
+
 if (!findChrome()) {
   console.log("tabs.test.mjs: the address rule passed; no Chrome here, the rest is skipped");
   process.exit(0);
@@ -169,10 +204,11 @@ try {
   const slow = look(tabs, `${here}/moving`);
   await until(() => slow.pictures.length > 10, "the moving page does not move");
   slow.drawing = false;
-  await Bun.sleep(300);
+  const drawn = slow.pictures.length, moved = ticks;
+  // The page goes on for another hundred frames, however long that takes. Chrome holds back while more than two are unanswered: three are on the way at most.
+  await until(() => ticks >= moved + 10, "the moving page stopped", 60_000);
   const stuck = slow.pictures.length;
-  await Bun.sleep(1000);
-  assert.ok(slow.pictures.length - stuck === 0, `${slow.pictures.length - stuck} pictures came although none was drawn`);
+  assert.ok(stuck - drawn <= 3, `${stuck - drawn} pictures came although none was drawn`);
   for (let i = 0; i < 4; i++) slow.send({ type: "ack" });
   slow.drawing = true;
   await until(() => slow.pictures.length > stuck + 3, "drawing did not bring the pictures back");

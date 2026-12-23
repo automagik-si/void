@@ -11,6 +11,7 @@
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
 import { compileFace, hashOf } from "./face-compile.mjs";
+import { settingOf } from "./settings.mjs";
 
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 const MAX_KEPT = 300; // compiled faces
@@ -32,7 +33,7 @@ function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, onAnswer = null, every = 2000, patience = 10_000, settle = 400 }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, onAnswer = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
@@ -40,6 +41,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const actors = new Map(); // kind -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
+  const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
   const declared = new Set(); // kinds said to be private here: they stay so whatever the world answers
   let changedThen = () => {}, readFirst = async () => {}; // for who keeps `live` up to date
   const isPrivate = (kind) => declared.has(kind) || kinds.get(kind)?.private === true;
@@ -121,7 +123,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       if (!o) {
         if (old && isPrivate(old.kind)) removed.push(id); // the others never knew it: emit() drops it
         else if (old) { removed.push(id); gone.push(id); goneOpen.add(id); }
-        if (things.delete(id)) { live.delete(id); troubles.delete(id); answers.delete(id); }
+        if (things.delete(id)) { live.delete(id); troubles.delete(id); answers.delete(id); lastSaid.delete(id); }
       } else if (old?.version !== o.version || old.updated_at_ms !== o.updated_at_ms) { 
         goneOpen.delete(id);
         things.set(id, o);
@@ -143,7 +145,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     for (let more = true; more;) {
       const d = await kernel(`/events?since=${seq}`);
       if (!d.ok) return d;
-      if (d.head_seq < seq) { // a world that started again: read all of it
+      if (d.head_seq < seq || d.first_seq > seq + 1) { // a world that started again, or forgot what was not read yet: read all of it
         const had = [...things.keys()];
         loaded = null; things.clear(); kinds.clear();
         const again = await load();
@@ -211,8 +213,13 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   function code(hash) {
     if (!sources.has(hash)) return null;
     let made = compiled.get(hash);
+    if (!made) {
+      made = compile(sources.get(hash));
+      // A busy computer can be why it failed, so it is tried again next time.
+      made.then((out) => { if (out.error && compiled.get(hash) === made) compiled.delete(hash); }, () => {});
+    }
     compiled.delete(hash);
-    compiled.set(hash, (made ??= compile(sources.get(hash)))); // the last one used is the last one thrown away
+    compiled.set(hash, made); // the last one used is the last one thrown away
     if (compiled.size > MAX_KEPT) compiled.delete(compiled.keys().next().value);
     return made;
   }
@@ -235,10 +242,15 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return run ? run(name, given, thing, human) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
+  /** What the person chose, or what holds when they said nothing (settings.mjs). */
+  const setting = (name) => settingOf(things.get("settings")?.data, name);
+  /** For good: what happened before `before` (ms). Things stay as they are. */
+  const forget = (before) => kernel("/history/forget", { before: Math.floor(before), actor_id: "owner" });
+
   /** Milliseconds or a date as text; less than zero is that long ago. */
   function moment(v) {
     const ms = typeof v === "string" && Number.isNaN(Number(v)) ? Date.parse(v) : Number(v);
-    return ms < 0 ? Math.max(0, Date.now() + ms) : ms;
+    return ms < 0 ? Math.max(0, clock() + ms) : ms;
   }
   /** What things were: { points: [{ id, at, data }], from, more }, see kernel/src/history.rs. Only of the kinds in `among`, if given. */
   async function history({ kind, id, since, until, step, fields } = {}, among = null) {
@@ -247,6 +259,9 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     const q = new URLSearchParams(), kindsAsked = kind != null ? [kind] : among;
     if (kindsAsked) q.set("kind", kindsAsked.join());
     if (id != null) q.set("object", id);
+    // What was written later about an older time is still in the world's record.
+    const days = setting("history_days");
+    if (days !== null) since = Math.max(since == null ? 0 : moment(since), clock() - days * 86_400_000);
     for (const [name, value] of [["since", since], ["until", until], ["step", step]]) if (value != null) {
       const ms = Math.round(name === "step" ? Number(value) : moment(value));
       if (!(ms >= 0)) return fail(400, "bad_question", `${name} is a time in milliseconds${name === "step" ? "" : ", or a date"}.`);
@@ -273,6 +288,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   /** What a page says of a face it drew, or could not draw. */
   function heard(said) {
     if (!things.has(said.id)) return;
+    lastSaid.set(said.id, said);
     if (said.why) troubles.set(said.id, { face: said.face, why: said.why });
     else if (troubles.get(said.id)?.face === said.face) troubles.delete(said.id);
     awaited.forEach((f) => f(said));
@@ -289,6 +305,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         if (said.version >= version) { clearTimeout(timer); timer = setTimeout(() => end({ drawn: true }), settle); } // what runs after the drawing may still fail
       };
       awaited.add(hear);
+      const early = lastSaid.get(id);
+      if (early?.version >= version) hear(early);
     });
   }
 
@@ -307,7 +325,6 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (!face.trim()) return null;
     const hash = keep(face), { error } = await code(hash);
     if (!error) return null;
-    compiled.delete(hash); // a busy computer can be why, so it is tried again next time
     return fail(422, "face_does_not_work", error);
   }
 
@@ -471,6 +488,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     cards, load, last, put, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
     /** Changes some of a thing's data, in turn with the copilot's writes; a key that is null goes away. */
     change: async (id, data) => { const { ok, status, error, message } = await inTurn(() => write({ id, data }, "owner")); return ok ? { ok } : { ok, status, error, message }; },
+    setting, forget,
     keepPrivate: (kind) => { declared.add(kind); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
     /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */

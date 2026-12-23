@@ -104,7 +104,7 @@ try {
   for (const route of ["objects", "objects/remove", "ontology/define"]) {
     assert.equal((await fetch(`${here}/api/kernel/${route}`, { method: "POST", headers: visitor, body: JSON.stringify({ id: "x", kind: "note" }) })).status, 403, route);
   }
-  assert.deepEqual((await copilot("thing_get", {})).things, []);
+  assert.deepEqual((await copilot("thing_get", {})).things.map((t) => t.id), ["settings"]);
 
   // Results of a task, under the board's own schema: one changes at a time, and Void writes the times.
   const { default: board } = await import("../plugins/work-board/plugin.mjs");

@@ -22,7 +22,9 @@ A thing is a world object. Its kind is an ontology type, defined while Void runs
 | `POST /objects` | Makes or changes a thing. Its own face is `data.face`; `data` replaces all of the old `data`. |
 | `GET /objects/<id>` | One thing: `{ ok, object }`, or 404. Percent-encode the id. |
 | `POST /objects/remove` | `{ id, actor_id }` takes a thing out of the world: `{ ok, removed }`. Who may build may remove. Its events stay. |
-| `GET /events?object=<id>&last=<n>&since=<seq>` | What happened, oldest first; each part of the query is optional. `last` gives only the newest `n`. `more` is true when more matched than the answer holds. |
+| `GET /events?object=<id>&last=<n>&since=<seq>` | What happened, oldest first; each part of the query is optional. `last` gives only the newest `n`. `more` is true when more matched than the answer holds. `first_seq` is the oldest event that is still there. |
+| `GET /history?kind=<a,b>&object=<id>&since=&until=&step=&fields=<a,b>` | What the data of things was: `{ points: [{ id, at, data }], from, more }`, times in ms. With `step`, the last point of each `step` ms; at most 20,000 points, the newest. Data with `as_of` (ms) counts from then. Only the lines it needs are read. |
+| `POST /history/forget` | `{ before, actor_id }` deletes the events written before `before` (ms), for good: `{ ok, forgotten, first_seq }`. The world stays as it is, and a practice world refuses. |
 
 To undo, take `payload.object` from an earlier `object.created` or `object.updated` event of the thing and send its `data` to `POST /objects`. A thing made again after it was removed starts at version 1; the `seq` of an event never repeats.
 
@@ -30,7 +32,7 @@ Limits, answered with 413 and `{ error: "too_large", path, reason }`: a kind's `
 
 ### On disk
 
-With `--state-dir`, every change is one line at the end of `void-kernel-log.jsonl`, on disk before it is answered. `void-kernel-world.json` is the whole world after one of those lines. It is written at the start and whenever the log has grown by 8 MiB, or by the size of the world if that is more. A start reads it and replays the lines after it. An unfinished last line belongs to a change that was never answered and is dropped; any other damage stops the start. The log is never shortened, so it takes disk space for every version of every face.
+With `--state-dir`, every change is one line at the end of `void-kernel-log.jsonl`, on disk before it is answered. `void-kernel-world.json` is the whole world after one of those lines. It is written at the start and whenever the log has grown by 8 MiB, or by the size of the world if that is more. A start reads it and replays the lines after it. An unfinished last line belongs to a change that was never answered and is dropped; any other damage stops the start. Only `POST /history/forget` shortens the log; until then it takes disk space for every version of every face. It writes the world first, with the event that the log may begin with from now on (`log_from`), then puts the shorter log in the place of the long one. Whenever that is interrupted, all of it is there or only what should stay. Earlier versions cannot open a shortened log.
 
 A world that an earlier version kept in one file is carried over at its first start. Earlier versions cannot open it after that.
 

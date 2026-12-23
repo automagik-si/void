@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
+const plain = value => JSON.parse(JSON.stringify(value));
 const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const html = read("index.html");
 const actor = { id: "alex", kind: "agent", name: "Alex", hc_id: "t01" };
@@ -38,7 +39,7 @@ function page(query = "") {
   const version = { version: "1", commit: "first" };
   const root = element();
   const env = {
-    document: { body: element(), documentElement: root, getElementById: get, createElement: element },
+    document: { body: element(), documentElement: root, getElementById: get, createElement: element, querySelector: () => null },
     location: { href: "https://example.org/matrix" + query, reload() { reloads++; } },
     history: { replaceState() {} },
     sessionStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
@@ -59,15 +60,13 @@ function page(query = "") {
   runInNewContext(read("matrix.js"), env);
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
-  return { get, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };
+  return { get, ids, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };
 }
 
-test("a room receives live messages and activity without a background renderer", () => {
+test("the page hears of activity without a background renderer", () => {
   const { get, emit, events, requests, frames } = page();
   assert.equal(get("author-label").textContent, "Ada Lee");
   assert.equal(get("profile-details").children[1].textContent, "Owner");
-  emit({ type: "message", message: { id: "m1", sender_id: "alex", room: "void", thread: "room:void", text: "Hi" } });
-  assert.equal(get("room-stream").textContent, "alex · Hi");
   emit({ type: "activity", seats: [{ ...actor, activity: "blocked" }] });
   assert.equal(get("room-attention").textContent, "Alex · Needs your attention");
   emit({ type: "canvas", id: "card" });
@@ -77,52 +76,55 @@ test("a room receives live messages and activity without a background renderer",
 });
 
 test("a seat of another terminal says nothing about this one", () => {
-  const { get, emit } = page("?dm=alex");
-  emit({ type: "activity", seats: [{ id: "alex", hc_id: "t01", activity: "working" }] });
-  assert.equal(get("conv-title").dataset.activity, "working");
+  const { get, emit } = page();
   emit({ type: "activity", seats: [{ id: "alex", hc_id: "old", activity: "blocked" }] });
-  assert.equal(get("conv-title").dataset.activity, "unknown");
   assert.equal(get("room-attention").textContent, "");
 });
 
-test("a DM link opens the right thread, keeps receipts and accepts unsent drafts", () => {
-  const { get, emit, frames, requests } = page("?dm=alex");
-  assert.equal(get("conv-popover").hidden, false);
-  assert.equal(get("conv-title").textContent, "Alex");
-  assert.match(requests[0].url, /thread=dm%3Aada%3Aalex/);
-  emit({ type: "message", message: { id: "m2", room: "void", thread: "dm:ada:alex", sender_id: "ada", text: "Hi", delivery: "pending" } });
-  emit({ type: "delivery", id: "m2", delivery: "delivered" });
-  emit({ type: "delivery", id: "m2", delivery: "queued" });
-  assert.equal(get("conv-feed").children[0].children.at(-1).dataset.delivery, "delivered");
-  emit({ type: "ui_cmd", cmd_id: "draft", op: "set_draft", params: { text: "Next" } });
-  frames.shift()();
-  assert.equal(requests.at(-1).body.ui_state.active_dm, "dm:ada:alex");
-  assert.equal(requests.at(-1).body.result.unsent, true);
-  assert.equal(get("composer-input").value, "Next");
-  get("target-chip").handlers.click();
-  assert.equal(get("composer-input").value, "");
-  assert.equal(requests.at(-1).url, "/api/matrix/unfocus");
+test("an agent's orders go to the one chat, and see only conversations with somebody", () => {
+  const { emit, frames, requests, env } = page();
+  const drafts = {};
+  let aim = { to: "claude" };
+  env.VoidUnit = { aim: () => aim, go: a => { aim = a; }, home: () => { aim = { to: "claude" }; }, draft: (a, words) => words === undefined ? drafts[a.id] ?? "" : drafts[a.id] = words };
+  const order = (op, params) => { emit({ type: "ui_cmd", cmd_id: op, op, params }); frames.shift()(); return requests.at(-1).body; };
+  assert.deepEqual(plain(order("set_draft", { actor_id: "alex", text: "Next" }).result), { room: "void", thread: "dm:ada:alex", draft: "Next", unsent: true, active_in_composer: false });
+  assert.equal(order("read_draft", {}).ok, false, "what is half written to Claude is nobody's business");
+  assert.equal(order("read_draft", { actor_id: "nobody" }).error, "unknown_actor:nobody");
+  const open = order("open_dm", { actor_id: "alex" });
+  assert.deepEqual(plain(open.result), { actor_id: "alex", thread: "dm:ada:alex", draft: "Next" });
+  assert.deepEqual([open.ui_state.active_dm, open.ui_state.conv_slider], ["dm:ada:alex", true]);
+  assert.equal(order("read_draft", {}).result.active_in_composer, true);
+  assert.equal(order("read_draft", { thread: "dm:ada:alex" }).result.draft, "Next");
+  assert.equal(order("close_dm", {}).ui_state.active_dm, null);
 });
 
 test("theme toggles and a new version waits for the current draft", async () => {
-  const { get, root, stream, version, reloads } = page();
+  const { get, ids, root, stream, version, reloads } = page();
   get("btn-theme").handlers.click();
   assert.equal(get("btn-theme").textContent, "Day");
   get("btn-theme").handlers.click();
   assert.equal(root["data-theme"], "day");
   await stream.onopen();
   assert.equal(get("void-version").textContent, "v1");
-  get("composer-input").value = "Still writing";
+  ids.set("cs-input", { value: "Still writing" });
   version.commit = "second";
   await stream.onopen();
   assert.equal(reloads(), 0);
-  get("composer-input").value = "";
+  get("cs-input").value = "";
   await stream.onopen();
   assert.equal(reloads(), 1);
 });
 
-test("a local DM opens and closes its live terminal", () => {
-  const { get, env } = page("?dm=alex");
+test("somebody else signed in: the page loads again", () => {
+  const { emit, reloads } = page();
+  emit({ type: "init", actors: [actor], viewer });
+  assert.equal(reloads(), 0);
+  emit({ type: "init", actors: [actor], viewer: { ...viewer, id: "ben" } });
+  assert.equal(reloads(), 1);
+});
+
+test("a terminal opens and closes in its sheet", () => {
+  const { get, env } = page();
   let socket;
   env.location.protocol = "https:";
   env.location.host = "example.org";
@@ -136,7 +138,7 @@ test("a local DM opens and closes its live terminal", () => {
     constructor(url) { this.url = url; socket = this; }
     close() { this.closed = true; }
   };
-  get("btn-expand-term").handlers.click();
+  env.openHcTerminal("t01", "Alex");
   assert.equal(socket.url, "wss://example.org/ws/hc/t01?cols=80&rows=24");
   assert.equal(get("term-sheet").hidden, false);
   get("btn-term-close").handlers.click();

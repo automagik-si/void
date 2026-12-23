@@ -6,7 +6,7 @@
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
  *   ([{ id, kind, data }], made once), `live({ things, agents, terminals })`, which answers { thingId: now },
- *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
+ *   `cards({ things, agents, now, since, shown, setting })`, which answers what should stand (plugins/work-board/cards.mjs),
  *   `act({ name, args, thing })`, which hears the actions its kinds declare and answers what changes in that thing's data, or null, and
  *   `keep({ things, crew, agents })`, which writes to the world itself (plugins/history).
  *   It is asked every `beat` ms and by nothing else, so that what it writes never calls it again.
@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
+import { settings } from "./settings.mjs";
 
 export async function createPluginHost({
   pluginsDir,
@@ -149,7 +150,8 @@ export async function createPluginHost({
    * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks.
    */
   async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
-    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep);
+    const bringing = [settings, ...[...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep)];
+    const isOn = (p) => p === settings || isEnabled(p.id);
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
@@ -180,7 +182,7 @@ export async function createPluginHost({
     async function apply() {
       done = true;
       for (const plugin of bringing) {
-        if (!isEnabled(plugin.id)) continue;
+        if (!isOn(plugin)) continue;
         if (!(await things.load()).ok || !(await things.sync()).ok) { done = false; return; }
         for (const [kind, spec] of Object.entries(plugin.kinds ?? {})) done = (await define(plugin, kind, spec)) && done;
         for (const thing of plugin.things ?? []) if (!things.get(thing.id)) done = (await things.put(thing)).ok && done; // never over what is there
@@ -209,7 +211,7 @@ export async function createPluginHost({
       const has = things.cards;
       if (!has || !(await things.load()).ok || Object.keys(plugin.kinds ?? {}).some((kind) => !things.kind(kind))) return;
       const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id), placed: has.placed(t.id) }));
-      for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
+      for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown, setting: things.setting })) {
         const { id, kind, data, show, remove, ...where } = want;
         if (remove) { await has.remove(id); continue; }
         const old = things.get(id);
@@ -229,7 +231,7 @@ export async function createPluginHost({
     async function tell(ask, onBeat) {
       const live = bringing.filter((p) => p.live || p.cards || p.keep);
       if (!live.length) return;
-      const on = live.filter((p) => isEnabled(p.id));
+      const on = live.filter(isOn);
       if (on.length && (ask || watched()) && Date.now() - readAt >= every) {
         readAt = Date.now();
         rows = await terminals();

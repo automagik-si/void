@@ -72,7 +72,7 @@ describe("the crew card", () => {
     expect(renderToStaticMarkup(createElement(PeekView, { ship: asks!, onClose: () => {} }))).toContain("cr-controls");
   });
 
-  test("the panel of an agent reads like its terminal, with the field to talk to it under it", () => {
+  test("the panel of an agent reads like its terminal, and leads to the chat with it", () => {
     const log: Log = {
       entries: [
         { n: 1, at: ago(9), kind: "heard", from: "copilot", text: "Do the <thing>." },
@@ -87,7 +87,7 @@ describe("the crew card", () => {
     const html = view(crewOf([agent("a", "working", { steps: steps("active") })], [], now)[0]!);
     for (const part of [
       'role="log" tabindex="0" aria-label="What Agent a says and does"', "Your copilot", "Do the &lt;thing&gt;.", "Looking", "<b>Bash</b> Run the &lt;tests&gt;<em> failed</em>",
-      '<b>Read</b> page.tsx</button>', "which &lt;colour&gt;?", 'aria-label="Talk to Agent a"', ">Send</button>", "<summary>0 of 1 steps</summary>", "Show what it does",
+      '<b>Read</b> page.tsx</button>', "which &lt;colour&gt;?", ">Talk to it</button>", "<summary>0 of 1 steps</summary>", "Show what it does",
     ]) expect(html).toContain(part);
     expect(html).not.toContain("<script>x()");
     expect(html).not.toContain("<pre");
@@ -95,7 +95,9 @@ describe("the crew card", () => {
     const chat = renderToStaticMarkup(createElement(PeekView, { ship: crewOf([agent("a", "working")], [], now)[0]!, log, onClose: () => {} }));
     expect(chat).toContain("ac-log");
     expect(chat).not.toContain("cr-log");
-    expect(html.indexOf("and now?")).toBeLessThan(html.indexOf('aria-label="Talk to Agent a"'));
+    // They write to it in the one chat of the page, never here.
+    expect(chat).toContain(">Talk to it</button>");
+    expect(html + chat).not.toMatch(/<(input|textarea|form)/);
     // Its report is a line of the terminal, not a second part.
     expect(view(crewOf([agent("b", "done", { report: "All built." })], [], now)[0]!)).not.toContain("Its report");
     const [p] = crewOf([], [purpose("c", "working")], now);
@@ -116,18 +118,14 @@ describe("the crew card", () => {
     const brief = (ended: boolean) => talkOf(log, ended).map((l) => [l.from, l.text, l.delivered]);
     expect(brief(false)).toEqual([["work", "Claude gave it new work", undefined], ["you", "Is it <ready>?", true], ["agent", "Almost.", undefined], ["you", "Thanks", false]]);
     expect(brief(true)[3]).toEqual(["agent", "Yes, it is ready.", undefined]);
-    const view = (more: object) => renderToStaticMarkup(createElement(ChatView, { id: "a", name: "Ada", log, ...more }));
+    const view = (more: object) => renderToStaticMarkup(createElement(ChatView, { name: "Ada", log, ...more }));
     const html = view({ state: "working", now: "I am checking the button." });
-    for (const part of ["Claude gave it new work", "Is it &lt;ready&gt;?", "Almost.", "delivered", "on its way", "I am checking the button<", 'aria-label="Talk to Ada"']) expect(html).toContain(part);
+    for (const part of ["Claude gave it new work", "Is it &lt;ready&gt;?", "Almost.", "delivered", "on its way", "I am checking the button<"]) expect(html).toContain(part);
     for (const part of ["technical brief", "Run the tests", "narration"]) expect(html).not.toContain(part);
     expect(view({ state: "done" })).not.toContain("ac-typing");
-    // In a card: the last exchange and the field.
-    const card = view({ compact: true, state: "done" });
-    expect(card).toContain("Thanks");
-    expect(card).not.toContain("Almost.");
     // A long answer is folded, without its code and with files by name.
     const long = { entries: [heard(1, "you", "how?"), say(2, "In a/b/c/page.tsx.\n\n```\nsecretcode()\n```\n" + "word ".repeat(200))], waiting: [] };
-    const folded = renderToStaticMarkup(createElement(ChatView, { id: "a", name: "Ada", log: long }));
+    const folded = renderToStaticMarkup(createElement(ChatView, { name: "Ada", log: long }));
     expect(folded).toContain("In page.tsx.");
     expect(folded).toContain("Show all");
     expect(folded).not.toContain("secretcode");

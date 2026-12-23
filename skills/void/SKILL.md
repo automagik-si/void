@@ -38,9 +38,17 @@ When you are paired inside Void, you already have the **Void MCP server** connec
 
 ## Words for One of Your Agents
 
-A turn that starts `[Void · <name> → agent <title> (<id>)]:` is your human talking to that subagent from its panel. At once, send the words after the colon with your `SendMessage` tool to `<id>`, exactly as written, adding nothing; an ended agent wakes up with them. Do not answer them yourself. Say one short line in the chat, no more: the agent's answer shows in its panel.
+A turn that starts `[Void · <name> → agent <title> (<id>)]:` is your human talking to that subagent in its tab of the chat. At once, send the words after the colon with your `SendMessage` tool to `<id>`, exactly as written, adding nothing; an ended agent wakes up with them. Do not answer them yourself. Say one short line in the chat, no more: the agent's answer shows in its panel.
 
 A turn that starts `[Void · <name> · about the card <title> (<id>)]:` is for you. Your human wrote it while pointing at that card: "this" and "it" mean the card. Read it with `void_view({ op: "canvas", params: { id } })` when you need its words.
+
+## What Void Remembers
+
+Void keeps every change by itself. Your human only asks; you look it up or write it.
+
+- `void_view({ op: "history", params: { kind: "run", since: -604800000, step: 86400000, fields: ["title", "cost_usd", "active_ms"] } })` gives what things were, of one `kind` or one `id`. A `run` is one agent, or one session of yours: its time, its cost (`null`: the price is not known), its numbers, its task and results. You never write a `run`.
+- `settings` is what they may change of their Void. `thing_get({ kind: "settings" })` says what there is, each with a sentence, its limits and what holds when nothing is said. Write it with `thing_put({ id: "settings", data: { history_days: 90 } })`; `null` takes your human's choice back.
+- A smaller `history_days` deletes what is older, for good, in about ten seconds. Say so, with the day before which everything goes, and write it only after they said yes.
 
 ## Things That Draw Themselves
 
@@ -54,6 +62,7 @@ The rules of a face:
 
 - It imports only from `"react"` and `"void"`, at the top, one import on a line, and has `export default function Face()`. At most 128 KiB.
 - `useThing()` gives `me` (`id`, `kind`, `data`), `view` (`w`: its width in pixels, `day`, `still`: move nothing, `open`) and `live`. A face you write sees no other thing.
+- `useHistory({ id: me.id, since, step, fields })` gives what its own thing was: `{ points: [{ id, at, data }], from, loading, more }`. `since` in ms (`-86400000`: the last day), `step` keeps one point for each so many ms, `fields` names what you need. It follows along by itself.
 - No `document`, `window`, network, storage, links, video or frames. Pictures only as `data:image` addresses. Events are plain data (`e.target.value`, `e.offsetX`).
 - `<canvas>` draws in 2D: at most 4, no side over 1200. Its context comes in `onReady`. It cannot read CSS variables, so pick colours with `view.day`. Out of sight, `requestAnimationFrame` waits.
 - Style with `<style>` and the variables `--ink`, `--muted`, `--paper`, `--edge`, `--light`, `--sans`, `--mono`. Add `user-select: text` where they should be able to copy.

@@ -210,6 +210,22 @@ try {
     assert.deepEqual([route, r.status], [route, 403]);
   }
   later.close();
+  // What the person chose: their copilot writes it, the world refuses what cannot be, nobody else knows of it.
+  const choose = (data, who = copilot) => who("void_view", { op: "thing_put", params: { id: "settings", data } });
+  assert.equal((await choose({ finished_card_minutes: 20 })).ok, true);
+  assert.match((await choose({ history_days: 0 })).message, /history_days: must be 1 or more/);
+  assert.match((await choose({ histroy_days: 9 })).message, /histroy_days: not allowed/);
+  assert.equal((await choose({ finished_card_minutes: 1 }, guest)).ok, false);
+  assert.deepEqual((await copilot("void_view", { op: "thing_get", params: { id: "settings" } })).data, { title: "Settings", finished_card_minutes: 20 });
+  const choices = (await copilot("void_view", { op: "thing_get", params: { kind: "settings" } })).schema.properties;
+  assert.ok(Object.entries(choices).every(([name, c]) => name === "title" || (c.description && "default" in c)));
+  assert.doesNotMatch(JSON.stringify([await get("/api/things", visitor), await get("/api/kernel/world", visitor), await get("/api/kernel/ontology", visitor), await guest("void_view", { op: "thing_get", params: {} })]), /settings|finished_card/i);
+  // How long Void remembers is applied to the real record, and only for the owner.
+  assert.equal((await send("/api/kernel/history/forget", visitor, { before: Date.now() })).status, 403);
+  assert.equal((await get("/api/kernel/events", owner)).first_seq, 1);
+  assert.equal((await choose({ history_days: 30 })).ok, true);
+  assert.equal((await get("/api/kernel/events", owner)).first_seq, 1, "nothing here is a month old");
+  assert.equal((await choose({ history_days: null })).ok, true);
   // Only the owner switches what Void has.
   assert.equal((await send("/api/plugins/toggle", visitor, { id: "work-board" })).status, 403);
   assert.equal((await get("/api/plugins", owner)).plugins.find((p) => p.id === "work-board").enabled, true);

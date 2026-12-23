@@ -1,11 +1,15 @@
 //! Keeps one world on disk, so it survives a restart.
 //!
-//! - `void-kernel-log.jsonl` holds every event there has ever been, one line each, and is only added to.
-//!   A change is on disk here before it is answered, so its cost does not grow with the world.
+//! - `void-kernel-log.jsonl` holds every event, one line each, and is only added to. Only [`Store::forget`]
+//!   takes events away, the oldest ones, when the owner wants no longer a memory. A change is on disk here before it is answered, so its cost does not grow with the world.
 //! - `void-kernel-world.json` is the world as it was after one of those events, written now and then.
 //!
 //! Opening a world reads the second file and replays the events that came after it. The first format
 //! kept everything, events too, in `void-kernel-world.json`; such a world is carried over when opened.
+//!
+//! The world file also says from which event on the log may begin (`log_from`). Forgetting writes that first,
+//! with a world that no longer needs the older events, and then puts a shorter log in the place of the long
+//! one. So whenever it is interrupted, the log begins there or earlier; one that begins later is damaged.
 //!
 //! Events do not stay in memory. The store only remembers where each one ends in the log, and which
 //! ones are about which object, and reads them back when asked.
@@ -40,6 +44,13 @@ pub struct SavedWorld {
     pub kernel: WorldKernel,
     pub federation: FederationState,
     pub ontology: BTreeMap<String, OntologyType>,
+    /// The log begins with this event or an earlier one.
+    #[serde(default = "first_event")]
+    pub log_from: u64,
+}
+
+fn first_event() -> u64 {
+    1
 }
 
 #[derive(Serialize)]
@@ -48,6 +59,7 @@ struct SavedWorldRef<'a> {
     kernel: &'a WorldKernel,
     federation: &'a FederationState,
     ontology: &'a BTreeMap<String, OntologyType>,
+    log_from: u64,
 }
 
 /// One line of the log. An event tells all it changed, except for these two.
@@ -88,7 +100,9 @@ pub struct Store {
     log: PathBuf,
     /// The open log, for reading.
     reader: Option<File>,
-    /// Where the line of each event ends in the log. Event 1 comes first.
+    /// The first event in the log, or the next one to come when it holds none.
+    first: u64,
+    /// Where the line of each event ends in the log, from `first` on.
     ends: Vec<u64>,
     /// The events about each object, oldest first.
     by_object: HashMap<String, Vec<u64>>,
@@ -113,11 +127,14 @@ impl Store {
                 dir.display()
             ))
         })?;
+        let log = dir.join("void-kernel-log.jsonl");
+        let _ = fs::remove_file(log.with_extension("next")); // left by an interruption, with what may have to be forgotten
         Ok(Self {
             dir: dir.to_path_buf(),
             file: dir.join("void-kernel-world.json"),
-            log: dir.join("void-kernel-log.jsonl"),
+            log,
             reader: None,
+            first: 1,
             ends: Vec::new(),
             by_object: HashMap::new(),
             history: History::default(),
@@ -166,6 +183,7 @@ impl Store {
             .open(&self.log)
             .map_err(|e| unreadable(&self.log, e))?;
         let size = file.metadata()?.len();
+        self.first = saved.log_from;
         let mut log = BufReader::new(&file);
         let in_world = saved.kernel.events_before;
         let mut line = Vec::new();
@@ -176,7 +194,13 @@ impl Store {
             if end == start {
                 break;
             }
-            let seq = self.ends.len() as u64 + 1;
+            if start == 0
+                && let Ok(earlier) = serde_json::from_slice::<LineHead>(&line)
+                && (1..saved.log_from).contains(&earlier.event.seq)
+            {
+                self.first = earlier.event.seq; // forgetting was interrupted
+            }
+            let seq = self.head() + 1;
             let whole = line.ends_with(b"\n");
             let (head, change) = if whole && seq <= in_world {
                 (
@@ -227,10 +251,10 @@ impl Store {
             }
             self.index(head.object_id, written, end);
         }
-        if (self.ends.len() as u64) < in_world {
+        if self.head() < in_world {
             let why = format!(
                 "it ends at event {}, but the world is at {in_world}",
-                self.ends.len()
+                self.head()
             );
             return Err(unreadable(&self.log, why));
         }
@@ -284,6 +308,70 @@ impl Store {
         federation: &FederationState,
         ontology: &BTreeMap<String, OntologyType>,
     ) -> io::Result<()> {
+        self.write_world(kernel, federation, ontology, self.first)
+    }
+
+    /// Take away the events written before `before` (ms), for good. The world as it is stays whole, and every
+    /// other event keeps its number. Gives how many went. After an error either all of them are still here, or
+    /// they are gone and only the folder could not be made sure of.
+    pub fn forget(
+        &mut self,
+        before: u64,
+        kernel: &WorldKernel,
+        federation: &FederationState,
+        ontology: &BTreeMap<String, OntologyType>,
+    ) -> io::Result<u64> {
+        let mut log = BufReader::new(File::open(&self.log)?);
+        let mut line = Vec::new();
+        let mut gone = 0;
+        while gone < self.ends.len() {
+            line.clear();
+            log.read_until(b'\n', &mut line)?;
+            if serde_json::from_slice::<LineHead>(&line)?.event.occurred_at_ms >= before {
+                break;
+            }
+            gone += 1;
+        }
+        if gone == 0 {
+            return Ok(0);
+        }
+        let (first, cut) = (self.first + gone as u64, self.ends[gone - 1]);
+        self.write_world(kernel, federation, ontology, first)?;
+
+        let next = self.log.with_extension("next");
+        let mut shorter = File::create(&next)?;
+        let mut rest = log.into_inner();
+        rest.seek(SeekFrom::Start(cut))?;
+        let size = self.log_len() - cut;
+        if io::copy(&mut rest.take(size), &mut shorter)? != size {
+            return Err(unreadable(&self.log, "it became shorter"));
+        }
+        shorter.sync_all()?;
+        let reader = File::open(&next)?;
+        fs::rename(&next, &self.log)?;
+
+        // Nothing here can fail: what is in memory must fit the log that is there now.
+        self.reader = Some(reader);
+        self.first = first;
+        self.ends.drain(..gone);
+        self.ends.iter_mut().for_each(|end| *end -= cut);
+        self.by_object.retain(|_, seqs| {
+            seqs.drain(..seqs.partition_point(|&seq| seq < first));
+            !seqs.is_empty()
+        });
+        self.history.forget(first);
+        self.snapshot_at = self.log_len();
+        File::open(&self.dir)?.sync_all()?;
+        Ok(gone as u64)
+    }
+
+    fn write_world(
+        &mut self,
+        kernel: &WorldKernel,
+        federation: &FederationState,
+        ontology: &BTreeMap<String, OntologyType>,
+        log_from: u64,
+    ) -> io::Result<()> {
         // Set first, so that after a failure the next try is not at the very next change.
         self.snapshot_at = self.log_len();
         let raw = serde_json::to_vec(&SavedWorldRef {
@@ -291,6 +379,7 @@ impl Store {
             kernel,
             federation,
             ontology,
+            log_from,
         })?;
         self.snapshot_size = raw.len() as u64;
         self.replace(&self.file, &raw)?;
@@ -317,7 +406,7 @@ impl Store {
                 &seqs[seqs.partition_point(|&seq| seq <= since)..]
             }
             None => {
-                all = (since.saturating_add(1)..=self.ends.len() as u64).collect();
+                all = (since.saturating_add(1).max(self.first)..=self.head()).collect();
                 &all
             }
         };
@@ -334,7 +423,7 @@ impl Store {
                 i
             }];
             let start = self.line_start(seq);
-            let length = self.ends[seq as usize - 1] - start;
+            let length = self.line_end(seq) - start;
             size += length;
             if size > MAX_READ && i > 0 {
                 break;
@@ -365,7 +454,7 @@ impl Store {
         let (mut points, mut line) = (Vec::new(), Vec::new());
         for one in &found {
             let start = self.line_start(one.seq);
-            line.resize((self.ends[one.seq as usize - 1] - start) as usize, 0);
+            line.resize((self.line_end(one.seq) - start) as usize, 0);
             log.read_exact_at(&mut line, start)?;
             add_point(&mut points, one, &line, q.fields.as_ref())?;
         }
@@ -376,24 +465,39 @@ impl Store {
         self.ends.last().copied().unwrap_or(0)
     }
 
+    /// The first event that is still here.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    /// The last event in the log.
+    fn head(&self) -> u64 {
+        self.first + self.ends.len() as u64 - 1
+    }
+
+    fn line_end(&self, seq: u64) -> u64 {
+        self.ends[(seq - self.first) as usize]
+    }
+
     fn line_start(&self, seq: u64) -> u64 {
-        if seq < 2 {
+        if seq == self.first {
             0
         } else {
-            self.ends[seq as usize - 2]
+            self.line_end(seq - 1)
         }
     }
 
     fn index(&mut self, object_id: Option<String>, change: Option<Change>, end: u64) {
         self.ends.push(end);
+        let seq = self.head();
         if let Some(change) = change {
-            self.history.add(self.ends.len() as u64, change);
+            self.history.add(seq, change);
         }
         if let Some(id) = object_id {
             self.by_object
                 .entry(id)
                 .or_default()
-                .push(self.ends.len() as u64);
+                .push(seq);
         }
     }
 

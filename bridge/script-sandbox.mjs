@@ -74,8 +74,10 @@ const QuickJS = await newQuickJSWASMModuleFromVariant(quickjs);
 const runtime = QuickJS.newRuntime();
 runtime.setMemoryLimit(MAX_MEMORY_BYTES);
 runtime.setMaxStackSize(MAX_STACK_BYTES);
+// The script's own processor time: on a busy computer the clock also counts waiting for a processor, and for the bridge's answers.
+const spent = () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; };
 let deadline = 0;
-runtime.setInterruptHandler(() => Date.now() > deadline);
+runtime.setInterruptHandler(() => spent() > deadline);
 const ctx = runtime.newContext();
 
 function unwrap(result) {
@@ -86,7 +88,7 @@ function unwrap(result) {
 }
 
 function evaluate(code, filename) {
-  deadline = Date.now() + EXEC_TIMEOUT_MS;
+  deadline = spent() + EXEC_TIMEOUT_MS;
   const text = unwrap(ctx.evalCode(code, filename)).consume((h) => (ctx.typeof(h) === "string" ? ctx.getString(h) : undefined));
   const jobs = runtime.executePendingJobs(200); // what comes after an `await`
   if (jobs.error) unwrap(jobs);

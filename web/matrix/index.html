@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/matrix/fleet.css" />
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
 </head>
-<body class="cruise-up">
+<body>
   <script>
     // A page opened while Void restarts can miss a script, and then looks fine but is not. It loads itself again.
     addEventListener("error", (e) => {
@@ -46,24 +46,6 @@
   </header>
 
   <div id="room-attention" role="status"></div>
-  <div id="room-stream" aria-live="polite"></div>
-
-  <aside class="conv-popover" id="conv-popover" hidden>
-    <div class="conv-head">
-      <div class="conv-who">
-        <span class="conv-dot" id="conv-dot"></span>
-        <span class="conv-title" id="conv-title">Alex</span>
-        <span class="conv-id" id="conv-id"></span>
-      </div>
-      <div>
-        <button class="icon-btn" id="btn-expand-term" title="Open terminal" aria-label="Open terminal">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-        </button>
-        <button class="icon-btn" id="btn-close-conv" title="Close (Esc)" aria-label="Close">×</button>
-      </div>
-    </div>
-    <div class="conv-feed" id="conv-feed"></div>
-  </aside>
 
   <aside class="term-sheet" id="term-sheet" hidden>
     <div class="term-head">
@@ -98,39 +80,6 @@
       </form>
     </section>
   </aside>
-
-  <section class="say" id="composer-dock" data-empty>
-    <div class="mention-popup" id="mention-popup" hidden></div>
-    <div class="chatbar">
-      <button class="target-chip" id="target-chip" title="Alex · Copilot">Alex</button>
-      <span class="prompt">&gt;</span>
-      <span class="caret">_</span>
-      <span class="rec-meter" id="rec-meter" hidden></span>
-      <textarea
-        id="composer-input"
-        rows="1"
-        placeholder="Say anything…"
-        spellcheck="false"
-      ></textarea>
-      <span class="rec" id="rec-pill" hidden>
-        <button class="rec-stop" id="btn-rec-stop" title="Stop dictation">■</button>
-        <span id="rec-time">0:00</span>
-      </span>
-      <button class="mic" id="btn-mic" title="Voice">
-        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
-      </button>
-      <button class="voice" id="btn-voice" title="Talk">
-        <svg viewBox="0 0 24 24"><path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0"/></svg>
-      </button>
-      <button class="send" id="btn-send" title="Send">
-        <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-      </button>
-    </div>
-    <div class="composer-hint" id="composer-hint">
-      <span><kbd>/</kbd> Type</span>
-      <span><kbd>Ctrl+K</kbd> Search</span>
-    </div>
-  </section>
 
   <div class="modal-backdrop" id="pair-modal" hidden>
     <div class="modal-card">

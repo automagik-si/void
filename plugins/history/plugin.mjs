@@ -39,6 +39,7 @@ export function dataOf(a, tasks, old) {
     active_ms: a.active_ms,
     cost_usd: a.tokens ? a.cost_usd : 0, // null: a price is not known
     numbers: a.numbers?.length ? Object.fromEntries(a.numbers.map(({ label, value }) => [label, value])) : undefined,
+    verdicts: task?.data.verdicts?.map(({ happy, at }) => ({ happy, at })) ?? old?.verdicts,
     results: results?.length ? { ready: results.filter((r) => r.state !== "open").length, of: results.length } : old?.results,
   });
 }
@@ -46,15 +47,19 @@ export function dataOf(a, tasks, old) {
 /** What changes at once; time and cost move all the while. */
 const steady = ({ active_ms, cost_usd, as_of, ...rest }) => rest;
 
-export function createKeep({ now = Date.now, every = () => 5 * MINUTE } = {}) {
+export function createKeep({ now = Date.now } = {}) {
   const over = new Map(); // run -> the end the log has of it
   const wroteAt = new Map();
   let session, readAt = -Infinity, reading = null;
+
+  /** It ended before what the person wants remembered. */
+  const forgotten = (things, end) => { const days = things.setting("history_days"); return days !== null && end < now() - days * DAY; };
 
   async function write(things, a) {
     const id = runOf(a.id);
     if (now() - wroteAt.get(id) < PAUSE) return;
     const here = things.get(id);
+    if (!here && forgotten(things, Date.parse(a.ended_at))) return;
     if (!here && a.ended_at && over.get(id) === a.ended_at) return;
     const old = here?.data ?? (await things.last(id));
     if (!here && old?.ended_at && old.ended_at === a.ended_at) return void over.set(id, a.ended_at);
@@ -65,7 +70,7 @@ export function createKeep({ now = Date.now, every = () => 5 * MINUTE } = {}) {
       await put(drop({ title, who, type, task, state: "working", started_at, active_ms: 0, cost_usd: 0, as_of: Date.parse(started_at) }));
     } else if (isDeepStrictEqual(steady(old), steady(next))) {
       const moved = old.cost_usd !== next.cost_usd || old.active_ms !== next.active_ms;
-      if (!moved || (here && now() - here.updated_at_ms < every())) return;
+      if (!moved || (here && now() - here.updated_at_ms < things.setting("run_every_minutes") * MINUTE)) return;
     }
     wroteAt.set(id, now());
     await put(next.ended_at && next.ended_at !== old?.ended_at ? { ...next, as_of: Date.parse(next.ended_at) } : next);
@@ -76,6 +81,7 @@ export function createKeep({ now = Date.now, every = () => 5 * MINUTE } = {}) {
 
   async function past(things, crew) {
     const known = async (agent, written) => {
+      if (forgotten(things, written)) return true;
       const id = runOf(agent);
       const end = things.get(id)?.data.ended_at ?? over.get(id) ?? (await things.last(id))?.ended_at;
       if (end) over.set(id, end);
@@ -116,6 +122,7 @@ export default {
           title: text, who: { enum: ["agent", "copilot"] }, type: text, task: text, state: { enum: ["working", "quiet", "done", "failed"] },
           started_at: text, ended_at: text, as_of: { type: "integer", description: "In ms: since when this was true, when it was written later." }, active_ms: { type: "number" }, cost_usd: { description: "At the API's list price; null when a price is not known." },
           numbers: { type: "object" }, results: { type: "object", required: ["ready", "of"] },
+          verdicts: { type: "array", description: "What the person said of it when it was finished, oldest first.", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text } } },
         },
       },
     },

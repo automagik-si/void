@@ -1,11 +1,5 @@
 /* Void Onboarding & Open-Sky Copilot Chat — Minimal Unfold Craft (zero bloat, zero overlap) */
 
-body.cruise-up #composer-dock,
-body.copilot-strip-active #composer-dock {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
 #dust, #fleet {
   position: fixed;
   inset: 0;

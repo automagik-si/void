@@ -111,6 +111,16 @@ impl History {
         all.push(Moment { at, seq });
     }
 
+    /// Nothing is known any more of what came before this event.
+    pub fn forget(&mut self, first: u64) {
+        for objects in self.kinds.values_mut() {
+            objects.retain(|_, all| {
+                all.drain(..all.partition_point(|m| m.seq < first));
+                !all.is_empty()
+            });
+        }
+    }
+
     /// The points that answer the question, the oldest first; when the first of all points that were asked
     /// for is; and whether there were too many. An object that changed in the window, or is `there` now,
     /// also has its last point before the window: a difference can be made from it.

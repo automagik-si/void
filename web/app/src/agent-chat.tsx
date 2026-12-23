@@ -3,7 +3,7 @@
  * words. What the copilot tells it, its commands and its files are not part of it: the panel's other view has those.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { empty, readAgents, useAgents, useLog, type Entry, type Log } from "./agent-log";
+import { empty, type Entry, type Log } from "./agent-log";
 import { PlainMarkdown } from "./markdown";
 
 export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean };
@@ -82,14 +82,10 @@ export function useStick(sent: number) {
   };
 }
 
-export type ChatProps = { id: string; name: string; compact?: boolean; log?: Log; state?: string; now?: string };
-
-/** What was said, and that it is at work on it. `short`: only from the person's last words on. */
-export function Talk({ log, name, state = "", now = "", short = false, invite = true }: { log: Log; name: string; state?: string; now?: string; short?: boolean; invite?: boolean }) {
-  const all = talkOf(log, state === "done" || state === "failed");
-  const from = all.map((l) => l.from).lastIndexOf("you");
-  const lines = short ? all.slice(from < 0 ? -1 : from) : all;
-  const typing = state === "working" && all.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
+/** What was said, and that it is at work on it. */
+export function Talk({ log, name, state = "", now = "" }: { log: Log; name: string; state?: string; now?: string }) {
+  const lines = talkOf(log, state === "done" || state === "failed");
+  const typing = state === "working" && lines.length > 0 && [...log.entries].reverse().find((e) => e.kind === "heard")?.from === "you";
   return (
     <>
       <ol>
@@ -101,64 +97,21 @@ export function Talk({ log, name, state = "", now = "", short = false, invite = 
         ))}
       </ol>
       {typing && <p className="ac-typing">{now.replace(/\.$/, "") || `${name} is working on it`}<span aria-hidden="true">…</span></p>}
-      {invite && !all.length && now && <Said text={now} />}
-      {log.note ? <p className="ac-quiet">{log.note}</p> : !all.length && invite && <p className="ac-quiet">Write to it as you would to a colleague.</p>}
+      {!lines.length && now && <Said text={now} />}
+      {log.note ? <p className="ac-quiet">{log.note}</p> : !lines.length && <p className="ac-quiet">Write to it as you would to a colleague.</p>}
     </>
   );
 }
 
-export function ChatView({ id, name, compact, log = empty, state = "", now = "" }: ChatProps) {
-  const [words, setWords] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState("");
-  const [used, setUsed] = useState(false);
+/** The conversation so far, to read. They write to the agent in the one chat of the page. */
+export function ChatView({ name, log = empty, state = "", now = "" }: { name: string; log?: Log; state?: string; now?: string }) {
   const stick = useStick(log.waiting.length);
-  const root = useRef<HTMLDivElement>(null);
-  // In a card the canvas is behind: its keys, its drag and its zoom must not see what happens here.
-  useEffect(() => {
-    const el = root.current!;
-    const keep = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") e.stopPropagation(); };
-    const wheel = (e: WheelEvent) => { e.stopPropagation(); if (e.ctrlKey) e.preventDefault(); };
-    for (const type of ["keydown", "keyup", "pointerdown"]) el.addEventListener(type, keep);
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => {
-      for (const type of ["keydown", "keyup", "pointerdown"]) el.removeEventListener(type, keep);
-      el.removeEventListener("wheel", wheel);
-    };
-  }, []);
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    const text = words.trim();
-    if (!text || sending) return;
-    setSending(true);
-    setFailed("");
-    try {
-      const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, agent: id }) });
-      const d = await r.json();
-      if (!d.ok) throw new Error(d.message || (r.status === 403 ? "Only the owner can talk to agents." : "It was not sent."));
-      setWords("");
-      await readAgents();
-    } catch (err) { setFailed(err instanceof Error && err.message ? err.message : "It was not sent."); }
-    setSending(false);
-  }
   return (
-    <div ref={root} className={compact ? "ac compact" : "ac"} data-used={used || undefined} onFocus={() => setUsed(true)}>
+    <div className="ac">
       <div ref={stick.ref} className="ac-log" role="log" tabIndex={0} aria-label={`Your conversation with ${name}`} onScroll={stick.onScroll}
         onClick={(e) => { if ((e.target as Element).closest('[aria-expanded="false"]')) stick.stay(); /* what they open stays where they read it */ }}>
-        <Talk log={log} name={name} state={state} now={now} short={compact && !used} invite={!compact} />
+        <Talk log={log} name={name} state={state} now={now} />
       </div>
-      <form onSubmit={send}>
-        <input aria-label={`Talk to ${name}`} placeholder={`Talk to ${name}`} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />
-        <button type="submit" disabled={sending || !words.trim()}>Send</button>
-      </form>
-      {failed && <p className="ac-failed" role="alert">{failed}</p>}
     </div>
   );
-}
-
-export function AgentChat({ id, name, compact }: { id: string; name: string; compact?: boolean }) {
-  const { agents } = useAgents();
-  const agent = agents.find((a) => a.id === id);
-  const log = useLog(id, agent?.news ?? "");
-  return <ChatView id={id} name={name} compact={compact} log={log} state={agent?.state} now={agent?.now} />;
 }

@@ -1,0 +1,41 @@
+/**
+ * What a person may change of their Void by asking: the thing `settings`, private to the owner, that their copilot
+ * writes. Here is all there is to choose, with its limits, what holds when nothing is said, and one plain sentence.
+ * The world itself refuses what is outside the limits or not in this list.
+ */
+const DAY = 86_400_000;
+const choice = (standard, minimum, maximum, description) => ({ type: "integer", minimum, maximum, default: standard, description });
+
+const CHOICES = {
+  history_days: choice(null, 1, 36_500, "How many days Void remembers what happened. Nothing said: for ever. A smaller number deletes what is older, for good."),
+  run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
+  finished_card_minutes: choice(10, 0, 1440, "How many minutes the card of finished work stays on the canvas."),
+  quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
+};
+
+/** What holds now, from the data of the thing `settings`. */
+export function settingOf(data, name) {
+  const { minimum, maximum, default: standard } = CHOICES[name], value = data?.[name];
+  return Number.isInteger(value) && value >= minimum && value <= maximum ? value : standard;
+}
+
+/** What is older than the person wants to keep goes: at the start, when they choose, and once a day. */
+export function createForget({ now = Date.now } = {}) {
+  let applied = null, at;
+  return async function keep({ things }) {
+    const days = things.setting("history_days");
+    if (days === null || (days === applied && now() - at < DAY)) { if (days === null) applied = null; return; }
+    const out = await things.forget(now() - days * DAY);
+    if (!out.ok) throw new Error(`What is older than ${days} days could not be forgotten: ${out.message}`);
+    applied = days;
+    at = now();
+  };
+}
+
+/** Brought to the world like what a plugin brings, but nobody can turn it off. */
+export const settings = {
+  id: "settings",
+  kinds: { settings: { label: "Settings", private: true, schema: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, ...CHOICES } } } },
+  things: [{ id: "settings", kind: "settings", data: { title: "Settings" } }],
+  keep: createForget(),
+};

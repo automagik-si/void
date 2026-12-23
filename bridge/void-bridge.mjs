@@ -132,6 +132,7 @@ const estimates = createEstimates({ projectsDir: path.join(CLAUDE_DIR, "projects
 const crew = createCrew({
   session: () => { const s = copilotManager.getState(); return s?.id === "claude" ? s.conversation_id || null : null; },
   sessions: () => copilotManager.sessions("claude"),
+  setting: (name) => things.setting(name),
   claudeDir: CLAUDE_DIR,
   colorsFile: path.join(STATE_DIR, "crew-colors.json"),
   estimates,

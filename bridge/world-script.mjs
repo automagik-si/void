@@ -14,13 +14,14 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { limit } from "./cpu-limit.mjs";
 
 const MAX_ACTIVE_SCRIPTS = 8;
 const MAX_TTL_MS = 120_000;
 const MIN_TICK_MS = 350;
 const MAX_OPS_PER_TICK = 24;
 const MAX_PROCESSES = 16;
-const BOOT_MS = 8000;
+const BOOT_MS = 8000; // this and the next in processor time (cpu-limit.mjs)
 const KILL_AFTER_MS = 1500; // the script stops itself after 80 ms, unless it is stuck inside one long operation
 
 /** One script's process. `call(op, args)` answers its requests; what it returns must be plain data. */
@@ -42,7 +43,7 @@ function startSandbox(call, onExit) {
     const turn = pending;
     pending = null;
     if (!turn) return;
-    clearTimeout(turn.timer);
+    turn.stopLooking();
     turn.resolve(outcome);
   }
   const tell = (msg) => { if (!ended) proc.stdin.write(JSON.stringify(msg) + "\n"); };
@@ -79,7 +80,7 @@ function startSandbox(call, onExit) {
 
   const wait = (ms, reason) => new Promise((resolve) => {
     if (ended) { resolve({ ok: false, error: ended }); return; }
-    pending = { resolve, timer: setTimeout(() => end(reason), ms) };
+    pending = { resolve, stopLooking: limit(proc.pid, ms, () => end(reason), 30_000) };
   });
   const booted = wait(BOOT_MS, "sandbox did not start in time");
   return {
@@ -338,5 +339,5 @@ export function createScriptEngine({
     for (const id of [...activeScripts.keys()]) stopScript(id, "shutdown");
   }
 
-  return { runScript, stopScript, listScripts, readTraces, stopAll };
+  return { runScript, stopScript, listScripts, readTraces, stopAll, running: () => processes };
 }

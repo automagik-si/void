@@ -6,6 +6,7 @@ import path from "node:path";
 import { createWorld } from "../web/app/checks/world.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { compileFace, MAX_FACE, takeImports } from "./face-compile.mjs";
+import { hold } from "./held.mjs";
 import { createThings } from "./things.mjs";
 
 const face = (body) => `import { useThing, act } from "void";\nexport default function Face() { ${body} }`;
@@ -87,6 +88,13 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   assert.ok(Date.now() - began < 15_000, `reading hostile texts took ${Date.now() - began} ms`);
 }
 
+// A compile that waits for a processor is not one that takes too long.
+{
+  const face = compileFace("export default () => <p>tea</p>;");
+  hold(5000);
+  assert.equal((await face).error, undefined);
+}
+
 // ---- What a face may do ----
 {
   const events = [], did = [];
@@ -136,7 +144,9 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-thing-"));
   const events = [], world = createWorld(), canvas = createCanvas({ stateDir });
   let open = false;
-  const things = createThings({ kernelUrl: "http://world", fetch: world, canvas, watched: () => open, patience: 300, settle: 20, onEvent: (e) => events.push(e) });
+  let afterWrite = null;
+  const slow = async (...asked) => { const answer = await world(...asked); if (String(asked[0]).endsWith("/objects")) await afterWrite?.(); return answer; };
+  const things = createThings({ kernelUrl: "http://world", fetch: slow, canvas, watched: () => open, patience: 300, settle: 20, onEvent: (e) => events.push(e) });
   const tool = (op, params, by = "copilot-claude") => things.tool(op, params, by);
   const say = (body) => things.handleHttp(new Request("http://void/api/things/said", { method: "POST", body: JSON.stringify(body) }), new URL("http://void/api/things/said"));
   /** A page that answers for every thing it is told of, after drawing it. */
@@ -199,6 +209,14 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   assert.deepEqual([fixed.ok, fixed.drawn, (await tool("thing_get", { id: "tea" })).trouble], [true, true, undefined]);
   const silent = await tool("thing_put", { id: "tea", data: { minutes: 7 } });
   assert.match(silent.note, /has not said/);
+  // The page may be told of a thing, and have drawn it, before the write itself has answered.
+  afterWrite = async () => {
+    await things.handleHttp(new Request("http://void/api/things"), new URL("http://void/api/things"));
+    for (const e of events.splice(0)) for (const t of e.changed ?? []) await say({ id: t.id, face: t.face?.hash ?? "", version: t.version });
+  };
+  events.length = 0;
+  assert.equal((await tool("thing_put", { id: "tea", data: { minutes: 8 } })).drawn, true, "what the page said early was thrown away");
+  afterWrite = null;
   open = false;
 
   // A kind gives all its things one face. It counts as one an agent made: it shows no other thing and can only answer.

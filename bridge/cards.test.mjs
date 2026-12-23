@@ -4,12 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createWorld } from "../web/app/checks/world.mjs";
-import { cards, LEAVES_AFTER } from "../plugins/work-board/cards.mjs";
+import { cards } from "../plugins/work-board/cards.mjs";
 import { createCanvas } from "./canvas.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createThings } from "./things.mjs";
 
-const T0 = Date.parse("2026-01-05T10:00:00Z"), iso = (ms) => new Date(ms).toISOString(), MIN = 60_000;
+const T0 = Date.parse("2026-01-05T10:00:00Z"), iso = (ms) => new Date(ms).toISOString(), MIN = 60_000, LEAVES_AFTER = 10 * MIN;
 const agent = (id, title, more) => ({ id, title, state: "working", started_at: iso(T0), ended_at: null, last_at: iso(T0), report: null, recent: [], ...more });
 const done = (at, report) => ({ state: "done", ended_at: iso(at), report });
 
@@ -143,6 +143,16 @@ try {
   await void1.things.tool("thing_put", { id: "w2", data: { state: "now", done_at: null } }, "copilot");
   await void1.pass();
   assert.ok(at("w2"));
+
+  // The person chose that finished cards stay for longer.
+  await void1.things.tool("thing_put", { id: "settings", data: { finished_card_minutes: 30 } }, "copilot");
+  await void1.things.tool("thing_put", { id: "w2", data: { state: "done", done_at: iso(clock) } }, "copilot");
+  clock += 30 * MIN - 1;
+  await void1.pass();
+  assert.ok(at("w2"));
+  clock += 1;
+  await void1.pass();
+  assert.equal(at("w2"), null);
 
   console.log("ALL CARD TESTS PASSED");
 } finally {

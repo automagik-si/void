@@ -671,8 +671,6 @@
     phase = "select";
     preflightRes = null;
     publishChat();
-    document.body.classList.add("cruise-up");
-    document.body.classList.remove("copilot-strip-active");
     setHangarState({ mode: "select", selected: null, hovered: null, working: false });
 
     hitsEl.hidden = false;
@@ -704,7 +702,6 @@
     if (!spec) return;
     phase = "preflight";
     hitsEl.hidden = true;
-    document.body.classList.add("cruise-up", "copilot-strip-active");
     setHangarState({ mode: "hero", selected: spec.id, hovered: null });
 
     stripEl.innerHTML = `
@@ -980,7 +977,6 @@
     ensureMounts();
     hitsEl.hidden = true;
     stripEl.hidden = false;
-    document.body.classList.add("cruise-up", "copilot-strip-active");
 
     const msgs = Array.isArray(sess.messages) ? sess.messages : [];
     const connected = guest || sess.status === "connected" || msgs.length > 0;
@@ -1168,7 +1164,6 @@
   });
 
   function init() {
-    document.body.classList.add("cruise-up");
     boot();
     window.VoidCopilot = {
       get: () => session,

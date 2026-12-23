@@ -9,6 +9,7 @@
 //! - One object, and taking it out of the world (`GET /objects/<id>`, `POST /objects/remove`)
 //! - One ordered record of every committed change and who made it (`GET /events?since=<seq>&object=<id>&last=<n>`)
 //! - What things were over time (`GET /history?kind=<k>[,<k>]&object=<id>&since=<ms>&until=<ms>&step=<ms>&fields=<a,b>`), see `history.rs`
+//! - Forgetting what happened before a time, for good (`POST /history/forget { before: <ms> }`); the world stays as it is
 //! - Live Counterfactual Fork Engine (`POST /fork`)
 
 use crate::WorldKernel;
@@ -202,16 +203,15 @@ impl ServerState {
 
     /// Without a store, let go of the oldest events when they fill their share of memory.
     fn forget_oldest(&mut self, already_counted: u64) {
-        let size = |e: &WorldEvent| serde_json::to_string(e).map_or(0, |raw| raw.len());
         let new = self.kernel.events.iter().rev().take_while(|e| e.seq > already_counted);
-        self.events_size += new.map(size).sum::<usize>();
+        self.events_size += new.map(size_of_event).sum::<usize>();
         if self.events_size <= MAX_EVENTS_IN_MEMORY {
             return;
         }
         // Down to half, so that this happens seldom.
         let mut gone = 0;
         while self.events_size > MAX_EVENTS_IN_MEMORY / 2 && gone < self.kernel.events.len() {
-            self.events_size -= size(&self.kernel.events[gone]);
+            self.events_size -= size_of_event(&self.kernel.events[gone]);
             gone += 1;
         }
         self.kernel.events.drain(..gone);
@@ -232,6 +232,24 @@ impl ServerState {
         let found: Vec<_> = self.kernel.events.iter().filter(wanted).collect();
         let older = found.len().saturating_sub(last.unwrap_or(usize::MAX));
         Ok((found[older..].iter().map(|e| (*e).clone()).collect(), older > 0))
+    }
+
+    /// Take away the events written before `before` (ms). Gives how many went.
+    fn forget(&mut self, before: u64) -> std::io::Result<u64> {
+        if let Some(store) = &mut self.store {
+            return store.forget(before, &self.kernel, &self.federation, &self.ontology);
+        }
+        let events = &mut self.kernel.events;
+        let gone = events.iter().take_while(|e| e.occurred_at_ms < before).count();
+        self.events_size -= events[..gone].iter().map(size_of_event).sum::<usize>();
+        events.drain(..gone);
+        self.kernel.events_before += gone as u64;
+        Ok(gone as u64)
+    }
+
+    /// The first event that is still here, or the next one when there is none.
+    fn first_seq(&self) -> u64 {
+        self.store.as_ref().map_or(self.kernel.events_before + 1, Store::first)
     }
 
     /// See [`Store::history`].
@@ -270,6 +288,10 @@ impl ServerState {
     fn record(&mut self, actor: &str, kind: &str, object_id: Option<&str>, payload: serde_json::Value) {
         self.kernel.record_event(actor, kind, object_id, VisibilityScope::Public, payload);
     }
+}
+
+fn size_of_event(e: &WorldEvent) -> usize {
+    serde_json::to_string(e).map_or(0, |raw| raw.len())
 }
 
 /// What a request may change, as it was before.
@@ -1033,6 +1055,7 @@ fn route(
                     "events": events,
                     "more": more,
                     "head_seq": st.kernel.head_seq(),
+                    "first_seq": st.first_seq(),
                 })),
                 Err(e) => {
                     eprintln!("void-kernel could not read its log: {e}");
@@ -1072,6 +1095,30 @@ fn route(
                 Err(e) => {
                     eprintln!("void-kernel could not read its log: {e}");
                     write_json(stream, 500, "Internal Server Error", &serde_json::json!({ "ok": false, "error": "not_readable" }));
+                }
+            }
+        }
+        ("POST", "/history/forget") => {
+            let Some(actor) = st.signer(body_json, &["actor_id"], "owner") else {
+                refuse_unsigned(stream, "actor_id");
+                return;
+            };
+            if !st.kernel.live_effects_enabled {
+                write_json(stream, 403, "Forbidden", &serde_json::json!({ "ok": false, "error": "a practice world keeps its record" }));
+                return;
+            }
+            let Some(before) = body_json.get("before").and_then(|v| v.as_u64()).filter(|before| *before <= st.kernel.logical_clock_ms) else {
+                write_json(stream, 400, "Bad Request", &serde_json::json!({ "ok": false, "error": "before must be a time in ms that has passed" }));
+                return;
+            };
+            match st.forget(before) {
+                Ok(forgotten) => {
+                    log_line(&node_id, "WORLD", "\x1b[34m", "forget", &format!("events={forgotten} by={actor} ({}µs)", t0.elapsed().as_micros()));
+                    write_json(stream, 200, "OK", &serde_json::json!({ "ok": true, "forgotten": forgotten, "first_seq": st.first_seq() }));
+                }
+                Err(e) => {
+                    eprintln!("void-kernel could not forget: {e}");
+                    write_json(stream, 500, "Internal Server Error", &serde_json::json!({ "ok": false, "error": "not_saved" }));
                 }
             }
         }
@@ -1424,7 +1471,7 @@ mod tests {
         assert_eq!(w.get("/world")["objects"], json!([]));
         assert_eq!(w.get("/events")["head_seq"], head);
 
-        let bad_rule = json!({ "kind": "x", "registered_by": "maker", "schema": { "minimum": 1 } });
+        let bad_rule = json!({ "kind": "x", "registered_by": "maker", "schema": { "pattern": "x" } });
         assert_eq!(w.post("/ontology/define", bad_rule).0, 422);
     }
 
@@ -1803,6 +1850,136 @@ mod tests {
             assert_eq!(w.call("GET", "/history", Value::Null).0, 400);
             assert_eq!(w.call("GET", "/history?kind=run&since=-5", Value::Null).0, 400);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A live world on disk with six changes, one each second from 1000 ms on, and a kind before them.
+    fn six_seconds(dir: &std::path::Path) -> World {
+        let mut w = World::open(NodeConfig { state_dir: Some(dir.to_path_buf()), ..NodeConfig::default() });
+        w.0.kernel.logical_clock_ms = 500;
+        w = w.with_lamp();
+        for (i, id) in ["a", "b", "a", "gone", "b", "a"].iter().enumerate() {
+            w.0.kernel.logical_clock_ms = 1000 * (i as u64 + 1);
+            w.post("/objects", json!({ "id": id, "kind": "lamp", "actor_id": "x", "data": { "lit": i % 2 == 0 } }));
+        }
+        w
+    }
+    fn seqs(w: &mut World, target: &str) -> Vec<u64> {
+        w.get(target)["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn forgetting_takes_the_oldest_changes_and_leaves_the_world() {
+        let dir = temp_dir("forget");
+        let log = dir.join("void-kernel-log.jsonl");
+        let live = || NodeConfig { state_dir: Some(dir.clone()), ..NodeConfig::default() };
+        let mut w = six_seconds(&dir);
+        w.0.kernel.logical_clock_ms = 9000;
+        let world = saved_part(&w);
+        assert_eq!(w.post("/history/forget", json!({ "before": 500 })).1["forgotten"], 0);
+        assert_eq!(w.post("/history/forget", json!({ "before": 3000 })).1, json!({ "ok": true, "forgotten": 3, "first_seq": 4 }));
+        for round in 0..2 {
+            assert_eq!(saved_part(&w)["federation"], world["federation"]);
+            assert_eq!((&saved_part(&w)["kernel"]["objects"], &saved_part(&w)["ontology"]), (&world["kernel"]["objects"], &world["ontology"]), "{round}");
+            assert_eq!(seqs(&mut w, "/events"), [4, 5, 6, 7]);
+            assert_eq!(seqs(&mut w, "/events?since=2"), [4, 5, 6, 7]);
+            assert_eq!(seqs(&mut w, "/events?since=5"), [6, 7]);
+            assert_eq!(seqs(&mut w, "/events?last=2"), [6, 7]);
+            assert_eq!(seqs(&mut w, "/events?object=a"), [4, 7]);
+            assert_eq!((&w.get("/events")["head_seq"], &w.get("/events")["first_seq"]), (&json!(7), &json!(4)));
+            let past = w.get("/history?kind=lamp");
+            assert_eq!((past["points"].as_array().unwrap().len(), &past["from"]), (4, &json!(3000)));
+            assert_eq!(w.get("/history?object=b")["points"], json!([{ "id": "b", "at": 5000, "data": { "lit": true } }]));
+            drop(w);
+            w = World::open(live());
+        }
+        assert!(!std::fs::read_to_string(&log).unwrap().contains("ontology.defined"), "it is gone from the disk");
+
+        // All of it. The next change has the next number, and so after a restart.
+        w.0.kernel.logical_clock_ms = 9000;
+        assert_eq!(w.post("/history/forget", json!({ "before": 9000 })).1["forgotten"], 4);
+        assert_eq!(std::fs::read(&log).unwrap(), b"");
+        for seq in 8..11 {
+            assert_eq!(seqs(&mut w, &format!("/events?since={}", seq - 2)), if seq == 8 { vec![] } else { vec![seq - 1] });
+            w.0.kernel.logical_clock_ms = 9000 + seq;
+            assert_eq!(w.post("/objects", json!({ "id": "a", "actor_id": "x", "status": seq.to_string() })).0, 200);
+            assert_eq!(w.get("/events?last=1")["events"][0]["seq"], seq);
+            drop(w);
+            w = World::open(live());
+            assert_eq!(w.get("/objects/a")["object"]["version"], seq - 4);
+        }
+        assert_eq!(w.call("POST", "/history/forget", json!({ "before": u64::MAX })).0, 400, "not what is to come");
+        assert_eq!(w.call("POST", "/history/forget", json!({})).0, 400);
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // In memory only, and in a practice world, whose record is what a run is judged by.
+        let mut w = World::open(NodeConfig::default());
+        for at in [1000, 2000, 3000] {
+            w.0.kernel.logical_clock_ms = at;
+            w.post("/objects", json!({ "id": "a", "data": {} }));
+        }
+        assert_eq!(w.post("/history/forget", json!({ "before": 2500 })).1, json!({ "ok": true, "forgotten": 2, "first_seq": 3 }));
+        assert_eq!(seqs(&mut w, "/events"), [3]);
+        assert_eq!(World::open(practice(None)).post("/history/forget", json!({ "before": 1, "actor_id": "a" })).0, 403);
+    }
+
+    #[test]
+    fn forgetting_can_be_interrupted_anywhere() {
+        let dir = temp_dir("forget-crash");
+        let (log, file, next) = (dir.join("void-kernel-log.jsonl"), dir.join("void-kernel-world.json"), dir.join("void-kernel-log.next"));
+        let live = || NodeConfig { state_dir: Some(dir.clone()), ..NodeConfig::default() };
+        let mut w = six_seconds(&dir);
+        w.0.kernel.logical_clock_ms = 9000;
+        let world = saved_part(&w);
+        let (long, old) = (std::fs::read(&log).unwrap(), std::fs::read(&file).unwrap());
+        assert_eq!(w.post("/history/forget", json!({ "before": 3000 })).1["forgotten"], 3);
+        drop(w);
+        let (short, new) = (std::fs::read(&log).unwrap(), std::fs::read(&file).unwrap());
+        assert!(long.ends_with(&short) && short.len() < long.len());
+        let unfinished = |log: &[u8]| [log, &long[..40]].concat();
+
+        // Before the world is written, before the log is replaced, and after: with a change cut short, too.
+        for (log_raw, world_raw, first) in [(&long, &old, 1), (&long, &new, 1), (&short, &new, 4)] {
+            for (log_raw, half) in [(log_raw.clone(), &short[..9]), (unfinished(log_raw), &short[..])] {
+                std::fs::write(&log, log_raw).unwrap();
+                std::fs::write(&file, world_raw).unwrap();
+                std::fs::write(&next, half).unwrap();
+                let mut w = World::open(live());
+                assert_eq!(saved_part(&w)["kernel"]["objects"], world["kernel"]["objects"]);
+                assert_eq!(seqs(&mut w, "/events"), (first..8).collect::<Vec<_>>());
+                assert!(!next.exists(), "nothing is left of it");
+                // It goes on, and forgets now what it could not before.
+                w.0.kernel.logical_clock_ms = 9000;
+                assert_eq!(w.post("/objects", json!({ "id": "b", "actor_id": "x", "status": "off" })).0, 200);
+                assert_eq!(w.post("/history/forget", json!({ "before": 3000 })).1["forgotten"], 4 - first);
+                drop(w);
+                let mut w = World::open(live());
+                assert_eq!(seqs(&mut w, "/events"), [4, 5, 6, 7, 8]);
+                assert_eq!(w.get("/objects/b")["object"]["status"], "off");
+            }
+        }
+
+        // What is no interruption is still refused: a log that begins too late, or lost its end, or all of it.
+        let line = |n: usize| long.split_inclusive(|b| *b == b'\n').skip(n).collect::<Vec<_>>().concat();
+        for (log_raw, world_raw) in [(line(4), &new), (line(3), &old), (line(1), &old), (long[..long.len() - 9].to_vec(), &new), (short[..short.len() - 9].to_vec(), &new), (vec![], &new)] {
+            std::fs::write(&log, &log_raw).unwrap();
+            std::fs::write(&file, world_raw).unwrap();
+            assert!(ServerState::open(live()).is_err());
+            assert_eq!(std::fs::read(&log).unwrap(), log_raw, "and not touched");
+        }
+
+        // A disk that takes no new file: nothing is lost, nothing is forgotten, and the world goes on.
+        std::fs::write(&log, &long).unwrap();
+        std::fs::write(&file, &old).unwrap();
+        let mut w = World::open(live());
+        w.0.kernel.logical_clock_ms = 9000;
+        std::fs::create_dir(&next).unwrap();
+        assert_eq!(w.post("/history/forget", json!({ "before": 3000 })).0, 500);
+        assert_eq!(seqs(&mut w, "/events"), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(w.post("/objects", json!({ "id": "b", "actor_id": "x", "status": "off" })).0, 200);
+        drop(w);
+        assert_eq!(seqs(&mut World::open(live()), "/events"), [1, 2, 3, 4, 5, 6, 7, 8]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

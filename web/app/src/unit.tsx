@@ -21,7 +21,8 @@ import { Drawer, RoomTalk } from "./void-chat";
 type State = { tabs: Tabs; room: boolean | null; seen: Record<string, string>; failed: string };
 const KEPT = "void.tabs", DRAFT = "void.draft:";
 const saved = (): Partial<State> => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}"); } catch { return {}; } };
-let state: State = { tabs: { list: [], at: keyOf(CLAUDE) }, room: null, seen: {}, ...saved(), failed: "" };
+const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, room: null, seen: {}, failed: "" };
+let state: State = { ...FIRST, ...saved(), failed: "" };
 const watchers = new Set<() => void>();
 function set(next: Partial<State>) {
   state = { ...state, ...next };
@@ -99,6 +100,23 @@ window.VoidUnit = {
   },
 };
 watchRooms();
+
+/** What is kept in this browser tab belongs to whoever was signed in. Somebody else who signs in here starts with nothing. */
+const OF = "void.tabs.of";
+function mine() {
+  const me = window.VoidViewer?.()?.id;
+  if (!me) return;
+  try {
+    const before = sessionStorage.getItem(OF);
+    sessionStorage.setItem(OF, me);
+    if (!before || before === me) return;
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(DRAFT) || key === KEPT) sessionStorage.removeItem(key);
+  } catch { return; /* private window: nothing is kept */ }
+  state = FIRST;
+  location.reload();
+}
+addEventListener("matrix-viewer-ready", mine);
+mine();
 
 // ---- A press on a card ----
 const CONTROLS = "button, a, input, textarea, select, label, summary, video, audio, [role=button], [contenteditable], .lp-screen, .va-ask";
@@ -244,6 +262,14 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
 
   usePresses(find, agents);
   useShip();
+  // A link may name somebody to talk to (`?dm=`). It counts once.
+  useEffect(() => {
+    const url = new URL(location.href), who = rooms.actors.find((a) => a.id === url.searchParams.get("dm")), me = window.VoidViewer?.()?.id;
+    if (!who || !me) return;
+    url.searchParams.delete("dm");
+    history.replaceState(history.state, "", url);
+    if (who.id !== me) go({ to: "person", id: who.id, title: who.name });
+  }, [rooms.actors]);
   useEffect(() => { if (person) void readThread(threadWith(person)); }, [person]);
   useEffect(() => {
     const onPoof = (e: Event) => turn(withoutCard(state.tabs, (e as CustomEvent).detail.card, (key) => Boolean(key === state.tabs.at ? field()?.value : draftOf(key))));

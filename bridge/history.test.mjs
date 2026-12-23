@@ -9,6 +9,7 @@ import plugin, { createKeep } from "../plugins/history/plugin.mjs";
 import { createWorld } from "../web/app/checks/world.mjs";
 import { createCrew } from "./crew.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createForget, settingOf } from "./settings.mjs";
 import { createThings } from "./things.mjs";
 
 const freePort = () => new Promise((resolve) => {
@@ -42,14 +43,14 @@ transcript(agentFile("old", "a2"), [[-36 * HOUR, "Go.", { heard: true }], [-35 *
 transcript(path.join(project, "now.jsonl"), [[-HOUR, "Hello there.", { heard: true }], [-1000, "Fine.", { end: true }]]);
 transcript(agentFile("now", "b1"), [[-2000, "Go.", { heard: true }], [-1000, "I begin."]], { description: "Build it" });
 
-const world = createWorld();
+const world = createWorld(() => clock);
 const events = async (id) => (await (await world(`http://world/events${id ? `?object=${id}` : ""}`)).json()).events;
 const points = async (id) => (await events(id)).filter((e) => e.payload.object).map((e) => e.payload.object.data);
 
 /** Void as it starts: the same world and the same files on disk, everything else forgotten. */
 async function start() {
-  const things = createThings({ kernelUrl: "http://world", fetch: world });
-  const crew = createCrew({ session: () => sessions.at(-1).ended_at ? null : sessions.at(-1).id, sessions: () => sessions, claudeDir: home, now: () => clock });
+  const things = createThings({ kernelUrl: "http://world", fetch: world, now: () => clock });
+  const crew = createCrew({ session: () => sessions.at(-1).ended_at ? null : sessions.at(-1).id, sessions: () => sessions, claudeDir: home, setting: things.setting, now: () => clock });
   things.keepPrivate("run");
   await things.define({ kind: "run", ...plugin.kinds.run });
   const keep = createKeep({ now: () => clock });
@@ -110,6 +111,19 @@ try {
   assert.equal(await of(), (n += 1));
   assert.deepEqual((await points("run-b1")).at(-1).numbers, { Doors: "4" });
 
+  // ---- Unless the person chose other times ----
+  await v.things.put({ id: "settings", kind: "settings", data: { run_every_minutes: 1, quiet_after_minutes: 2 } });
+  clock += 61_000;
+  transcript(agentFile("now", "b1"), [[7 * 60_000, "More."]]);
+  await v.look();
+  assert.equal(await of(), (n += 1));
+  clock += 121_000;
+  await v.look();
+  assert.deepEqual([await of(), (await points("run-b1")).at(-1).state], [(n += 1), "quiet"]);
+  await v.things.remove("settings");
+  assert.deepEqual(["history_days", "quiet_after_minutes"].map(v.things.setting), [null, 5]);
+  assert.deepEqual([0, "7", 7.5, 40_000, 7].map((history_days) => settingOf({ history_days }, "history_days")), [null, null, null, null, 7]);
+
   // ---- Its task, and how far the results of that are ----
   await v.things.put({ id: "doors", kind: "task", data: { title: "Doors", state: "now", agent: "Build it", results: [{ text: "a", state: "shown" }, { text: "b", state: "open" }] } });
   await v.look();
@@ -118,12 +132,16 @@ try {
   head = (await events()).length;
   await v.look();
   assert.equal((await events()).length, head, "the same again is not written, in whatever order the world gives it back");
+  const said = { happy: false, at: stamp(9 * 60_000) };
+  await v.things.put({ id: "doors", kind: "task", data: { ...v.things.get("doors").data, verdicts: [{ ...said, words: "SECRETWORDS are missing" }] } });
+  await v.look();
+  assert.deepEqual((await points("run-b1")).at(-1).verdicts, [said], "that the person was happy or not, and never their words");
 
   // ---- It ends, and wakes up again: one run goes on ----
-  transcript(agentFile("now", "b1"), [[6 * 60_000 + 5, "All done here.", { end: true }]]);
+  transcript(agentFile("now", "b1"), [[10 * 60_000, "All done here.", { end: true }]]);
   await v.look();
   last = (await points("run-b1")).at(-1);
-  assert.deepEqual([last.state, last.ended_at, last.as_of], ["done", stamp(6 * 60_000 + 5), T0 + 6 * 60_000 + 5]);
+  assert.deepEqual([last.state, last.ended_at, last.as_of], ["done", stamp(10 * 60_000), T0 + 10 * 60_000]);
   await v.things.remove("run-b1"); // as after a day
   await v.things.put({ id: "doors", kind: "task", data: { ...v.things.get("doors").data, results: [{ text: "a", state: "shown" }, { text: "b", state: "shown" }] } });
   head = (await events()).length;
@@ -131,7 +149,7 @@ try {
   await v.look();
   assert.equal(v.things.get("run-b1"), null, "the crew still lists it, but it is over and in the record");
   clock += 2 * DAY;
-  transcript(agentFile("now", "b1"), [[2 * DAY + 7 * 60_000, "One more thing.", { heard: true }]]);
+  transcript(agentFile("now", "b1"), [[2 * DAY + 11 * 60_000, "One more thing.", { heard: true }]]);
   await v.look();
   const all = await points("run-b1");
   assert.deepEqual([all.at(-1).state, all.at(-1).ended_at, all.at(-1).started_at], ["working", undefined, stamp(-2000)]);
@@ -142,6 +160,36 @@ try {
   await v.look();
   last = (await points("run-now")).at(-1);
   assert.deepEqual([last.state, last.ended_at], ["done", sessions.at(-1).ended_at]);
+
+  // ---- The person wants no more than three days remembered ----
+  const forget = createForget({ now: () => clock }), kept = async () => (await events())[0]?.seq;
+  await forget(v);
+  assert.equal(await kept(), 1, "for ever, when nothing is said");
+  const allOf = v.things.list("run").length, before = (await events()).length;
+  await v.things.put({ id: "settings", kind: "settings", data: { history_days: 3 } });
+  const older = (await v.things.tool("history", { kind: "run" }, "the copilot")).points.filter((p) => p.at < clock - 3 * DAY).map((p) => p.id);
+  assert.equal(new Set(older).size, older.length, "a chart shows only how each stood three days ago, whatever was written later");
+  await forget(v);
+  assert.equal(await kept(), 1, "all of it was written in the last three days");
+  clock += 3 * DAY + 1;
+  await v.things.put({ id: "late", kind: "task", data: { title: "Late", state: "now" } });
+  await forget(v);
+  assert.deepEqual([await kept(), v.things.list("run").length], [before + 2, allOf], "what is older is gone, and the world stays as it is");
+  clock += 3 * DAY + 1;
+  await v.things.put({ id: "settings", kind: "settings", data: {} });
+  await forget(v);
+  assert.equal(await kept(), before + 2, "for ever again");
+  // Another Void that starts now takes nothing in that is older than what may be remembered.
+  const fresh = createWorld(() => clock), things = createThings({ kernelUrl: "http://world", fetch: fresh });
+  await things.define({ kind: "run", ...plugin.kinds.run });
+  await things.define({ kind: "settings" });
+  await things.put({ id: "settings", kind: "settings", data: { history_days: 1 } });
+  const crew = createCrew({ session: () => null, sessions: () => sessions, claudeDir: home, now: () => clock });
+  const read = [], looking = { copilot: async () => null, past: (skip) => crew.past(async (id, at) => { const no = await skip(id, at); if (!no) read.push(id); return no; }) };
+  const listed = { id: "z9", title: "Long over", state: "done", started_at: stamp(0), last_at: stamp(0), ended_at: stamp(0), active_ms: 1, tokens: 1, cost_usd: 1 };
+  await (await createKeep({ now: () => clock })({ things, crew: looking, agents: [listed] }))?.reading;
+  assert.deepEqual(read, [], "their files are not even opened");
+  assert.deepEqual(things.list("run"), []);
 
   // ---- A world that does not answer is asked again, and is not taken for one that knows nothing ----
   const dead = createThings({ kernelUrl: "http://world", fetch: async (address, o) => (String(address).includes("object=") ? new Response("", { status: 500 }) : world(address, o)) });
@@ -160,9 +208,14 @@ try {
   const kernelBin = process.env.VOID_KERNEL_BIN || path.join(import.meta.dirname, "../kernel/target/release/void-kernel");
   assert.ok(fs.existsSync(kernelBin), "build void-kernel first");
   const at = `127.0.0.1:${await freePort()}`, kernelUrl = `http://${at}`, T = Date.now();
-  const kernel = spawn(kernelBin, ["serve", "--bind", at], { stdio: "ignore" });
-  try {
+  const kernelDir = path.join(home, "kernel");
+  const wake = async () => {
+    const child = spawn(kernelBin, ["serve", "--bind", at, "--state-dir", kernelDir], { stdio: "ignore" });
     while (!(await fetch(`${kernelUrl}/health`).catch(() => null))) await Bun.sleep(20);
+    return child;
+  };
+  let kernel = await wake();
+  try {
     const real = createThings({ kernelUrl }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
     await real.define({ kind: "task", schema: { type: "object" } });
     await real.put({ id: "t1", kind: "task", data: { title: "T", state: "now", agent: "d1", results: [{ text: "x", state: "open" }, { text: "y", state: "shown" }] } });
@@ -177,6 +230,22 @@ try {
     assert.deepEqual(kept.filter((e) => e.payload.object?.kind === "run").map((e) => e.object_id).sort(), ["run-d1", "run-d1", "run-d2", "run-d2", "run-d3", "run-d3"], "a start and how it stands, once each");
     const { points: drawn } = await real.tool("history", { id: "run-d3", fields: ["state"] }, "the copilot");
     assert.deepEqual(drawn.map((p) => [T - p.at, p.data.state]), [[HOUR, "working"], [HOUR / 2, "done"]], "at the times it was so");
+
+    // All of it was ten days ago. The person wants a week: it goes by itself, and the world stays.
+    const stood = (await real.tool("thing_get", {}, "the copilot")).things.length, seq = kept.at(-1).seq;
+    const over = new Promise((done) => kernel.once("exit", done));
+    kernel.kill();
+    await over;
+    const log = path.join(kernelDir, "void-kernel-log.jsonl");
+    fs.writeFileSync(log, fs.readFileSync(log, "utf8").replace(/"occurred_at_ms":(\d+)/g, (_, ms) => `"occurred_at_ms":${ms - 10 * DAY}`));
+    kernel = await wake();
+    const firstSeq = async () => (await (await fetch(`${kernelUrl}/events?last=1`)).json()).first_seq;
+    assert.equal(await firstSeq(), 1);
+    await real.tool("thing_put", { id: "settings", data: { history_days: 7 } }, "the copilot");
+    for (let i = 0; i < 50 && (await firstSeq()) === 1; i++) await Bun.sleep(100);
+    assert.equal(await firstSeq(), seq + 1);
+    assert.equal((await real.tool("thing_get", {}, "the copilot")).things.length, stood);
+    assert.ok(!fs.readFileSync(log, "utf8").includes('"seq":1,'), "it is gone from the disk");
   } finally { kernel.kill(); }
   console.log("ALL HISTORY TESTS PASSED");
 } finally {

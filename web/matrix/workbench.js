@@ -216,7 +216,7 @@
     root.classList.toggle("stacked", p.mode === "stack");
 
     // Measured after the chat moved over: whatever it is really covering stays free.
-    const taken = [strip, body.classList.contains("field-open") ? null : document.getElementById("conv-popover")]
+    const taken = [strip]
       .filter((e) => e && !e.hidden).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
     const r = cut(p.panel, taken);
     Object.assign(root.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });

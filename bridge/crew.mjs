@@ -7,11 +7,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { GAP_CAP_MS } from "./estimate.mjs";
+import { settingOf } from "./settings.mjs";
 import PRICES from "./prices.json" with { type: "json" };
 
 const RECENT = 8; // ended agents still listed
 const DAY = 86_400_000;
-const QUIET = 5 * 60_000; // working, but nothing written for this long
 const AGAIN = 1000; // never read more often
 const TICK = 10_000; // another session, a new folder, an agent going quiet: nothing on disk says these
 const SOON = 2000; // while there is no folder to watch yet
@@ -382,8 +382,10 @@ export function createCrew({
   progress = () => null, // ({ id, title }) => { ready, of } of the results its tasks have, or null
   onEvent = () => {},
   colorsFile = null, // who has which colour, for after a restart
+  setting = (name) => settingOf(null, name),
   now = Date.now,
 }) {
+  const silent = (last) => now() - Date.parse(last) > setting("quiet_after_minutes") * 60_000;
   const root = path.join(claudeDir, "projects");
   let current = null; // { id, dir, watcher, records: Map(file name -> record) }
   let mine = null; // { id, file, record }: the copilot's own transcript
@@ -426,7 +428,7 @@ export function createCrew({
     const started_at = a.started_at || new Date(at).toISOString();
     const last_at = a.last_at || started_at;
     const end = a.end || (meta.finished && !a.reopened ? { state: "done", at: last_at } : null);
-    const state = end?.state || (now() - Date.parse(last_at) > QUIET ? "quiet" : "working");
+    const state = end?.state || (silent(last_at) ? "quiet" : "working");
     const one = {
       id, color: a.color, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at, active_ms: a.active,
@@ -449,7 +451,7 @@ export function createCrew({
   }
   /** A session of the copilot's, in the fields it shares with an agent. Its turns end all the time: only the session's end is one. */
   function sessionView(id, a, ended_at = null) {
-    const state = ended_at ? "done" : now() - Date.parse(a.last_at) > QUIET ? "quiet" : "working";
+    const state = ended_at ? "done" : silent(a.last_at) ? "quiet" : "working";
     return { id, who: "copilot", title: "Copilot", type: null, state, started_at: a.started_at, ended_at, last_at: a.last_at, active_ms: a.active, numbers: [...a.numbers.values()], ...spentBy(a.replies) };
   }
 

@@ -6,9 +6,10 @@
  * the compiling happens in a process of its own (this file, run) with an empty environment and a time limit.
  */
 import { createHash } from "node:crypto";
+import { limit } from "./cpu-limit.mjs";
 
 export const MAX_FACE = 128 * 1024; // bytes, as in the kernel
-const TIME_MS = 4000;
+const TIME_MS = 4000; // of processor time (cpu-limit.mjs)
 const AT_ONCE = 2;
 
 export const hashOf = (text) => createHash("sha256").update(text).digest("hex").slice(0, 32);
@@ -95,8 +96,9 @@ export async function compileFace(text) {
   if (running >= AT_ONCE) await new Promise((go) => waiting.push(go));
   running++;
   try {
-    const child = Bun.spawn([process.execPath, "run", "--no-install", import.meta.path], { stdin: new Blob([text]), stdout: "pipe", stderr: "ignore", cwd: "/", env: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, timeout: TIME_MS, killSignal: "SIGKILL" });
-    const out = await new Response(child.stdout).text();
+    const child = Bun.spawn([process.execPath, "run", "--no-install", import.meta.path], { stdin: new Blob([text]), stdout: "pipe", stderr: "ignore", cwd: "/", env: { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" } });
+    const stopLooking = limit(child.pid, TIME_MS, () => child.kill("SIGKILL"));
+    const out = await new Response(child.stdout).text().finally(stopLooking);
     await child.exited;
     if (child.signalCode) return { error: "The face took too long to compile." };
     return JSON.parse(out);

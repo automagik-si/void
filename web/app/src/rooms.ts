@@ -18,9 +18,12 @@ let talk: Talk = { title: `#${ROOM}`, actors: [], threads: new Map() };
 const watchers = new Set<() => void>();
 const set = (next: Partial<Talk>) => { talk = { ...talk, ...next }; watchers.forEach((f) => f()); };
 
-/** Adds what is new, in the order it was said. Words that came twice stay once, as they are now. */
+const RECEIPTS = ["pending", "queued", "unconfirmed", "delivered", "timeout", "failed", "replied"];
+const further = (a?: string, b?: string) => (RECEIPTS.indexOf(a ?? "") > RECEIPTS.indexOf(b ?? "") ? a : b);
+/** Adds what is new, in the order it was said. Words that came twice stay once, and old news takes no receipt back. */
 export function merge(had: Words[], came: Words[]): Words[] {
-  const all = new Map([...had, ...came].filter((m) => !isAside(m)).map((m) => [m.id, m]));
+  const all = new Map<string, Words>();
+  for (const m of [...had, ...came]) if (!isAside(m)) all.set(m.id, { ...m, delivery: further(all.get(m.id)?.delivery, m.delivery) });
   return [...all.values()].sort((a, b) => a.ts - b.ts).slice(-200);
 }
 /** How much others said after `read`. */

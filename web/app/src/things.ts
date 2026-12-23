@@ -37,7 +37,11 @@ const watchers = new Set<() => void>();
 export const watchThings = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
 export const thingOf = (id: string) => things.get(id) ?? null;
 
+// What Void tells while a list is on its way may be missing in that list: it is told again once the list is here.
+let loading = 0, meanwhile: Told[] = [];
+type Told = { changed: ThingData[]; removed: string[]; kinds?: Kind[]; live?: Record<string, unknown> };
 async function load() {
+  loading++;
   try {
     const d = await (await fetch("/api/things", { cache: "no-store" })).json();
     if (!d.ok) return;
@@ -45,10 +49,21 @@ async function load() {
     for (const t of d.things as ThingData[]) things.set(t.id, t);
     for (const k of d.kinds as Kind[]) kinds.set(k.kind, k);
     for (const [id, now] of Object.entries(d.live ?? {})) live.set(id, now);
+    meanwhile.forEach(hear);
     ready = true;
     changed();
     lookAgain(() => true);
-  } catch { /* the next connection reads it */ }
+  } catch { /* the next connection reads it */ } finally { if (!--loading) meanwhile = []; }
+}
+function hear(d: Told) {
+  for (const t of d.changed) {
+    // Written again: a face that failed with what was there before gets another try.
+    if (things.get(t.id)?.version !== t.version) for (const f of frames.values()) if (f.id === t.id && f.bad.size) { f.bad.clear(); f.said = ""; f.told = ""; f.face = null; }
+    things.set(t.id, t);
+  }
+  for (const id of d.removed) things.delete(id);
+  for (const k of d.kinds ?? []) kinds.set(k.kind, k);
+  for (const [id, now] of Object.entries(d.live ?? {})) if (now) live.set(id, now); else live.delete(id);
 }
 const changed = () => { watchers.forEach((f) => f()); frames.forEach((f) => { offerAll(f); void tell(f); }); };
 
@@ -350,15 +365,10 @@ function canvas(f: Drawn, m: Record<string, number> & { how: string; ctrl?: bool
 addEventListener("void-sse-event", (e) => {
   const d = (e as CustomEvent).detail;
   if (d?.type === "init") return void load();
-  if (d?.type !== "things" || !ready) return;
-  for (const t of d.changed as ThingData[]) {
-    // Written again: a face that failed with what was there before gets another try.
-    if (things.get(t.id)?.version !== t.version) for (const f of frames.values()) if (f.id === t.id && f.bad.size) { f.bad.clear(); f.said = ""; f.told = ""; f.face = null; }
-    things.set(t.id, t);
-  }
-  for (const id of d.removed as string[]) things.delete(id);
-  for (const k of (d.kinds ?? []) as Kind[]) kinds.set(k.kind, k);
-  for (const [id, now] of Object.entries(d.live ?? {})) if (now) live.set(id, now); else live.delete(id);
+  if (d?.type !== "things") return;
+  if (loading) meanwhile.push(d);
+  if (!ready) return;
+  hear(d);
   changed();
   lookAgain((q) => (d.changed as ThingData[]).some((t) => (q.id != null ? t.id === q.id : t.kind === q.kind)));
 });

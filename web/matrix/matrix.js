@@ -1,23 +1,16 @@
-// Rooms, conversations and live terminals.
+// Who is here, who is signed in, live terminals, and the server's line to this page. The chat is web/app/src/unit.tsx.
 const state = {
   room: "void",
   actors: new Map(),
   activity: new Map(),
-  messages: [],
-  connection: "loading",
-  activeConv: null,
   viewer: null,
   operator: null,
   theme: "day",
-  convSlider: false,
   pendingHmrReload: false,
   openTermHcId: null,
   termInstance: null,
   termFit: null,
   termWs: null,
-  recognition: null,
-  recording: false,
-  recStart: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -77,26 +70,11 @@ function setOperator(mode) {
   paintPortrait();
 }
 
-// Only the first viewer init may consume a deep link, after the actor roster loads.
-function linkedActor() {
-  const url = new URL(location.href);
-  const id = url.searchParams.get("dm");
-  if (url.searchParams.has("dm")) {
-    url.searchParams.delete("dm");
-    history.replaceState(history.state,"",url);
-  }
-  return id;
-}
-const initialDm = linkedActor();
-
 function loadViewer(viewer) {
   if (!viewer?.id) { location.replace("/matrix"); return; }
-  if (state.viewer && (state.viewer.id !== viewer.id || state.viewer.authenticated !== viewer.authenticated)) {
-    state.accountChanged = true;
-    $("composer-dock").querySelector(".send-notice").textContent = "The account changed. Save your draft and reload.";
-    return;
-  }
-  if (state.viewer) {
+  const before = state.viewer;
+  if (before && (before.id !== viewer.id || before.authenticated !== viewer.authenticated)) return reloadPage();
+  if (before) {
     state.viewer = viewer;
     setOperator(state.operator);
     return;
@@ -105,131 +83,11 @@ function loadViewer(viewer) {
   let mode;
   try { mode = sessionStorage.getItem("matrix.operator:"+viewerKey()); } catch {}
   setOperator(viewer.authenticated && mode === "assisted" ? mode : "self");
-  restoreSafeBuffer();
-  if (initialDm && state.actors.get(initialDm)?.kind === "agent") openRightSlider(initialDm);
   window.dispatchEvent(new Event("matrix-viewer-ready"));
-}
-
-function draftKey() {
-  return "void_matrix_draft_v1" + (viewerKey() === "owner" ? "" : ":"+viewerKey());
-}
-
-function saveSafeBuffer() {
-  if (!state.viewer) return;
-  try {
-    const inp = $("composer-input");
-    const payload = {
-      text: inp ? inp.value : "",
-      selStart: inp ? inp.selectionStart : 0,
-      selEnd: inp ? inp.selectionEnd : 0,
-      focused: inp ? document.activeElement === inp : false,
-      convSlider: state.convSlider,
-      activeConv: state.activeConv,
-      room: state.room,
-      ts: Date.now(),
-    };
-    sessionStorage.setItem(draftKey(), JSON.stringify(payload));
-    // Only the last location, never the operator or text, is shared with a new tab.
-    localStorage.setItem(draftKey(), JSON.stringify({...payload, text:"", focused:false}));
-  } catch {}
-}
-
-function restoreSafeBuffer() {
-  try {
-    const raw = sessionStorage.getItem(draftKey()) || localStorage.getItem(draftKey());
-    if (!raw) return;
-    const d = JSON.parse(raw);
-    if (d.room) state.room = d.room;
-    if (d.activeConv && [d.activeConv.a,d.activeConv.b].includes(viewerId())) state.activeConv = d.activeConv;
-    state.convSlider = Boolean(d.convSlider && state.activeConv);
-    const inp = $("composer-input");
-    if (inp && typeof d.text === "string" && d.text.length > 0) {
-      inp.value = d.text;
-      inp.dispatchEvent(new Event("input"));
-      if (d.focused) {
-        inp.focus();
-        try { inp.setSelectionRange(d.selStart ?? d.text.length, d.selEnd ?? d.text.length); } catch {}
-      }
-    }
-  } catch {}
-}
-
-// Preserve the active HMR buffer and keep other conversations' drafts in this tab.
-function changeDestination(room, conversation) {
-  const input = $("composer-input");
-  const key = (r, c, author) => "matrix.draft:" + JSON.stringify([r, c?.thread || null, viewerKey(),author]);
-  const before = key(state.room, state.activeConv,state.operator);
-  const after = key(room, conversation,state.operator);
-  if (before === after) return true;
-  const notice = $("composer-dock").querySelector(".send-notice");
-  if (input.readOnly || state.recording) {
-    if (state.recording) notice.textContent = "Stop recording before switching conversations.";
-    return false;
-  }
-  try {
-    if (input.value) sessionStorage.setItem(before, input.value);
-    else sessionStorage.removeItem(before);
-    // Unassigned drafts from before the first choice can be claimed only once.
-    const unassigned = key(room,conversation,null);
-    const legacy = "matrix.draft:" + JSON.stringify([room,conversation?.thread || null]);
-    const prior = viewerKey() === "owner" ? sessionStorage.getItem(legacy) : null;
-    const restored = sessionStorage.getItem(after) ?? sessionStorage.getItem(unassigned) ?? prior ?? "";
-    if (prior !== null) sessionStorage.removeItem(legacy);
-    sessionStorage.removeItem(unassigned);
-    sessionStorage.removeItem(after);
-    input.value = restored;
-  } catch {
-    notice.textContent = "Could not save your draft in this tab.";
-    return false;
-  }
-  if (room !== state.room && $("room-stream")) $("room-stream").textContent = "";
-  state.room = room;
-  state.activeConv = conversation;
-  notice.textContent = "";
-  input.dispatchEvent(new Event("input"));
-  $("mention-popup").hidden = true;
-  return true;
-}
-
-function directConversation(id) {
-  return {a:viewerId(), b:id, thread:"dm:" + [viewerId(), id].sort().join(":")};
-}
-
-function openRightSlider(actorId) {
-  const target = state.actors.get(actorId);
-  if (!state.viewer || !target || actorId === viewerId() || !changeDestination(state.room, directConversation(actorId))) return;
-  if (state.openTermHcId) closeHcTerminal();
-  state.convSlider = true;
-  refreshConversation();
-  const input = $("composer-input");
-  input.focus({preventScroll:true});
-  saveSafeBuffer();
-}
-
-function closeRightSlider() {
-  state.convSlider = false;
-  $("conv-popover").hidden = true;
-  document.body.classList.remove("slider-open");
-  saveSafeBuffer();
-  updateTargetChip();
-}
-
-function unfocusConversation() {
-  if (!changeDestination(state.room, null)) return;
-  closeRightSlider();
-  fetch("/api/matrix/unfocus", { method: "POST" }).catch(() => {});
-}
-
-function roomLabel() {
-  return "#" + state.room;
 }
 
 function presenceLabel(actor) {
   return actor.harness === "herdr-daily" ? actor.name + " · Daily" : actor.name;
-}
-
-function remoteSeat(actor) {
-  return Boolean(actor?.hc_id?.includes("/"));
 }
 
 const activityLabels = { blocked: "Needs your attention", error: "Error" };
@@ -254,210 +112,11 @@ let activityExpiry;
 function applyActivity(seats) {
   clearTimeout(activityExpiry);
   state.activity = new Map(seats.map(s => [s.id,s]));
-  updateConversationPopover();
   updateAttention();
   if (seats.length) activityExpiry = setTimeout(()=>applyActivity([]), 8000);
 }
 
-function updateTargetChip() {
-  const chip = $("target-chip");
-  const pid = getConversationPartnerId();
-  const partner = pid ? state.actors.get(pid) : null;
-
-  if (partner) {
-    chip.textContent = `@${partner.id} ×`;
-    chip.classList.add("dm");
-    chip.title = `DM · ${roomLabel()} · ${presenceLabel(partner)}`;
-    $("composer-input").placeholder = remoteSeat(partner)
-      ? "Matrix only"
-      : innerWidth <= 1120 ? "Message…" : `Message to ${presenceLabel(partner)}…`;
-  } else if (window.VoidCopilot?.get?.()) {
-    const c = window.VoidCopilot.get();
-    chip.textContent = c.name;
-    chip.title = `Copilot: ${c.name} (click to switch)`;
-    chip.classList.remove("dm");
-    $("composer-input").placeholder = `Talk to ${c.name}…`;
-  } else {
-    chip.textContent = roomLabel();
-    chip.title = "Room · " + roomLabel();
-    chip.classList.remove("dm");
-    $("composer-input").placeholder = `Write in ${roomLabel()} or mention an agent…`;
-  }
-}
-
-let streamTimeout;
-function showRoomNotice(text) {
-  const stream = $("room-stream");
-  stream.textContent = text;
-  clearTimeout(streamTimeout);
-  streamTimeout = setTimeout(() => { stream.textContent = ""; }, 24000);
-}
-
-function onSpeech(message) {
-  if (message.room !== state.room) return;
-  if (message.thread === "room:" + state.room) {
-    showRoomNotice((message.sender_name || message.sender_id) + " · " + message.text);
-  }
-}
-
-function refreshConversation() {
-  updateAttention();
-  updateConversationPopover();
-  updateTargetChip();
-}
-
-function getConversationPartnerId() {
-  if (!state.activeConv) return null;
-  return state.activeConv.a === viewerId() ? state.activeConv.b : state.activeConv.a;
-}
-
-const deliveryLabels = {
-  pending: "Message saved · sending to the session…",
-  queued: "Queued · a terminal draft may delay delivery. Please don’t resend.",
-  unconfirmed: "Delivery unconfirmed · check the session before resending.",
-  delivered: "Delivered to the session · the reply will appear here",
-  replied: "Replied in this conversation",
-  failed: "Terminal delivery failed",
-  timeout: "No reply yet",
-};
-
-// HTTP, reconnect snapshots and SSE can overlap. Never downgrade a receipt
-// or mistake an unrelated agent message for an explicit reply.
-const receiptOrder = ["pending","queued","unconfirmed","delivered","timeout","failed","replied"];
-function mergeReceipt(message, update) {
-  if (receiptOrder.indexOf(update.delivery)<0 ||
-      receiptOrder.indexOf(update.delivery)<receiptOrder.indexOf(message.delivery)) return;
-  message.delivery = update.delivery;
-  if (update.delivered_at) message.delivered_at = update.delivered_at;
-  if (update.reply_id) message.reply_id = update.reply_id;
-}
-
-function rememberMessage(message) {
-  const existing = state.messages.find(m => m.id === message.id);
-  if (existing) mergeReceipt(existing,message);
-  else {
-    state.messages.push(message);
-    if (state.messages.length>400) state.messages.shift();
-  }
-  if (message.reply_to) {
-    const parent = state.messages.find(m=>m.id===message.reply_to && m.room===message.room &&
-      m.thread===message.thread && m.target_agent===message.sender_id);
-    if (parent) mergeReceipt(parent,{delivery:"replied",reply_id:message.id});
-  }
-}
-
-let historyKey = "", checkingHistory = false;
-async function checkConversation() {
-  const thread = state.activeConv?.thread, room = state.room;
-  if (!thread || !state.convSlider || !state.viewer || state.accountChanged || checkingHistory) return;
-  checkingHistory = true;
-  try {
-    const params = new URLSearchParams({room,thread});
-    const res = await fetch("/api/matrix/world?"+params,{cache:"no-store",signal:AbortSignal.timeout(6000)});
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!state.convSlider || state.accountChanged || room!==state.room || thread!==state.activeConv?.thread) return;
-    for (const m of data.messages || []) {
-      if (m.room===room && m.thread===thread) rememberMessage(m);
-    }
-    state.messages.sort((a,b)=>a.ts-b.ts);
-    updateConversationPopover();
-  } catch { /* The event stream remains the primary transport. */ }
-  finally { checkingHistory = false; }
-}
-
-// Catch up after sleep or a missed delivery event. Reads only, never resends.
-addEventListener("visibilitychange",()=>{if (!document.hidden) { checkConversation(); showVersion(); }});
-setInterval(()=>{
-  if (document.hidden || !state.convSlider || !state.activeConv) return;
-  if (state.messages.some(m=>m.room===state.room && m.thread===state.activeConv.thread &&
-      ["pending","queued","unconfirmed","delivered","timeout"].includes(m.delivery) && Date.now()-m.ts<180000)) {
-    checkConversation();
-  }
-},5000);
-
-function updateConversationPopover() {
-  const pop = $("conv-popover");
-  const partnerId = getConversationPartnerId();
-  const partner = partnerId ? state.actors.get(partnerId) : null;
-  const activity = partner ? activityOf(partner) : "";
-  if (!partner || !state.convSlider) {
-    historyKey = "";
-    pop.hidden = true;
-    document.body.classList.remove("slider-open");
-    return;
-  }
-  pop.hidden = false;
-  document.body.classList.add("slider-open");
-
-  const title = presenceLabel(partner);
-  if ($("conv-title").textContent !== title) $("conv-title").textContent = title;
-  $("conv-title").dataset.activity = activity;
-  $("conv-dot").style.background = partner.color || "var(--gold)";
-  const remote = remoteSeat(partner);
-  const seat = !partner.hc_id ? "No terminal" : remote ? "Remote terminal" : "Local terminal · "+partner.hc_id;
-  $("conv-id").textContent = [roomLabel(), seat].join(" · ");
-  const expBtn = $("btn-expand-term");
-  expBtn.hidden = remote || !partner.hc_id;
-  expBtn.title = expBtn.hidden ? "" : `Open terminal (${partner.hc_id})`;
-  let notice = $("remote-seat-info");
-  if (!notice) {
-    notice = document.createElement("div");
-    notice.id = "remote-seat-info";
-    $("conv-feed").before(notice);
-  }
-  notice.hidden = !!partner.hc_id && !remote;
-  notice.textContent = remote
-    ? "Read messages in Matrix. They aren’t sent to the remote terminal."
-    : "Messages stay in Matrix. They aren’t sent to this terminal.";
-
-  const thread = state.activeConv.thread;
-  const selected = JSON.stringify([state.room,thread]);
-  if (selected !== historyKey && !checkingHistory) {
-    historyKey = selected;
-    checkConversation();
-  }
-  const msgs = state.messages.filter(m => m.room === state.room && m.thread === thread).slice(-50);
-  const feed = $("conv-feed");
-  feed.setAttribute("role", "log");
-  feed.setAttribute("aria-label", "Conversation");
-  const key = JSON.stringify([state.room, thread, state.connection, remote, msgs.map(m => [m.id, m.delivery, m.delivered_at])]);
-  if (feed.dataset.view === key) return;
-  // Keep a reader's place during receipt changes and incoming updates.
-  const follow = feed.dataset.thread !== selected || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 36;
-  const previousTop = feed.scrollTop;
-  feed.dataset.thread = selected;
-  feed.dataset.view = key;
-  feed.replaceChildren();
-  for (const m of msgs) {
-    const div = document.createElement("div");
-    div.className = m.sender_id === viewerId() ? "msg-you" : "msg-it";
-    const meta = document.createElement("div");
-    meta.className = "msg-meta";
-    const author = m.assisted_by ? m.assisted_by+" · assisted by "+m.sender_name : m.sender_name;
-    meta.textContent = [author, m.account_source === "local" ? "local" : m.account_source === "automagik" ? "Automagik ID" : "", m.time].filter(Boolean).join(" · ");
-    div.append(meta, m.text);
-    if (deliveryLabels[m.delivery]) {
-      const receipt = document.createElement("div");
-      receipt.className = "msg-receipt";
-      receipt.dataset.delivery = m.delivery;
-      receipt.textContent = remote && m.delivery === "failed" && m.target_agent === partner.id
-        ? "Saved in Matrix · no automatic delivery"
-        : (m.delivery === "timeout" && m.delivered_at ? "Delivered · " : "") + deliveryLabels[m.delivery];
-      div.append(receipt);
-    }
-    feed.appendChild(div);
-  }
-  if (state.connection !== "live" || !msgs.length) {
-    const hint = document.createElement("div");
-    hint.className = "chat-hint";
-    hint.textContent = state.connection === "loading" ? "Loading messages…"
-      : state.connection === "offline" ? "Connection lost · reconnecting…"
-      : `No recent messages with ${presenceLabel(partner)} in ${roomLabel()}.`;
-    feed.append(hint);
-  }
-  feed.scrollTop = follow ? feed.scrollHeight : previousTop;
-}
+addEventListener("visibilitychange", () => { if (!document.hidden) showVersion(); });
 
 // Live terminal
 
@@ -533,218 +192,6 @@ function closeHcTerminal(hide = true) {
   }
 }
 
-// Message composer, dictation and mentions
-
-function initComposer() {
-  const dock = $("composer-dock");
-  const input = $("composer-input");
-  const mentionPop = $("mention-popup");
-
-  function fitDraft() {
-    input.style.height = "44px";
-    input.style.height = Math.min(220, input.scrollHeight)+"px";
-  }
-
-  // Rotation or opening a DM can reflow an existing draft without an input event.
-  let draftWidth;
-  new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width;
-    if (width !== draftWidth && input.value) requestAnimationFrame(fitDraft);
-    draftWidth = width;
-  }).observe(input);
-
-  function syncComposerState() {
-    const empty = input.value.trim().length === 0;
-    if (empty) dock.setAttribute("data-empty", "");
-    else dock.removeAttribute("data-empty");
-    fitDraft();
-
-    // Show @mention picker when typing @...
-    const match = input.value.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
-    if (match) {
-      const q = match[1].toLowerCase();
-      const hits = Array.from(state.actors.values())
-        .filter((a) => a.id !== viewerId() && (a.id.includes(q) || a.name.toLowerCase().includes(q)));
-      if (hits.length) {
-        mentionPop.hidden = false;
-        mentionPop.innerHTML = hits.map((a, idx) => `
-          <button class="mention-item ${idx === 0 ? "sel" : ""}" data-id="${a.id}">
-            <span>@${a.id}</span>
-            <span class="mono-dim">${a.hc_id || a.kind}</span>
-          </button>
-        `).join("");
-        for (const btn of mentionPop.querySelectorAll(".mention-item")) {
-          btn.onclick = () => {
-            input.value = input.value.replace(/@[a-zA-Z0-9_-]*$/, `@${btn.dataset.id} `);
-            mentionPop.hidden = true;
-            syncComposerState();
-            input.focus();
-          };
-        }
-      } else {
-        mentionPop.hidden = true;
-      }
-    } else {
-      mentionPop.hidden = true;
-    }
-  }
-
-  input.addEventListener("focus", () => dock.setAttribute("data-engaged", ""));
-  input.addEventListener("blur", () => {
-    if (!input.value.trim()) dock.removeAttribute("data-engaged");
-    setTimeout(() => { mentionPop.hidden = true; }, 160);
-  });
-  input.addEventListener("input", () => {
-    syncComposerState();
-    saveSafeBuffer();
-  });
-  input.addEventListener("keyup", saveSafeBuffer);
-
-  const notice = document.createElement("div");
-  notice.className = "send-notice";
-  notice.setAttribute("role", "status");
-  dock.prepend(notice);
-  async function sendDraft() {
-    const text = input.value.trim();
-    if (!text || input.readOnly || state.accountChanged) return;
-    if (!state.viewer || !state.operator) {
-      notice.textContent = "Waiting for connection…";
-      return;
-    }
-    const room = state.room;
-    const dm = state.activeConv?.thread;
-    const hasMention = /(?:^|\s)@[a-zA-Z0-9_-]+/.test(text);
-    const thread = dm || (hasMention ? null : `room:${room}`);
-    input.readOnly = true;
-    $("btn-send").disabled = true;
-    notice.textContent = "Sending…";
-    try {
-      const response = await fetch("/api/matrix/say", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ room, thread, text, account_id:viewerId(), authenticated:state.viewer.authenticated, operator_mode:state.operator }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (response.status === 401) {
-        saveSafeBuffer();
-        location.replace("/matrix");
-        return;
-      }
-      if (response.status === 409) {
-        state.accountChanged = true;
-        notice.textContent = "The account or conversation changed. Your draft was saved. Reload the page.";
-        return;
-      }
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const ack = await response.json();
-      if (!ack.ok || !ack.message?.id) throw new Error("No receipt");
-      rememberMessage(ack.message);
-      if (input.value.trim() === text) input.value = "";
-      input.readOnly = false;
-      notice.textContent = "";
-      if (room === state.room && dm === state.activeConv?.thread && ack.active_conversation?.thread === ack.message.thread &&
-          ack.active_conversation && changeDestination(room, ack.active_conversation)) {
-        state.convSlider = true;
-      }
-      syncComposerState();
-      refreshConversation();
-      saveSafeBuffer();
-    } catch {
-      notice.textContent = "Send unconfirmed. Check the conversation before trying again.";
-      saveSafeBuffer();
-      return;
-    } finally {
-      input.readOnly = false;
-      $("btn-send").disabled = false;
-    }
-
-    // If an HMR update was safely deferred while typing, apply it smoothly now that the prompt sent!
-    if (state.pendingHmrReload) {
-      setTimeout(reloadPage, 220);
-    }
-  }
-
-  $("target-chip").addEventListener("click", () => {
-    if (state.activeConv) {
-      unfocusConversation();
-    } else {
-      input.focus();
-    }
-  });
-
-  input.addEventListener("keydown", (e) => {
-    if (e.isComposing) return;
-    if (e.key === "Escape" && state.activeConv) {
-      unfocusConversation();
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (e.repeat) return;
-      if (!mentionPop.hidden) {
-        const first = mentionPop.querySelector(".mention-item");
-        if (first) { first.click(); return; }
-      }
-      sendDraft();
-    }
-  });
-  $("btn-send").addEventListener("click", sendDraft);
-
-  // Voice dictation & Talk Mode (Web Speech API)
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let recTimer = null;
-
-  function stopVoice(autoSend = false) {
-    state.recording = false;
-    if (notice.textContent.startsWith("Stop recording")) notice.textContent = "";
-    clearInterval(recTimer);
-    dock.removeAttribute("data-rec");
-    $("rec-pill").hidden = true;
-    $("rec-meter").hidden = true;
-    try { state.recognition?.stop(); } catch {}
-    if (autoSend && input.value.trim()) sendDraft();
-  }
-
-  function startVoice(autoSendOnEnd = false) {
-    if (!SpeechRec) {
-      input.placeholder = "Voice requires Chromium SpeechRecognition — type here…";
-      input.focus();
-      return;
-    }
-    if (state.recording) { stopVoice(autoSendOnEnd); return; }
-    state.recording = true;
-    state.recStart = Date.now();
-    dock.setAttribute("data-rec", "");
-    dock.setAttribute("data-engaged", "");
-    $("rec-pill").hidden = false;
-    $("rec-meter").hidden = false;
-
-    recTimer = setInterval(() => {
-      const s = Math.floor((Date.now() - state.recStart) / 1000);
-      $("rec-time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    }, 250);
-
-    const rec = new SpeechRec();
-    rec.lang = navigator.language || "en-US";
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.onresult = (ev) => {
-      let transcript = "";
-      for (const r of ev.results) transcript += r[0].transcript;
-      input.value = transcript;
-      syncComposerState();
-    };
-    rec.onend = () => stopVoice(autoSendOnEnd);
-    rec.onerror = () => stopVoice(false);
-    state.recognition = rec;
-    rec.start();
-  }
-
-  $("btn-mic").addEventListener("click", () => startVoice(false));
-  $("btn-voice").addEventListener("click", () => startVoice(true));
-  $("btn-rec-stop").addEventListener("click", () => stopVoice(true));
-}
-
 // UI commands and live events
 
 function getUiClientId() {
@@ -774,18 +221,27 @@ function collectUiState() {
   });
   return {
     active_room: state.room,
-    active_dm: state.activeConv?.thread || null,
-    conv_slider: Boolean(state.convSlider && !$("conv-popover").hidden),
+    active_dm: openThread(),
+    conv_slider: Boolean(openThread()),
     operator: state.operator || null,
-    active_draft_len: ($("composer-input")?.value || "").length,
+    active_draft_len: ($("cs-input")?.value || "").length,
     viewport: { w: window.innerWidth, h: window.innerHeight },
     canvas: window.VoidField?.middle() || null, // where on the canvas the person is looking
     actors: actorPoses,
   };
 }
 
-function draftKeyFor(room, thread) {
-  return "matrix.draft:" + JSON.stringify([room, thread || null, viewerKey(), state.operator]);
+// An agent's orders about the chat reach only what the person writes to other people and agents here, not what they write to the copilot or its agents.
+const threadOf = (aim) => (aim?.to === "person" ? "dm:" + [viewerId(), aim.id].sort().join(":") : null);
+const openThread = () => threadOf(window.VoidUnit?.aim());
+/** With whoever the order names, or whoever the open tab is for. */
+function conversation({ actor_id, thread }) {
+  if (!window.VoidUnit) throw new Error("page_not_ready");
+  const wanted = thread || openThread();
+  const id = actor_id ? String(actor_id) : [...state.actors.keys()].find((one) => threadOf({ to: "person", id: one }) === wanted);
+  const actor = state.actors.get(id);
+  if (!actor || id === viewerId()) throw new Error(id ? `unknown_actor:${id}` : "say_who:actor_id");
+  return { to: "person", id, title: actor.name };
 }
 
 function handleUiCommand(cmd) {
@@ -804,43 +260,17 @@ function handleUiCommand(cmd) {
       depth.setEnabled(typeof p.enabled === "boolean" ? p.enabled : !depth.isEnabled());
       result = { spatial_25d: depth.isEnabled() };
     } else if (op === "open_dm") {
-      const actorId = String(p.actor_id || "");
-      if (!actorId || !state.actors.has(actorId)) throw new Error(`unknown_actor:${actorId}`);
-      openRightSlider(actorId);
-      result = { actor_id: actorId, thread: state.activeConv?.thread || null, draft: $("composer-input").value };
+      const aim = conversation(p);
+      window.VoidUnit.go(aim);
+      result = { actor_id: aim.id, thread: threadOf(aim), draft: window.VoidUnit.draft(aim) };
     } else if (op === "close_dm") {
-      closeRightSlider();
+      window.VoidUnit?.home();
       result = { conv_slider: false };
-    } else if (op === "set_draft") {
-      const targetRoom = p.room || state.room;
-      const actorId = p.actor_id ? String(p.actor_id) : null;
-      if (p.open_dm && actorId) {
-        if (!state.actors.has(actorId)) throw new Error(`unknown_actor:${actorId}`);
-        openRightSlider(actorId);
-      }
-      const targetThread = actorId ? directConversation(actorId).thread : (p.thread ?? (state.activeConv?.thread || null));
-      const text = String(p.text ?? "");
-      const isActive = state.room === targetRoom && (state.activeConv?.thread || null) === targetThread;
-      if (isActive) {
-        const inp = $("composer-input");
-        inp.value = text;
-        inp.dispatchEvent(new Event("input"));
-        saveSafeBuffer();
-      } else {
-        const k = draftKeyFor(targetRoom, targetThread);
-        if (text) sessionStorage.setItem(k, text);
-        else sessionStorage.removeItem(k);
-      }
-      result = { room: targetRoom, thread: targetThread, draft: text, unsent: true, active_in_composer: isActive };
-    } else if (op === "read_draft") {
-      const targetRoom = p.room || state.room;
-      const actorId = p.actor_id ? String(p.actor_id) : null;
-      const targetThread = actorId ? directConversation(actorId).thread : (p.thread ?? (state.activeConv?.thread || null));
-      const isActive = state.room === targetRoom && (state.activeConv?.thread || null) === targetThread;
-      const draft = isActive
-        ? ($("composer-input")?.value || "")
-        : (sessionStorage.getItem(draftKeyFor(targetRoom, targetThread)) || "");
-      result = { room: targetRoom, thread: targetThread, draft, unsent: true, active_in_composer: isActive };
+    } else if (op === "set_draft" || op === "read_draft") {
+      const aim = conversation(p);
+      if (p.open_dm) window.VoidUnit.go(aim);
+      const draft = window.VoidUnit.draft(aim, op === "set_draft" ? String(p.text ?? "") : undefined);
+      result = { room: state.room, thread: threadOf(aim), draft, unsent: true, active_in_composer: threadOf(aim) === openThread() };
     } else {
       throw new Error(`unsupported_ui_op:${op}`);
     }
@@ -877,10 +307,9 @@ function handleUiCommand(cmd) {
 }
 
 // A reload would take away what somebody is writing, here or to the copilot.
-const writing = () => ["composer-input", "cs-input"].some(id => $(id)?.value.trim()) || Boolean(window.VoidPurposes?.writing());
+const writing = () => Boolean($("cs-input")?.value.trim() || document.querySelector("#void-room input")?.value.trim()) || Boolean(window.VoidPurposes?.writing());
 
 function reloadPage() {
-  saveSafeBuffer();
   if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);
   location.reload();
 }
@@ -910,7 +339,6 @@ function connectMatrixSse() {
   const es = new EventSource(`/api/matrix/events?client_id=${encodeURIComponent(cid)}`);
   es.onopen = showVersion; // Also after a landing restarted the server.
   es.onerror = () => {
-    state.connection = "offline";
     applyActivity([]);
     if (es.readyState === EventSource.CLOSED) {
       fetch("/auth/session").then(r => {
@@ -930,7 +358,7 @@ function connectMatrixSse() {
     }
     if (data.type === "presence") {
       state.actors = new Map(data.actors.map(a => [a.id,a]));
-      refreshConversation();
+      updateAttention();
       return;
     }
     if (data.type === "ui_cmd") {
@@ -940,31 +368,16 @@ function connectMatrixSse() {
     if (data.type === "init") {
       state.actors.clear();
       for (const a of data.actors || []) state.actors.set(a.id, a);
-      historyKey = "";
-      state.messages = data.messages || [];
-      state.connection = "live";
       loadViewer(data.viewer);
-      refreshConversation();
+      updateAttention();
     } else if (data.type === "actor" && data.actor) {
       state.actors.set(data.actor.id, data.actor);
-      refreshConversation();
+      updateAttention();
     } else if (data.type === "activity") {
       applyActivity(data.seats);
-    } else if (data.type === "delivery") {
-      const message = state.messages.find(m => m.id === data.id);
-      if (message) {
-        mergeReceipt(message,data);
-        updateConversationPopover();
-      }
-    } else if (data.type === "message") {
-      if (data.actors) {
-        state.actors.clear();
-        for (const a of data.actors) state.actors.set(a.id, a);
-      }
-      if (data.message) rememberMessage(data.message);
-      // A different client or late reply must not retarget a draft.
-      refreshConversation();
-      if (data.message) onSpeech(data.message);
+    } else if (data.type === "message" && data.actors) {
+      state.actors = new Map(data.actors.map(a => [a.id,a]));
+      updateAttention();
     } else if (data.type === "hmr") {
       const badge = $("hmr-badge");
       if (data.cssOnly) {
@@ -975,7 +388,6 @@ function connectMatrixSse() {
       } else {
         // NEVER yank the page out from under a human mid-prompt! Defer until Enter or click!
         if (writing()) {
-          saveSafeBuffer();
           state.pendingHmrReload = true;
           badge.textContent = "UPDATE ↻";
           badge.classList.add("pending");
@@ -1002,14 +414,6 @@ function initControls() {
     if (state.pendingHmrReload) {
       reloadPage();
     }
-  });
-
-  // Right Slider controls (Terminal icon + Close)
-  $("btn-close-conv").addEventListener("click", () => closeRightSlider());
-  $("btn-expand-term").addEventListener("click", () => {
-    const pid = getConversationPartnerId();
-    const partner = pid ? state.actors.get(pid) : null;
-    if (partner?.hc_id && !remoteSeat(partner)) openHcTerminal(partner.hc_id, partner.name);
   });
 
   // Terminal controls
@@ -1100,7 +504,7 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
-function initConversationShortcuts() {
+function initShortcuts() {
   function isTypingContext(el) {
     if (!el) return false;
     const tag = el.tagName;
@@ -1110,32 +514,19 @@ function initConversationShortcuts() {
   }
 
   window.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || e.isComposing || $("profile-panel")?.matches?.(":popover-open") || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!isTypingContext(document.activeElement)) {
-      if (e.key === "Escape" && (state.convSlider || state.activeConv)) {
-        e.preventDefault();
-        unfocusConversation();
-        return;
-      }
-      if (e.key === "/" || e.key === "t") {
-        e.preventDefault();
-        $("composer-input").focus();
-        return;
-      }
-    } else if (e.key === "Escape" && document.activeElement === $("composer-input")) {
-      $("composer-input").blur();
-    }
+    if (e.defaultPrevented || e.isComposing || $("profile-panel")?.matches?.(":popover-open") || e.ctrlKey || e.metaKey || e.altKey || isTypingContext(document.activeElement) || e.key !== "/") return;
+    e.preventDefault();
+    $("cs-input")?.focus();
   });
 }
 
-initComposer();
 initControls();
-initConversationShortcuts();
+initShortcuts();
 connectMatrixSse();
 
 // Reattach a live terminal after reload.
 const reopenHc = sessionStorage.getItem("void_reopen_hc");
 if (reopenHc) {
   sessionStorage.removeItem("void_reopen_hc");
-  if (!initialDm) setTimeout(() => { if (!state.convSlider && !state.openTermHcId) openHcTerminal(reopenHc, reopenHc); }, 180);
+  setTimeout(() => { if (!state.openTermHcId) openHcTerminal(reopenHc, reopenHc); }, 180);
 }

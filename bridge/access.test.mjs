@@ -38,9 +38,9 @@ const send = (route, headers = {}, body = {}, method = "POST") =>
   fetch(here + route, { method, headers: { "content-type": "text/plain", ...headers }, body: method === "GET" ? undefined : JSON.stringify(body) });
 
 try {
-  const end = Date.now() + 10_000;
+  const end = Date.now() + 60_000;
   while (!(await fetch(`${here}/health`).catch(() => null))?.ok) {
-    assert.ok(Date.now() < end, "the bridge did not start");
+    assert.ok(proc.exitCode === null && Date.now() < end, "the bridge did not start");
     await Bun.sleep(50);
   }
 

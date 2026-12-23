@@ -23,7 +23,7 @@ const answer = (url) => {
   if (log) return json({ at: logs[log[1]].length, waiting: [], entries: url.searchParams.get("after") === "0" ? logs[log[1]].map((e, i) => ({ n: i + 1, at, ...e })) : [] });
   return { "/api/canvas": () => json({ cards }), "/api/things": () => json({ things, kinds: [], live: {} }), "/api/crew": () => json({ agents }) }[url.pathname]?.();
 };
-const { chrome, open, until, push, say, sent, close } = await openVoid({ answer, others: [{ id: "ben", name: "Ben", kind: "human" }, { id: "scout", name: "Scout", kind: "agent" }, { id: "copilot-claude", name: "Claude", kind: "agent" }], messages: [{ id: "a", from: "human", text: "How is it going?" }, { id: "b", from: "copilot", author: "Claude", text: "All is well." }] });
+const { chrome, open, until, push, say, sent, close, me } = await openVoid({ answer, others: [{ id: "ben", name: "Ben", kind: "human" }, { id: "scout", name: "Scout", kind: "agent" }, { id: "copilot-claude", name: "Claude", kind: "agent" }], messages: [{ id: "a", from: "human", text: "How is it going?" }, { id: "b", from: "copilot", author: "Claude", text: "All is well." }] });
 const { run, click, key, type } = chrome;
 const rest = async () => { await Bun.sleep(200); await until(() => run(`!document.querySelector("#copilot-strip").getAnimations().some((a) => a.effect.getTiming().duration === 180)`), "the end of the movement"); await Bun.sleep(120); };
 const look = () => run(`(() => { const box = document.querySelector("#copilot-strip"), r = box.getBoundingClientRect(), text = (s) => box.querySelector(s)?.innerText.trim() ?? null;
@@ -161,6 +161,37 @@ try {
   await key("Enter", "Enter", "\r"); await rest();
   same("and opens the panel, with the keyboard in it", [await run(`document.querySelector("#void-room").dataset.open !== undefined`), await run(`document.activeElement.closest("#void-room") !== null`), (await look()).draft], [true, true, ""]);
   await run(`document.querySelector(".rm-handle").click()`);
+
+  // ---- The large panel of an agent ----
+  await run(`dispatchEvent(new CustomEvent("void-look", { detail: { agent: "a2" } }))`);
+  await until(() => run(`Boolean(document.querySelector("dialog.cr-peek[open]"))`), "the panel");
+  await rest(); await shot("panel");
+  same("an agent's large panel has no field of its own", await run(`document.querySelectorAll("dialog.cr-peek :is(input, textarea)").length`), 0);
+  await run(`[...document.querySelectorAll("dialog.cr-peek button")].find((b) => b.innerText === "Talk to it")?.click()`);
+  await rest();
+  now = await look();
+  same("it leads to the agent's tab, ready to write in", [now.open, now.small, await run(`document.activeElement.id`), await run(`document.querySelector("dialog.cr-peek[open]") === null`)], ["Colours", false, "cs-input", true]);
+
+  // ---- Other ways in ----
+  await run(`document.activeElement.blur()`);
+  await click(700, 640); await rest();
+  await key("/", "Slash", "/"); await rest();
+  now = await look();
+  same("/ goes to the chat from anywhere", [now.small, await run(`document.activeElement.id`), now.draft], [false, "cs-input", ""]);
+  push({ type: "ui_cmd", cmd_id: "o1", op: "set_draft", params: { actor_id: "scout", text: "Shall we?", open_dm: true } });
+  await rest();
+  now = await look();
+  same("an agent may write a draft for them, in the one chat, unsent", [now.open, now.draft, sent.length], ["Scout", "Shall we?", 1]);
+  await open("?dm=ben");
+  await until(async () => (await look()).open === "Ben", "the link").catch(() => {});
+  same("a link that names somebody opens their tab, once", [(await look()).open, await run(`location.search`)], ["Ben", ""]);
+  same("there is only one place to write in", await run(`[...document.querySelectorAll("textarea, input")].filter((e) => e.type !== "file" && !e.closest("#cs-form, #void-room, dialog, [hidden]")).map((e) => e.id || e.className)`), []);
+  me.id = "eve"; me.name = "Eve";
+  await open();
+  await until(async () => (await look()).tabs.length === 0, "a clean chat").catch(() => {});
+  same("somebody else who signs in here finds no tabs and no words of the last one", [(await look()).tabs, await run(`Object.keys(sessionStorage).filter((k) => k.startsWith("void.draft:") && sessionStorage[k])`)], [[], []]);
+  me.id = "ada"; me.name = "Ada";
+  await open();
 
   // Every colour, day and night: words 4.5 to 1, the arrow in the send button 3 to 1.
   const thin = [];

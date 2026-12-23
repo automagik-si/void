@@ -26,6 +26,7 @@ await new Promise((up) => udp.bind(0, "127.0.0.1", up));
 const OUT = `127.0.0.1:${tcp.address().port}`, STUN = `stun:127.0.0.1:${udp.address().port}`;
 
 // ---- A small Void: the real server part, a world in memory ----
+let slow = null; // a promise: the list of things is read at once and answered only then
 const listeners = new Set(), looks = [], done = [], said = []; // said: what the page told Void of the faces it drew
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: (e) => listeners.forEach((f) => f(e)) });
 const built = await Bun.build({ entrypoints: [path.join(HERE, "page.tsx")], target: "browser", define: { "process.env.NODE_ENV": '"production"' } });
@@ -47,7 +48,11 @@ const server = Bun.serve({
     }
     if (url.pathname === "/api/things/history") looks.push(url.search);
     if (url.pathname === "/api/things/said") said.push(await req.clone().json());
-    return (await things.handleHttp(req, url)) ?? new Response("no", { status: 404 });
+    const answer = (await things.handleHttp(req, url)) ?? new Response("no", { status: 404 });
+    if (!slow || url.pathname !== "/api/things") return answer;
+    const read = await answer.text();
+    await slow;
+    return new Response(read, answer);
   },
 });
 
@@ -111,6 +116,26 @@ try {
     await check("a change reaches it, and its state stays", t.includes("renamed v2") && t.includes("pressed 1"), t);
     const heights = JSON.parse(await chrome.run(`JSON.stringify([...document.querySelectorAll("iframe")].map((f) => f.offsetHeight))`));
     await check("a frame is as tall as its face", heights.every((h) => h > 40 && h < 600), heights);
+  });
+
+  await part("late list", async () => {
+    // The page asks for all things. What happens before that answer comes is not in it.
+    const face_ = face(`const { me, live } = useThing(); return <p>slow {me.data.title} {live.doing}</p>;`);
+    await put(face_, { id: "slow", title: "before" });
+    let go;
+    slow = new Promise((done) => { go = done; });
+    const had = new Set(listeners);
+    await chrome.go("about:blank");
+    await chrome.go(`${server.url}?things=slow`);
+    await until(() => [...listeners].some((l) => !had.has(l)), Boolean);
+    await later(500); // both times it asks are under way
+    await things.put({ id: "slow", data: { ...things.get("slow").data, title: "after" } });
+    things.setLive("slow", { doing: "at work" });
+    await later(300);
+    slow = null;
+    go();
+    t = await says("slow after at work");
+    await check("what happens while the page still reads its things is not lost", t.includes("slow after at work"), t);
   });
 
   await part("deep", async () => {

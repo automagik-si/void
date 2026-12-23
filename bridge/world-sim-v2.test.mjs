@@ -7,8 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createScriptEngine } from "./world-script.mjs";
+import { hold } from "./held.mjs";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-v02-test-"));
+// What is waited for happens by itself; how soon depends on how busy the computer is.
+async function until(check, what) {
+  for (const end = Date.now() + 60_000; !check(); await Bun.sleep(10)) assert.ok(Date.now() < end, what);
+}
 
 try {
   const flights = [];
@@ -65,9 +70,13 @@ try {
   for (const r of stuck) assert.match(r.error, /timed out/);
   assert.ok(longestGap < 1000, `the bridge stood still for ${longestGap} ms`);
   assert.equal((await attack("return 2 + 2")).result, 4, "the engine still works afterwards");
+  // A script is not cut off for waiting: not for a processor, and not for the bridge's answer
+  const waiting = createScriptEngine({ stateDir: tmpDir, getWorldState: () => { hold(2500); return "seen"; } });
+  const late = await waiting.runScript({ code: "const seen = world.sense(); for (let i = 0; i < 1e5; i++); return seen" });
+  assert.deepEqual([late.result, late.error], ["seen", undefined]);
   // At most 16 at once, and each one that ends makes room again
   for (let round = 0; round < 2; round++) {
-    await new Promise((r) => setTimeout(r, 500)); // the last ones are gone
+    await until(() => !engine.running(), "the last ones did not end");
     const many = await Promise.all(Array.from({ length: 20 }, (_, i) => attack(i % 3 ? "return world.sense()" : "world.on('tick', () => {}); throw new Error('x')")));
     assert.equal(many.filter((r) => r.status === 429).length, 4);
   }
@@ -91,7 +100,7 @@ try {
   const reactive = await engine.runScript({
     author: "builder-1",
     intent: "wingman follow owner",
-    ttl_ms: 5000,
+    ttl_ms: 120_000, // it must still be there after the waits below
     code: `
       world.on("tick", (n) => {
         world.follow("owner", { dx: 120, dy: -20, status: "wingman tick " + n });
@@ -102,12 +111,11 @@ try {
   assert.equal(reactive.ok, true);
   assert.equal(reactive.reactive, true);
   assert.equal(engine.listScripts().length, 1);
-  await new Promise((r) => setTimeout(r, 450));
-  assert.ok(flights.length >= 2, "reactive tick must have executed world.follow()");
-  assert.equal(flights.at(-1).status, "wingman tick 1");
+  await until(() => flights.length >= 2, "reactive tick must have executed world.follow()");
+  assert.equal(flights[1].status, "wingman tick 1");
   await engine.runScript({ author: "builder-1", code: "world.on('tick', () => { for (;;) {} }, { interval_ms: 350 })" });
   assert.equal(engine.listScripts().length, 2);
-  await new Promise((r) => setTimeout(r, 550));
+  await until(() => engine.listScripts().length < 2, "a tick that never ends was not stopped");
   assert.equal(engine.listScripts().length, 1, "a tick that never ends stops its own script only");
   const stopped = engine.stopScript(reactive.script_id);
   assert.equal(stopped.ok, true);
