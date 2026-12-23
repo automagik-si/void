@@ -97,7 +97,7 @@ body.ship-away .dk-claw.left { transform: translateX(-7px); } body.ship-away .dk
 body.ship-away .dk-tube { animation-duration: .5s; }
 
 .dk-ship { position: absolute; left: 37px; top: 40px; width: 86px; height: 72px; padding: 0; border: 0; border-radius: 40px; background: none; cursor: help; }
-body.ship-flat .dk-ship { background: var(--picture) center / contain no-repeat; }
+body.ship-flat .dk-ship::after { content: ""; position: absolute; inset: 18px 24px; border-radius: 14px; background: var(--ship); } /* no 3D: its colour stands in */
 #ship-body { position: fixed; z-index: 65; left: 0; top: 0; width: 190px; height: 190px; pointer-events: none; opacity: 0; filter: drop-shadow(0 7px 9px #23102026); }
 .dk-sat {
   position: absolute; width: 24px; height: 24px; padding: 0; translate: -50% -50%; display: grid; place-items: center; cursor: help;

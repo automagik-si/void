@@ -93,6 +93,9 @@ html, body {
   color: var(--text);
 }
 
+/* A pet's address has no file behind it: nothing shows until portrait.js has drawn it. */
+img[src^="/matrix/ships/"] { visibility:hidden; }
+
 /* Direct messages */
 .conv-popover {
   position: absolute;

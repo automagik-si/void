@@ -1,5 +1,7 @@
+// The pets in the sky: the ones to choose from, and the ones of whoever is flying.
 import * as T from "three";
 import { lightFleet, buildShip } from "./ships.js";
+import { dressPictures } from "./portrait.js";
 
 const canvas = document.getElementById("fleet");
 const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -13,10 +15,10 @@ const ships = new Map();
 const hangarShips = new Map(); // 4 selectable ships cruising in formation during onboarding
 
 const HANGAR_LAYOUT = [
-  { id: "alex",        profile: "human",  role: "captain",  slotX: -0.27, slotY:  0.07, phase: 0.0, color: "#24D7B2" },
-  { id: "antigravity", profile: "violet", role: "research", slotX: -0.09, slotY:  0.14, phase: 1.4, color: "#AC8AFF" },
-  { id: "claude",      profile: "claude", role: "builder",  slotX:  0.09, slotY:  0.14, phase: 2.8, color: "#FF8754" },
-  { id: "codex",       profile: "codex",  role: "infra",    slotX:  0.27, slotY:  0.07, phase: 4.2, color: "#438EFF" },
+  { id: "alex",        profile: "human",   slotX: -0.27, slotY:  0.07, phase: 0.0, color: "#24D7B2" },
+  { id: "antigravity", profile: "violet", slotX: -0.09, slotY:  0.14, phase: 1.4, color: "#AC8AFF" },
+  { id: "claude",      profile: "claude",  slotX:  0.09, slotY:  0.14, phase: 2.8, color: "#FF8754" },
+  { id: "codex",       profile: "codex",     slotX:  0.27, slotY:  0.07, phase: 4.2, color: "#438EFF" },
 ];
 
 // Shared state driven by copilot.js: { mode: "select" | "hero" | "off", hovered: id|null, selected: id|null, working: boolean }
@@ -48,7 +50,7 @@ canvas.addEventListener("webglcontextrestored", () => document.body.classList.ad
 function ensureHangarShips() {
   for (const spec of HANGAR_LAYOUT) {
     if (!hangarShips.has(spec.id)) {
-      const built = buildShip(spec.profile, spec.role);
+      const built = buildShip(spec.profile);
       scene.add(built.model);
       hangarShips.set(spec.id, { ...built, spec });
       hangar.anim.set(spec.id, {
@@ -149,19 +151,15 @@ function draw(items, cam) {
   }
 
   for (const [id, ship] of ships) {
-    const el = items.get(id)?.el;
-    const wantKey = el ? `${el.dataset.profile}:${el.dataset.role || "builder"}` : null;
-    if (wantKey !== ship.key) {
+    if (items.get(id)?.el.dataset.profile !== ship.key) {
       scene.remove(ship.model);
       ships.delete(id);
     }
   }
   for (const [id, rp] of items) {
-    const profile = rp.el.dataset.profile;
-    const role = rp.el.dataset.role || "builder";
-    const key = `${profile}:${role}`;
+    const key = rp.el.dataset.profile;
     if (!ships.has(id)) {
-      const ship = buildShip(profile, role);
+      const ship = buildShip(key);
       scene.add(ship.model);
       ships.set(id, { ...ship, key });
     }
@@ -190,3 +188,4 @@ window.VoidFleet = {
   },
 };
 document.body.classList.add("has-fleet");
+dressPictures(document.body);

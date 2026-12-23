@@ -22,8 +22,6 @@ These rules win over the verdict in a row.
 - Stations, offices, world artifacts and world forks in the bridge and the page, whatever the row says.
 - The federation routes of the bridge and `web/matrix/federation-layer.*`.
 - On the page: flying ships, WASD, offices, the metal, fork and squad panels, and the `VoidPetStudio` hooks.
-- Last, once every copilot has its own pet: `clay.js`, the old hulls in `ships.js`, `fleet.js` and `ships/*.png`.
-
 ## The audit
 
 | Verdict | Findings | Lines reviewed | Meaning |

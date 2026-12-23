@@ -11,7 +11,7 @@
       radial-gradient(ellipse at 80% 18%,#f6ebff,transparent 54%),#fffdfb;
     font:16px/1.5 "DM Sans",sans-serif; }
   main { padding:20px; max-width:320px; }
-  img { width:175px; filter:drop-shadow(0 17px 16px #4b408b24); }
+  img { width:175px; height:175px; filter:drop-shadow(0 17px 16px #4b408b24); }
   h1 { font:500 58px Georgia,serif; letter-spacing:-3px; margin:12px 0 28px; }
   a { display:block; border-radius:30px; background:#372d49; color:white; padding:15px 27px;
     text-decoration:none; font-weight:600; box-shadow:0 10px 25px #372d4921; }
@@ -21,10 +21,17 @@
 </head>
 <body>
 <main>
-  <img src="/matrix/ships/human.png" alt="">
+  <img id="pet" alt="">
   <h1>Void</h1>
   <a href="/auth/oidc/start?return_to=matrix">Entrar com Automagik ID</a>
   <p>Use seu perfil para entrar na frota.</p>
 </main>
+<script type="importmap">
+  {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+  import { portrait } from "/matrix/portrait.js";
+  document.getElementById("pet").src = portrait("human");
+</script>
 </body>
 </html>

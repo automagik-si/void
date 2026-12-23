@@ -1,12 +1,10 @@
-// Loaded before both Matrix and the XR module. Dimensions are in design pixels.
+// What the page knows about each actor before anything is drawn: its colour, role, activity, posture and place.
+// Loaded before matrix.js and spatial-25d.js. Dimensions are in design pixels. The pets themselves are in pets.js.
 window.VoidClay = (() => {
+  // The colour of each profile's pet (a test holds them to pets.js).
   const profiles = {
-    codex: { color: "#438EFF", trim: "#2446B5", light: "#65E9FF" },
-    claude: { color: "#D97757", trim: "#B9593B", light: "#FFC98F" },
-    human: { color: "#24D7B2", trim: "#047980", light: "#95FFF3" },
-    gold: { color: "#F5BD4C", trim: "#A15C33", light: "#FFF1B7" },
-    violet: { color: "#AC8AFF", trim: "#6746C1", light: "#F0AEFC" },
-    rose: { color: "#FC94BD", trim: "#BD477A", light: "#FFC5F0" },
+    codex: { color: "#438EFF" }, claude: { color: "#D97757" }, human: { color: "#24D7B2" },
+    gold: { color: "#F5BD4C" }, violet: { color: "#AC8AFF" }, rose: { color: "#FC94BD" },
   };
   const labels = {
     working: "Trabalhando", idle: "Livre", done: "Livre", blocked: "Precisa de você",
@@ -17,8 +15,7 @@ window.VoidClay = (() => {
     ["codex", "claude"].includes(actor.pet) ? actor.pet :
     actor.pet === "antigravity" ? "violet" : actor.pet?.includes("owl") ? "gold" : "rose";
 
-  // Visual purpose taxonomy — gives every ship an unmistakable 3D dorsal module,
-  // class scale, and crisp 1-glyph role badge independent of which CLI/harness it runs on.
+  // What an actor is for, whatever program runs it: a size and a one-glyph badge.
   const roles = {
     captain:     { key: "captain",     glyph: "✦", tag: "Captain",  scale: 1.14 },
     mentor:      { key: "mentor",      glyph: "♛", tag: "Mentor",   scale: 1.16 },

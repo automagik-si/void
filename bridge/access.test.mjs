@@ -56,7 +56,7 @@ try {
   for (const route of routes) {
     for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, {}, {}, method)).status, 401, `${method} ${route}`);
   }
-  for (const [route, status] of [["/health", 200], ["/signin", 200], ["/ds/fonts.css", 200], ["/matrix/ships/human.png", 200]]) {
+  for (const [route, status] of [["/health", 200], ["/signin", 200], ["/ds/fonts.css", 200], ["/matrix/pets.js", 200]]) {
     assert.equal((await send(route, {}, {}, "GET")).status, status, route);
   }
   for (const route of ["/matrix", "/messenger"]) {

@@ -200,19 +200,18 @@
     camera.position.z = 400;
     art = { renderer, scene, camera, build: ships.buildShip, ship: null, key: "" };
     dress();
-  }).catch(() => { document.body.classList.add("ship-flat"); }); // no 3D here: the picture of the ship stands in
+  }).catch(() => { document.body.classList.add("ship-flat"); }); // no 3D here: a patch of its colour stands in
 
   function dress() {
     const s = session();
     if (!s) return;
     dock.setAttribute("aria-label", `${s.name}'s ship`);
     shipButton.setAttribute("aria-label", `${s.name}: everything about this session`);
-    shipButton.style.setProperty("--picture", `url(/matrix/ships/${{ alex: "human", antigravity: "violet" }[s.id] || s.id}.png)`);
     document.documentElement.style.setProperty("--ship", s.id === "claude" ? "#D97757" : /^#[0-9a-f]{3,8}$/i.test(s.color || "") ? s.color : "#8a8f9e");
-    const key = `${s.profile}:${s.role}`;
+    const key = s.profile || s.id;
     if (!art || art.key === key) return;
     if (art.ship) art.scene.remove(art.ship.model);
-    art.ship = art.build(s.profile || s.id, s.role || "builder");
+    art.ship = art.build(s.profile || s.id);
     art.ship.model.scale.setScalar(SCALE);
     art.scene.add(art.ship.model);
     art.key = key;

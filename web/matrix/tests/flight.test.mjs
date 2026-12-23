@@ -8,7 +8,7 @@ const load = (file,env) => runInNewContext(readFileSync(new URL(file,import.meta
 function simulation() {
   const home = {id:"studio",x:20,y:-182,members:[{card:{id:"resident",home_pos:[20,0]}}]};
   const window = {VoidPlaces:{current:new Map([[home.id,home]])}};
-  load("../clay.js",{window,matchMedia:()=>({matches:false})});
+  load("../actors.js",{window,matchMedia:()=>({matches:false})});
   return window.VoidClay;
 }
 

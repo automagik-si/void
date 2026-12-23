@@ -56,7 +56,7 @@ function page(query = "") {
     },
   };
   env.window = env;
-  runInNewContext(read("clay.js") + "\n" + read("matrix.js"), env);
+  runInNewContext(read("actors.js") + "\n" + read("matrix.js"), env);
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
   return { get, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };
