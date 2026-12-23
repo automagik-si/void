@@ -53,7 +53,7 @@ export function RoomTalk({ words, quiet, known = [] }: { words: Words[]; quiet: 
 }
 
 /** Until when the person has read, kept in this browser. Somebody who opens Void for the first time has nothing to catch up on. */
-function useRead(words: Words[], reading: boolean) {
+export function useRead(words: Words[], reading: boolean) {
   const me = window.VoidViewer?.()?.id;
   const key = `void.room.read:${me ?? ""}`;
   const [read, setRead] = useState<number | null>(null);
@@ -67,9 +67,9 @@ function useRead(words: Words[], reading: boolean) {
   return read === null || reading ? 0 : newSince(words, read, me);
 }
 
-const NAME = "Void chat";
-type Room = { words: Words[]; open: boolean; who: Here[]; calls: Here[]; known: Here[] };
-/** `who` is here, `calls` can be called, and `known` are all whose names mean somebody. */
+export const NAME = "Void chat";
+type Room = { words: Words[]; open: boolean; who: Here[]; calls: Here[]; known: Here[]; places?: React.ReactNode };
+/** `who` is here, `calls` can be called, and `known` are all whose names mean somebody. `places`: on a phone, the row of all places of the chat, in place of the heading. */
 export function Drawer(room: Room) {
   const { words, open, who, known } = room;
   const fresh = useRead(words, open), online = who.filter((w) => w.here).length, phone = Boolean(useSmall());
@@ -92,11 +92,12 @@ export function Drawer(room: Room) {
 
 const DRAFT = "void.draft:room";
 const kept = () => { try { return sessionStorage.getItem(DRAFT) ?? ""; } catch { return ""; } };
-function Panel({ words, open, who, calls, known }: Room) {
+function Panel({ words, open, who, calls, known, places }: Room) {
   const stick = useStick(words.filter((m) => m.sender_id === window.VoidViewer?.()?.id).length);
   const [text, setText] = useState(kept);
   const [failed, setFailed] = useState("");
-  const input = useRef<HTMLInputElement>(null), [field, setField] = useState<HTMLInputElement | null>(null);
+  const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null), [field, setField] = useState<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const form = useRef<HTMLFormElement>(null), small = useSmall() > 0, Field = small ? "textarea" : "input"; // on a phone it grows with a long message (small.css), and Enter sends as ever
   useLayoutEffect(() => setField(input.current));
   const before = useRef(open);
   useEffect(() => {
@@ -111,6 +112,7 @@ function Panel({ words, open, who, calls, known }: Room) {
     input.current!.focus({ preventScroll: true });
     input.current!.setSelectionRange(before.length, before.length);
   }
+  useEffect(() => { if (small) input.current!.onbeforeinput = (e) => { if (/^insert(LineBreak|Paragraph)$/.test(e.inputType)) { e.preventDefault(); form.current!.requestSubmit(); } }; }, [small]);
   async function send(e: React.FormEvent) {
     e.preventDefault();
     const said = text.trim();
@@ -118,20 +120,20 @@ function Panel({ words, open, who, calls, known }: Room) {
     setText(""); setFailed("");
     try { if (!(await say(ROOM_THREAD, said))) throw new Error("It was not sent. Try again."); }
     catch (err) {
-      setText((now) => now || said);
+      setText((now) => [said, now].filter(Boolean).join(" "));
       setFailed(err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.");
     }
   }
   return (
     <aside id="void-room" className="rm" data-open={open || undefined} inert={!open} aria-label={NAME}>
-      <header><h2>{NAME}</h2><small>Everybody in this Void reads what is written here.</small></header>
+      {places ?? <header><h2>{NAME}</h2><small>Everybody in this Void reads what is written here.</small></header>}
       <WhoIsHere who={who} calls={calls} onCall={(w) => call(w.name, text.length, text.length)} />
       <div ref={stick.ref} onScroll={stick.onScroll} className="rm-log" role="log" tabIndex={0} aria-label={`What was said in the ${NAME}`}>
         <RoomTalk words={words} quiet="Nothing said here yet." known={known} />
       </div>
-      <form onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
+      <form ref={form} onSubmit={send} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); showRoom(false); } }}>
         {failed && <p className="un-failed" role="alert">{failed}</p>}
-        <input ref={input} value={text} onChange={(e) => { setText(e.target.value); setFailed(""); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
+        <Field ref={input} {...(small && { rows: 1, enterKeyHint: "send" as const })} value={text} onChange={(e: { target: { value: string } }) => { setText(e.target.value); setFailed(""); }} placeholder="Write to everybody…" aria-label="Write to everybody" autoComplete="off" />
         <Picker input={field} label="Who to call" find={({ sign, query }) => (sign === "@" ? calls.filter((w) => w.name.toLowerCase().includes(query)).map((w) => ({ key: w.key, name: w.name, note: [w.word, w.says].filter(Boolean).join(", "), color: w.color, choose: (_, { from, to }) => call(w.name, from, to) })) : [])} />
         <button type="submit" aria-label="Send" disabled={!text.trim()}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>

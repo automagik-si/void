@@ -8,5 +8,5 @@ void-style { display: none; } /* its text is the style sheet, not words */
 canvas { display: block; max-width: 100%; }
 .void-thing { display: block; width: 100%; height: 0; border: 0; background: transparent; color-scheme: normal; }
 .note { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
-.plain { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--paper); font-size: 14px; }
+.plain { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; padding: 14px 16px; border: 0; border-radius: 12px; background: var(--paper); font-size: 14px; }
 .plain dt { color: var(--muted); } .plain dd { margin: 0; overflow-wrap: anywhere; } .plain .name { color: var(--ink); font-weight: 600; } .plain .name + dd { color: var(--muted); }

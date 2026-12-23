@@ -39,13 +39,12 @@ html, body {
 .quiet-pill {
   appearance: none;
   background: color-mix(in srgb, var(--surface) 78%, transparent);
-  border: 1px solid var(--line);
+  border: 0;
   backdrop-filter: blur(12px);
   border-radius: var(--radius-pill);
   padding: 5px 11px;
-  font-family: var(--font-mono);
+  font-family: "DM Sans", system-ui, sans-serif;
   font-size: 11px;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
@@ -66,7 +65,7 @@ html, body {
   letter-spacing: 0.12em;
   color: var(--status-done);
   padding: 3px 8px;
-  border: 1px solid color-mix(in srgb, var(--status-done) 35%, transparent);
+  border: 0;
   border-radius: var(--radius-pill);
 }
 .hmr-badge.pending {
@@ -83,8 +82,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 11px 16px;
-  border-bottom: 1px solid var(--line);
-}
+ }
 .card-title {
   font-family: var(--font-display);
   font-size: 17px;
@@ -97,11 +95,11 @@ img[src^="/matrix/ships/"] { visibility:hidden; }
 
 .pill-mini {
   appearance: none;
-  background: transparent;
-  border: 1px solid var(--line);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border: 0;
   border-radius: var(--radius-pill);
   padding: 4px 10px;
-  font-family: var(--font-mono);
+  font-family: "DM Sans", system-ui, sans-serif;
   font-size: 10.5px;
   color: var(--text-muted);
   cursor: pointer;
@@ -152,7 +150,7 @@ img[src^="/matrix/ships/"] { visibility:hidden; }
 .modal-card {
   width: min(520px, calc(100vw - 32px));
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 0;
 }
 .modal-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
 .prose-sm { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text-muted); }
@@ -163,7 +161,7 @@ img[src^="/matrix/ships/"] { visibility:hidden; }
   align-items: center;
   padding: 8px 12px;
   background: var(--surface-raised);
-  border: 1px solid var(--line);
+  border: 0;
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -171,7 +169,7 @@ img[src^="/matrix/ships/"] { visibility:hidden; }
 .pair-result {
   padding: 12px;
   background: var(--ground);
-  border: 1px solid var(--gold-line);
+  border: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;

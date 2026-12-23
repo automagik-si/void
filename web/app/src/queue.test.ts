@@ -98,6 +98,4 @@ test("on a small screen all stand in one column: the project that is in front of
   expect(all.every(([, s]) => s.x === 40)).toBe(true);
   expect(all.slice(1).every(([, s], i) => s.y >= all[i]![1].y + all[i]![2])).toBe(true);
   expect(["a", "c", "b"].map((id) => spots.get(id)!.n)).toEqual([0, 1, 0]);
-  const one = column(cards.slice(0, 1), from); // alone it begins at the top, without its name
-  expect([one.spots.get("a")!.y, one.names[0]!.y]).toEqual([10, 10]);
 });

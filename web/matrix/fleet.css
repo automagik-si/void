@@ -4,19 +4,15 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
 
 .fl-berth { position: relative; width: 46px; height: 40px; padding: 0; border: 0; border-radius: 14px; background: none; cursor: pointer; pointer-events: auto; }
-/* The light it stands on: faint under a ship, bright where one is away. */
-.fl-berth::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: 1px; height: 2px; border-radius: 2px; background: var(--light); opacity: .4; transition: opacity .3s ease; }
-.fl-berth.empty::after { opacity: 1; }
-.fl-berth::before { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 22px; background: linear-gradient(to top, color-mix(in srgb, var(--light) 42%, transparent), transparent); clip-path: polygon(14% 100%, 86% 100%, 100% 0, 0 0); opacity: 0; transition: opacity .3s ease; }
-.fl-berth.empty::before { opacity: 1; }
+/* Away at a card: no light and no beam stands there without its ship. The place still leads to the card, and shows whose it is to whoever looks for it. */
+.fl-berth.empty .fl-pic { opacity: 0; transition: opacity .2s ease; } .fl-berth.empty:is(:hover, :focus-visible) .fl-pic { opacity: .45; }
 .fl-berth .fl-pic { left: 4px; top: 0; width: 39px; height: 39px; }
-.fl-berth.empty .fl-pic { visibility: hidden; }
 
 .fl-ship { position: absolute; left: -27px; top: -27px; width: 54px; height: 54px; padding: 0; border: 0; border-radius: 18px; background: none; cursor: pointer; visibility: hidden; }
 .fl-ship.out { visibility: visible; pointer-events: auto; will-change: transform; }
 .fl-ship.flies { pointer-events: none; }
 .fl-pic { position: absolute; left: 0; top: 0; width: 54px; height: 54px; filter: drop-shadow(0 3px 3px #23102022); }
-:is(.fl-berth, .fl-ship):focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
+:is(.fl-berth, .fl-ship):focus-visible { outline: var(--focus); outline-offset: 2px; }
 .flat .fl-pic { background: radial-gradient(circle, var(--light) 0 34%, transparent 36%); }
 
 [data-mood="stopped"] .fl-pic { filter: grayscale(.85) brightness(.55); } :root:not([data-theme="day"]) [data-mood="stopped"] .fl-pic { filter: grayscale(.9) brightness(.95); }
@@ -32,14 +28,14 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-pulse { position: absolute; left: 0; right: 0; top: 0; height: 50%; opacity: 0; background: linear-gradient(transparent, color-mix(in srgb, var(--light) 45%, #ffffff99) 80%, transparent); }
 
 /* The card in it: a breath of the colour in its paper and its lines. Its shadow on the ground says that it floats. */
-.va[data-agent] { --line: var(--vc-line); --card-paper: color-mix(in srgb, var(--agent) 10%, var(--vc-panel)); }
+.va[data-agent] { --card-paper: color-mix(in srgb, var(--agent) 10%, var(--vc-panel)); }
 :root[data-theme="day"] .va[data-agent] { --card-paper: color-mix(in srgb, var(--agent) 6%, var(--vc-panel)); }
-.va[data-agent] > .va-body { --vc-line: color-mix(in srgb, var(--agent) 32%, var(--line)); }
+.va[data-agent] > .va-body { --vc-soft: color-mix(in srgb, var(--agent) 17%, var(--vc-panel)); }
 .fl-shade { position: absolute; left: 0; top: 0; border-radius: 18px; box-shadow: 0 44px 30px -10px #23102038, 0 34px 16px -14px #2310202e; pointer-events: none; }
 :root:not([data-theme="day"]) .fl-shade { box-shadow: 0 44px 30px -10px #000c, 0 34px 16px -14px #0009; }
 
 /* Not at work: a mark everybody knows. Beside a ship at a card, the word for it. */
-.fl-mark { position: absolute; right: -1px; top: -7px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px 10px 10px 3px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line); color: var(--space-ink); font: 700 13px/20px "DM Sans", system-ui, sans-serif; text-align: center; }
+.fl-mark { position: absolute; right: -1px; top: -7px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px 10px 10px 3px; background: var(--vc-panel); box-shadow: 0 2px 8px #23102033; color: var(--space-ink); font: 700 13px/20px "DM Sans", system-ui, sans-serif; text-align: center; }
 [data-mood="gone"] .fl-pic { filter: grayscale(1) brightness(.6); opacity: .55; } [data-mood="gone"] .fl-ray { opacity: 0; } [data-mood="rests"] .fl-ray { opacity: .35; }
 :is([data-mood="works"], [data-mood="rests"], [data-mood="gone"]) .fl-mark, .fl-berth.empty > .fl-mark { display: none; }
 [data-called]:not([data-mood="asks"]) .fl-mark { display: block; } [data-called]:not([data-mood="asks"]) .fl-mark::before { content: "@"; }
@@ -69,7 +65,7 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 .fl-layer.far .fl-ship > .fl-mark, .fl-layer.far [data-mood="asks"] > .fl-ship > .fl-mark { left: auto; right: 27px; top: 7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; font-size: 12px; line-height: 18px; }
 .fl-layer.far [data-mood] > .fl-ship.side > .fl-mark { inset: 50% auto auto 50%; translate: -50% -50%; transform-origin: 50% 50%; border-radius: 9px; box-shadow: 0 0 0 2px var(--light); } /* no room beside it: the mark is on the light */
 
-.fl-tip { position: fixed; z-index: 80; max-width: 340px; padding: 8px 12px; border-radius: 12px; background: var(--vc-panel); box-shadow: 0 0 0 1px var(--vc-line), 0 10px 26px -12px #0006; color: var(--space-muted); font: 400 13px/1.35 "DM Sans", system-ui, sans-serif; pointer-events: none; }
+.fl-tip { position: fixed; z-index: 80; max-width: 340px; padding: 8px 12px; border-radius: 12px; background: var(--vc-panel); box-shadow: 0 10px 26px -12px #0006; color: var(--space-muted); font: 400 13px/1.35 "DM Sans", system-ui, sans-serif; pointer-events: none; }
 .fl-tip[hidden] { display: none; }
 .fl-tip b { display: block; font-weight: 600; color: var(--space-ink); }
 .fl-tip span { display: block; }
@@ -77,4 +73,4 @@ body.ship-docked.field-open #ship-fleet { display: flex; }
 @media (max-width: 780px) {
   #ship-fleet { left: 6px; bottom: calc(var(--chat-covers, 90px) + 140px); }
 }
-@media (prefers-reduced-motion: reduce) { .fl-berth::before, .fl-berth::after, .fl-ray { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fl-berth .fl-pic, .fl-ray { transition: none; } }

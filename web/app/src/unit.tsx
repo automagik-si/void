@@ -8,25 +8,26 @@ import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
 import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
 import type { Agent } from "./crew";
-import { Handle, OneLine, unfold, useFold } from "./fold";
+import { useWayBack } from "./back";
+import { fold, OneLine, unfold, useFold, WayBack } from "./fold";
 import { Picker, type Choice } from "./picker";
 import { assign } from "./places";
-import { slopOf, small as phone } from "./small";
+import { slopOf, small as phone, useSmall } from "./small";
 import { LeadWords } from "./lead";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
 import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
 import { TabTerminal } from "./tab-terminal";
 import { callable, whoIsHere, type Here } from "./here";
-import { Drawer, RoomTalk } from "./void-chat";
+import { Drawer, NAME, RoomTalk, useRead } from "./void-chat";
 
 // ---- Whom it is for ----
 /** `seen`: for each tab, the last thing in it that was in front of the person. `terms`: the terminal that a tab shows in place of its words. `room`: the panel of the Void chat is open. */
 type State = { tabs: Tabs; terms: Record<string, string>; room: boolean | null; seen: Record<string, string>; failed: string };
-const KEPT = "void.tabs", DRAFT = "void.draft:";
+const KEPT = "void.tabs", DRAFT = "void.draft:", SENDING = "void.sending:";
 const saved = (): Partial<State> => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}"); } catch { return {}; } };
 const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, terms: {}, room: null, seen: {}, failed: "" };
-let state: State = { ...FIRST, ...saved(), failed: "" };
+let state: State = { ...FIRST, ...saved(), ...(phone.matches && { room: null }), failed: "" }; // a phone begins at the cards
 const watchers = new Set<() => void>();
 function set(next: Partial<State>) {
   state = { ...state, ...next };
@@ -67,6 +68,7 @@ const toField = () => { if (!matchMedia("(pointer: coarse)").matches) field()?.f
 /** Opens somebody's tab, or goes to it. `typing`: the person goes on in the field. */
 export function go(aim: Aim, typing = true) {
   turn(openTab(state.tabs, aim));
+  if (phone.matches && state.room) set({ room: false }); // there one place at a time
   unfold();
   if (typing) toField();
 }
@@ -88,7 +90,7 @@ async function post(aim: Aim, text: string) {
     return say(threadWith(asked), text);
   }
   const whom = aim.to === "agent" ? { agent: aim.id } : { card: aim.card?.id };
-  const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom }) });
+  const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom }), signal: AbortSignal.timeout(15_000) });
   const d = await r.json();
   if (!d.ok && d.message) throw new Error(d.message);
   if (d.ok && aim.to === "agent") void readAgents();
@@ -96,17 +98,28 @@ async function post(aim: Aim, text: string) {
 }
 /** Sends the words to the open tab. When that fails they are back in the field, or wait in that tab. */
 async function deliver(text: string) {
-  const aim = openOf(state.tabs), key = keyOf(aim);
+  const aim = openOf(state.tabs), key = keyOf(aim), onWay = `${SENDING}${Date.now()}:${key}`;
+  try { sessionStorage.setItem(onWay, text); } catch { /* private window */ }
   try {
     if (await post(aim, text)) return;
     throw new Error("It was not sent. Try again.");
   } catch (err) {
     const why = err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.";
     const here = state.tabs.at === key;
-    if (here && !field()?.value) write(text); else if (!here && !draftOf(key)) keep(key, text);
+    // In front of what was begun since.
+    if (here) write([text, field()?.value].filter(Boolean).join(" ")); else keep(key, [text, draftOf(key)].filter(Boolean).join(" "));
     if (here) set({ failed: why });
-  }
+  } finally { try { sessionStorage.removeItem(onWay); } catch { /* private window */ } }
 }
+/** Words that were on their way when the page went away: nobody saw whether they arrived, so they wait to be sent. */
+try {
+  for (const key of Object.keys(sessionStorage).filter((k) => k.startsWith(SENDING)).sort()) {
+    const to = key.slice(SENDING.length).replace(/^\d+:/, "");
+    keep(to, [draftOf(to), sessionStorage.getItem(key)].filter(Boolean).join(" "));
+    sessionStorage.removeItem(key);
+    if (to === state.tabs.at) state = { ...state, failed: "This may not have gone out. Your words are still here." };
+  }
+} catch { /* private window */ }
 declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; terminal: () => string | undefined; watch(card: { id: string; title: string }, name: string): void; deliver: typeof deliver; draft(aim: Aim, words?: string): string } } }
 window.VoidUnit = {
   aim: () => openOf(state.tabs), atHome: () => state.tabs.at === keyOf(CLAUDE), go, home, deliver,
@@ -135,7 +148,7 @@ function mine() {
     const before = sessionStorage.getItem(OF);
     sessionStorage.setItem(OF, me);
     if (!before || before === me) return;
-    for (const key of Object.keys(sessionStorage)) if (key.startsWith(DRAFT) || key === KEPT) sessionStorage.removeItem(key);
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(DRAFT) || key.startsWith(SENDING) || key === KEPT) sessionStorage.removeItem(key);
   } catch { return; /* private window: nothing is kept */ }
   state = FIRST;
   location.reload();
@@ -171,7 +184,7 @@ function usePresses(find: (id: string) => Pressed | null, agents: Agent[]) {
       if (e.defaultPrevented) return;
       // A click that the canvas took hold of names the canvas, not the card under it. One from inside a face has no place.
       const from = e.target as Element, target = from.closest(".va") || !e.detail ? from : document.elementFromPoint(e.clientX, e.clientY);
-      if (!target || target.closest(CONTROLS) || (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > slopOf(e)) || !getSelection()?.isCollapsed) return;
+      if (!target || target.closest(CONTROLS) || (from !== e.currentTarget && from.closest(CONTROLS)) || (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > slopOf(e)) || !getSelection()?.isCollapsed) return;
       if (phone.matches && down.behind) return; // there a press on a short card shows it, and the chat would cover it
       press(target.closest<HTMLElement>(".va")?.dataset.id);
     };
@@ -200,37 +213,41 @@ function useShip() {
 
 // ---- The tabs ----
 /** What a tab says about itself: `color` is what the whole chat takes, `dot` only the tab's own point; `mark` changes when somebody wrote in it, `line` is how the last words begin. */
-type Shown = { aim: Aim; key: string; name: string; color?: string; dot?: string; mark: string; doing: string; line: string; sign?: "new" | "done" | "failed" };
+type Shown = { aim: Aim; open?: () => void; key: string; name: string; color?: string; dot?: string; mark: string; doing: string; line: string; sign?: "new" | "done" | "failed" };
 const ENDED: Record<string, string> = { done: "finished", failed: "stopped" };
 
-function TabRow({ tabs, at, small }: { tabs: Shown[]; at: string; small: boolean }) {
+const ROOM = "room";
+function TabRow({ tabs, at, small, onBack }: { tabs: Shown[]; at: string; small: boolean; onBack?: () => void }) {
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => { row.current?.querySelector(".un-tab[data-open]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [at, tabs.length, small]);
   const onKey = (e: React.KeyboardEvent, i: number) => {
     const to = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
-    if (to !== undefined) { go(tabs[to]!.aim, false); row.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus(); }
-    else if (e.key === "Delete" && tabs[i]!.key !== keyOf(CLAUDE)) close(tabs[i]!.key);
+    if (to !== undefined) { (tabs[to]!.open ?? (() => go(tabs[to]!.aim, false)))(); row.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus(); }
+    else if (e.key === "Delete" && stays(tabs[i]!)) return;
+    else if (e.key === "Delete") close(tabs[i]!.key);
     else return;
     e.preventDefault();
   };
-  return (
+  const stays = (t: Shown) => t.key === keyOf(CLAUDE) || t.key === ROOM;
+  const all = (
     <div ref={row} className="un-tabs" role="tablist" aria-label="Who you talk to" onWheel={(e) => { if (!e.deltaX) row.current!.scrollLeft += e.deltaY; }}>
       {tabs.map((t, i) => {
         const says = t.sign === "new" ? "something new" : ENDED[t.sign ?? ""];
         return (
           <div key={t.key} role="presentation" className="un-tab" data-open={t.key === at || undefined} style={{ "--who": t.color ?? t.dot ?? "var(--space-accent)" } as React.CSSProperties}
             onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); /* no scrolling cross */ }}
-            onAuxClick={(e) => { if (e.button === 1 && t.key !== keyOf(CLAUDE)) close(t.key); }}>
-            <button type="button" role="tab" id={`un-tab-${i}`} aria-selected={t.key === at} aria-controls="cs-sky-chat" tabIndex={t.key === at ? 0 : -1} title={t.name}
-              aria-label={says ? `${t.name}, ${says}` : t.name} onClick={() => go(t.aim)} onKeyDown={(e) => onKey(e, i)}>
+            onAuxClick={(e) => { if (e.button === 1 && !stays(t)) close(t.key); }}>
+            <button type="button" role="tab" id={`un-tab-${at === ROOM ? "room-" : ""}${i}`} aria-selected={t.key === at} aria-controls={t.key === ROOM ? "void-room" : "cs-sky-chat"} tabIndex={t.key === at ? 0 : -1} title={t.name}
+              aria-label={says ? `${t.name}, ${says}` : t.name} onClick={t.open ?? (() => go(t.aim))} onKeyDown={(e) => onKey(e, i)}>
               <i data-sign={t.sign} aria-hidden="true">{{ new: "", done: "✓", failed: "!" }[t.sign ?? "new"]}</i><span>{t.name}</span>
             </button>
-            {t.key !== keyOf(CLAUDE) && <button type="button" className="un-close" tabIndex={-1} aria-label={`Close ${t.name}`} title="Close" onClick={() => close(t.key)}>×</button>}
+            {!stays(t) && <button type="button" className="un-close" tabIndex={-1} aria-label={`Close ${t.name}`} title="Close" onClick={() => close(t.key)}>×</button>}
           </div>
         );
       })}
     </div>
   );
+  return onBack ? <div className="un-places"><WayBack onBack={onBack} />{all}</div> : all;
 }
 
 function AgentWords({ agent, id, title }: { agent?: Agent; id: string; title: string }) {
@@ -295,6 +312,12 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
     return { ...shown, sign: known !== undefined && known !== shown.mark ? "new" : state === "done" || state === "failed" ? state : undefined };
   });
   const open = all.find((t) => t.key === tabs.at);
+  // On a phone the chat is one place at a time over the whole screen: the shared chat is one of its tabs, and one way leads back to the cards.
+  const narrow = useSmall() > 0, inRoom = room ?? Boolean(chat.guest), said = rooms.threads.get(ROOM_THREAD) ?? [], unread = useRead(said, inRoom);
+  const leave = () => { if (inRoom) showRoom(false); fold(); };
+  const shared: Shown = { aim: CLAUDE, open: () => showRoom(true), key: ROOM, name: NAME, mark: "", doing: "", line: "", sign: unread ? "new" : undefined };
+  const places = narrow ? [...all.slice(0, chat.guest ? 0 : 1), shared, ...all.slice(chat.guest ? 0 : 1)] : all;
+  useWayBack(narrow && (inRoom || !small), leave);
   const about = !chat.talk && aim.to === "claude" && aim.card, lead = aim.to === "agent" && agents.find((a) => a.id === aim.id && a.leads);
   const now = useMinute(agents.some((a) => a.leads));
   const here = whoIsHere({ me: window.VoidViewer?.()?.id, actors: rooms.actors, agents, now,
@@ -344,7 +367,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   return (
     <>
     <div style={{ display: "contents" }} {...inside}>
-      {createPortal(<><Handle />{(all.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={all} at={tabs.at} small={small} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
+      {createPortal(<>{(places.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={places} at={tabs.at} small={small} onBack={narrow ? leave : undefined} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
@@ -355,7 +378,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}
       <OneLine place={chat.line} doing={open?.doing ?? ""} text={open?.line ?? ""} more={small && open?.sign === "new"} />
     </div>
-    <Drawer words={rooms.threads.get(ROOM_THREAD) ?? []} open={room ?? Boolean(chat.guest)} who={here} calls={calls} known={known} />
+    <Drawer words={said} open={inRoom} who={here} calls={calls} known={known} places={narrow ? <TabRow tabs={places} at={ROOM} small={!inRoom} onBack={leave} /> : undefined} />
     </>
   );
 }

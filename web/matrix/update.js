@@ -32,35 +32,45 @@
   const STAYS = 10_000, TURN = 560, BAND = 170; // ms the line stays, ms a sign turns, px of ground that glows behind the light
   const tag = document.getElementById("void-version"), F = window.VoidField;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const small = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)"); // a phone: as in small.css. The tag stands behind one's picture there, so the line has the number, too
   const el = (name, cls, text = "") => Object.assign(document.createElement(name), { className: cls, textContent: text });
   const read = (store, key) => { try { return JSON.parse(store.getItem(key)); } catch { return null; } };
   const write = (store, key, value) => { try { store.setItem(key, JSON.stringify(value)); } catch { /* private window */ } };
 
-  const said = el("span", "uv-said"), line = el("button", "uv-line"), list = el("section", "");
+  const said = el("span", "uv-said"), line = el("button", "uv-line"), number = el("span", "uv-number"), words = el("span", "uv-words"), list = el("section", "");
   said.setAttribute("role", "status");
   Object.assign(line, { type: "button", hidden: true });
   Object.assign(list, { id: "void-news", popover: "auto" });
   list.setAttribute("aria-label", "What is new");
   line.setAttribute("popovertarget", list.id);
+  line.append(number, words);
   said.append(line);
-  tag.after(said);
+  const place = () => (small.matches ? document.body : document.querySelector(".brand")).append(said);
+  place();
+  small.addEventListener("change", place);
   document.body.append(list);
 
+  let folding = 0; // when the line goes
   let shown = null; // the version this page is
   let latest = null, came = null; // the server's last answer; the version this page came after
   function show(version) {
     shown = version;
-    tag.textContent = `v${version}`;
+    tag.textContent = number.textContent = `v${version}`;
     tag.setAttribute("aria-label", `Version ${version}: what is new`);
     tag.hidden = false;
   }
   const before = read(localStorage, SEEN);
   if (typeof before === "string") show(before); // until the server answers, and then the number turns
 
-  /** What the tag is doing: "updating" and "lost" breathe, "waits" and "new" are lit. Its word stands beside it. */
+  /** What the tag is doing: "updating" and "lost" breathe, "waits" and "new" are lit. Its word stands beside it, on a phone in the line. */
   function be(state, word = "") {
-    if (state) tag.dataset.is = state; else delete tag.dataset.is;
+    for (const one of [tag, line]) if (state) one.dataset.is = state; else delete one.dataset.is;
+    const worded = Boolean(tag.dataset.word);
     tag.dataset.word = word;
+    if (!small.matches || (!word && !worded)) return;
+    clearTimeout(folding);
+    words.textContent = line.title = word;
+    line.hidden = !word;
   }
 
   function drawList() {
@@ -84,7 +94,6 @@
   });
 
   // ---- The line ----
-  let folding = 0;
   function fold() {
     clearTimeout(folding);
     if (line.hidden) return;
@@ -94,24 +103,26 @@
     if (still.matches) return done();
     line.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: "ease" }).finished.then(done, done);
   }
-  function tell(words, ms, quiet) {
-    if (!words) return be(null);
-    line.textContent = line.title = words;
-    line.hidden = false;
+  function tell(what, ms, quiet) {
+    if (!what) return be(null);
     be("new");
+    words.textContent = line.title = what;
+    line.hidden = false;
     clearTimeout(folding);
     folding = setTimeout(fold, ms);
-    if (!quiet && !still.matches) line.animate([{ opacity: 0, clipPath: "inset(-8px 100% -8px 0)" }, { opacity: 1, clipPath: "inset(-8px -8px -8px 0)" }], { duration: 640, easing: "cubic-bezier(.2,.7,.2,1)" });
+    if (quiet || still.matches) return;
+    if (small.matches) line.animate([{ opacity: 0, transform: "translateY(-8px)" }, { opacity: 1, transform: "none" }], { duration: 320, easing: "cubic-bezier(.2,.7,.2,1)" });
+    else line.animate([{ opacity: 0, clipPath: "inset(-8px 100% -8px 0)" }, { opacity: 1, clipPath: "inset(-8px -8px -8px 0)" }], { duration: 640, easing: "cubic-bezier(.2,.7,.2,1)" });
   }
 
   // ---- The number turns ----
   function turn(from, to) {
     const all = signs(`v${from}`, `v${to}`), ended = [];
-    tag.replaceChildren(...all.map(({ now, was }, i) => {
+    (small.matches ? number : tag).replaceChildren(...all.map(({ now, was }, i) => {
       if (now === was) return document.createTextNode(now);
       const place = el("span", "uv-sign"), old = el("i", "", was), next = el("i", "", now);
       place.append(old, next);
-      const how = { duration: TURN, delay: 60 * (all.length - 1 - i), easing: "cubic-bezier(.3,.1,.15,1)", fill: "both" };
+      const how = { duration: TURN, delay: (small.matches ? 260 : 0) + 60 * (all.length - 1 - i), easing: "cubic-bezier(.3,.1,.15,1)", fill: "both" };
       old.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-105%)", opacity: 0 }], how);
       ended.push(next.animate([{ transform: "translateY(105%)", opacity: 0 }, { transform: "none", opacity: 1 }], how).finished);
       return place;
@@ -120,10 +131,10 @@
   }
 
   // ---- The light ----
-  /** Runs out from the tag under the cards. `R`: how far it is. The points of the ground shine behind it and go out again. */
+  /** Runs out from the tag, on a phone from one's own picture, under the cards. `R`: how far it is. The points of the ground shine behind it and go out again. */
   function light() {
-    const sheet = el("canvas", "uv-light"), pen = sheet.getContext("2d"), own = getComputedStyle(tag), at = tag.getBoundingClientRect(), v = F.viewport.getBoundingClientRect();
-    const o = { x: at.right - v.left - 4, y: at.top + at.height / 2 - v.top }, { w, h } = F.camera(), sharp = Math.min(devicePixelRatio || 1, 2);
+    const sheet = el("canvas", "uv-light"), pen = sheet.getContext("2d"), own = getComputedStyle(document.documentElement), from = small.matches && document.getElementById("inspect-author"), at = (from || tag).getBoundingClientRect(), v = F.viewport.getBoundingClientRect();
+    const o = { x: (from ? at.left + at.width / 2 : at.right - 4) - v.left, y: at.top + at.height / 2 - v.top }, { w, h } = F.camera(), sharp = Math.min(devicePixelRatio || 1, 2);
     const far = Math.max(...[[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => Math.hypot(x - o.x, y - o.y))) + BAND, lasts = 1100 + far * 0.32;
     sheet.width = Math.round(w * sharp); sheet.height = Math.round(h * sharp);
     Object.assign(sheet.style, { width: `${w}px`, height: `${h}px` });
@@ -197,7 +208,7 @@
   let arriving = false;
   async function arrive(now) {
     arriving = true;
-    const from = read(localStorage, SEEN), news = read(sessionStorage, NEWS), words = lineOf(now, from ?? now.version);
+    const from = read(localStorage, SEEN), news = read(sessionStorage, NEWS), what = lineOf(now, from ?? now.version);
     came = from;
     if (typeof from !== "string" || !newer(now.version, from)) { // nothing new, or the page loaded once more while the line stood there
       show(now.version);
@@ -208,15 +219,18 @@
     await inView();
     await drawn;
     be("new");
+    if (small.matches) tell(what, STAYS + 1000); // with the old number, which turns there
     if (still.matches) show(now.version);
     else { const turned = turn(from, now.version); if (F && document.body.classList.contains("field-open")) light(); await turned; }
     write(localStorage, SEEN, now.version); // only now: a page that is loaded once more halfway shows it from the start
     write(sessionStorage, NEWS, { version: now.version, from, until: Date.now() + STAYS });
-    tell(words, STAYS);
+    if (!small.matches) tell(what, STAYS);
   }
 
-  tag.addEventListener("mousedown", (e) => { if (tag.dataset.is === "waits") e.preventDefault(); }); // the cursor stays in the words
-  tag.addEventListener("click", (e) => { if (tag.dataset.is === "waits") { e.preventDefault(); document.getElementById("hmr-badge").click(); } });
+  for (const one of [tag, line]) {
+    one.addEventListener("mousedown", (e) => { if (tag.dataset.is === "waits") e.preventDefault(); }); // the cursor stays in the words
+    one.addEventListener("click", (e) => { if (tag.dataset.is === "waits") { e.preventDefault(); document.getElementById("hmr-badge").click(); } });
+  }
 
   let away = 0, told = false; // told: the server said that it goes to come back as a new version
   addEventListener("void-version", ({ detail }) => {
@@ -245,6 +259,7 @@
       if (cam?.w) write(sessionStorage, BACK, { x: (cam.w / 2 - cam.x) / cam.z, y: (cam.h / 2 - cam.y) / cam.z, z: cam.z });
       write(sessionStorage, KEPT, { cards: document.querySelectorAll(".va").length, ...(at?.matches(fields) && { typed: { room: at.id !== "cs-input", from: at.selectionStart, to: at.selectionEnd } }) });
       if (!("onpagereveal" in window) || location.hash) return false; // an address with a hash would only scroll
+      if (history.state?.voidDepth) return false; // something is open on a phone: a new page in its place would leave its step back behind (web/app/src/back.ts)
       left = true;
       location.replace(location.href); // a browser holds no picture over a reload
       return true;
@@ -253,7 +268,7 @@
   addEventListener("pageswap", (e) => { e.viewTransition?.ready.catch(() => {}); if (!left) e.viewTransition?.skipTransition(); });
   if (kept?.typed) drawn.then(() => {
     const { room, from, to } = kept.typed, field = document.querySelector(room ? "#void-room input" : "#cs-input"), at = document.activeElement;
-    if (!field || (at !== document.body && !at?.matches(fields))) return; // they went on elsewhere
+    if (!field || field.closest(".small") || (at !== document.body && !at?.matches(fields))) return; // the chat is small, or they went on elsewhere
     field.focus({ preventScroll: true });
     field.setSelectionRange(from, to);
   });

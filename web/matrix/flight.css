@@ -5,7 +5,9 @@
   --space-accent: #90dfe9;
   --glass: rgba(37,30,54,.82);
   --hair: rgba(242,230,255,.13);
-  --lift: 0 12px 38px -12px #0005;
+  --line: transparent;
+  --lift: 0 16px 44px -14px #0008;
+  --focus: 4px solid color-mix(in srgb, var(--space-accent) 50%, transparent); /* where the keyboard is: a soft light round it */
 }
 :root[data-theme="day"] {
   --ground: #fdfbf9;
@@ -16,7 +18,7 @@
   --text-faint:#71657e;
   --gold:#765285;
   --gold-line:#dbc4e7;
-  --line:#ddd6e2;
+  --line:transparent;
   --card:#fffdfbf5;
   --card-active:#fffdfb;
   --space-ink:#372d49;
@@ -24,7 +26,7 @@
   --space-accent:#136879;
   --glass:#ffffffb8;
   --hair:#41335e17;
-  --lift:0 8px 28px -10px #48436b24, 0 2px 4px #58436308;
+  --lift:0 18px 44px -16px #48436b42, 0 2px 8px #58436314;
 }
 body {
   font-family:"DM Sans",sans-serif;
@@ -35,7 +37,7 @@ body {
   background:
     radial-gradient(ellipse at 6% 65%,#d7f6fc88,transparent 52%),
     radial-gradient(ellipse at 100% 31%,#ffdfef6b,transparent 50%),
-    radial-gradient(ellipse at 50% 104%,#eee5ffb8,transparent 56%),#fffefc;
+    radial-gradient(ellipse at 50% 104%,#eee5ffb8,transparent 56%),#f8f5fa;
 }
 .topbar { background:none; padding:0 26px; height:78px; }
 .brand .wordmark {
@@ -59,13 +61,13 @@ body {
   position: fixed; z-index: 56; border:0; box-shadow:none; background:transparent; padding:0; bottom:24px; left:22px;
 }
 #authorship button {
-  cursor:pointer; padding:4px 8px; color:inherit; border:1px solid transparent; border-radius:12px; background:none;
+  cursor:pointer; padding:4px 8px; color:inherit; border: 0; border-radius:12px; background:none;
 }
 #authorship #inspect-author { display:flex; align-items:center; gap:10px; text-align:left; }
 #authorship #author-pet { flex:none; width:38px; height:38px; border-radius:50%; border:0; background:none; }
 #authorship strong { display:block; font:650 14px/1.2 "DM Sans",sans-serif; color:var(--space-ink); }
 #authorship small { display:block; font:400 12px/1.2 "DM Sans",sans-serif; color:var(--space-muted); }
-#term-sheet { border:1px solid var(--hair); border-radius:20px; box-shadow:var(--lift); overflow:hidden; }
+#term-sheet { border: 0; border-radius:20px; box-shadow:var(--lift); overflow:hidden; }
 @media(max-width:1250px) { .topbar { height:62px; } }
 @media(max-width:1100px) {
   .topbar { height:62px; padding:0 14px; }
@@ -92,7 +94,6 @@ body {
   display:grid; flex:none; place-items:center; border-radius:50%; width:44px; height:44px;
   color:var(--space-accent); font:600 16px "DM Sans",sans-serif;
   background:color-mix(in srgb,var(--space-accent) 11%,var(--surface));
-  box-shadow:0 0 0 3px var(--surface),0 0 0 4px var(--hair);
 }
 #authorship :is(#author-pet,#profile-photo) svg { width:53%; fill:none; stroke:currentColor; stroke-width:1.6; }
 #authorship :is(#author-pet,#profile-photo) img { width:100%; height:100%; object-fit:cover; min-height:0; border-radius:50%; }
@@ -101,7 +102,7 @@ body {
 #author-label { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 body #authorship #profile-panel {
   width:min(334px,calc(100vw - 28px)); left:14px; bottom:104px; max-height:calc(100dvh - 130px);
-  box-sizing:border-box; padding:22px; border-color:var(--hair); border-radius:25px; overflow:auto;
+  box-sizing:border-box; padding:22px; border:0; border-radius:25px; overflow:auto;
   background:var(--surface); color:var(--space-ink); box-shadow:var(--lift); overflow-wrap:anywhere;
 }
 #profile-panel header { display:flex; align-items:center; gap:17px; }
@@ -114,4 +115,4 @@ body #authorship #profile-panel {
 @media (max-width:760px) {
   body #authorship #profile-panel { bottom:178px; max-height:calc(100dvh - 202px); }
 }
-#authorship #logout button { margin-top:14px; border:1px solid var(--hair); font:500 14px "DM Sans",sans-serif; color:var(--space-muted); }
+#authorship #logout button { margin-top:14px; border: 0; font:500 14px "DM Sans",sans-serif; color:var(--space-muted); }

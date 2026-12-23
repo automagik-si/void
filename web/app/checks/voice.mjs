@@ -182,6 +182,8 @@ try {
   await tap(MIC);
   await Bun.sleep(400);
   await check(`${Math.round(ends)} seconds: nothing is lost, nothing is twice`, ...(await whole(COUNT, 12_000)));
+  const [end, seen] = await js(`(({ scrollHeight, scrollTop, clientHeight }) => [scrollHeight, scrollTop + clientHeight])(document.querySelector("#cs-input"))`);
+  await check("the newest words are in sight", seen > end - 3, [seen, end]);
   await check("and the words stay less than a sentence and its writing behind the voice", late < 14, late);
   await check("each sound went once, but for the first two seconds, in pieces, one at a time", Math.max(...asked) < 12.5 && asked.reduce((a, b) => a + b) < ends + 3 && together === 1, [asked, ends, together]);
 
@@ -254,6 +256,17 @@ try {
   await later(await begin(), 4);
   await phone.run(`microphone.getTracks()[0].dispatchEvent(new Event("ended"))`);
   await check("a call takes the microphone: the recording ends, its words stay, and it says so", (await whole(5, 8000))[0] && !(await recording()) && /took the microphone/.test(await until(note, (t) => /took/.test(t), 3000)), [await given(5), await field(), await note()]);
+  const before = await field();
+  speak(5);
+  await Bun.sleep(600);
+  await check("the microphone stays beside the words", await js(`document.querySelector("${MIC}").checkVisibility()`));
+  await tap(MIC);
+  await until(recording);
+  await Bun.sleep(4000);
+  await tap(MIC);
+  await Bun.sleep(400);
+  const after = `${before} ${await given(5)}`;
+  await check("and one more press adds to them", (await until(field, (t) => t === after, 8000)) === after, [after, await field(), await note()]);
   speak(5);
   await later(await begin(), 4);
   await phone.run(`Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange"))`);

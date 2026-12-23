@@ -68,7 +68,9 @@ const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-
 const js = (code) => chrome.run(`JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
 // From its first moment each page writes down what the tag, the light, the line and the cards do.
 const WATCH = `(() => {
-  const seen = window.seen = { signs: 0, light: 0, lights: 0, lit: 0, moved: 0, words: [], first: null, held: null, lasted: 0 };
+  const seen = window.seen = { signs: 0, light: 0, lights: 0, lit: 0, moved: 0, words: [], first: null, held: null, lasted: 0, at: null };
+  const arc = CanvasRenderingContext2D.prototype.arc;
+  CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...more) { if (r > 20 && this.canvas.className === "uv-light") seen.at ??= [x, y]; return arc.call(this, x, y, r, ...more); };
   let last = 0;
   let was = false;
   addEventListener("pagereveal", (e) => { seen.held = Boolean(e.viewTransition); e.viewTransition?.ready.catch((err) => { seen.held = String(err); }); });
@@ -82,14 +84,16 @@ const WATCH = `(() => {
     if (signs || light) seen.lasted += Math.min(50, now - last); // as on a computer that keeps pace
     last = now;
     if (light) for (const c of document.querySelectorAll(".va")) if (c.getAnimations().some((a) => a.effect.getKeyframes().some((k) => k.translate && k.translate !== "0px"))) seen.moved++;
-    const word = [tag?.dataset.is, tag?.dataset.word, line && !line.hidden ? line.textContent : ""].join("|");
+    const word = [tag?.dataset.is, tag?.dataset.word, line && !line.hidden ? line.querySelector(".uv-words").textContent : ""].join("|");
     if (seen.words.at(-1) !== word) seen.words.push(word);
     requestAnimationFrame(look);
   });
 })()`;
 const cam = () => js(`(() => { const c = window.VoidField.camera(); return [c.x, c.y, c.z].map((n) => Math.round(n * 100) / 100); })()`);
 const number = () => js(`document.getElementById("void-version").textContent`);
-const line = () => js(`(() => { const l = document.querySelector(".uv-line"); return l.hidden ? null : l.textContent; })()`);
+const line = () => js(`(() => { const l = document.querySelector(".uv-line"); return l.hidden ? null : l.querySelector(".uv-words").textContent; })()`);
+/** Whether it can be seen and pressed: in the window, and nothing over it. */
+const reach = (selector) => js(`(() => { const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.width > 20 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && e.contains(at); })()`);
 const born = () => js("performance.timeOrigin");
 const anew = (old) => until(born, (t) => t && t !== old);
 const ready = () => until(() => js(`Boolean(document.body.classList.contains("field-open") && document.querySelector('.va[data-id="garden"] .vt-card') && document.querySelector("#cs-input") && !document.getElementById("void-version").hidden)`), Boolean, 60_000);
@@ -132,11 +136,14 @@ try {
     await check("the new page begins with the old number, one sign turns, and the new one stands", seen.first === start && seen.signs === 1 && (await number()) === next, [seen, await number()]);
     await check("the picture of the page before stayed until this one was drawn", seen.held === true, seen.held);
     await check("the light runs out once, and cards it passes give a little", seen.lights === 1 && seen.light > 5 && seen.moved > 0, seen);
+    await check("it begins at the number, on a phone at one's own picture", await js(`(() => { const r = document.querySelector(${small ? '"#inspect-author"' : '"#void-version"'}).getBoundingClientRect(), [x, y] = window.seen.at; return r.width > 20 && x > r.left && x < r.right && y > r.top && y < r.bottom; })()`), (await js("seen")).at);
     await until(() => js(`!document.querySelector(".uv-light")`));
     seen = await js("seen");
     await check("all of it is over in three seconds", seen.lasted > 800 && seen.lasted < 3000, seen.lasted);
     await check("the line says in plain words what is new", (await line()) === "Ships fly home when a card is done", await line());
-    await check("it is in view, beside the number or under it", await js(`(() => { const r = document.querySelector(".uv-line").getBoundingClientRect(), t = document.getElementById("void-version").getBoundingClientRect(); return r.width > 100 && r.left >= 0 && r.right <= innerWidth && (${small} ? r.top >= t.bottom : Math.abs(r.top + r.height / 2 - t.top - t.height / 2) < 4); })()`));
+    await check("it is in view and nothing covers it, beside the number, on a phone under the bar and with the number", (await reach(".uv-line")) && await js(small
+      ? `document.querySelector(".uv-line").getBoundingClientRect().top >= document.querySelector(".topbar").getBoundingClientRect().bottom && document.querySelector(".uv-number").textContent === ${JSON.stringify(next)} && document.querySelector(".uv-number").offsetWidth > 20`
+      : `(() => { const r = document.querySelector(".uv-line").getBoundingClientRect(), t = document.getElementById("void-version").getBoundingClientRect(); return r.left >= t.right && Math.abs(r.top + r.height / 2 - t.top - t.height / 2) < 4; })()`));
     await later(900);
     await check("the view is where it was", near(await cam(), before), [before, await cam()]);
     await check("the night is still night", (await js("document.documentElement.dataset.theme ?? null")) === null);
@@ -149,6 +156,18 @@ try {
     await check("they are in view", await js(`(() => { const r = document.getElementById("void-news").getBoundingClientRect(); return document.getElementById("void-news").matches(":popover-open") && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`));
     await shot(`${size}-news`);
     await chrome.key("Escape");
+    if (small) { // and the number behind one's own picture opens the same
+      await later(300);
+      await press("#inspect-author");
+      await later(400);
+      await check("the number stands behind one's own picture", await reach("#void-version"));
+      await shot(`${size}-picture`);
+      await press("#void-version");
+      await later(400);
+      await check("and opens what is new there, too, over it", (await reach("#void-news")) && await js(`document.getElementById("void-news").matches(":popover-open")`));
+      await shot(`${size}-news-picture`);
+      await js(`(document.getElementById("void-news").hidePopover(), document.getElementById("profile-panel").hidePopover(), 1)`);
+    }
     await chrome.run(`document.getElementById("btn-theme").click()`);
 
     // ---- Somebody writes: it waits. And then the server itself starts anew ----
@@ -160,6 +179,7 @@ try {
     const gone = stop(bridge);
     await until(() => js(`document.getElementById("void-version").dataset.is`), (is) => is === "updating", 6000);
     await check("while the server is away the tag says that it is updating", (await js(`document.getElementById("void-version").dataset.word`)) === "updating" && (await number()) === next, await js("seen.words"));
+    if (small) await check("on a phone under the bar", (await reach(".uv-line")) && (await line()) === "updating", await line());
     await check("and nothing else on the screen speaks of an error", !(await js(`document.body.innerText`)).match(/error|failed|not answer|unavailable|disconnected/i), (await js(`document.body.innerText`)));
     await shot(`${size}-updating`);
     await check("the server ended as it always did", (await gone) === "SIGTERM", await gone);
@@ -169,7 +189,7 @@ try {
     await check("a page in which somebody writes waits, says so, and is still the old one", (await born()) === page_ && (await number()) === next && (await js(`document.getElementById("void-version").dataset.is`)) === "waits", await js("seen.words"));
     await shot(`${size}-waits`);
     const there = await cam();
-    await press("#void-version");
+    await press(small ? ".uv-line" : "#void-version");
     await anew(page_);
     await ready();
     await until(line);

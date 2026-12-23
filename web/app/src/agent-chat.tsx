@@ -60,24 +60,25 @@ export function useStick(sent: number) {
   const bottom = useRef(true);
   const put = useRef(0); // where it was last: news can come before the scroll event of a person who just left the end
   const last = useRef(sent);
+  const tall = useRef(0); // a scroll event that a new height made is no person who leaves the end
   useLayoutEffect(() => {
     const el = box.current!;
-    if (el.scrollTop < put.current - 1) bottom.current = false;
+    if (el.clientHeight === tall.current && el.scrollTop < put.current - 1) bottom.current = false;
     if (sent > last.current) bottom.current = true; // their own words come into view
     last.current = sent;
     if (bottom.current) el.scrollTop = el.scrollHeight;
-    put.current = el.scrollTop;
+    put.current = el.scrollTop; tall.current = el.clientHeight;
   });
   // A picture of the page or a narrower window moves the end too.
   useEffect(() => {
     const el = box.current!;
-    const size = new ResizeObserver(() => { if (bottom.current) el.scrollTop = el.scrollHeight; });
+    const size = new ResizeObserver(() => { tall.current = el.clientHeight; if (bottom.current) el.scrollTop = el.scrollHeight; });
     size.observe(el);
     return () => size.disconnect();
   }, []);
   return {
     ref: box,
-    onScroll: () => { const el = box.current!; bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; put.current = el.scrollTop; },
+    onScroll: () => { const el = box.current!; put.current = el.scrollTop; if (el.clientHeight === tall.current) bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; },
     stay: () => { bottom.current = false; },
   };
 }

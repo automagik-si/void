@@ -41,7 +41,7 @@
   padding: 5px 12px;
   border-radius: 99px;
   background: var(--glass, rgba(255, 255, 255, 0.72));
-  border: 1px solid var(--hair, rgba(35, 32, 42, 0.12));
+  border: 0;
   backdrop-filter: blur(14px);
   box-shadow: var(--lift, 0 8px 24px rgba(0, 0, 0, 0.08));
   font: 600 13px/1.2 "DM Sans", sans-serif;
@@ -117,11 +117,11 @@
   gap: 8px;
   padding: 4px 11px 4px 9px;
   border-radius: 999px;
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.10));
+  border: 0;
   background: var(--glass, rgba(255, 255, 255, 0.62));
   backdrop-filter: blur(14px);
   color: var(--space-muted, #6f687a);
-  font: 500 12px/1.25 "IBM Plex Mono", ui-monospace, monospace;
+  font: 500 12px/1.25 "DM Sans", system-ui, sans-serif;
   cursor: pointer;
   max-width: 100%;
   transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
@@ -133,6 +133,7 @@
 .cs-whisper.error { color: #d64559; border-color: rgba(214, 69, 89, 0.28); }
 .cs-whisper.idle { opacity: 0.6; border-color: transparent; background: transparent; backdrop-filter: none; }
 .cs-whisper.idle:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
+@media (hover: hover) { #copilot-strip:not(:hover, :focus-within) .cs-whisper.idle:not([aria-expanded="true"]) { opacity: 0; } } /* there for whoever looks for it */
 .cs-whisper.idle .cw-dot { display: none; }
 .cs-whisper .cw-dot {
   width: 6px;
@@ -164,7 +165,7 @@
   width: 100%;
   border-radius: 16px;
   background: var(--glass, rgba(255, 255, 255, 0.80));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  border: 0;
   box-shadow: var(--lift, 0 12px 32px rgba(0, 0, 0, 0.09));
   backdrop-filter: blur(20px);
   padding: 10px 12px;
@@ -184,7 +185,7 @@
   display: flex;
   align-items: baseline;
   gap: 7px;
-  font: 450 11.5px/1.35 "IBM Plex Mono", ui-monospace, monospace;
+  font: 450 11.5px/1.35 "DM Sans", system-ui, sans-serif;
   color: var(--space-muted, #6f687a);
 }
 .ct-step[data-state="active"] { color: var(--space-ink, #23202a); font-weight: 550; }
@@ -211,22 +212,21 @@
   align-items: center;
   justify-content: space-between;
   padding-top: 6px;
-  border-top: 1px solid var(--hair, rgba(40, 35, 50, 0.09));
-  font: 500 10.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+   font: 500 10.5px/1.2 "DM Sans", system-ui, sans-serif;
   color: var(--space-muted, #766e80);
 }
 .ct-foot:first-child { padding-top: 0; border-top: 0; }
 .ct-actions { display: flex; gap: 6px; }
 .ct-stop {
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
-  background: transparent;
+  border: 0;
+  background: color-mix(in srgb, var(--space-ink, #23202a) 8%, transparent);
   color: var(--space-ink, #23202a);
   border-radius: 99px;
   padding: 2px 9px;
   font: 600 10.5px/1.2 "DM Sans", sans-serif;
   cursor: pointer;
 }
-.ct-stop:hover { background: color-mix(in srgb, var(--space-ink, #23202a) 8%, transparent); }
+.ct-stop:hover { background: color-mix(in srgb, var(--space-ink, #23202a) 15%, transparent); }
 
 @keyframes vscFade {
   from { opacity: 0; transform: translateY(6px); }
@@ -244,7 +244,7 @@
   padding: 8px 10px 8px 20px;
   border-radius: 999px;
   background: var(--glass, rgba(255, 255, 255, 0.78));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  border: 0;
   box-shadow: var(--lift, 0 14px 40px rgba(0, 0, 0, 0.10));
   backdrop-filter: blur(22px);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -253,7 +253,7 @@
   border-color: color-mix(in srgb, var(--space-ink, #23202a) 26%, transparent);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.14);
 }
-.cs-unfold-bar input {
+.cs-unfold-bar :is(input, textarea) {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -263,7 +263,7 @@
   font: 400 15.5px/1.4 "DM Sans", sans-serif;
   padding: 6px 0;
 }
-.cs-unfold-bar input::placeholder {
+.cs-unfold-bar :is(input, textarea)::placeholder {
   color: var(--space-muted, #8a8294);
   opacity: 0.8;
 }
@@ -300,12 +300,11 @@
 .profile-plugins {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
-  display: grid;
+   display: grid;
   gap: 6px;
 }
 .pp-title {
-  font: 700 10.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  font: 700 10.5px/1.2 "DM Sans", system-ui, sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--space-muted, #766e80);
@@ -320,10 +319,10 @@
 }
 .pp-row.sub { padding-left: 10px; font-size: 12px; color: var(--space-muted, #6f687a); }
 .pp-toggle {
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
+  border: 0;
   border-radius: 99px;
   padding: 2px 9px;
-  font: 600 10.5px/1.3 "IBM Plex Mono", ui-monospace, monospace;
+  font: 600 10.5px/1.3 "DM Sans", system-ui, sans-serif;
   background: transparent;
   color: var(--space-muted, #766e80);
   cursor: pointer;
@@ -361,7 +360,7 @@
   padding: 10px 16px;
   border-radius: 999px;
   background: var(--glass, rgba(255, 255, 255, 0.78));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  border: 0;
   box-shadow: var(--lift, 0 12px 32px rgba(0, 0, 0, 0.10));
   backdrop-filter: blur(18px);
   color: var(--space-ink, #23202a);
@@ -384,7 +383,7 @@
 .cs-card {
   border-radius: 20px;
   background: var(--glass, rgba(255, 255, 255, 0.82));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.12));
+  border: 0;
   box-shadow: var(--lift, 0 18px 46px rgba(0, 0, 0, 0.14));
   backdrop-filter: blur(22px);
   padding: 14px 16px;
@@ -407,13 +406,13 @@
   padding: 4px 10px;
   border-radius: 99px;
   background: var(--surface-raised, rgba(128, 128, 150, 0.10));
-  font: 500 11.5px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  font: 500 11.5px/1.2 "DM Sans", system-ui, sans-serif;
   color: var(--space-ink, #23202a);
 }
 .cs-check[data-ok="true"]  .ck-ico { color: #19a974; font-weight: 700; }
 .cs-check[data-ok="false"] .ck-ico { color: #e05263; font-weight: 700; }
 .cs-mini-btn {
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.16));
+  border: 0;
   background: transparent;
   color: var(--space-ink, #23202a);
   border-radius: 99px;
@@ -458,7 +457,7 @@ body.chat-terminal .cs-term {
   right: 22px;
   z-index: 5;
   padding: 5px 12px;
-  border: 1px solid rgba(235, 230, 218, 0.2);
+  border: 0;
   border-radius: 999px;
   background: #1a1e28;
   color: #ebe6da;
@@ -488,7 +487,7 @@ body.chat-terminal .cs-term {
   padding: 7px 15px;
   border-radius: 99px;
   background: var(--glass, rgba(255, 255, 255, 0.84));
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
+  border: 0;
   backdrop-filter: blur(18px);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
   color: var(--space-ink, #23202a);
@@ -525,7 +524,7 @@ html[data-space-styled="1"] body {
   margin-left: 10px;
   padding: 4px 11px;
   border-radius: 99px;
-  border: 1px solid var(--hair, rgba(40, 35, 50, 0.14));
+  border: 0;
   background: var(--glass, rgba(255, 255, 255, 0.65));
   color: var(--space-ink, #23202a);
   font: 600 12px/1.2 "DM Sans", sans-serif;

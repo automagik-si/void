@@ -1,14 +1,18 @@
 /**
- * Void on a phone, by finger: a real Chrome that takes itself for one (360 x 780, touch), and a made-up day (day.mjs).
+ * Void on a phone, by finger: a real Chrome that takes itself for one, and a made-up day (day.mjs). The size is what a browser with its bars leaves (360 x 635, 330 over
+ * the keyboard); SIZE=320x560 is another one.
  * `bun web/app/checks/phone.mjs`, after `bun run build` here. SHOTS=<folder> keeps pictures. An emulated phone is no phone.
  */
 import { CHROME } from "./chrome.mjs";
 import { openDay } from "./day.mjs";
 
 if (!CHROME) { console.log("skipped: there is no Chrome here"); process.exit(0); }
-const W = 360, H = 780, TYPING = 440; // how much of it is left over the keyboard
+const [W, H] = (process.env.SIZE ?? "360x635").split("x").map(Number), TYPING = H - 305; // how much of it is left over the keyboard
 let failed = 0, kept = 0;
-const { chrome, open, until, sent, say, agent, things, shell, close } = await openDay({ width: W, height: H, terminal: true });
+/** The painter of the ships takes its 3D from the network, which a check does not have: this one paints a disc in the ship's colour. */
+const PAINTER = `export const POSE = { half: 2.2, up: .25 }; export const portrait = () => ""; export function dressPictures() {}
+export function poses(color, turns, side) { const c = document.createElement("canvas"); c.width = side * turns.length; c.height = side * 2; const p = c.getContext("2d"); p.fillStyle = color; for (let i = 0; i < turns.length * 2; i++) { p.beginPath(); p.arc((i % turns.length + .5) * side, ((i / turns.length | 0) + .5) * side, side * .38, 0, 7); p.fill(); } return c; }`;
+const { chrome, open, until, sent, say, agent, lead, room, crewTold, things, shell, close } = await openDay({ width: W, height: H, terminal: true, answer: (url) => (url.pathname === "/matrix/portrait.js" ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : null) });
 const { run, send } = chrome;
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${String(++kept).padStart(2, "0")}-${name}.png`) : null);
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-${failed}`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`); };
@@ -24,6 +28,7 @@ let moved = 0; // Chrome takes a touch right after a swipe for its end, and make
 const tap = async (x, y) => { await Bun.sleep(Math.max(0, 400 - (Date.now() - moved))); await touch("touchStart", [x, y]); await Bun.sleep(30); await touch("touchMove", [x + 2, y + 3]); await touch("touchEnd"); await Bun.sleep(120); };
 /** Along a line in eight steps, a tenth of a second by the clock of the finger, however slow this computer is; `rests` before it lets go, so that nothing glides on. */
 async function swipe([x, y], [x2, y2], rests = false) {
+  const up = Math.max(0, y - (H - 85)); y -= up; y2 -= up; // not on the field, however small the screen is
   const began = Date.now() / 1000;
   await touchAt(began, "touchStart", [x, y]);
   for (let i = 1; i <= 8; i++) await touchAt(began + i * 0.012, "touchMove", [x + ((x2 - x) * i) / 8, y + ((y2 - y) * i) / 8]);
@@ -57,17 +62,31 @@ try {
   // ---- It opens on the card in front ----
   const bar = await js(`document.querySelector(".topbar").getBoundingClientRect().bottom`), front = await box(PHOTOS), at = await cam();
   await check("the page opens on the front card, whole in its width and at its own size", front && at.z === 1 && front.x >= 8 && front.x + front.w <= W - 8 && front.y >= bar && front.y < bar + 30, [front, at.z, bar]);
-  await check("the chat waits small, with how the last words begin", (await chat()).small && /^The photos are/.test(await js(`document.querySelector(".cs-line").innerText`)), await chat());
+  await check("the chat waits as one line to write in, and takes no more", (await chat()).small && H - (await chat()).top <= 64, await chat());
+  const across = () => js(`(() => { const all = [...document.querySelectorAll("#inspect-author, .topbar button, .topbar .brand, .topbar .hmr-badge, .rm-handle")].filter((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((e) => { const range = document.createRange(); range.selectNodeContents(e); const a = e.getBoundingClientRect(), b = range.getBoundingClientRect(); return [e.id || e.className, Math.min(a.left, b.width ? b.left : a.left), Math.max(a.right, b.right)]; }).sort((a, b) => a[1] - b[1]); return { all, fits: all.every(([, l, r], i) => l >= 0 && r <= innerWidth && (!i || l >= all[i - 1][2])) }; })()`);
+  await run(`(() => { const v = document.getElementById("void-version"); v.hidden = false; v.textContent = "v0.1.119"; })()`);
+  await check("the bar at the top has oneself, what waits and the chat, side by side", (await across()).fits && (await across()).all.map(([n]) => n).join() === "inspect-author,pf-btn pf-front,rm-handle" && (await js(`document.querySelector(".pf-front").innerText`)) === "3 need you", await across());
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: H, deviceScaleFactor: 3, mobile: true }); await Bun.sleep(400);
+  await check("also on a screen of 320", (await across()).fits && (await js("document.documentElement.scrollWidth")) === 320, await across());
+  await size(H); await Bun.sleep(400); await still();
+  await press("#inspect-author");
+  await check("day and night, the workbench and the version stand behind one's own picture", (await reach("#btn-theme")).ok && (await reach("#btn-workbench")).ok && await js(`document.getElementById("void-version").checkVisibility()`), [await reach("#btn-theme"), await reach("#btn-workbench")]);
+  await shot("oneself");
+  await press("#btn-theme");
+  await check("one press makes it night, and the next one day", await js(`document.documentElement.dataset.theme !== "day"`));
+  await shot("night");
+  await press("#btn-theme"); await press("#inspect-author");
+  await check("nothing of the large screen's ship lies over the page: no ship, no numbers, no beam", await js(`[...document.querySelectorAll("#ship-dock, #ship-body, #ship-lifeline, #ship-fleet, .fl-berth, .fl-ray, .fl-ship")].every((e) => !e.checkVisibility({ visibilityProperty: true, opacityProperty: true }))`));
   await check("nothing is wider than the screen, and nothing zooms", await js(`document.documentElement.scrollWidth <= innerWidth && visualViewport.scale === 1`));
   await check("what can be pressed is large enough for a finger", !(await js(TOO_SMALL)).length, await js(TOO_SMALL));
   const column = await js(`[...document.querySelectorAll(".va")].map((e) => { const r = e.getBoundingClientRect(); return { id: e.getAttribute("aria-label"), x: Math.round(r.x), w: r.width, y: r.y, b: r.bottom }; }).sort((a, b) => a.y - b.y)`);
-  await check("all cards stand in one column, apart, the queue first", column.length === 8 && column.every((c, i) => c.x === column[0].x && c.w <= W && (!i || c.y >= column[i - 1].b)) && column.at(-1).id === "Shopping" && column[0].id === "The photos of the summer", column);
+  await check("all cards stand in one column, apart, the queue first", column.length === 11 && column.every((c, i) => c.x === column[0].x && c.w <= W && (!i || c.y >= column[i - 1].b)) && column.at(-1).id === "Shopping" && column[0].id === "The photos of the summer", column);
 
   const heads = await js(`[...document.querySelectorAll(".vq")].map((e) => { const r = e.getBoundingClientRect(), under = [...document.querySelectorAll(".va")].map((c) => [c.getBoundingClientRect().y, c.getAttribute("aria-label")]).filter(([y]) => y >= r.bottom).sort((a, b) => a[0] - b[0])[0]; return [e.dataset.project, r.width, r.x, under[0] - r.bottom < 30 && under[1]]; })`);
-  await check("each project is a heading over its cards, the one that waits for the person first", JSON.stringify(heads) === JSON.stringify([["Family", 336, 12, "The photos of the summer"], ["Travel", 336, 12, "The train to the coast"], ["House", 336, 12, "The bills of December"]]), heads);
+  await check("each project is a heading over its cards, the one that waits for the person first", JSON.stringify(heads) === JSON.stringify([["Family", W - 24, 12, "The photos of the summer"], ["Reforma da casa da praia", W - 24, 12, "Escolher a cor da fachada com a vizinha do lado"], ["Travel", W - 24, 12, "The train to the coast"], ["House", W - 24, 12, "The bills of December"]]), heads);
 
   // ---- A thumb goes through it ----
-  await swipe([180, 600], [190, 420], true);
+  await swipe([180, 540], [190, 360], true);
   await still();
   const held = await cam();
   await check("one finger moves the canvas, also from a card, and keeps to its way", Math.abs(held.y - at.y + 180) < 40 && held.x === at.x, [at, held]);
@@ -76,24 +95,32 @@ try {
   await chrome.mouse("mouseMoved", yes.x + yes.w / 2, yes.y + yes.h / 2); await Bun.sleep(200);
   await check("Yes can still be read when a finger was on it", (await js(`document.querySelector('${PHOTOS} .vt-yes').matches(":hover")`)) && (await paper()) === dark, [dark, await paper()]);
   await shot("answers");
-  await swipe([180, 600], [180, 420]);
+  await swipe([180, 540], [180, 360]);
   const let_go = await cam();
   await still();
   const glid = await cam();
   await check("let go it glides on, and stops", glid.y < let_go.y - 30, [let_go.y, glid.y]);
-  await check("a card that a finger goes over stays in the queue, and is not opened", (await js(`document.querySelectorAll(".va[data-form]").length`)) === 7 && !(await js(`document.querySelector('.va[data-form="opened"]')`)) && (await chat()).small);
+  await check("a card that a finger goes over stays in the queue, and is not opened", (await js(`document.querySelectorAll(".va[data-form]").length`)) === 10 && !(await js(`document.querySelector('.va[data-form="opened"]')`)) && (await chat()).small);
   await shot("queue");
-  for (let i = 0; i < 6; i++) await swipe([180, 640], [180, 200]);
+  for (let i = 0; i < 6; i++) await swipe([180, 540], [180, 120]);
   await still();
   await check("thrown far it stops where there is still something to see", await js(`[...document.querySelectorAll(".va")].some((e) => { const r = e.getBoundingClientRect(); return r.bottom > ${bar + 60} && r.top < innerHeight - 60; })`), await cam());
   await shot("end");
-  await check("the way back to the front is one press", (await reach(".pf-front")).ok, await reach(".pf-front"));
-  await press(".pf-front");
-  await check("and leads there", Math.abs((await box(PHOTOS)).y - front.y) < 2 && !(await box(".pf-front")), await box(PHOTOS));
-  await swipe([180, 200], [180, 700]);
+  await check("what waits is one press away", (await reach(".pf-front")).ok, await reach(".pf-front"));
+  const PAINT = card("Escolher a cor da fachada com a vizinha do lado"), top = async (c) => { const b = await box(c); return b && b.y >= bar - 1 && b.y < bar + 100; };
+  await press(".pf-front"); await Bun.sleep(500); await still();
+  await check("from the end it leads to the first one", await top(PHOTOS), await box(PHOTOS));
+  await press(".pf-front"); await Bun.sleep(700); await still();
+  await check("the next press leads to the next one, opened", await top(TABLE) && (await js(`document.querySelector('${TABLE}').dataset.form`)) === "opened", await box(TABLE));
+  await press(".pf-front"); await Bun.sleep(700); await still();
+  await check("then to the one after it, with its whole question", await top(PAINT) && (await js(`document.querySelector('${PAINT}').innerText`)).includes("ou prefere esperar as férias?"), await box(PAINT));
+  await shot("question");
+  await press(".pf-front"); await Bun.sleep(700); await still();
+  await check("and round again", await top(PHOTOS), await box(PHOTOS));
+  await swipe([180, 150], [180, 540]);
   await still();
   await check("a pull from the top loads nothing again", (await js("window.sameLoad ?? null")) === true && (await js(`getComputedStyle(document.documentElement).overscrollBehaviorY`)) === "none");
-  await press(".pf-front");
+  for (let i = 0; i < 6 && !(await top(PHOTOS)); i++) { await press(".pf-front"); await Bun.sleep(700); await still(); }
 
   const before = await cam();
   await touch("touchStart", [130, 350], [230, 350]);
@@ -103,31 +130,68 @@ try {
   const pinched = await cam();
   await check("two fingers pinch the canvas, and only the canvas", pinched.z < before.z * 0.4 && (await js("visualViewport.scale")) === 1, [before.z, pinched.z]);
   await shot("pinched");
+  const asked = await box(TABLE);
+  await tap(asked.x + asked.w / 2, asked.y + asked.h / 2);
+  await Bun.sleep(700); await still();
+  await check("from far away a press on a card that asks shows it from its top, and the chat stays small", (await box(TABLE)).y >= bar && (await box(TABLE)).y < bar + 40 && (await chat()).small && (await js(`document.querySelector('${TABLE}').dataset.form`)) === "opened", [await box(TABLE), await chat()]);
+  await press(`${TABLE} .vt-end button`, "Show less"); await Bun.sleep(700); await still();
+
+  // The ship of who leads a project, beside its name.
+  const leads = '.vq[data-project="Family"] .ld-ship';
+  await run(`VoidField.pan(0, ${bar + 20} - document.querySelector('.vq[data-project="Family"]').getBoundingClientRect().y)`); await still();
+  const stood = () => js(`(() => { const e = document.querySelector('${leads}'), c = e?.querySelector("canvas"); if (!c?.width) return null; const pen = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, r = e.getBoundingClientRect(), all = e.closest(".vq").getBoundingClientRect();
+    const words = [...e.closest(".vq").querySelectorAll("h2, p")].map((n) => { const range = document.createRange(); range.selectNodeContents(n); return range.getBoundingClientRect(); });
+    return { drawn: !e.hasAttribute("data-flat") && pen.some((v, i) => i % 4 === 3 && v > 200), color: e.style.getPropertyValue("--light"), mood: e.dataset.mood, says: e.ariaLabel, free: words.every((w) => w.right <= r.x), inside: r.right <= innerWidth && r.y >= all.y - 1 && r.bottom <= all.bottom + 1 && [...document.querySelectorAll(".va")].every((v) => v.getBoundingClientRect().y >= r.bottom || v.getBoundingClientRect().bottom <= r.y) }; })()`);
+  const led = await soon(stood, (s) => s?.drawn);
+  await check("the ship of who leads a project stands beside its name, in its colour, and covers nothing", led?.drawn && led.color === "#5B7FD6" && led.mood === "works" && /^Marina: It is at work\./.test(led.says) && led.free && led.inside && (await reach(leads)).ok, [led, await reach(leads)]);
+  await shot("lead");
+  await press(leads);
+  const to = await chat();
+  await check("a press on it opens the talk with it", !to.small && to.to === "agent" && to.tabs.join() === "Claude,Void chat,Marina", to);
+  await press(".un-close"); await press(".cs-fold");
+  Object.assign(lead, { mood: "gone", word: "Gone", now: "Its terminal is closed." }); crewTold();
+  await check("and it shows when it is gone", (await soon(stood, (s) => s?.mood === "gone"))?.mood === "gone", await stood());
   await press(".pf-front");
-  await touch("touchStart", [180, 480]); await Bun.sleep(700); await touch("touchEnd");
+  await touch("touchStart", [180, 400]); await Bun.sleep(700); await touch("touchEnd");
   await check("a finger that rests selects no words", (await js("getSelection().toString()")) === "", await js("getSelection().toString()"));
 
   // ---- A press opens one ----
   await still();
-  await swipe([180, 600], [180, 300], true);
+  await swipe([180, 540], [180, 240], true);
   await still();
-  const far = (await box(TRAIN)).y - 300; // to where a thumb sees it
-  if (far > 0) { await swipe([180, 640], [180, 640 - Math.min(far, 500)], true); await still(); }
+  await run(`VoidField.pan(0, ${360 - (await box(TRAIN)).y})`); await still(); // to near where a thumb sees it
+  const far = (await box(TRAIN)).y - 260;
+  if (far > 0) { await swipe([180, 540], [180, 540 - Math.min(far, 420)], true); await still(); }
+  // The small ship of the agent, on the card it works on.
+  const ship = `${TRAIN} .cd-ship`, stands = await soon(() => js(`(() => { const e = document.querySelector('${ship}'), c = e?.querySelector("canvas"); if (!c) return null; const pen = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, r = e.getBoundingClientRect();
+    const on = [...e.closest(".vt-card").querySelectorAll("h2, .vt-why, .vt-doing, .vt-bar")].filter((n) => { const o = n.getBoundingClientRect(); return o.width && o.x < r.right - 1 && r.x < o.right - 1 && o.y < r.bottom - 1 && r.y < o.bottom - 1; }).map((n) => n.className || n.tagName);
+    return { drawn: !e.hasAttribute("data-flat") && pen.filter((v, i) => i % 4 === 3 && v > 200).length > 1500, on, color: e.style.getPropertyValue("--light"), says: e.ariaLabel, top: r.y - e.closest(".vt-card").getBoundingClientRect().y }; })()`), (s) => s?.drawn);
+  const others = await js(`[...document.querySelectorAll(".cd-ship")].map((e) => [e.closest(".va").getAttribute("aria-label"), e.style.getPropertyValue("--light")])`);
+  await check("an agent's small ship stands on the first line of its card, and covers nothing", stands?.drawn && !stands.on.length && stands.top < 20 && /^Book the train: It is /.test(stands.says) && (await reach(ship)).ok, [stands, await reach(ship)]);
+  await check("each in a colour of its own, and only where somebody works", others.length === 2 && others[0][0] === "The train to the coast" && others[1][0] === "The bills of December" && others[0][1] !== others[1][1], others);
+  await check("all words of that card can still be read", await js(`(() => { const e = document.querySelector('${TRAIN} h2 button'); return e.scrollWidth <= e.clientWidth + 1; })()`));
+  await shot("ships");
+  await press(ship);
+  const talk = await chat();
+  await check("a press on it opens the talk with it, and leaves its card as it is", !talk.small && talk.to === "agent" && talk.tabs.join() === "Claude,Void chat,Book the train" && (await js(`document.querySelector('${TRAIN}').dataset.form`)) === "short", [talk, await js(`document.querySelector('${TRAIN}').dataset.form`)]);
+  await shot("ship-talk");
+  await press(".un-close"); await press(".cs-fold");
   await press(TRAIN);
   await Bun.sleep(700); await still();
   const opened = await box(TRAIN);
   await check("a press opens a card behind, and shows it from its top, with the chat still small", (await chat()).small && (await js(`document.querySelector('${TRAIN}').dataset.form`)) === "opened" && opened.y >= bar && opened.y < bar + 40, opened);
   await check("its buttons, too, are large enough", !(await js(TOO_SMALL)).length, await js(TOO_SMALL));
+  await check("opened, it still has its ship", (await reach(ship)).ok, await reach(ship));
   await shot("opened");
 
   // ---- The chat ----
   await press(`${TRAIN} .vt-card h2`);
   let now = await chat();
-  await check("a press on it opens the chat with its agent, in a tab with an x", !now.small && now.to === "agent" && now.tabs.join() === "Claude,Book the train" && (await reach(".un-close")).ok, [now, await reach(".un-close")]);
+  await check("a press on it opens the chat with its agent, in a tab with an x", !now.small && now.to === "agent" && now.tabs.join() === "Claude,Void chat,Book the train" && (await reach(".un-close")).ok, [now, await reach(".un-close")]);
   await shot("tab");
   await press(".un-close");
   now = await chat();
-  await check("the x closes it", now.to === "claude" && !now.tabs.length, now);
+  await check("the x closes it", now.to === "claude" && now.tabs.join() === "Claude,Void chat", now);
   await check("the newest words are there to read, large enough", now.seen > 200 && now.left < 3 && now.words >= 16, now);
   await shot("chat");
   await check("the field has letters that no phone zooms in on", now.letters >= 16, now.letters);
@@ -136,31 +200,60 @@ try {
   await press("#cs-input");
   await size(TYPING); await still();
   now = await chat();
-  await check("while they write the field stands on the keyboard, under the newest words", now.focus && now.field && now.foot === 0 && now.top >= bar - 1 && now.seen > 80 && now.left < 3, now);
+  await check("while they write the field stands on the keyboard, under the newest words", now.focus && now.field && now.foot === 0 && now.top === 0 && now.seen > 80 && now.left < 3, now);
   await chrome.type("At the window, please");
   await shot("writing");
   await press(".cs-send-btn");
   await soon(() => sent.length);
   now = await chat();
   await check("a press sends it, and the keyboard stays", sent.at(-1)?.text === "At the window, please" && now.value === "" && now.focus, [sent, now]);
+  const low = (await box("#cs-input")).h;
+  await chrome.type("We are eight, two of them small children, so a round table is better than a long one. Ask for two high chairs, too, and whether the dog may come along. ");
+  const three = await box("#cs-input");
+  await shot("long");
+  await chrome.type("And say that we come at one, not at half past twelve. ".repeat(5));
+  now = await chat();
+  await check("a long message makes the field grow, up to five lines, and it stays over the keyboard", low === 44 && three.h > 80 && (await box("#cs-input")).h === 132 && now.field && now.foot === 0 && (await reach(".cs-send-btn")).ok && now.top === 0, [low, three, await box("#cs-input"), now]);
+  await chrome.key("Enter", "Enter", "\r");
+  await soon(() => sent.length > 1);
+  await check("Enter sends it, and the field is one line again", /^We are eight.*half past twelve\.$/.test(sent.at(-1)?.text) && (await box("#cs-input")).h === 44, [sent.at(-1), await box("#cs-input")]);
   say("copilot", "At the window it is. I book it now.\n\n".repeat(24));
   await still();
   await check("the answer is in sight when it comes", (await chat()).left < 3, await chat());
   await run("document.activeElement.blur()"); await size(H); await still();
+  await shot("long-answer");
   const y = (await cam()).y;
-  await swipe([180, 500], [180, 650], true); await Bun.sleep(300);
+  await swipe([180, 300], [180, 450], true); await Bun.sleep(300);
   await check("a finger on the words moves the words, not the canvas", (await chat()).left > 60 && (await cam()).y === y, [await chat(), y]);
-  await check("its handle is large enough", (await reach(".cs-fold")).ok, await reach(".cs-fold"));
+  await check("one way leads back, large enough", (await reach(".cs-fold")).ok, await reach(".cs-fold"));
   await press(".cs-fold");
-  await check("a press on it folds the chat", (await chat()).small, await chat());
+  await check("and it leads to the cards", (await chat()).small && (await reach(".pf-front")).ok, await chat());
+  say("copilot", "O trem está reservado.");
+  await check("something new is one line over the field", await soon(() => js(`document.querySelector(".cs-line").checkVisibility() && document.querySelector(".cs-line").innerText === "O trem está reservado."`)));
   await press(".cs-line");
-  const grip = await box(".cs-fold");
-  await swipe([180, grip.y + 24], [180, grip.y + 160], true); await soon(async () => (await chat()).small); await still();
-  await check("and so does pulling it down", (await chat()).small, await chat());
-  await press(".cs-line");
-  await check("a press on its line opens it, without the keyboard", !(await chat()).small && !(await chat()).focus, await chat());
-  await swipe([180, 200], [180, 150], true); await Bun.sleep(300); await still();
-  await check("and going on through the cards folds it", (await chat()).small, await chat());
+  await check("a press on it opens the chat, without the keyboard", !(await chat()).small && !(await chat()).focus, await chat());
+  await run("history.back()"); await soon(async () => (await chat()).small);
+  await check("the phone's own way back leads to the cards, too, and what was read is gone from there", (await chat()).small && !(await js(`document.querySelector(".cs-line").checkVisibility()`)), await chat());
+
+  // ---- The shared chat, a place of the same chat ----
+  const fields = () => js(`[...document.querySelectorAll("input, textarea")].filter((e) => !e.matches(".xterm *, [type=radio], [type=file]") && e.checkVisibility({ visibilityProperty: true })).map((e) => e.placeholder)`);
+  const shared = () => js(`(() => { const e = document.querySelector("#void-room"), r = e.getBoundingClientRect(), log = e.querySelector(".rm-log"), f = e.querySelector("form").getBoundingClientRect(), last = [...e.querySelectorAll("li")].at(-1).getBoundingClientRect(); return { all: r.x === 0 && r.y === 0 && r.right === innerWidth && r.bottom === innerHeight, left: log.scrollHeight - log.scrollTop - log.clientHeight, words: log.clientHeight, foot: innerHeight - f.bottom, seen: last.bottom <= f.top, letters: parseFloat(getComputedStyle(e.querySelector(".rm-words")).fontSize) }; })()`);
+  await press(".rm-handle"); await Bun.sleep(400);
+  await check("the shared chat takes the whole screen, at its newest words", (await shared()).all && (await shared()).left < 3 && (await shared()).seen && (await shared()).letters >= 16, await shared());
+  await check("there is one field on the screen, and one button that sends", JSON.stringify(await fields()) === '["Write to everybody…"]' && (await js(`[...document.querySelectorAll("[aria-label=Send]")].filter((e) => e.checkVisibility({ visibilityProperty: true })).length`)) === 1, await fields());
+  await shot("room");
+  await press("#void-room textarea"); await size(TYPING); await still();
+  await check("over the keyboard, too, its newest words are in sight", (await shared()).left < 3 && (await shared()).words > 120 && (await shared()).foot <= 8, await shared());
+  await chrome.type("Obrigada, Marina! Pode conferir também se as fotos da vovó no Natal estão no álbum? Ela pediu para imprimir três delas.");
+  await shot("room-writing");
+  await press("#void-room form button");
+  await check("it is said to everybody, and the field is one line again", (await soon(() => room.at(-1), (m) => /^Obrigada/.test(m?.text)))?.thread === "room:void" && (await box("#void-room textarea")).h === 44, [room.at(-1), await box("#void-room textarea")]);
+  await run("document.activeElement.blur()"); await size(H); await still();
+  await press(`#void-room [role="tab"]`, "Claude"); await Bun.sleep(300);
+  await check("Claude is one press beside it, at the same place", !(await chat()).small && (await chat()).to === "claude" && !(await js(`document.querySelector("#void-room").checkVisibility({ visibilityProperty: true })`)) && (await fields()).length === 1, [await chat(), await fields()]);
+  await press(`#copilot-strip [role="tab"]`, "Void chat"); await Bun.sleep(300);
+  await press("#void-room .cs-fold"); await Bun.sleep(300);
+  await check("the one way back leads from there to the cards as well", (await chat()).small && (await chat()).field && !(await js(`document.querySelector("#void-room").checkVisibility({ visibilityProperty: true })`)) && (await fields()).length === 1, [await chat(), await fields()]);
 
   // ---- A terminal ----
   await run(`VoidField.read(document.querySelector('${TRAIN}').dataset.id)`); await still();
@@ -169,27 +262,28 @@ try {
   await press(`${TRAIN} .vt-term`);
   const rows = () => js(`(() => { const t = [...document.querySelectorAll(".cs-term")].find((e) => e.checkVisibility()), r = t?.getBoundingClientRect(); return t && { h: r.height, w: r.width, text: [...t.querySelectorAll(".xterm-rows > div")].map((l) => l.textContent.trimEnd()).join("\\n").trim(), keys: document.activeElement.matches("textarea:not([readonly])") }; })()`);
   let term = await soon(rows, (t) => /Seat 40/.test(t?.text));
-  await check("a terminal can be watched: it is wide, at its newest line, and brings no keyboard", /Seat 40/.test(term?.text) && term.w > W - 20 && term.h > 400 && !term.keys, term);
+  await check("a terminal can be watched: it is wide, at its newest line, and brings no keyboard", /Seat 40/.test(term?.text) && term.w > W - 20 && term.h > H * 0.6 && !term.keys, term);
   await shot("terminal");
-  await swipe([180, 450], [180, 700], true);
+  await swipe([180, 250], [180, 500], true);
   term = await soon(rows, (t) => !/Seat 40/.test(t?.text), 1500);
   await check("a finger goes back in it", !/Seat 40/.test(term?.text) && /Seat \d/.test(term?.text), term?.text);
   await check("and its way back to the chat is large enough", (await reach(".cs-term-back")).ok, await reach(".cs-term-back"));
   await press(".cs-term-back"); await press(".un-close"); await press(".cs-fold");
 
   // Claude's own is a real one: a program with a screen of its own hears the finger as a wheel.
-  await press(".cs-line");
-  await run(`document.querySelector("#cs-whisper").click()`); await press("#ct-term");
+  await press(".cs-send-btn");
+  await check("with nothing written, the arrow opens the chat", !(await chat()).small && !(await chat()).focus, await chat());
+  await Bun.sleep(400); await press("#cs-whisper"); await shot("details"); await press("#ct-term"); await Bun.sleep(600); await shot("own-terminal");
   await soon(() => shell.open);
   shell.print("\x1b[?1049h\x1b[?1000h\x1b[?1006hIts own screen");
   await soon(rows, (t) => /Its own screen/.test(t?.text));
-  await swipe([180, 450], [180, 600], true);
+  await swipe([180, 250], [180, 400], true);
   await check("in the terminal of a program the program hears the finger, and no keyboard comes", /\x1b\[<64;/.test(await soon(() => shell.typed)) && !(await rows()).keys, [shell.typed, await rows()]);
   await press(".cs-term-back"); await press(".cs-fold");
 
   // ---- The answer to a finished card ----
-  await soon(() => box(".pf-front")); await press(".pf-front");
-  if (!(await reach(`${PHOTOS} .vt-yes`)).ok) { await swipe([180, 560], [180, 440], true); await still(); }
+  for (let i = 0; i < 6 && !(await top(PHOTOS)); i++) { await press(".pf-front"); await Bun.sleep(700); await still(); }
+  if (!(await reach(`${PHOTOS} .vt-yes`)).ok) { await swipe([180, 500], [180, 380], true); await still(); }
   await press(`${PHOTOS} .vt-shots button`);
   const large = await soon(() => box("dialog.vt-big[open] img"));
   await check("the proof is large when pressed, and its x can be pressed", large?.w > 300 && (await reach("dialog.vt-big .cr-close")).ok, [large, await reach("dialog.vt-big .cr-close")]);
@@ -207,10 +301,22 @@ try {
   await soon(() => js(`document.querySelector('${TABLE}')?.dataset.form`), (f) => f === "whole", 6000);
   await Bun.sleep(700); await still();
   const next = await box(TABLE);
-  await check("yes: it goes, and the next card stands in front, at the top", things.get("photos").data.verdicts?.[0].happy === true && next && Math.abs(next.y - front.y) < 2 && next.x === front.x, [next, front]);
+  await check("yes: it goes, and the next card stands in front, at the top", things.get("photos").data.verdicts?.[0].happy === true && next && next.x === front.x && next.y < bar + 100, [next, front]);
+  await check("a card that leaves room for it stands under the heading of its project", (await box('.vq[data-project="Family"]')).y >= bar - 1 && next.y - (await box('.vq[data-project="Family"]')).y === 76, [await box('.vq[data-project="Family"]'), next]);
   await shot("next");
 
+  // The card in front now asks something.
+  await touch("touchStart", [130, 350], [230, 350]);
+  for (let i = 1; i <= 8; i++) { await touch("touchMove", [130 + i * 5, 350], [230 - i * 5, 350]); await Bun.sleep(12); }
+  await touch("touchEnd"); await still();
+  const small = await box(TABLE);
+  await tap(small.x + small.w / 2, small.y + small.h / 2);
+  await Bun.sleep(700); await still();
+  await check("from far away a press on the one in front does the same", (await box(TABLE)).w > 300 && (await box(TABLE)).y >= bar && (await chat()).small, [small, await box(TABLE), await chat()]);
+
   // ---- A large screen has none of this ----
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await Bun.sleep(1200);
+  await check("on a large screen no ship stands on a card: there they fly", (await js(`document.querySelectorAll(".cd-ship").length`)) === 0 && (await js(`document.querySelectorAll(".fl-ship.out").length`)) === 2, await js(`[document.querySelectorAll(".cd-ship").length, document.querySelectorAll(".fl-ship.out").length]`));
   await check("no rule for a phone reaches a large screen", await js(`(() => { const rules = [...[...document.styleSheets].find((s) => s.href?.endsWith("/small.css")).cssRules]; return rules.filter((r) => !(r instanceof CSSMediaRule)).every((r) => r.cssText === ".pf-front, .cs-fold { display: none; }") && rules.filter((r) => r instanceof CSSMediaRule).every((r) => /max-width: 780px/.test(r.conditionText)); })()`));
   await check("the page had no errors", !chrome.errors.length, chrome.errors.slice(0, 3));
 } finally { close(); }

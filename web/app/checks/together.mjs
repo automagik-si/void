@@ -135,6 +135,12 @@ await check("on the owner's page the copilot's ship is docked at their portrait"
 await check("on the other's page a ship of their own is, in their color", (await ben.js(`[document.querySelector(".dk-own").hidden, getComputedStyle(document.getElementById("ship-dock")).getPropertyValue("--ship").trim(), getComputedStyle(document.getElementById("ship-body")).opacity]`)).join() === "false,#C58BF2,0", await ben.js(`[document.querySelector(".dk-own").hidden, getComputedStyle(document.getElementById("ship-dock")).getPropertyValue("--ship"), getComputedStyle(document.getElementById("ship-body")).opacity]`));
 await check("and the copilot's is at the portrait of whom it belongs to", await ben.js(`document.querySelector(".tg").hasAttribute("data-copilot")`) && !(await ada.js(`document.querySelector(".tg").hasAttribute("data-copilot")`)));
 
+await check("a press on a ship of one's own opens one's own profile, not numbers that never come", await ben.js(`(() => {
+  const r = document.querySelector(".dk-ship").getBoundingClientRect(); document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).click();
+  const open = document.getElementById("profile-panel").matches(":popover-open"), numbers = !document.getElementById("ship-stats").hidden || Boolean([...document.querySelectorAll(".dk-sat")].find((n) => n.checkVisibility()));
+  document.getElementById("profile-panel").hidePopover(); return open && !numbers;
+})()`));
+
 // ---- Who said what, and whose view the copilot moves ----
 const write_ = async (page, text) => { await page.run(`window.VoidUnit.home(); document.getElementById("cs-input").focus()`); await page.type(text); await page.key("Enter", "Enter", "\r"); };
 await write_(ben, "Where is the plan?");

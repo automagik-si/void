@@ -1803,6 +1803,7 @@ if (process.argv.includes("--stdio")) {
     if (p.endsWith(".svg")) return "image/svg+xml";
     if (p.endsWith(".png")) return "image/png";
     if (p.endsWith(".json")) return "application/json";
+    if (p.endsWith(".webmanifest")) return "application/manifest+json";
     return "application/octet-stream";
   };
 
@@ -1973,7 +1974,8 @@ if (process.argv.includes("--stdio")) {
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
           // The frame every face is drawn in belongs to nobody, even when somebody opens it by its address.
           const alone = full === path.join(MATRIX_DIR, "dist/face.html") && { "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer" };
-          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store", ...alone } });
+          const worker = rel === "app/worker.js" && { "Service-Worker-Allowed": "/matrix" }; // for the page, not only for its folder
+          return new Response(Bun.file(full), { headers: { ...corsHeaders, "Content-Type": mimeFor(full), "Cache-Control": "no-store", ...alone, ...worker } });
         }
       }
       if (url.pathname.startsWith("/ds/")) {

@@ -142,7 +142,7 @@ export function stack(cards: Standing[], { projects = [] }: Places, others: Box[
 }
 
 /** On a small screen all stand in one column: each project under its name, the one with the card that is in front of all first,
- * then what is in no queue (`loose`), in the order it has on the canvas. One project alone needs no name. `end`: between the two. */
+ * then what is in no queue (`loose`), in the order it has on the canvas. `end`: between the two. */
 export function column(cards: Standing[], { x, y, projects = [] }: Places, loose: (Box & { id: string })[] = []) {
   const spots = new Map<string, { x: number; y: number; n: number }>(), alone = new Map<string, { x: number; y: number }>();
   const first = (p: Place) => cards.findIndex((c) => same(c.project, p.name));
@@ -151,7 +151,7 @@ export function column(cards: Standing[], { x, y, projects = [] }: Places, loose
   const names = here.map((p, i) => {
     if (i) next += QUEUE.gap;
     const top = next;
-    if (here.length > 1) next += QUEUE.title;
+    next += QUEUE.title;
     cards.filter((c) => same(c.project, p.name)).forEach(({ id, h }, n) => { spots.set(id, { x, y: next, n }); next += h + QUEUE.gap; });
     return { ...p, x, y: top };
   });

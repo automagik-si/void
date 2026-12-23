@@ -10,6 +10,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
 import { useAgents } from "./agent-log";
+import { useWayBack } from "./back";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
@@ -22,6 +23,7 @@ import { poof } from "./poof";
 import { Ground, Project } from "./project";
 import { areaOf, column, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
 import { slopOf, useSmall, wideOf } from "./small";
+import { useSmallTop } from "./small-top";
 import { thingOf, watchThings } from "./things";
 import { turnsOf } from "./tabs";
 import { Unit, useOpenTab } from "./unit";
@@ -45,7 +47,7 @@ type Field = {
   camera(): { x: number; y: number; z: number };
   fly(to: { x: number; y: number; z: number }): void;
   setCard(id: string, card: Placed | null): void;
-  setPlaces(all: Box[], queue: { x: number; y: number; w: number }): void;
+  setPlaces(all: Box[], queue: { x: number; y: number; w: number }): void; needs?(cards: string[]): void;
   enter(place: Box): void;
   drag(card: HTMLElement, head: HTMLElement, at: () => { x: number; y: number }, moveTo: (x: number, y: number) => void, save: () => void): void;
   deploy(id: string, writing: () => boolean): void;
@@ -268,13 +270,19 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
   const tall = useRef(new Map<string, number>()), [, again] = useState(0), [opened, onOpen] = useState<string | null>(null);
   const [onTall] = useState(() => (id: string, h: number) => { if (tall.current.get(id) !== h) { tall.current.set(id, h); again((n) => n + 1); } });
   const wide = useSmall();
+  useWayBack(wide > 0 && opened !== null, () => onOpen(null));
   const boxOf = (c: Stored) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: tall.current.get(c.id) ?? c.h });
   const line = cards.filter((c) => c.queue !== undefined).sort((a, b) => a.queue! - b.queue!);
   useEffect(() => watchThings(() => again((n) => n + 1)), []);
   const own = line.map((c) => ({ ...boxOf(c), project: c.project })), loose = cards.filter((c) => c.queue === undefined).map(boxOf), from = queue ?? { x: 0, y: 0 };
   const inOne = wide ? column(own, from, loose) : null;
   const { spots, names } = inOne ?? stack(own, from, [...(window.VoidPurposes?.boxes?.() ?? []), ...loose]);
-  useEffect(() => window.VoidField?.setPlaces(wide ? [] : (queue?.projects ?? []).map(areaOf), { x: QUEUE.aside, y: 70, w: QUEUE.w }), [queue, wide]);
+  // On a small screen a project's place is its heading.
+  const places = JSON.stringify(wide ? names.map((p) => ({ x: p.x, y: p.y, w: wide, h: QUEUE.title })) : (queue?.projects ?? []).map(areaOf));
+  useEffect(() => window.VoidField?.setPlaces(JSON.parse(places), { x: QUEUE.aside, y: 70, w: QUEUE.w }), [places]);
+  const needs = JSON.stringify(line.filter((c) => { const data = dataOf(c); return data && needsYou(data); }).map((c) => c.id));
+  useEffect(() => window.VoidField?.needs?.(JSON.parse(needs)), [needs]);
+  useSmallTop(wide > 0);
   // On a small screen one that opens comes to the top, to be read from there. Closed again it is still what one sees.
   const lastOpened = useRef<string | null>(null);
   useEffect(() => { const id = opened ?? lastOpened.current; lastOpened.current = opened; if (wide && id) setTimeout(() => window.VoidField?.read(id), 60); /* once the others made room */ }, [opened]);

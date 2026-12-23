@@ -217,8 +217,16 @@
   layer.setAttribute("aria-hidden", "true");
   const fitButton = button("Show all", () => { hands(); showAll(); }, "pf-fit");
   fitButton.setAttribute("aria-label", "Show everything on the canvas");
-  const frontButton = button("\u2191 Front", () => { hands(); toFront(); }, "pf-front"); // on a phone, in the bar at the top (small.css)
-  frontButton.setAttribute("aria-label", "To the card in front");
+  // On a phone, in the bar at the top (small.css): what waits for the person, one after the other. When nothing does it leads back to the card in front.
+  let needs = [];
+  const frontButton = button("\u2191 Front", () => {
+    hands();
+    const top = (c) => (c.y - c.h / 2) * cam.z + cam.y, all = needs.flatMap((id) => (cardsDrawn.has(id) ? { ...cardsDrawn.get(id), id } : [])).sort((a, b) => a.y - b.y);
+    const c = all.find((o) => top(o) > roof() + 100) ?? all[0]; // the next one below what one reads now
+    if (!c) return toFront();
+    const behind = c.el.querySelector(".vt-behind h2 button");
+    if (behind) behind.click(); else if (c.el === frontCard().el) toFront(); else window.VoidField.read(c.id);
+  }, "pf-front");
   const announce = el("div", "pf-sr");
   announce.setAttribute("aria-live", "polite");
   deck.append(world, layer);
@@ -756,6 +764,7 @@
     strip = now;
     new ResizeObserver(() => {
       const r = strip.getBoundingClientRect();
+      if (small.matches && (!r.height || !strip.classList.contains("small"))) return; // a place over the whole page: what lies under it stays as it is
       words = r.height ? innerHeight - r.top : 0;
       document.documentElement.style.setProperty("--chat-covers", `${Math.round(words)}px`);
       if (!touched && !trip) fitOnce();
@@ -779,10 +788,17 @@
 
   // ---- A small screen: the card in front, and nothing lost past the edge ----
   const frontCard = () => { const all = [...cardsDrawn.values()]; return all.find((c) => c.el?.dataset?.form === "whole") ?? all.sort((a, b) => a.y - b.y)[0]; };
-  function toFront() { const c = frontCard(); if (c) fly(framing([framed(c)])); else showAll(); }
+  /** The view on it: from the heading of its project on, with the ship of who leads that, when the card still fits under it. */
+  function onFront(c) {
+    const head = places.find((p) => p.x === c.x && Math.abs(p.y + p.h - c.y) < 1), all = head && { ...c, y: head.y, h: c.y + c.h - head.y };
+    return framing([framed(all && all.h <= size.h - roof() - lower() - 8 ? all : c)]);
+  }
+  function toFront() { const c = frontCard(); if (c) fly(onFront(c)); else showAll(); }
   /** Whether the way back to the card in front is offered. */
   function offFront() {
     const c = small.matches && frontCard();
+    const says = needs.length ? `${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : "\u2191 Front";
+    if (frontButton.textContent !== says) { frontButton.textContent = says; frontButton.toggleAttribute("data-needs", needs.length > 0); frontButton.setAttribute("aria-label", needs.length ? `${says}. Show the next one` : "To the card in front"); }
     document.body.classList.toggle("off-front", Boolean(c) && !(cam.z > 0.8 && Math.abs((c.x + c.w / 2) * cam.z + cam.x - size.w / 2) < 60 && (c.y + Math.min(c.h, 200)) * cam.z + cam.y > roof() && c.y * cam.z + cam.y < size.h / 2));
   }
   /** However far a finger throws it, something of what stands here stays in sight. True when it had to be held. */
@@ -811,7 +827,7 @@
     fitted = true;
     if (back) { touched = true; cam = centred(back.x, back.y, clampZoom(back.z)); applyCamera(); return; }
     const front = small.matches && frontCard();
-    if (front) { cam = framing([framed(front)]); applyCamera(); return; }
+    if (front) { cam = onFront(front); applyCamera(); return; }
     let saved = null;
     if (known) try { saved = JSON.parse(localStorage.getItem(CAMERA_KEY)); } catch {}
     cam = saved && [saved.x, saved.y, saved.z].every(Number.isFinite) ? centred(saved.x, saved.y, clampZoom(saved.z)) : everything();
@@ -916,8 +932,14 @@
   });
   // From far away nobody can answer on a card: a press on one that asks something brings the person to it.
   let press = null;
-  field.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY, card: !e.target.closest("button, a") && e.target.closest(".far .va[data-asks]") }; }, true);
-  viewport.addEventListener("click", (e) => { if (press?.card && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) window.VoidField.visit(press.card.dataset.id); });
+  field.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY, card: !e.target.closest("button, a") && e.target.closest(".far .va[data-asks]") }; press.behind = /^(short|line)$/.test(press.card?.dataset?.form); }, true);
+  viewport.addEventListener("click", (e) => {
+    if (!press?.card) return;
+    if (!small.matches) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) window.VoidField.visit(press.card.dataset.id); return; }
+    if (press.behind) return; // it opens, and that shows it
+    e.stopImmediatePropagation(); // the chat would open over what it asks
+    window.VoidField.read(press.card.dataset.id);
+  });
   const lift = (e) => { if (fingers.delete(e.pointerId) && e.pointerType === "touch" && small.matches) thumbUp(e); if (!fingers.size) viewport.classList.remove("panning"); };
   viewport.addEventListener("pointerup", lift);
   viewport.addEventListener("pointercancel", lift);
@@ -1196,7 +1218,7 @@
       if (size.w === before.w) { applyCamera(); return keepField(); }
       trip = null;
       const front = frontCard();
-      cam = front ? framing([framed(front)]) : centred(at.x, at.y, at.z);
+      cam = front ? onFront(front) : centred(at.x, at.y, at.z);
       return applyCamera();
     }
     trip = null;
@@ -1467,11 +1489,19 @@
     view: () => (size.w && size.h ? inWindow() : null),
     middle, cards, fly, show, deploy, build, tow, showAll, pan,
     /** Where the projects are. A new device sees them all, a small one the first. */
-    setPlaces(all, at) { const first = !places.length && all.length; places = all; column = at; if (first) fitOnce(); },
+    setPlaces(all, at) { const first = !places.length && all.length; places = all; column = at; if (first || small.matches) fitOnce(); },
+    /** The cards that wait for the person, in the order of the queue. */
+    needs(ids) { needs = ids; offFront(); },
     enter: (place) => { hands(); fly(small.matches ? framing([framed(place)]) : inside(place)); },
     flyTo: (x, y, z = Math.max(0.6, cam.z)) => { touched = true; fly(centred(x, y + (lower() - roof()) / 2 / z, z)); },
-    /** On a small screen: a card from its top on, as wide as the screen. */
-    read(id) { const c = cardsDrawn.get(id); if (!c || !small.matches) return; touched = true; fly(framing([framed(c)])); },
+    /** On a small screen: a card from its top on, as wide as the screen. `atOnce`: without a flight, for a page that opens there. */
+    read(id, atOnce) {
+      const c = cardsDrawn.get(id);
+      if (!c || !small.matches) return;
+      touched = true;
+      if (!atOnce) return fly(framing([framed(c)]));
+      trip = null; cam = framing([framed(c)]); applyCamera();
+    },
     /** The view stays where `to()` says, { x, y, z }, until the person moves it: then `ended()`. Asked again after each `F.led()`. */
     lead(to, ended) { letLeadGo(); touched = true; trip = null; lead = { to, ended }; startEngine(); },
     led: () => { if (lead) startEngine(); },

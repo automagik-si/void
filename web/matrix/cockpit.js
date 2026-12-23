@@ -76,16 +76,6 @@
     g.fill();
     if (power < 0.01) return;
 
-    g.lineWidth = 1;
-    g.globalAlpha = 0.11 * power;
-    g.beginPath();
-    for (const n of xs) { g.moveTo(X(n), -EDGE); g.lineTo(X(n), cam.h + EDGE); }
-    for (const n of ys) { g.moveTo(-EDGE, Y(n)); g.lineTo(cam.w + EDGE, Y(n)); }
-    g.stroke();
-    g.globalAlpha = 0.5 * power;
-    g.font = '500 10.5px "IBM Plex Mono", ui-monospace, monospace';
-    for (const nx of xs) for (const ny of ys) g.fillText(`${name(nx)}, ${name(ny)}`, X(nx) + 6, Y(ny) - 6);
-
     // Dust between the glass and the grid: nearer specks pass faster, and stretch with the speed.
     const w = cam.w + EDGE * 2, h = cam.h + EDGE * 2;
     const wrap = (n, m) => ((n % m) + m) % m;
@@ -116,19 +106,15 @@
     const k = (R * 1.36) / Math.max(x1 - x0, y1 - y0, 1);
     map = { k, x: R - ((x0 + x1) / 2) * k, y: R - ((y0 + y1) / 2) * k };
     g.strokeStyle = g.fillStyle = dots.ink;
-    g.lineWidth = 1;
-    g.globalAlpha = 0.16;
-    g.beginPath();
-    g.arc(R, R, R * 0.6, 0, 7);
-    g.stroke();
+    const box = [(view.x - view.w / 2) * k + map.x, (view.y - view.h / 2) * k + map.y, view.w * k, view.h * k]; // what one sees: a light patch
+    g.globalAlpha = 0.13;
+    g.beginPath(); g.roundRect(...box, 4); g.fill();
     for (const b of all) {
       g.globalAlpha = b.agent ? 0.9 : 0.5;
       g.fillStyle = b.agent ? b.color : dots.ink;
       const w = Math.max(3, b.w * k), h = Math.max(3, b.h * k);
       g.fillRect(b.x * k + map.x - w / 2, b.y * k + map.y - h / 2, w, h);
     }
-    g.globalAlpha = 0.75;
-    g.strokeRect((view.x - view.w / 2) * k + map.x, (view.y - view.h / 2) * k + map.y, view.w * k, view.h * k);
     g.globalAlpha = 1;
     for (const a of F.arrows()) {
       g.fillStyle = a.color || dots.ink;

@@ -336,26 +336,42 @@ async function showVersion() {
 }
 setInterval(() => { if (!document.hidden) showVersion(); }, 60_000);
 
+// The line to the server. A phone that slept, or changed its network, holds a dead one that says nothing: the server's beat (each 15 s) tells.
+const line = { es: null, heardAt: 0, beats: false, tries: 0, later: 0 };
+const silent = (ms) => line.beats && Date.now() - line.heardAt > ms;
+setInterval(() => { if (!document.hidden && silent(40_000)) connectMatrixSse(); }, 5000);
+addEventListener("visibilitychange", () => { if (!document.hidden && line.es && (silent(20_000) || line.es.readyState === EventSource.CLOSED)) connectMatrixSse(); });
+addEventListener("online", () => { if (line.es) connectMatrixSse(); });
+
 function connectMatrixSse() {
   const cid = getUiClientId();
-  const es = new EventSource(`/api/matrix/events?client_id=${encodeURIComponent(cid)}`);
-  es.onopen = showVersion; // Also after a landing restarted the server.
+  clearTimeout(line.later);
+  line.es?.close();
+  const es = line.es = new EventSource(`/api/matrix/events?client_id=${encodeURIComponent(cid)}`);
+  const heard = () => { line.heardAt = Date.now(); };
+  heard();
+  es.onopen = () => { heard(); line.tries = 0; return showVersion(); }; // Also after a landing restarted the server.
+  es.addEventListener?.("beat", () => { heard(); line.beats = true; });
   es.onerror = () => {
     applyActivity([]);
+    if (es !== line.es) return;
     window.dispatchEvent(new CustomEvent("void-away"));
-    if (es.readyState === EventSource.CLOSED) {
-      fetch("/auth/session").then(r => {
-        if (r.status === 401 || r.status === 403) location.replace("/matrix");
-      }).catch(()=>{});
-    }
+    // A browser tries again by itself, but not after an answer that is no line, as from who stands in front of a Void that restarts.
+    if (es.readyState !== EventSource.CLOSED) return;
+    line.later = setTimeout(connectMatrixSse, Math.min(15_000, 1000 * 2 ** line.tries++));
+    fetch("/auth/session").then(r => {
+      if (r.status === 401 || r.status === 403) location.replace("/matrix");
+    }).catch(()=>{});
   };
   es.onmessage = (ev) => {
+    heard();
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
     window.dispatchEvent(new CustomEvent("void-sse-event", { detail: data }));
 
     if (data.type === "signed_out") {
       es.close();
+      line.es = null;
       location.replace("/matrix");
       return;
     }
@@ -407,14 +423,17 @@ function connectMatrixSse() {
 }
 
 function initControls() {
-  $("btn-theme")?.addEventListener("click", () => {
-    state.theme = state.theme === "night" ? "day" : "night";
-    sessionStorage.setItem("void.theme", state.theme);
+  const setTheme = (theme) => {
+    state.theme = theme;
     if (state.theme === "day") document.documentElement.setAttribute("data-theme", "day");
     else document.documentElement.removeAttribute("data-theme");
     $("btn-theme").textContent = state.theme === "night" ? "Day" : "Night";
+  };
+  try { if (localStorage.getItem("void.theme") === "night") setTheme("night"); } catch {}
+  $("btn-theme")?.addEventListener("click", () => {
+    setTheme(state.theme === "night" ? "day" : "night");
+    try { localStorage.setItem("void.theme", state.theme); } catch {} // the page opens in it next time (phone-app.js)
   });
-  if (sessionStorage.getItem("void.theme") === "night") $("btn-theme")?.click(); // a page that loads itself again stays as it was
 
   // Clickable deferred HMR pill
   $("hmr-badge").addEventListener("click", () => {

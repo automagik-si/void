@@ -88,10 +88,12 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
     await rest();
     same("Escape closes the list and not the chat", [await list(), await run(`document.querySelector("#void-room").dataset.open !== undefined`)], [[], true]);
     await empty();
-    await type("Hello");
-    await run(`[...document.querySelectorAll(".rm-at")].find((b) => b.title.includes("Sign-in")).scrollIntoView({ block: "center" })`);
-    await press(`[...document.querySelectorAll(".rm-at")].find((b) => b.title.includes("Sign-in"))`);
-    same("the @ beside somebody who is here calls them", await field(), ["Hello @Sign-in ", 15, true]);
+    if (height > 400) { // over the keyboard the words have the room of the list of who is here
+      await type("Hello");
+      await run(`[...document.querySelectorAll(".rm-at")].find((b) => b.title.includes("Sign-in")).scrollIntoView({ block: "center" })`);
+      await press(`[...document.querySelectorAll(".rm-at")].find((b) => b.title.includes("Sign-in"))`);
+      same("the @ beside somebody who is here calls them", await field(), ["Hello @Sign-in ", 15, true]);
+    }
 
     receipt = { away: ["cleo"] };
     await empty();

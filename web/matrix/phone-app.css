@@ -1,0 +1,21 @@
+/* Void as an app on a phone (phone-app.js): the first moment, and the one line that offers it. */
+#app-start, #app-offer, #app-install { display: none; }
+
+@media (max-width: 780px), (max-height: 500px) and (pointer: coarse) {
+  /* What the phone shows while it opens an app goes on until the cards are there. */
+  #app-start { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: #fffefc; pointer-events: none; transition: opacity .25s ease; }
+  :root:not([data-theme="day"]) #app-start { background: #14121f; }
+  #app-start img { width: 96px; height: 96px; }
+  #app-start.over { opacity: 0; }
+
+  #app-install:not([hidden]) { display: block; margin-top: 14px; } #app-install .quiet-pill { width: 100%; } #profile-panel #app-install p { margin: 0; font-size: 15px; }
+  #app-offer {
+    position: fixed; z-index: 60; left: calc(12px + env(safe-area-inset-left, 0px)); right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(var(--app-chat, 120px) + 10px);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding: 4px 6px 4px 16px; border-radius: 24px; background: var(--vc-panel); color: var(--space-ink); box-shadow: var(--lift); font: 400 15px/1.4 "DM Sans", system-ui, sans-serif;
+  }
+  #app-offer p { flex: 1 1 0; margin: 8px 0; } #app-offer.told p { flex-basis: 200px; }
+  #app-offer button { min-height: 44px; padding: 0 12px; border: 0; border-radius: 22px; background: none; color: var(--space-muted); font: inherit; cursor: pointer; } #app-offer button.yes { color: var(--space-accent); font-weight: 600; }
+  /* It waits while somebody writes, reads or answers. */
+  :is(body.room-open, body:has(#copilot-strip:not(.small)), body:has(dialog[open]), body:has(:is(input, textarea):focus)) #app-offer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { #app-start { transition: none; } }

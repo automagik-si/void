@@ -23,11 +23,12 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 780]])
   const { chrome: { run, click, shot }, open, until, push, me, close } = page;
   me.here = true;
   const rest = () => Bun.sleep(500), keep = (name) => (process.env.SHOTS ? shot(`${process.env.SHOTS}/here-${size}-${name}.png`) : null);
-  const press = async (js) => { await click(...(await run(`(() => { const r = (${js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`))); await rest(); };
+  const press = async (js) => { await run(`(${js}).scrollIntoView({ block: "nearest", inline: "center" })`); await click(...(await run(`(() => { const r = (${js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`))); await rest(); };
   const handle = () => run(`document.querySelector(".rm-handle").innerText.trim().split(/\\s*\\n\\s*/).filter(Boolean)`);
-  const who = () => run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.firstElementChild.innerText.trim().split(/\\s*\\n\\s*/).slice(-2).join(": ") + (li.dataset.away ? " (away)" : ""))`);
+  const who = () => run(`[...document.querySelectorAll(".rm-who li")].map((li) => li.querySelector("span").innerText + ": " + li.querySelector("small").textContent + (li.dataset.away ? " (away)" : ""))`);
   const row = (name) => `[...document.querySelectorAll(".rm-who button")].find((b) => b.innerText.includes(${JSON.stringify(name)}))`;
   const phone = size === "phone", words = (...all) => (phone ? [] : all); // there is room only for the sign and the number of new ones
+  const toRoom = `[...document.querySelectorAll("#copilot-strip [role=tab]")].find((b) => b.innerText.includes("Void chat"))`; // there it is a place of the same chat
   const label = () => run(`document.querySelector(".rm-handle").getAttribute("aria-label")`);
   const isOpen = () => run(`document.querySelector("#void-room").dataset.open !== undefined`);
   const talksTo = () => run(`document.querySelector("#cs-input").placeholder`);
@@ -55,13 +56,13 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 780]])
     push({ type: "presence", actors: [me, ben, cleo] });
     await rest();
     for (const [name, says] of [["Ben Stone", "Talk to Ben Stone…"], ["Sign-in", "Talk to Sign-in…"], ["Claude", "Talk to Claude…"]]) {
-      if (!(await isOpen())) await press(`document.querySelector(".rm-handle")`);
+      if (!(await isOpen())) await press(phone ? toRoom : `document.querySelector(".rm-handle")`);
       await press(row(name));
       same(`a press on ${name} opens the talk with them`, [await talksTo(), await inside(`document.querySelector("#cs-input")`)], [says, true]);
     }
     await rest();
-    if (!(await isOpen())) await press(`document.querySelector(".rm-handle")`);
-    await press(`document.querySelector(".rm-handle")`);
+    if (!(await isOpen())) await press(phone ? toRoom : `document.querySelector(".rm-handle")`);
+    await press(phone ? `document.querySelector("#void-room .cs-fold")` : `document.querySelector(".rm-handle")`);
     same("one press closes it, and what was read is not new", [await isOpen(), await handle()], [false, words("Void chat", "5 here")]);
     if (phone) same("on a phone it is large enough for a finger, and covers no button", await run(`(() => { const r = document.querySelector(".rm-handle").getBoundingClientRect(); return [r.height >= 44 && r.width >= 44, [...document.querySelectorAll(".topbar button, #authorship button")].filter((b) => b.checkVisibility({ visibilityProperty: true })).filter((b) => { const q = b.getBoundingClientRect(); return q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom; }).map((b) => b.innerText)]; })()`), [true, []]);
     await run(`document.querySelector("#btn-theme").click()`); await press(`document.querySelector(".rm-handle")`);

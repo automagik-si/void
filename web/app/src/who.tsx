@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Here } from "./here";
-import { small } from "./small";
-import { go, showRoom } from "./unit";
+import { go } from "./unit";
 
 /** A ship in this colour. Where nothing can be drawn in 3D it is a point in that colour. */
 function Ship({ color }: { color: string }) {
@@ -10,8 +9,8 @@ function Ship({ color }: { color: string }) {
   return <canvas ref={pic} data-flat={flat || undefined} aria-hidden="true" />;
 }
 
-/** Opens the talk with somebody. A phone has room for one of the two. */
-export const talk = (aim: Here["aim"]) => { if (small.matches) showRoom(false); go(aim!); };
+/** Opens the talk with somebody. On a phone that leaves this place. */
+export const talk = (aim: Here["aim"]) => go(aim!);
 
 /** Who is here, and the overseers that are not. A press on one opens the talk with them, and on its @ calls it here. */
 export function WhoIsHere({ who, calls, onCall }: { who: Here[]; calls: Here[]; onCall(w: Here): void }) {

@@ -39,19 +39,26 @@ const WORDS = [
 export async function openDay(more = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-day-")), subs = path.join(dir, "projects/-made-up/s1/subagents"), human = { id: "ada", role: "owner", name: "Ada" };
   fs.mkdirSync(subs, { recursive: true });
-  fs.writeFileSync(path.join(subs, "agent-a1.meta.json"), JSON.stringify({ description: "Book the train" }));
   let page, calls = 0;
   const tell = (e) => page?.push(e);
-  const add = (record) => fs.appendFileSync(path.join(subs, "agent-a1.jsonl"), `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`);
-  const writes = (content) => add({ type: "assistant", message: { model: "claude-sonnet-5-6", stop_reason: "tool_use", content } });
-  const agent = {
-    says: (text) => writes([{ type: "text", text }]),
-    runs(command, out) { const id = `u${++calls}`; writes([{ type: "tool_use", id, name: "Bash", input: { command } }]); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: out }] } }); },
-  };
-  add({ type: "user", origin: { kind: "coordinator" }, message: { content: "Book two seats to the coast on Friday." } });
+  /** An agent, as Claude Code writes down what it does. */
+  function agentAt(id, description, given) {
+    fs.writeFileSync(path.join(subs, `agent-${id}.meta.json`), JSON.stringify({ description }));
+    const add = (record) => fs.appendFileSync(path.join(subs, `agent-${id}.jsonl`), `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`);
+    const writes = (content) => add({ type: "assistant", message: { model: "claude-sonnet-5-6", stop_reason: "tool_use", content } });
+    add({ type: "user", origin: { kind: "coordinator" }, message: { content: given } });
+    return {
+      says: (text) => writes([{ type: "text", text }]),
+      runs(command, out) { const id = `u${++calls}`; writes([{ type: "tool_use", id, name: "Bash", input: { command } }]); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: out }] } }); },
+    };
+  }
+  const agent = agentAt("a1", "Book the train", "Book two seats to the coast on Friday.");
   agent.says("I look at the trains on **Friday** first.");
   agent.runs("trains --to coast --day friday", "09:12  two seats free\n11:40  full\n15:05  one seat free");
   agent.says("The 09:12 has two seats beside each other. I take them.");
+
+  const second = agentAt("a2", "Count the bills", "Put the bills of December in one list.");
+  second.says("I have two of the four places.");
 
   const canvas = createCanvas({ stateDir: dir, onEvent: tell, author: () => ({ id: "claude", name: "Claude", color: "#E08462" }), onBack: () => void host.refresh() });
   const crew = createCrew({ session: () => "s1", claudeDir: dir, onEvent: () => { tell({ type: "crew" }); void host?.refresh(); } });
@@ -69,17 +76,35 @@ export async function openDay(more = {}) {
     await things.tool("proof", { id: "photos", label: "The new album", file: seen }, "copilot");
     await put("table", "A table for Sunday", { project: "Family", state: "you", problem: "Eight people, and the usual place is full", ask: { text: "At the window, or outside by the water?" }, results: results(1, "A place that has room for eight", "The table is booked") });
     await put("train", "The train to the coast", { project: "Travel", important: true, agent: "a1", problem: "You want to be there before noon", results: results(1, "A train before noon", "Two seats beside each other", "The tickets are in your mail") });
-    await put("bills", "The bills of December", { project: "House", problem: "They come from four places", results: results(1, "All of them in one list", "What is new since November", "One day a month to pay them") });
+    await put("bills", "The bills of December", { project: "House", agent: "a2", problem: "They come from four places", results: results(1, "All of them in one list", "What is new since November", "One day a month to pay them") });
     await put("garden", "Light for the garden path", { project: "House", problem: "It is dark at night", results: results(0, "Lamps that fit", "Where they stand", "They are ordered", "They are up") });
     await put("shelf", "A shelf for the kitchen", { project: "House", state: "next", results: results(0, "A drawing", "The wood", "It hangs") });
     await put("letter", "A letter to the school", { project: "Family", state: "later", results: results(0, "The letter") });
+    const trip = { project: "Reforma da casa da praia" };
+    await put("roof", "Trocar as telhas quebradas antes que as chuvas de janeiro comecem", { ...trip, problem: "Duas goteiras apareceram no quarto das crianças", results: results(1, "O telhado sem nenhuma goteira", "As calhas limpas", "Um orçamento que cabe no combinado") });
+    await put("paint", "Escolher a cor da fachada com a vizinha do lado", { ...trip, state: "you", ask: { text: "O pedreiro pode começar na segunda-feira às sete, mesmo com o barulho perto da escola, ou prefere esperar as férias?" }, results: results(0, "A cor escolhida", "A tinta comprada") });
+    await put("wifi", "Internet que chega até a varanda", { ...trip, state: "later", results: results(0, "Um filme na varanda sem parar") });
     await host.refresh();
   }
   await begin();
   canvas.apply(['{"op":"add","path":"/root","value":"t"}', '{"op":"add","path":"/title","value":"Shopping"}', '{"op":"add","path":"/place","value":{"x":-560,"y":420,"w":420}}', '{"op":"add","path":"/elements/t","value":{"type":"Text","props":{"text":"Milk, bread, two lamps"},"children":[]}}'].join("\n"), { id: "claude", name: "Claude" });
-  page = await openVoid({ messages: WORDS, ...more, answer: async (url, req) => (await more.answer?.(url, req)) || (await crew.handleHttp(req, url, { human })) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
+  /** Who leads a project, as bridge/overseers.mjs says it. */
+  const lead = { id: "o1", title: "Marina", color: "#5B7FD6", leads: "Family", hc: "t1", joined: true, mood: "works", word: "", now: "It is at work.", state: "working", type: null, model: null, started_at: new Date().toISOString(), ended_at: null, last_at: new Date().toISOString(), ends_at: new Date(Date.now() + 9e8).toISOString(), recent: [], tokens: 0 };
+  // The shared chat: what a lead writes there is long, and has lists.
+  const at = Date.now() - 9e5, room = [
+    ["o1", "Marina", "Oi! Aqui é a Marina. Cuido das fotos, da mesa de domingo e da carta para a escola.\n\nComo combinamos trabalhar daqui para a frente:\n\n1. Cada pedido vira um cartão, com o que você vai ver quando estiver pronto.\n2. O que depende de você aparece no alto, uma pergunta por vez, com a minha recomendação.\n3. Nada de senhas ou dados de clientes aqui: todos leem. Quem precisar de uma, me chama à parte."],
+    ["ada", "Ada", "Perfeito, obrigada."],
+    ["o1", "Marina", "Hoje coloquei no ar o álbum do verão e atualizei os cartões da família; às 22:00 confiro se todas as fotos antigas também chegaram, e **aviso aqui mesmo** assim que terminar."],
+  ].map(([sender_id, sender_name, text], i) => ({ id: `r${i}`, room: "void", thread: "room:void", sender_id, sender_name, text, ts: at + i * 6e4 }));
+  const world = async (url, req) => {
+    if (url.pathname === "/api/matrix/say") { const { thread, text } = await req.json(), message = { id: `r${room.length}`, room: "void", thread, sender_id: "ada", sender_name: "Ada", text, ts: Date.now() }; room.push(message); return Response.json({ ok: true, message }); }
+    if (url.pathname !== "/api/matrix/world") return null;
+    return Response.json({ ok: true, actors: [{ id: "ada", name: "Ada", kind: "human", role: "owner" }, { id: "o1", name: "Marina", kind: "agent", color: "#5B7FD6" }], rooms: [{ id: "void", title: "#void" }], threads: [], messages: room.filter((m) => m.thread === (url.searchParams.get("thread") ?? "room:void")) });
+  };
+  const withLead = async (url, req) => { if (url.pathname !== "/api/crew") return null; const all = await (await crew.handleHttp(req, url, { human })).json(); return Response.json({ ...all, agents: [lead, ...all.agents] }); };
+  page = await openVoid({ messages: WORDS, ...more, answer: async (url, req) => (await more.answer?.(url, req)) || (await withLead(url, req)) || (await world(url, req)) || (await crew.handleHttp(req, url, { human })) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
   const { close } = page;
-  return { ...page, things, agent, begin, close: () => { close(); crew.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { ...page, things, agent, lead, room, crewTold: () => tell({ type: "crew" }), begin, close: () => { close(); crew.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 // ---- For a person: the page in the frame of a phone. On a phone it is the page itself ----

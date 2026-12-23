@@ -64,8 +64,8 @@ const args = ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swif
 const computer = await openChrome({ width: 1196, height: 900, args, remove: [dir] }), phone = await openChrome({ width: 412, height: 860, args });
 const shot = async (chrome, name) => { if (process.env.SHOTS) await chrome.shot(path.join(process.env.SHOTS, `away-${name}.png`)); };
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(phone, `fail-${failed}-phone`); await shot(computer, `fail-${failed}-computer`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); };
-const js = (chrome, code) => chrome.run(`JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
-const press = async (chrome, selector) => { const at = await until(() => js(chrome, `(() => { const r = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.checkVisibility())?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`)); if (at) await chrome.click(...at); return at; };
+const js = (chrome, code) => chrome.run(code.startsWith("await ") ? `(async () => JSON.stringify(${code}))()` : `JSON.stringify(${code})`).then((v) => v && JSON.parse(v));
+const press = async (chrome, selector) => { const at = await until(() => js(chrome, `(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.checkVisibility()); e?.scrollIntoView({ block: "nearest" }); const r = e?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`)); if (at) await chrome.click(...at); return at; };
 /** What the page on the phone asked for and did not get. */
 const refused = () => js(phone, `performance.getEntriesByType("resource").filter((r) => r.responseStatus >= 400).map((r) => r.responseStatus + " " + new URL(r.name).pathname)`);
 const words = (chrome) => js(chrome, `document.querySelector("#phone")?.innerText.replace(/\\s+/g, " ").trim() ?? null`);
@@ -120,6 +120,12 @@ try {
   await shot(computer, "signed-in");
   const { result: { cookies } } = await phone.send("Network.getCookies", { urls: [AWAY] }), kept = cookies[0] ?? {};
   await check("it holds one cookie, for this address alone and out of reach of scripts", cookies.length === 1 && kept.name === "__Host-void_phone" && kept.secure && kept.httpOnly && kept.domain === NAME && (await js(phone, "document.cookie")) === "", cookies.map(({ value, ...c }) => c));
+
+  // ---- It can be an app there ----
+  const manifest = (await phone.send("Page.getAppManifest")).result, missing = (await phone.send("Page.getInstallabilityErrors")).result.installabilityErrors.filter((e) => e.errorId !== "not-from-secure-origin"); // the certificate here is made up
+  await check("the browser gets Void's name and icons, and would install it", !manifest.errors.length && JSON.parse(manifest.data || "{}").name === "Void" && !missing.length, [manifest, missing]);
+  const worker = await until(() => js(phone, `await navigator.serviceWorker.register("/matrix/app/worker.js", { scope: "/matrix" }).then((r) => new URL(r.scope).pathname, String)`));
+  await check("and Void lets the worker look after its page", worker === "/matrix", worker);
 
   // ---- What it can do there ----
   const faces = await until(async () => (await phone.frames("document.body.innerText")).join(" | "), (t) => /Pack the bag/.test(t) && /inside a face/.test(t));

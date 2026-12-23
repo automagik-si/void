@@ -3,7 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#fffefc" />
   <link rel="icon" href="data:,">
+  <link rel="manifest" href="/matrix/app/manifest.webmanifest" crossorigin="use-credentials" />
+  <link rel="apple-touch-icon" href="/matrix/app/touch-180.png" />
   <title>Void</title>
   <!-- The picture of the page before stays until this one is drawn (update.js). The browser asks for both before anything else is loaded. -->
   <style>@view-transition { navigation: auto; }</style>
@@ -25,6 +28,8 @@
   <link rel="stylesheet" href="/matrix/dist/chat.css" />
   <link rel="stylesheet" href="/matrix/update.css" />
   <link rel="stylesheet" href="/matrix/small.css" />
+  <link rel="stylesheet" href="/matrix/phone-app.css" />
+  <script src="/matrix/phone-app.js"></script>
 </head>
 <body>
   <script>
@@ -39,6 +44,7 @@
     }, true);
     addEventListener("load", () => { if (!window.__voidMissing) sessionStorage.removeItem("void_script_tries"); });
   </script>
+  <div id="app-start" aria-hidden="true"><img src="/matrix/app/icon-192.png" alt=""></div>
   <canvas id="dust" aria-hidden="true"></canvas>
   <canvas id="fleet" aria-hidden="true"></canvas>
 
@@ -84,6 +90,7 @@
       <dl id="profile-details" hidden></dl>
       <div id="profile-plugins" class="profile-plugins" hidden></div>
       <div id="phone" hidden></div>
+      <div id="app-install" hidden></div>
       <button type="button" class="quiet-pill" id="btn-pair" style="margin-top:8px;width:100%">Invite / Pair</button>
       <form method="post" action="/auth/logout" id="logout" hidden>
         <button type="submit">Sign out</button>

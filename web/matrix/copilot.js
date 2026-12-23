@@ -276,7 +276,7 @@
     inp.dispatchEvent(new Event("input", { bubbles: true }));
     if (!byFinger.matches) inp.focus();
     inp.setSelectionRange(inp.value.length, inp.value.length);
-    inp.scrollLeft = inp.scrollWidth; // the newest words are in sight
+    inp.scrollLeft = inp.scrollWidth; inp.scrollTop = inp.scrollHeight; // the newest words are in sight
   }
 
   /** What the service answers to a sound, after everything that was asked before. */
@@ -955,7 +955,8 @@
     }, 100);
   }
 
-  function renderLiveActivity() {
+  /** `pressed`: the press itself asks for it. A finger still counts as pressing then. */
+  function renderLiveActivity(pressed = false) {
     const working = activity?.state === "working";
     const errored = activity?.state === "error";
     setHangarState({ working });
@@ -967,7 +968,7 @@
     const slot = stripEl?.querySelector("#cs-live-slot");
     if (!slot) return;
     // Redrawing under a pressed button would lose the click.
-    if (slot.matches(":active")) {
+    if (!pressed && slot.matches(":active")) {
       addEventListener("pointerup", () => setTimeout(renderLiveActivity), { once: true });
       return;
     }
@@ -1024,7 +1025,7 @@
           return;
         }
         traceOpen = !traceOpen;
-        renderLiveActivity();
+        renderLiveActivity(true);
       };
     }
     const termBtn = slot.querySelector("#ct-term");
@@ -1043,7 +1044,7 @@
         e.stopPropagation();
         activity = null;
         traceOpen = false;
-        renderLiveActivity();
+        renderLiveActivity(true);
       };
     }
   }
@@ -1090,6 +1091,7 @@
     chatTerm = { hcId, el, ...window.VoidWorkbench.mountTerminal(el.querySelector(".cs-term-mount"), hcId) };
   }
 
+  const phone = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)"); // as in small.css
   const byFinger = matchMedia("(pointer: coarse)"); // there the keyboard comes only when somebody asks for it, and stays while they write
   function focusChatBar() {
     if (byFinger.matches) return;
@@ -1143,7 +1145,7 @@
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <p class="cs-voice-note" id="cs-voice-note" hidden><span role="status"></span> <button type="button" hidden>Try again</button></p>
       <form class="cs-unfold-bar" id="cs-form">
-        <input id="cs-input" type="text" enterkeyhint="send" autocomplete="off" />
+        ${phone.matches ? `<textarea id="cs-input" rows="1" enterkeyhint="send" autocomplete="off"></textarea>` : `<input id="cs-input" type="text" enterkeyhint="send" autocomplete="off" />`}
         ${sttOn ? `
           <button type="button" class="cs-mic-btn ${voiceRec && !voiceRec.ending ? "recording" : ""}" id="cs-mic-btn" title="Voice typing (Alt+V)" aria-label="Voice typing">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
@@ -1173,6 +1175,8 @@
     if (draft) inp.value = draft;
     form.dataset.look = look;
     form.onmousedown = (e) => { if (byFinger.matches && e.target.closest(".cs-send-btn")) e.preventDefault(); }; // the field keeps the keyboard
+    // On a phone the field grows with a long message (small.css). Its Enter sends, as the one of a line does.
+    inp.onbeforeinput = (e) => { if (/^insert(LineBreak|Paragraph)$/.test(e.inputType)) { e.preventDefault(); form.requestSubmit(); } };
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (!(await stopVoiceTyping())) return;

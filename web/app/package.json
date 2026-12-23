@@ -20,7 +20,8 @@
     "check:watch": "bun checks/watch.mjs",
     "check:queue": "bun checks/queue.mjs",
     "check:phone": "bun checks/phone.mjs",
-    "check:update": "bun checks/update.mjs"
+    "check:update": "bun checks/update.mjs",
+    "check:app": "bun checks/app.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

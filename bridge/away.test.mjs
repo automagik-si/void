@@ -41,6 +41,7 @@ const opened = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fe
 const without = (headers, ...names) => Object.fromEntries(Object.entries(headers).filter(([k]) => !names.includes(k)));
 const NO = "This is not open to you.\n";
 const ROUTES = ["/", "/matrix", "/signin", "/health", "/auth/phone", "/auth/oidc/start", "/auth/window", "/matrix/matrix.js", "/matrix/dist/face.html", "/ds/fonts.css", "/vendor/xterm/xterm/lib/xterm.js", "/favicon.ico",
+  "/matrix/app/icon-192.png", "/matrix/app/manifest.webmanifest", "/matrix/app/worker.js",
   "/mcp", "/api/agent/claim", "/api/matrix/world", "/api/matrix/events", "/ws/hc/t01", "/ws/tab", "/no-such-thing"];
 
 try {
@@ -111,7 +112,7 @@ try {
 
   // ---- Another program on this computer writes the header itself: it has no phone's cookie, and more is not open to it ----
   const forged = { ...mine, ...page, origin: AWAY };
-  for (const route of ROUTES.filter((r) => !["/", "/matrix", "/auth/phone", "/matrix/dist/face.html"].includes(r))) {
+  for (const route of ROUTES.filter((r) => !["/", "/matrix", "/auth/phone", "/matrix/dist/face.html", "/matrix/app/icon-192.png"].includes(r))) {
     for (const headers of [forged, { ...forged, cookie: `void_session=${owner.sid}` }, { ...forged, cookie: `__Host-void_phone=${owner.sid}` }, { ...forged, cookie: `x__Host-void_phone=${sid}` }]) assert.equal((await send(route, headers)).status, 401, `forged: ${route}`);
   }
   for (const route of ["/", "/matrix", "/auth/phone"]) {
@@ -121,6 +122,22 @@ try {
     assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   }
   assert.equal((await send("/matrix/dist/face.html", { ...mine, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })).status, fs.existsSync(path.join(import.meta.dirname, "../web/matrix/dist/face.html")) ? 200 : 401, "a face inside a face");
+
+  // ---- Void as an app: the icon alone needs no sign-in, on a device that may come in. The phone asks for it without cookies ----
+  for (const who of [mine, { ...passed, "x-forwarded-for": MAC }]) {
+    for (const icon of ["icon-192", "icon-512", "maskable-512", "touch-180"]) {
+      const r = await send(`/matrix/app/${icon}.png`, { ...who, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" }), drawn = Buffer.from(await r.arrayBuffer());
+      assert.deepEqual([r.status, r.headers.get("content-type"), r.headers.get("cross-origin-resource-policy")], [200, "image/png", "same-origin"], icon);
+      assert.deepEqual([drawn.readUInt32BE(16), drawn.readUInt32BE(20)], Array(2).fill(Number(icon.split("-")[1])), `${icon} is as large as it says`);
+    }
+    for (const route of ["/matrix/app/", "/matrix/app/icon-1.png", "/matrix/app/../matrix.js", "/matrix/app/%2e%2e/matrix.js", "/matrix/app/x/icon-192.png", "/matrix/app/icon-192.png/../../matrix.js"]) assert.ok([401, 404].includes((await send(route, { ...who, ...page })).status), route);
+    assert.equal((await send("/matrix/app/icon-192.png", { ...who, ...page, origin: AWAY }, "POST", {})).status, 401, "only to look at");
+    assert.equal((await send("/matrix/app/icon-192.png", { ...who, "sec-fetch-site": "same-site", "sec-fetch-dest": "image" })).status, 403, "a neighbour's page");
+  }
+  const app = await send("/matrix/app/manifest.webmanifest", phone), worker = await send("/matrix/app/worker.js", phone);
+  assert.deepEqual([app.status, app.headers.get("content-type"), (await app.json()).start_url], [200, "application/manifest+json", "/matrix"]);
+  assert.deepEqual([worker.status, worker.headers.get("content-type"), worker.headers.get("service-worker-allowed"), worker.headers.get("cache-control")], [200, "application/javascript; charset=utf-8", "/matrix", "no-store"]);
+  assert.equal((await send("/matrix/matrix.js", phone)).headers.get("service-worker-allowed"), null);
 
   // ---- What the phone's session is good for, and where ----
   assert.equal((await send("/api/phone", { cookie: `void_session=${sid}`, origin: here })).status, 401, "the phone's session at the computer");

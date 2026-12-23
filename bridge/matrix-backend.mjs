@@ -1270,7 +1270,7 @@ export function createMatrixSseResponse(req, human = null) {
         pollActivity();
       }
       hb = setInterval(() => {
-        try { sendFn(": keepalive\n\n"); } catch { clearInterval(hb); }
+        try { sendFn("event: beat\ndata: 1\n\n"); /* a page hears it, and so knows a dead line from a quiet one */ } catch { clearInterval(hb); }
       }, 15000);
     },
     cancel() {

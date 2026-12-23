@@ -9,7 +9,7 @@ import { startOf } from "./start-of";
 
 const KEY = "void.chat.small";
 /** On a small screen it begins small: the card in front has the room. */
-const saved = () => { try { return (localStorage.getItem(KEY) ?? (phone.matches ? "yes" : "no")) === "yes"; } catch { return phone.matches; } };
+const saved = () => { if (phone.matches) return true; try { return localStorage.getItem(KEY) === "yes"; } catch { return false; } };
 let small = saved(), opened = 0;
 const watchers = new Set<() => void>();
 function make(next: boolean) {
@@ -20,6 +20,7 @@ function make(next: boolean) {
   watchers.forEach((f) => f());
 }
 export const unfold = () => make(false);
+export const fold = () => make(true);
 
 /** `box` is the whole chat. `inside` goes on what React draws for it: menus of it that stand elsewhere count too. */
 export function useFold(box: HTMLElement | null) {
@@ -28,7 +29,7 @@ export function useFold(box: HTMLElement | null) {
 
   useEffect(() => {
     if (!box) return;
-    let away = false; // the window was left: the field gets the keyboard back with it, and nobody asked for the chat
+    let away = !document.hasFocus(); // the window was left, or never looked at yet: the field gets the keyboard back with it, and nobody asked for the chat
     // Over a terminal the field writes to whom the tab is for while the terminal stays out of sight: only the line brings that back.
     const terminal = () => Boolean(box.dataset.terminal);
     const field = (e: Event) => (e.target as Element).id === "cs-input" && !terminal();
@@ -92,17 +93,16 @@ export function useFold(box: HTMLElement | null) {
   return { small: isSmall, inside: { onPointerDownCapture: () => { pressed.current = true; } } };
 }
 
-/** On a small screen there is hardly a place beside the chat to press: this handle at its top makes it small, by a press or pulled down. */
-export function Handle() {
-  const from = useRef(0);
-  return <button type="button" className="cs-fold" aria-label="Make the chat small" onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerUp={(e) => { if (e.clientY - from.current > 24) make(true); }} onClick={() => make(true)} />;
-}
+/** On a small screen the open chat is a place over the whole page: this leads back to the cards. */
+export const WayBack = ({ onBack }: { onBack: () => void }) => (
+  <button type="button" className="cs-fold" aria-label="Back to the cards" onClick={onBack}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+);
 
 /** The one line of the small chat: what it is doing, or how the last words begin. */
 export function OneLine({ place, doing, text, more }: { place: HTMLElement; doing: string; text: string; more: boolean }) {
   const line = doing || startOf(text) || "Open the chat";
   return createPortal(
-    <button type="button" className="cs-line" data-more={more || undefined} aria-expanded={false} title="Open the chat">
+    <button type="button" className="cs-line" data-more={more || undefined} data-doing={Boolean(doing) || undefined} aria-expanded={false} title="Open the chat">
       <span aria-live="polite">{line}</span>{more && <i role="img" aria-label="There is more to read" />}
     </button>, place);
 }

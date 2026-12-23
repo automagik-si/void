@@ -2,7 +2,7 @@
 #people { margin-top:14px; font-size:14px; }
 #people form { display:grid; gap:10px; }
 #people label { display:grid; gap:4px; }
-#people input:not([type=radio]), #people select { font:inherit; color:inherit; background:none; border:1px solid var(--border-subtle, #8886); border-radius:10px; padding:8px 10px; min-width:0; width:100%; box-sizing:border-box; }
+#people input:not([type=radio]), #people select { font:inherit; color:inherit; background:var(--vc-soft); border: 0; border-radius:10px; padding:8px 10px; min-width:0; width:100%; box-sizing:border-box; }
 #people fieldset { border:0; padding:0; margin:0; }
 #people fieldset label { grid-template-columns:auto 1fr; align-items:center; column-gap:8px; margin-top:6px; }
 #people fieldset span { grid-column:2; }

@@ -152,6 +152,7 @@
     pop.classList.toggle("wide", topic === "all");
   }
   function tell(topic) {
+    if (!mine()) return; // the numbers are of the owner's copilot
     clearTimeout(closing);
     if (open !== topic) { open = topic; fill(topic); }
     pop.hidden = false;
@@ -178,6 +179,7 @@
   dock.addEventListener("click", (e) => {
     const t = e.target.closest("[data-tell]");
     if (!t) return;
+    if (!mine()) return document.getElementById("inspect-author").click(); // a ship of one's own: it opens what is one's own
     if (pinned && open === t.dataset.tell) return hush();
     tell(t.dataset.tell);
     pinned = true;
@@ -214,8 +216,9 @@
     shipButton.setAttribute("aria-label", `${s.name}: everything about this session`);
     document.documentElement.style.setProperty("--ship", s.id === "claude" ? "#D97757" : /^#[0-9a-f]{3,8}$/i.test(s.color || "") ? s.color : "#8a8f9e");
     own.hidden = mine();
+    dock.classList.toggle("guest", !own.hidden);
     for (const n of [dock, document.getElementById("authorship")]) if (own.hidden) n.style.removeProperty("--ship"); else n.style.setProperty("--ship", window.VoidTogether.color());
-    if (!own.hidden) { dock.setAttribute("aria-label", "Your ship"); void window.VoidTogether.ship(own, window.VoidTogether.color()); }
+    if (!own.hidden) { dock.setAttribute("aria-label", "Your ship"); shipButton.setAttribute("aria-label", "You: your profile and your devices"); void window.VoidTogether.ship(own, window.VoidTogether.color()); }
     const key = s.profile || s.id;
     if (!art || art.key === key) return;
     if (art.ship) art.scene.remove(art.ship.model);

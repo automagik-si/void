@@ -7,6 +7,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { agentsNow } from "./agent-log";
 import { Answer } from "./answer";
+import { CardShips } from "./card-ship";
 import { duration } from "./crew";
 import { Dash } from "./dash";
 import { LivePage } from "./live-page";
@@ -156,11 +157,12 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
 }
 
 /** One of those behind: what it is, why it stands here, what goes on, and how far it is. */
-function Behind({ thing, form, word, tone, now, all, onOpen }: { thing: ThingData; form: Form; word: string; tone?: string; now: Worker["now"]; all: Result[]; onOpen?: () => void }) {
+function Behind({ thing, form, word, tone, now, workers, all, onOpen }: { thing: ThingData; form: Form; word: string; tone?: string; now: Worker["now"]; workers: Worker[]; all: Result[]; onOpen?: () => void }) {
   const { data } = thing, done = isFinished(data), ask = wordsOf((data.ask as { text?: unknown } | undefined)?.text);
   const doing = done ? reportOf(data) : ask || (now && !now.ended_at ? wordsOf(now.now) : "") || wordsOf(data.note) || wordsOf(data.problem);
   return (
     <div className="vt-card vt-behind" data-form={form} onClick={onOpen}>
+      {!done && <CardShips workers={workers} asks={waitsForYou(data)} />}
       <h2><button type="button" aria-expanded={false}>{String(data.title ?? thing.id)}</button></h2>
       <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" ? "bad" : undefined}>{tone === "bad" ? word : whyOf(data) || word}</b>
       <p className="vt-doing">{doing}</p>
@@ -188,11 +190,12 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
     if (at.closest("h2 button") || (!at.closest("button, a, .vt-page") && getSelection()?.isCollapsed !== false)) attach(at, thing, lead);
   };
   const stand = useContext(Stand), why = stand.form ? whyOf(thing.data) : "";
-  if (stand.form && stand.form !== "whole") return <Behind thing={thing} form={stand.form} word={word} tone={tone} now={now} all={promised} onOpen={stand.open} />;
+  if (stand.form && stand.form !== "whole") return <Behind thing={thing} form={stand.form} word={word} tone={tone} now={now} workers={workers} all={promised} onOpen={stand.open} />;
   if (isFinished(thing.data)) return <Report thing={thing} workers={workers} />;
   return (
     <div className="vt-card" onClick={attached}>
       <p className="vt-top">
+        <CardShips workers={workers} asks={waitsForYou(thing.data)} />
         <b data-tone={tone}>{word}</b>{why && why !== word && <span className="vt-why">{why}</span>}
         {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={(e) => showWork({ id: e.currentTarget.closest<HTMLElement>(".va")?.dataset.id ?? thing.id, title: name }, who.now?.id ?? who.name)}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
       </p>

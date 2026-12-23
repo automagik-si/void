@@ -1,7 +1,7 @@
 /*
  * The same page on a phone. Loaded last, and all of it is for a small screen: nothing here reaches a large one. purposes.js
  * and web/app/src/small.ts ask the same question. What has no room steps back here and is still there on a large screen:
- * the docked ship with its numbers, the ships at the cards, the radar, the coordinates, New purpose, and removing a card.
+ * the docked ship with its numbers, the ships that fly (they stand on their cards and headings), the radar, the coordinates, New purpose, and removing a card.
  */
 .pf-front, .cs-fold { display: none; }
 
@@ -13,7 +13,7 @@
   /* ---- What steps back ---- */
   :is(#ship-dock, #ship-body, #ship-lifeline) { visibility: hidden !important; }
   body #ship-dock :is(button, .dk-hit, .dk-zone) { pointer-events: none; }
-  body.ship-docked.field-open #ship-fleet, .fl-layer, .fl-shade, .fl-tip, .ck-radar, .ck-read, #void-field .pf-fit, #btn-purpose { display: none; }
+  body.ship-docked.field-open #ship-fleet, .fl-layer, .fl-shade, .fl-tip, .ck-radar, .ck-read, #void-field .pf-fit, #btn-purpose, .topbar :is(.brand, #btn-theme, #btn-workbench) { display: none; }
 
   /* ---- The bar at the top ---- */
   body .topbar, body.field-open .topbar {
@@ -21,17 +21,19 @@
     background: var(--vc-page); backdrop-filter: none; pointer-events: auto;
   }
   .topbar .top-actions { flex: 1; gap: 2px; }
-  .topbar .quiet-pill { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 14px; }
-  .topbar .pf-front { min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--space-ink); font: 600 14px/1 "DM Sans", system-ui, sans-serif; white-space: nowrap; }
-  .topbar .top-actions::before { content: ""; order: 1; flex: 1; } .topbar .top-actions > :not(.pf-front) { order: 2; }
-  body.off-front .topbar .pf-front { display: block; }
+  .topbar .top-actions { justify-content: center; }
+  .topbar .pf-front { min-height: 44px; padding: 0 16px; border: 0; background: none; color: var(--space-ink); font: 600 16px/1 "DM Sans", system-ui, sans-serif; white-space: nowrap; }
+  .topbar .pf-front[data-needs] { color: #a8470f; } :root:not([data-theme="day"]) .topbar .pf-front[data-needs] { color: #ffb07a; }
+  .topbar .pf-front[data-needs], body.off-front .topbar .pf-front { display: block; }
+  .pp-more { display: grid; gap: 8px; margin: 18px 0; } #profile-panel :is(.quiet-pill, #logout button) { justify-content: center; background: var(--vc-soft); } .pp-more .quiet-pill { min-height: 48px; border-radius: 16px; color: var(--space-ink); font-size: 16px; } .pp-more #btn-theme::before { content: "Switch to "; } .pp-more #void-version { opacity: 1; padding: 4px; font-size: 14px; }
+  #profile-panel :is(button, input, select) { min-height: 44px; font-size: 16px; }
   /* Who you are, and the way out, stand at its left; the chat of this Void at its right. */
   body #authorship, body.ship-docked #authorship { left: calc(6px + var(--safe-left)); top: calc(4px + var(--safe-top)); bottom: auto; z-index: 63; width: auto; padding: 0; transform: none; background: none; }
   body #authorship #inspect-author, body.ship-docked #authorship #inspect-author { width: 44px; height: 44px; padding: 3px; } body #authorship #inspect-author > span + span { display: none; }
-  body #authorship #author-pet, body.ship-docked #authorship #author-pet { width: 38px; height: 38px; font-size: 15px; box-shadow: inset 0 0 0 1px var(--vc-line); }
+  body #authorship #author-pet, body.ship-docked #authorship #author-pet { width: 38px; height: 38px; font-size: 15px; }
   body #authorship #profile-panel { inset: calc(58px + var(--safe-top)) auto auto 14px; max-height: calc(100dvh - 72px - var(--safe-top)); }
-  .rm-handle, .room-open .rm-handle { top: calc(4px + var(--safe-top)); right: calc(6px + var(--safe-right)); z-index: 63; width: 44px; height: 44px; justify-content: center; padding: 0; translate: none; border-radius: 14px; background: none; box-shadow: none; }
-  .rm { top: calc(56px + var(--safe-top)); } .rm input { font-size: 16px; min-height: 44px; } .rm form button { width: 44px; height: 44px; }
+  .rm-handle { top: calc(4px + var(--safe-top)); right: calc(6px + var(--safe-right)); z-index: 63; width: 44px; height: 44px; justify-content: center; padding: 0; translate: none; border-radius: 14px; background: none; box-shadow: none; }
+  body.room-open .rm-handle { display: none; } .rm form button { width: 44px; height: 44px; }
   #room-attention { top: calc(60px + var(--safe-top)); }
 
   /* ---- The chat ---- */
@@ -41,18 +43,29 @@
   /* Nothing shines through: a phone would draw that anew for each step of the thumb. */
   body.chat-open #copilot-strip { background: var(--vc-panel); backdrop-filter: none; }
   body.chat-open #copilot-strip:is([data-to="agent"], [data-to="person"]) { background: color-mix(in srgb, var(--tint) 13%, var(--vc-panel)); }
-  body.chat-open #copilot-strip:not(.small) { max-height: calc(100dvh - 60px - var(--safe-top)); }
-  body.chat-open #copilot-strip .cs-sky-chat, body.chat-open.chat-all #copilot-strip .cs-sky-chat { max-height: 54dvh; padding: 16px 18px 8px; overscroll-behavior: contain; }
-  body.chat-open.chat-all #copilot-strip .cs-sky-chat { max-height: none; }
-  body.chat-open #copilot-strip .cs-unfold-bar { flex: none; gap: 0; padding: 4px 6px 6px 18px; }
+  /* Open it is a place over the whole page, as a chat on a phone is everywhere: its places at the top (Claude, the shared chat, whoever one talks to), the words, and the one field. */
+  body.chat-open #copilot-strip:not(.small) { z-index: 65; height: 100dvh; max-height: none; max-width: none; padding-top: var(--safe-top); box-sizing: border-box; border-radius: 0; box-shadow: none; }
+  body.chat-open #copilot-strip .cs-sky-chat, body.chat-open.chat-all #copilot-strip .cs-sky-chat { flex: 1; min-height: 0; max-height: none; padding: 10px 18px 8px; overscroll-behavior: contain; }
+  .un-places { flex: none; display: flex; align-items: center; min-height: 50px; } .un-places .un-tabs { flex: 1; min-width: 0; padding: 0 8px 0 0; }
+  .un-places .cs-fold { display: grid; place-items: center; flex: none; width: 48px; height: 48px; padding: 0; border: 0; background: none; color: inherit; } body.chat-open #copilot-strip.small .un-places { display: none; }
+  body.room-open #copilot-strip#copilot-strip, body:has(.va-body :is(input, textarea):focus) #copilot-strip#copilot-strip { display: none; } /* one field on the screen */
+  .rm { inset: 0; z-index: 66; width: auto; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); border-radius: 0; box-shadow: none; }
+  /* Who is here: one row of faces with their names, to push sideways. */
+  .rm-who { display: flex; gap: 4px; max-height: none; padding: 0 10px 4px; overflow: auto hidden; scrollbar-width: none; }
+  .rm-who li { flex: none; } .rm-who li > * { min-height: 44px; max-width: 170px; gap: 8px; padding: 0 10px 0 6px; font-size: 15px; } .rm-who small { display: none; }
+  .rm-handle em { position: absolute; top: 0; right: 0; min-width: 18px; padding: 0 5px; box-sizing: border-box; font-size: 12px; line-height: 18px; }
+  .rm-log { padding: 10px 18px; } .rm-words { font-size: 16px; } .rm-by, .rm-words small { font-size: 14px; }
+  .rm form { align-items: end; flex-wrap: nowrap; margin: 4px 8px 8px; border-radius: 26px; } .rm form:has(p) { flex-wrap: wrap; }
+  .rm textarea { box-sizing: border-box; min-height: 44px; max-height: 132px; padding: 11px 0; font-size: 16px; line-height: 22px; resize: none; field-sizing: content; overscroll-behavior: contain; }
+  body.chat-open #copilot-strip .cs-unfold-bar { flex: none; gap: 0; margin: 6px 8px 8px; padding: 0 0 0 16px; border-radius: 24px; }
   body.chat-open #copilot-strip #cs-input { min-height: 44px; font-size: 16px; } /* under 16 a phone zooms in on the field */
+  /* It grows with a long message, up to five lines, and then the words in it move. */
+  .cs-unfold-bar { align-items: end; } #cs-input { box-sizing: border-box; resize: none; } textarea#cs-input { margin-right: 8px; padding: 11px 0; line-height: 22px; field-sizing: content; max-height: 132px; overscroll-behavior: contain; } #cs-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cs-mic-btn, .cs-send-btn { width: 44px; height: 44px; } .cs-mic-btn svg, .cs-send-btn svg { width: 18px; height: 18px; }
-  .cs-unfold-bar:has(#cs-input:not(:placeholder-shown)) .cs-mic-btn:not(.recording, .voice-live) { display: none; } /* room for the words */
-  body.chat-open #copilot-strip.small .cs-line { min-height: 44px; padding: 8px 18px 0; font-size: 16px; }
-  /* A handle to pull it down by, as such a sheet has everywhere. A finger finds it also a little over the edge. */
-  body.chat-open #copilot-strip:not(.small) .cs-fold { display: block; position: relative; z-index: 1; flex: none; width: 100%; height: 44px; margin: -22px 0 -4px; padding: 0; border: 0; background: none; touch-action: none; }
-  .cs-fold::before { content: ""; position: absolute; left: calc(50% - 20px); top: 31px; width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--space-ink) 24%, transparent); }
-  body.chat-open #copilot-strip:not(.small) .cs-sky-chat { padding-top: 10px; }
+  .cs-unfold-bar:has(#cs-input:not(:placeholder-shown)) #cs-voice-btn:not(.voice-live) { display: none; } /* room for the words; the microphone stays, to add more */
+  body.chat-open #copilot-strip.small .cs-line { min-height: 40px; padding: 8px 18px 0; font-size: 16px; }
+  body.chat-open #copilot-strip.small .cs-line:not([data-more], [data-doing]) { display: none; } /* read already: the cards have the room */
+  .cs-send-btn { background: var(--space-ink); }
   .vc-chat { font-size: max(16px, var(--chat-text, 16px)); }
   .vc-line.human { max-width: 88%; }
   .ac, .ac-more, .un-failed, .un-picker { font-size: 16px; }
@@ -66,7 +79,7 @@
   .va-ask-arca footer :is(button, a) { min-height: 44px; } .va-ask-arca { font-size: 15px; max-height: 50dvh; overflow-y: auto; }
 
   /* A terminal, Claude's own or that of a tab. */
-  body.chat-open.chat-terminal #copilot-strip { height: 66dvh; }
+  body.chat-open.chat-terminal #copilot-strip.small { height: 66dvh; }
   body.chat-terminal .cs-term { padding: 52px 2px 8px 8px; border-radius: 16px 16px 0 0; }
   .cs-term-back { top: 4px; right: 10px; min-height: 44px; padding: 0 18px; font-size: 15px; opacity: .95; }
   .cs-term-note { font-size: 13px; }
@@ -84,16 +97,28 @@
   .vt-behind .vt-why { font-size: 13px; }
   .vt-shots { --tall: 210px; grid-template-columns: 1fr; } .vt-shots:has(> :nth-child(2)) { --tall: 190px; }
   .vt-card .vt-happy { gap: 10px; } .vt-happy > span { flex-basis: 100%; }
-  .vt-card .vt-happy button { flex: 1; min-height: 48px; border-radius: 24px; } .vt-happy input { flex: 1 1 100%; min-height: 48px; font-size: 16px; }
-  .vt-card .vt-happy button.vt-yes:hover { background: var(--space-ink); } /* what a finger pressed counts as pointed at until the next press */
+  .vt-card .vt-happy button { flex: 1; min-height: 48px; border-radius: 24px; } .vt-happy input { flex: 1 1 100%; min-height: 48px; font-size: 16px; } .vt-answer:not(:focus-within) button:disabled { display: none; }
   .vt-card :is(.vt-end button, .vt-doors button, .vt-large, .vt-more, .vt-try a) { min-height: 44px; font-size: 15px; } .vt-card .vt-end button { flex: 1; border-radius: 22px; } .vt-card .vt-try a { display: grid; place-items: center; }
   .vt-card .vt-term { width: 44px; height: 44px; margin: -12px -10px -12px 0; } .vt-term svg { width: 22px; height: 22px; }
   .vt-card .vt-links a { display: grid; align-items: center; min-height: 44px; font-size: 15px; }
   .vt-past { min-height: 48px; font-size: 15px; }
   /* A project is a heading over its cards. */
-  .vq-ship { display: none; } .vq-name { box-sizing: border-box; width: 100%; padding: 14px 4px 0; }
+  .vq { gap: 8px; } .vq-name { flex: 1; box-sizing: border-box; min-width: 0; padding: 14px 4px 0; }
   .vq h2 { overflow: hidden; text-overflow: ellipsis; font-size: 22px; line-height: 1.2; letter-spacing: -.01em; } .vq p { font-size: 14px; }
+  /* The ship of who leads it stands beside the heading, the one of an agent at the left of its card's first lines. They cover nothing and stand still. */
+  .vq-ship { width: auto !important; gap: 4px; }
+  .vq .ld-ship { flex: 0 1 auto; min-width: 48px; max-width: 104px; min-height: 44px; gap: 0; font-size: 12px; } .vq .ld-ship:not(:only-child) { max-width: 64px; } .vq .ld-ship canvas { width: 42px; height: 42px; } .vq .ld-ship[data-flat] canvas { width: 26px; height: 26px; margin: 8px; } .vq .ld-ship span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .vq .ld-ship[data-mood="asks"]::before { width: 20px; height: 20px; border-radius: 10px 10px 10px 3px; font-size: 14px; line-height: 20px; }
+  .va { translate: none !important; } /* fleet.js holds a card up and lets it float: not here */
+  .cd-ships { display: flex; } .cd-ship { position: relative; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: none; pointer-events: auto; }
+  .cd-ship canvas { display: block; width: 40px; height: 40px; margin: 2px; } .cd-ship[data-flat] canvas { width: 24px; height: 24px; margin: 10px; border-radius: 50%; background: var(--light); }
+  .cd-ship[data-mood="stopped"] canvas { filter: grayscale(.9); opacity: .6; } .cd-ship .fl-mark, .cd-ship[data-mood="asks"] .fl-mark { right: -2px; top: -3px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px 9px 9px 3px; font-size: 12px; line-height: 18px; }
+  .vt-top .cd-ships { margin: -10px -6px -10px -8px; }
+  .vt-behind:has(.cd-ships) { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; } .vt-behind .cd-ships { grid-area: 1 / 1 / 3; margin-left: -8px; } .vt-behind .cd-ship:nth-child(n + 3) { display: none; }
+  .vt-behind:has(.cd-ships) h2 { grid-area: 1 / 2 / auto / -1; } .vt-behind:has(.cd-ships) .vt-doing { grid-area: 2 / 2; } .vt-behind:has(.cd-ships) .vt-why { grid-area: 2 / 3; } .vt-behind:has(.cd-ships) .vt-bar { grid-area: 3 / 1 / auto / -1; justify-self: stretch; width: auto; }
+  .vt-behind:has(.cd-ships) .vt-peek { grid-area: 4 / 1 / auto / -1; }
   .vt-peek a { display: grid; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; }
   .vt-big { max-width: calc(100vw - 16px); padding: 8px; } .cr-close { width: 44px; height: 44px; }
   .cr-peek, .cr-peek.words { width: calc(100vw - 16px); height: calc(100dvh - 16px); } .cr-peek.words:not(.term) { height: fit-content; max-height: calc(100dvh - 16px); } .cr-open.words aside { padding: 22px 20px 24px; }
 }
+@media (max-width: 780px) and (max-height: 450px) { .rm-who, .cs-live-slot:has(.cs-whisper.idle:only-child) { display: none; } } /* the keyboard is up: the words have the room */

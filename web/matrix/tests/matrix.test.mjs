@@ -35,7 +35,8 @@ function page(query = "") {
   const get = id => ids.get(id);
   const storage = new Map();
   const events = [], requests = [], frames = [];
-  let stream, loaded, reloads = 0;
+  let stream, loaded, reloads = 0, opened = 0, clock = 0;
+  const later = [], each = [], on = {};
   const version = { version: "1", commit: "first" };
   const root = element();
   const env = {
@@ -44,11 +45,11 @@ function page(query = "") {
     history: { replaceState() {} },
     sessionStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
     localStorage: { getItem: () => null, setItem() {} },
-    EventSource: class { constructor() { stream = this; } },
+    EventSource: Object.assign(class { constructor() { stream = this; opened++; this.on = {}; } addEventListener(type, fn) { this.on[type] = fn; } close() { this.closed = true; } }, { CLOSED: 2 }),
     ResizeObserver: class { observe() {} },
-    addEventListener(type, fn) { if (type === "DOMContentLoaded") loaded = fn; }, dispatchEvent(e) { events.push(e); },
+    addEventListener(type, fn) { if (type === "DOMContentLoaded") loaded = fn; (on[type] ||= []).push(fn); }, dispatchEvent(e) { events.push(e); },
     requestAnimationFrame(fn) { frames.push(fn); },
-    setInterval() {}, setTimeout() {}, clearTimeout() {},
+    setInterval(fn, ms) { each.push([fn, ms]); }, setTimeout(fn, ms) { later.push([fn, ms]); }, clearTimeout() {}, Date: Object.assign(function () { return new Date(clock); }, { now: () => clock, parse: Date.parse }),
     matchMedia: () => ({ matches: false }),
     innerWidth: 1200, innerHeight: 800, performance, URL, URLSearchParams, Event, CustomEvent, AbortSignal,
     async fetch(url, options) {
@@ -62,7 +63,8 @@ function page(query = "") {
   loaded();
   const emit = data => stream.onmessage({ data: JSON.stringify(data) });
   emit({ type: "init", actors: [actor], viewer });
-  return { get, ids, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env };
+  return { get, ids, emit, stream, events, requests, frames, root, version, reloads: () => reloads, env,
+    later, line: () => stream, opened: () => opened, after(ms) { clock += ms; for (const [fn, every] of each) if (every === 5000) fn(); }, tell(type) { for (const fn of on[type] || []) fn(); } };
 }
 
 test("the page hears of activity without a background renderer", () => {
@@ -179,4 +181,38 @@ test("only the visible copilot picker schedules the onboarding renderer", () => 
   session({ ...actor, status: "connected" });
   assert.equal(callbacks.has(next), false);
   assert.equal(env.document.body.classList.contains("hangar-open"), false);
+});
+
+test("a dead line is opened again, without loading the page", async () => {
+  const { line, opened, later, after, tell, env, reloads } = page();
+  // An answer that is no line: the browser gives up, the page does not.
+  Object.assign(line(), { readyState: 2 }).onerror();
+  assert.equal(later.at(-1)[1], 1000);
+  later.pop()[0]();
+  Object.assign(line(), { readyState: 2 }).onerror();
+  assert.equal(later.at(-1)[1], 2000, "it waits longer each time");
+  later.pop()[0]();
+  assert.equal(opened(), 3);
+  // The server beats each 15 seconds. Silence means that the line is dead.
+  await line().onopen();
+  after(100_000);
+  assert.equal(opened(), 3, "a server without a beat says nothing");
+  line().on.beat();
+  after(30_000);
+  assert.equal(opened(), 3);
+  const old = line();
+  after(15_000);
+  assert.deepEqual([opened(), old.closed], [4, true]);
+  // The phone wakes up.
+  after(10_000);
+  tell("visibilitychange");
+  assert.equal(opened(), 4, "a short look elsewhere");
+  env.document.hidden = true;
+  after(25_000);
+  env.document.hidden = false;
+  tell("visibilitychange");
+  assert.equal(opened(), 5);
+  tell("online");
+  assert.equal(opened(), 6);
+  assert.equal(reloads(), 0);
 });

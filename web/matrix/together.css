@@ -19,7 +19,7 @@ body.ship-away .tg[data-copilot] .tg-ship { visibility: hidden; }
 .tg.edge .tg-way { display: block; }
 .tg[aria-pressed="true"] .tg-name::before { content: "Following "; font-weight: 400; }
 .tg:focus-visible { outline: none; }
-.tg:focus-visible .tg-body { outline: 2px solid var(--space-accent); outline-offset: 7px; }
+.tg:focus-visible .tg-body { outline: var(--focus); outline-offset: 7px; }
 .tg-news { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
 @media (max-width: 780px) {

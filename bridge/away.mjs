@@ -39,6 +39,8 @@ const PAGES = ["/", "/matrix", "/matrix/", DOOR, GATE];
 const BY_ITSELF = /^\/api\/(canvas\/(view|measure)|things\/said|matrix\/(ui\/ack|walk)|copilot\/preflight)$/;
 /** The frame of every face: a file without anything of the owner's. Inside another face it is asked for by nobody's page, so without a sign-in. */
 const FACE = "/matrix/dist/face.html";
+/** Void's icon. A phone that installs the app asks for it without its cookies, so a device that may come in gets it before it signed in. */
+const ICONS = /^\/matrix\/app\/[a-z]+-\d+\.png$/;
 /** The agents' ways in, and every sign-in but the code. They stay on the computer. */
 const CLOSED = /^\/(mcp|signin|join|\.well-known|auth|api\/(agent|mcp|phone))(\/|$)/;
 
@@ -233,6 +235,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       const path = url.pathname;
       if (path === FACE && req.method === "GET") return closeUp(await next(req, srv), path);
       if (foreign(req, url)) return refusal();
+      if (ICONS.test(path) && req.method === "GET") return closeUp(await next(req, srv), path);
       const invited = invitedBy(req), badge = invited ? BADGE : COOKIE;
       if (req.method === "POST" && path === (invited ? GATE : DOOR)) return invited ? comeIn(req, invited) : signIn(req);
       if (!invited && path === GATE) return new Response("This link is for the person you invited. It works only with their own Tailscale login.\n", { status: 403, headers: { ...quiet, "Content-Type": "text/plain; charset=utf-8" } });

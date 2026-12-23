@@ -10,7 +10,7 @@
   overflow: hidden;
   background: #0d0f14;
   color: #ebe6da;
-  border: 1px solid rgba(235, 230, 218, 0.16);
+  border: 0;
   box-shadow: 0 22px 64px rgba(0, 0, 0, 0.45);
 }
 #void-workbench[hidden] { display: none; }
@@ -32,8 +32,7 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
   gap: 8px;
   padding: 8px 12px;
   background: #141720;
-  border-bottom: 1px solid rgba(235, 230, 218, 0.12);
-  user-select: none;
+   user-select: none;
 }
 .wb-tabs {
   display: flex;
@@ -46,7 +45,7 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
 }
 .wb-tab {
   display: block;
-  border: 1px solid rgba(235, 230, 218, 0.12);
+  border: 0;
   background: rgba(255, 255, 255, 0.03);
   color: #a9a296;
   border-radius: 10px;
@@ -72,7 +71,7 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
   flex: none;
 }
 .wb-btn {
-  border: 1px solid rgba(235, 230, 218, 0.14);
+  border: 0;
   background: rgba(255, 255, 255, 0.04);
   color: #d6d0c4;
   border-radius: 9px;
@@ -113,8 +112,7 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
   justify-content: space-between;
   padding: 4px 10px;
   background: #10131b;
-  border-bottom: 1px solid rgba(235, 230, 218, 0.08);
-  font: 500 11px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+   font: 500 11px/1.2 "IBM Plex Mono", ui-monospace, monospace;
   color: #8f96a6;
 }
 .wb-pane-head { gap: 10px; }
@@ -150,14 +148,13 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
   gap: 6px;
   padding: 8px 12px;
   background: #10131b;
-  border-bottom: 1px solid rgba(235, 230, 218, 0.12);
-}
+ }
 .wb-others-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .wb-others-name { font: 600 11.5px/1.2 "DM Sans", sans-serif; color: #8f96a6; white-space: nowrap; }
 .wb-filter {
   flex: 0 1 220px;
   min-width: 0;
-  border: 1px solid rgba(235, 230, 218, 0.14);
+  border: 0;
   background: #0b0d12;
   color: #ebe6da;
   border-radius: 9px;
