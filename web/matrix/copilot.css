@@ -1,12 +1,19 @@
 /* Void Onboarding & Open-Sky Copilot Chat — Minimal Unfold Craft (zero bloat, zero overlap) */
 
-body.cruise-up #actors-layer,
 body.cruise-up #composer-dock,
-body.copilot-strip-active #actors-layer,
 body.copilot-strip-active #composer-dock {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+
+#dust, #fleet {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#dust { z-index: 0; }
 
 /* Interactive transparent hit targets aligned over the 4 cruising 3D ships */
 #hangar-hits {

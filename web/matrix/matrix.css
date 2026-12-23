@@ -1,4 +1,4 @@
-/* Void Spatial Matrix — Unfold Design System + Flight */
+/* Void page, conversations and terminals */
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -13,15 +13,6 @@ html, body {
   font-family: var(--font-display);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
-
-canvas#dust {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
 }
 
 /* ---------- Quiet Unfold Topbar ---------- */
@@ -44,32 +35,13 @@ canvas#dust {
   align-items: center;
   gap: var(--space-13);
 }
-.wordmark {
-  font-family: var(--font-display);
-  font-size: 21px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-.wordmark em {
-  font-style: italic;
-  color: var(--gold);
-}
-.wordmark em.green {
-  color: var(--status-done);
-}
-.wordmark .less {
-  color: var(--text-muted);
-  font-weight: 300;
-}
 #void-version { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; cursor: default; }
-.sep { color: var(--text-faint); font-family: var(--font-mono); }
 
-.rooms { display: flex; gap: 6px; }
-.room-pill, .quiet-pill {
+.quiet-pill {
   appearance: none;
-  background: transparent;
-  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
   border-radius: var(--radius-pill);
   padding: 5px 11px;
   font-family: var(--font-mono);
@@ -79,38 +51,15 @@ canvas#dust {
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
 }
-.room-pill:hover, .quiet-pill:hover {
+.quiet-pill:hover {
   color: var(--text);
   border-color: var(--line);
-}
-.room-pill.active {
-  color: var(--gold);
-  border-color: var(--gold-line);
-  background: var(--surface);
-}
-.quiet-pill {
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(12px);
-}
-.quiet-pill.active {
-  border-color: var(--gold-line);
-  color: var(--gold);
 }
 
 .top-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.dot-id {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-done);
-  margin-right: 4px;
-  vertical-align: middle;
 }
 .hmr-badge {
   font-family: var(--font-mono);
@@ -128,164 +77,8 @@ canvas#dust {
   cursor: pointer;
 }
 
-.squad-wrap { position: relative; }
-.dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 240px;
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  padding: 8px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-  z-index: 80;
-}
-.dd-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: var(--text-faint);
-  padding: 6px 8px 4px;
-}
-.dropdown button {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: none;
-  border: 0;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 7px 8px;
-  cursor: pointer;
-  text-align: left;
-}
-.dropdown button:hover { background: var(--surface); color: var(--gold); }
 .mono-dim { color: var(--text-faint); font-size: 10px; }
-.dd-div { height: 1px; background: var(--line); margin: 6px 0; }
 
-/* ---------- Infinite Spatial Stage ---------- */
-#viewport {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  cursor: grab;
-  user-select: none;
-}
-#viewport.panning { cursor: grabbing; }
-
-#stage {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0;
-  height: 0;
-  transform-origin: 0 0;
-}
-
-/* ---------- Three-Future World Simulation Fork Bench ---------- */
-.fork-card {
-  width: 560px;
-  z-index: 8;
-}
-.pill-mini.green {
-  border-color: color-mix(in srgb, var(--status-done) 50%, transparent);
-  color: var(--status-done);
-}
-.pill-mini.green:hover {
-  background: var(--status-done);
-  color: var(--ink);
-}
-.fork-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border-bottom: 1px solid var(--line);
-}
-.ctx-tag {
-  appearance: none;
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  padding: 3px 9px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-faint);
-  cursor: pointer;
-}
-.ctx-tag.active {
-  border-color: var(--gold-line);
-  color: var(--gold);
-  background: var(--surface-raised);
-}
-.fork-proof {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--status-done);
-}
-.fork-branches {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-}
-.f-branch {
-  padding: 13px 14px;
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.f-branch:last-child { border-right: 0; }
-.f-branch.best {
-  background: radial-gradient(circle at 50% 0%, rgba(51, 214, 168, 0.09), transparent 78%);
-}
-.f-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.f-action {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text);
-}
-.f-badge {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-}
-.f-badge.hit { color: var(--status-done); border-color: color-mix(in srgb, var(--status-done) 45%, transparent); }
-.f-badge.miss { color: var(--spectrum-coral); border-color: color-mix(in srgb, var(--spectrum-coral) 40%, transparent); }
-.f-metrics {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.f-metrics strong { color: var(--text); }
-.f-note {
-  font-family: var(--font-display);
-  font-size: 13.5px;
-  line-height: 1.42;
-  color: var(--text-muted);
-}
-
-/* ---------- Square Unfold Cards (Zero cheap neon, pure hairline craft) ---------- */
-.card {
-  position: absolute;
-  background: var(--card);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(18px) saturate(1.2);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
-  user-select: text;
-}
 .card-head {
   display: flex;
   align-items: center;
@@ -293,178 +86,14 @@ canvas#dust {
   padding: 11px 16px;
   border-bottom: 1px solid var(--line);
 }
-.drag-handle { cursor: move; user-select: none; }
 .card-title {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 400;
   color: var(--text);
 }
-.card-meta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-faint);
-}
 
-/* ---------- ≈ Metal River Spatial Sheet ---------- */
-.metal-card {
-  width: 740px;
-  z-index: 5;
-}
-.metal-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border-bottom: 1px solid var(--line);
-}
-.kpi {
-  padding: 12px 14px;
-  border-right: 1px solid var(--line);
-}
-.kpi:last-child { border-right: 0; }
-.kpi-l {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: var(--text-faint);
-}
-.kpi-v {
-  font-family: var(--font-mono);
-  font-size: 24px;
-  font-weight: 500;
-  color: var(--text);
-  margin: 4px 0 2px;
-  font-variant-numeric: tabular-nums;
-}
-.kpi-v small { font-size: 12px; color: var(--text-muted); margin-left: 3px; }
-.npu-lbl { font-size: 19px; color: var(--spectrum-blue); }
-.kpi-s {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.spark { width: 100%; height: 22px; margin-top: 6px; display: block; }
-.spark path.line { fill: none; stroke-width: 1.5; }
-.spark path.area { opacity: 0.16; }
-
-.metal-mid {
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
-}
-.threads-box, .bars-box { padding: 12px 14px; }
-.threads-box { border-right: 1px solid var(--line); }
-.sub-head {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--text-faint);
-  margin-bottom: 9px;
-}
-.heatmap {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
-}
-.t-cell {
-  height: 22px;
-  border: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.bar-row { margin-bottom: 10px; }
-.bar-row:last-child { margin-bottom: 0; }
-.bar-cap {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-}
-.bar-track { height: 6px; background: var(--surface-raised); border: 1px solid var(--line); overflow: hidden; }
-.bar-fill { height: 100%; transition: width 350ms var(--ease); }
-.bar-purple { background: var(--spectrum-violet); }
-.bar-green { background: var(--status-done); }
-.bar-cyan { background: var(--spectrum-cyan); }
-
-/* ---------- Flight interaction targets and profile artwork ---------- */
-#actors-layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 15;
-}
-
-.actor { position:absolute; }
-.actor .actor-ring {
-  position:absolute;
-  width:max(var(--hit-size),var(--size));
-  height:max(var(--hit-size),calc(var(--size)*.68));
-  transform:translate(-50%,-50%);
-  padding:0;
-  border:none;
-  border-radius:22px;
-  background:transparent;
-  cursor:pointer;
-}
-.ship-preview {
-  width:calc(var(--size)*1.48);
-  position:absolute;
-  left:50%; top:50%;
-  transform:translate(-50%,-50%) rotate(var(--bank)) scaleX(var(--direction));
-  pointer-events:none;
-}
-.has-fleet .ship-preview { display:none; }
-
-.ring-anchor {
-  position: relative;
-  width: 74px;
-  height: 74px;
-  display: grid;
-  place-items: center;
-}
-.hood-ring {
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--surface-raised) 90%, transparent), color-mix(in srgb, var(--ground) 72%, transparent));
-  display: grid;
-  place-items: center;
-  position: relative;
-  transition: border-color 180ms var(--ease), transform 180ms var(--ease);
-}
-
-.pet-sprite {
-  width: 58px;
-  height: 62px;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-}
-.human-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #7ee8b4, #289874);
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 20px;
-  font-style: italic;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 0 22px rgba(51, 214, 168, 0.32);
-}
-
-/* ---------- Proximity Conversation: Compact Popover <-> Full Right Slider ---------- */
+/* Direct messages */
 .conv-popover {
   position: absolute;
   width: 390px;
@@ -478,26 +107,6 @@ canvas#dust {
   z-index: 25;
   user-select: text;
   transition: width 260ms var(--ease-move), box-shadow 260ms var(--ease-move);
-}
-.conv-popover.slider {
-  position: fixed !important;
-  left: auto !important;
-  right: 0 !important;
-  top: 54px !important;
-  bottom: 0 !important;
-  width: min(470px, 38vw) !important;
-  max-height: none !important;
-  border-right: 0;
-  border-bottom: 0;
-  border-left: 1px solid var(--line);
-  background: color-mix(in srgb, var(--ground) 94%, transparent);
-  box-shadow: -24px 0 64px rgba(0, 0, 0, 0.5);
-  z-index: 48;
-  animation: slideInRight 240ms var(--ease-move);
-}
-@keyframes slideInRight {
-  from { transform: translateX(36px); opacity: 0.4; }
-  to { transform: translateX(0); opacity: 1; }
 }
 
 .conv-head {
@@ -515,7 +124,6 @@ canvas#dust {
 .conv-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--spectrum-sky); }
 .conv-title { font-family: var(--font-display); font-size: 17px; color: var(--text); }
 .conv-id { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); }
-.conv-btns { display: flex; gap: 6px; align-items: center; }
 
 .icon-btn {
   appearance: none;
@@ -540,9 +148,6 @@ canvas#dust {
   stroke-linejoin: round;
 }
 .icon-btn:hover { color: var(--text); border-color: var(--text-faint); background: var(--surface-raised); }
-.icon-btn.gold { color: var(--gold); border-color: var(--gold-line); }
-.icon-btn.gold:hover { background: var(--gold); color: var(--ink); }
-.icon-btn.active { color: var(--gold); border-color: var(--gold-line); background: var(--surface-raised); }
 
 .pill-mini {
   appearance: none;
@@ -614,8 +219,6 @@ canvas#dust {
   height: calc(100vh - 156px) !important;
   z-index: 65;
 }
-.term-head-left { display: flex; align-items: center; gap: 9px; }
-.term-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status-done); }
 .term-mount {
   flex: 1;
   min-height: 0;
@@ -629,7 +232,7 @@ canvas#dust {
   overflow: hidden;
 }
 
-/* ---------- Authentic Unfold Bottom-Center Dust Composer ---------- */
+/* Room and message composer */
 .say {
   position: fixed;
   left: 50%;
@@ -703,32 +306,6 @@ body.slider-open .say {
 }
 .chatbar textarea::-webkit-scrollbar { display: none; }
 
-body.slider-open .room-stream { display: none !important; }
-.room-stream {
-  position: fixed;
-  left: 22px;
-  bottom: 110px;
-  width: 340px;
-  max-height: 280px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  z-index: 30;
-  pointer-events: auto;
-}
-.room-msg {
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--text-faint);
-  backdrop-filter: blur(14px);
-  font-family: var(--font-display);
-  font-size: 15px;
-  line-height: 1.42;
-  color: var(--text);
-}
-.room-msg.is-agent { border-left-color: var(--gold); }
 .chatbar textarea::placeholder { color: var(--text-faint); opacity: 0.65; }
 .say:not([data-engaged]) .chatbar textarea::placeholder { color: transparent; }
 
@@ -843,7 +420,6 @@ body.slider-open .room-stream { display: none !important; }
   color: var(--text-faint);
   opacity: 0.78;
 }
-.composer-hint code { color: var(--gold); font-family: inherit; }
 
 /* ---------- Automagik ID Pairing Modal ---------- */
 .modal-backdrop {
@@ -862,7 +438,6 @@ body.slider-open .room-stream { display: none !important; }
 }
 .modal-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
 .prose-sm { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text-muted); }
-.prose-sm code { font-family: var(--font-mono); font-size: 12px; color: var(--gold); }
 .pair-list { display: flex; flex-direction: column; gap: 8px; }
 .pair-row {
   display: flex;
@@ -887,7 +462,7 @@ body.slider-open .room-stream { display: none !important; }
 }
 .pair-result a { color: var(--gold); }
 
-/* Delivery receipts in the conversation, independent of avatar animation. */
+/* Delivery receipts */
 .conv-feed { min-height: 0; overflow-wrap: anywhere; }
 .msg-you { white-space: pre-wrap; }
 .msg-meta, .msg-receipt, .chat-hint, .send-notice {
@@ -926,7 +501,6 @@ body.slider-open .room-stream { display: none !important; }
   color: var(--text);
   overflow-wrap: anywhere;
 }
-#conv-popover .conv-btns { flex-shrink: 0; }
 #remote-seat-info {
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);

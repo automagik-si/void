@@ -513,7 +513,13 @@
   function setHangarState(patch) {
     window.__voidHangarWanted = { ...(window.__voidHangarWanted || {}), ...patch };
     window.VoidFleet?.setHangar(patch);
-    document.body.classList.toggle("hangar-open", window.__voidHangarWanted.mode !== "off");
+    const visible = ["select", "hero"].includes(window.__voidHangarWanted.mode);
+    document.body.classList.toggle("hangar-open", visible);
+    if (visible && !rafId) rafId = requestAnimationFrame(drawHangar);
+    if (!visible && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
   }
 
   function applySpaceTheme(space, spaces = []) {
@@ -627,13 +633,11 @@
     }
   }
 
-  function startHitLoop() {
-    cancelAnimationFrame(rafId);
-    const loop = () => {
-      syncHangarHits();
-      if (phase === "select") rafId = requestAnimationFrame(loop);
-    };
-    rafId = requestAnimationFrame(loop);
+  function drawHangar(now) {
+    window.VoidSpatial25D?.drawBackground(now);
+    window.VoidFleet?.draw();
+    syncHangarHits();
+    rafId = requestAnimationFrame(drawHangar);
   }
 
   function renderSelect() {
@@ -672,7 +676,6 @@
         <p>Choose a ship &amp; copilot to board.</p>
       </div>
     `;
-    startHitLoop();
   }
 
   async function selectShip(id) {

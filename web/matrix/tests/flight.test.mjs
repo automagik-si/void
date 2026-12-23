@@ -4,43 +4,6 @@ import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 
 const load = (file,env) => runInNewContext(readFileSync(new URL(file,import.meta.url),"utf8"),env);
-const window = {};
-const el = {getContext:()=>({setTransform(){}}),setAttribute(){},classList:{toggle(){}}};
-load("../spatial-25d.js", {window,document:{body:el,getElementById:()=>el,
-  createElement:()=>({getContext:()=>({createRadialGradient:()=>({addColorStop(){}}),fillRect(){}})})},
-  innerHeight:800,innerWidth:1200,devicePixelRatio:1,addEventListener(){},VoidClay:{reduced:{matches:false}}});
-const {thrust,steer} = window.VoidFlight;
-const origin = () => ({x:0,y:0,vx:0,vy:0});
-
-test("thrust normalizes diagonals, preserves momentum and brakes to rest",()=>{
-  const ship = origin();
-  for (let i=0;i<60;i++) thrust(ship,1,1,false,1/120);
-  assert.ok(Math.abs(Math.hypot(ship.vx,ship.vy)-820)<.01);
-  thrust(ship,-1,0,false,1/120);
-  assert.ok(ship.vx>0 && ship.vy>0);
-  for (let i=0;i<60;i++) thrust(ship,0,0,false,1/120);
-  assert.equal(Math.hypot(ship.vx,ship.vy),0);
-});
-
-test("warp exits cleanly at different render rates",()=>{
-  for (const hz of [30,60,120]) {
-    const ship = origin();
-    for (let i=0;i<hz;i++) thrust(ship,1,0,true,1/hz);
-    assert.equal(ship.vx,4800);
-    for (let i=0;i<hz/2;i++) thrust(ship,1,0,false,1/hz);
-    assert.equal(ship.vx,820);
-    for (let i=0;i<hz;i++) thrust(ship,0,0,false,1/hz);
-    assert.equal(ship.vx,0);
-  }
-});
-
-test("point navigation arrives exactly even when redirected during warp",()=>{
-  const ship = origin();
-  for (let i=0;i<35;i++) steer(ship,6000,0,1/60,true);
-  assert.equal(ship.vx,4800);
-  for (let i=0;i<240;i++) steer(ship,1000,500,1/60,false);
-  assert.deepEqual(ship,{x:1000,y:500,vx:0,vy:0});
-});
 
 function simulation() {
   const home = {id:"studio",x:20,y:-182,members:[{card:{id:"resident",home_pos:[20,0]}}]};
