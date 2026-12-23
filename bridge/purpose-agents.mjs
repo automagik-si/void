@@ -62,6 +62,7 @@ const claude = {
     };
   },
   env: (config) => ({
+    CLAUDE_CODE_ENABLE_TASKS: "0", // with tasks on, Claude Code leaves TodoWrite out, and a purpose has no steps to show
     DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CONFIG_DIR: config,
   }),
   argv: ({ bin, brief, settings, prompt }) => [

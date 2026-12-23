@@ -6,7 +6,7 @@
  */
 (() => {
   // ---- Pure: camera, time words, arrow motion. Screen = world * z + {x, y}. ----
-  const CARD = { w: 360, h: 300 };
+  const CARD = { w: 360, h: 300 }; // unless Void says another size (bridge/purposes.mjs)
   const ZOOM = { min: 0.2, max: 2 };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const clampZoom = (z) => (Number.isFinite(z) ? clamp(z, ZOOM.min, ZOOM.max) : 1);
@@ -38,6 +38,46 @@
     if (!(ms > 0)) return "time is up";
     if (ms < 60000) return "ends in less than a minute";
     return ms <= 5 * 60000 ? `ends in ${duration(ms)}` : `${duration(ms)} left`;
+  }
+
+  /** Rounded to what a guess is worth, so that it does not tick like a clock. */
+  function roughly(ms) {
+    const min = ms / 60000, to = min < 10 ? 1 : min < 60 ? 5 : 15;
+    return min < 1 ? "a minute" : duration(Math.round(min / to) * to * 60000);
+  }
+
+  /**
+   * When it may be done, from how long its finished steps took: { words, late, why }. It says that it does not know
+   * until two steps are done, and that it no longer knows when a step takes longer than the ones before it.
+   */
+  function eta(work, now, endsAt) {
+    const steps = work?.steps || [], pace = work?.pace;
+    if (!steps.length) return null;
+    const open = steps.filter((s) => s.state !== "done").length;
+    if (!open) return { words: "All steps done, finishing", late: false, why: "" };
+    if (!pace || pace.done < 2) return { words: "Too early to say when", late: false, why: "Void says when after two steps are done." };
+    const each = (pace.last - pace.from) / pace.done, current = Math.max(0, now - pace.last);
+    const slow = current > each;
+    const rest = slow ? ((open - 1) * (now - pace.from)) / (pace.done + 1) : open * each - current;
+    const why = `${pace.done} steps took ${duration(pace.last - pace.from)}; ${open} to go.`;
+    const late = now + rest > endsAt;
+    if (slow && open === 1) return { words: "Last step, longer than the others", late: false, why };
+    const about = `${slow ? "more than" : "about"} ${roughly(rest)}`;
+    return { words: late ? `Needs ${about}: too long` : `Done in ${about}`, late, why };
+  }
+
+  /** The few steps there is room for: the one before, the one it is on, and what comes next. */
+  function stepWindow(steps, room) {
+    let on = steps.findIndex((s) => s.state === "active");
+    if (on < 0) on = steps.findIndex((s) => s.state !== "done");
+    if (on < 0) on = steps.length;
+    const from = clamp(on - 1, 0, Math.max(0, steps.length - room));
+    return steps.slice(from, from + room);
+  }
+
+  /** What stays listed keeps its place, so that a row moves only when another one came. */
+  function keepOrder(before, next) {
+    return [...before.filter((x) => next.includes(x)), ...next.filter((x) => !before.includes(x))];
   }
 
   const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -108,7 +148,7 @@
 
   const AGENTS = [["claude", "Claude"], ["codex", "Codex"]]; // as in bridge/purpose-agents.mjs
 
-  window.VoidPurposesCore = { AGENTS, CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, ease, hop, step, flight };
+  window.VoidPurposesCore = { AGENTS, CARD, ZOOM, clampZoom, zoomAt, fit, duration, timeLeft, eta, stepWindow, keepOrder, ease, hop, step, flight };
   if (typeof document === "undefined") return;
 
   // ---- The page ----
@@ -116,6 +156,7 @@
   const WORDS = { starting: "Starting", working: "Working", waiting: "Needs your answer", done: "Done", expired: "Time ran out", stopped: "Stopped", failed: "Failed" };
   const COPILOT = "copilot";
   const FAR = 0.55;
+  const STEP_ROWS = 6, FILE_ROWS = 3;
   const CAMERA_KEY = "void.canvas.camera";
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const cardsDrawn = new Map(); // id -> { el, x, y, w, h }: what web/app drew, by top left corner
@@ -128,7 +169,7 @@
   let fitted = false;
   let size = { w: 0, h: 0 };
   let formOpen = false;
-  let readingId = null;
+  let readingId = null, readingPicture = false;
   let frame = 0, last = 0, clock = null, moving = null;
 
   const el = (tag, cls, text) => {
@@ -214,10 +255,10 @@
   reader.tabIndex = -1;
   reader.setAttribute("aria-label", "Full result");
   const readGoal = el("h2");
-  const readBody = el("div", "vc");
+  const readBody = el("div", "vc"), readPicture = el("div", "pf-picture");
   const readClose = button("×", () => read(null), "pf-close");
   readClose.setAttribute("aria-label", "Close");
-  reader.append(readClose, readGoal, readBody);
+  reader.append(readClose, readGoal, readBody, readPicture);
   field.append(form, reader);
 
   const newButton = el("button", "quiet-pill", "New purpose");
@@ -261,21 +302,29 @@
     if (d.purpose) { upsert(d.purpose); sync(); reveal(d.purpose.id); }
   };
 
-  function read(id) {
-    const from = readingId;
+  /** The whole result or question, or with `picture` the preview at its own size. */
+  function read(id, picture = false) {
+    const from = readingId, was = readingPicture;
     readingId = id;
+    readingPicture = Boolean(id && picture);
     reader.hidden = !id;
+    reader.classList.toggle("wide", readingPicture);
+    reader.setAttribute("aria-label", readingPicture ? "What it makes" : "Full result");
+    readBody.hidden = readingPicture;
+    readPicture.hidden = !readingPicture;
+    if (was && !readingPicture) window.VoidPreview?.(readPicture, null);
     if (id) {
       openFormQuietly();
       fillReader();
       reader.focus({ preventScroll: true });
-    } else if (from) items.get(from)?.parts.more.focus({ preventScroll: true });
+    } else if (from) items.get(from)?.parts[was ? "look" : "more"].focus({ preventScroll: true });
   }
   const openFormQuietly = () => { if (formOpen) { formOpen = false; form.hidden = true; sync(); } };
   function fillReader() {
-    const p = items.get(readingId)?.p;
+    const it = items.get(readingId), p = it?.p;
     if (!p) return read(null);
     setText(readGoal, p.goal);
+    if (readingPicture) { window.VoidPreview?.(readPicture, it.picture, { whole: true }); return; }
     markdown(readBody, p.result || p.question || "");
   }
 
@@ -286,7 +335,7 @@
     else node.textContent = text; // Plain until the renderer arrives.
   }
   addEventListener("void-markdown", () => {
-    for (const it of items.values()) if (it.p.result) markdown(it.parts.result, it.p.result);
+    for (const it of items.values()) { if (it.p.result) markdown(it.parts.result, it.p.result); drawPicture(it); }
     if (readingId) fillReader();
   });
 
@@ -297,7 +346,10 @@
     const parts = {
       head: el("header", "pu-head"), name: el("span", "pu-name"), status: el("span", "pu-status"), word: el("span"),
       goal: el("p", "pu-goal"), time: el("div", "pu-time"), bar: el("i"), left: el("span"), doing: el("p", "pu-doing"),
-      question: el("p", "pu-question"), answer: el("form", "pu-answer"), input: el("input"), lane: el("div", "pu-lane"),
+      question: el("p", "pu-question"), answer: el("form", "pu-answer"), input: el("input"),
+      eta: el("span", "pu-eta"), work: el("div", "pu-work"), plan: el("section", "pu-plan"), count: el("h3"), steps: el("ol"),
+      shows: el("div", "pu-shows"), frame: el("div", "pu-frame"), preview: el("div", "pu-preview"), empty: el("p", "pu-empty", "What it makes shows here once it draws it."),
+      look: button("See it whole", () => read(p.id, true), "pu-look"), made: el("section", "pu-made"), total: el("h3"), files: el("ol"),
       how: el("p", "pu-how"), result: el("div", "pu-result vc"), more: button("Read all", () => read(p.id), "pu-more"),
       note: el("p", "pf-error"), buttons: el("div", "pf-row"),
     };
@@ -308,7 +360,14 @@
     const track = el("div", "pu-bar");
     track.setAttribute("aria-hidden", "true");
     track.append(parts.bar);
-    parts.time.append(track, parts.left);
+    parts.time.append(parts.eta, track, parts.left);
+    parts.plan.append(parts.count, parts.steps);
+    parts.made.append(parts.total, parts.files);
+    parts.frame.append(parts.preview, parts.empty, parts.look);
+    parts.work.append(parts.plan, parts.doing, parts.question, parts.answer, parts.how, parts.result);
+    parts.shows.append(parts.frame, parts.made);
+    const columns = el("div", "pu-columns");
+    columns.append(parts.work, parts.shows);
     parts.input.type = "text";
     parts.input.placeholder = "Your answer";
     parts.input.setAttribute("aria-label", "Your answer");
@@ -330,11 +389,11 @@
       parts.input.value = "";
       if (d.purpose) { upsert(d.purpose); sync(); }
     };
-    card.append(parts.head, parts.goal, parts.time, parts.doing, parts.question, parts.answer, parts.lane,
-      parts.how, parts.result, parts.note, parts.buttons);
+    card.append(parts.head, parts.goal, parts.time, columns, parts.note, parts.buttons);
     drag(card, parts.head, p.id);
     world.append(card);
-    return { p, card, parts, confirm: "", lane: null, moved: null };
+    // `fresh`: this page saw it before it had a picture, so the picture is drawn here from its first piece.
+    return { p, card, parts, confirm: "", lane: null, moved: null, picture: "", version: 0, asked: 0, fresh: !p.work?.preview, piece: null, shown: [] };
   }
 
   function upsert(p) {
@@ -365,9 +424,9 @@
     parts.time.hidden = !live;
     setText(parts.doing, p.doing || (p.status === "starting" ? "Getting ready" : ""));
     parts.doing.hidden = !(live && p.status !== "waiting" && parts.doing.textContent);
+    drawWork(it, live);
     parts.question.hidden = parts.answer.hidden = p.status !== "waiting";
     setText(parts.question, p.question || "");
-    parts.lane.hidden = !live;
     const lost = [p.commits > 0 ? `${p.commits} ${p.commits === 1 ? "change" : "changes"} not landed` : "", p.unsaved ? "unsaved files" : ""].filter(Boolean).join(", ");
     parts.how.hidden = live;
     if (!live) {
@@ -381,11 +440,90 @@
     if (readingId === p.id) fillReader();
   }
 
+  /** Makes `list` hold one row per item, and touches only what is different. */
+  function rows(list, all, make, fill) {
+    while (list.children.length > all.length) list.lastElementChild.remove();
+    all.forEach((x, i) => {
+      const row = list.children[i] || make();
+      if (!row.parentElement) list.append(row);
+      fill(row, x);
+    });
+  }
+  const MARKS = { done: ["✓", "Done"], active: ["●", "In progress"], todo: ["○", "To do"] };
+
+  /** Its steps, its files and its picture: all from what its tools did. */
+  function drawWork(it, live) {
+    const { p, card, parts } = it;
+    const work = p.work || {};
+    const steps = work.steps || [], files = work.files || [];
+    const large = num(p.w) > CARD.w;
+    card.dataset.size = large ? "large" : "small";
+    card.style.width = large ? `${p.w}px` : "";
+    card.style.height = large ? `${num(p.h)}px` : "";
+    parts.plan.hidden = !live || p.status === "waiting" || !steps.length;
+    setText(parts.count, `${steps.filter((s) => s.state === "done").length} of ${steps.length} steps done`);
+    rows(parts.steps, stepWindow(steps, STEP_ROWS), () => {
+      const li = el("li"), mark = el("span", "pu-mark");
+      mark.setAttribute("role", "img");
+      li.append(mark, el("span", "pu-step"));
+      return li;
+    }, (li, s) => {
+      const [mark, say] = MARKS[s.state] || MARKS.todo;
+      li.dataset.state = s.state;
+      li.title = s.title;
+      setText(li.firstChild, mark);
+      li.firstChild.setAttribute("aria-label", say);
+      setText(li.lastChild, s.title);
+    });
+    parts.shows.hidden = !large;
+    parts.made.hidden = !files.length;
+    const count = work.file_count || files.length;
+    setText(parts.total, `${count} ${count === 1 ? "file" : "files"} changed`);
+    const last = files.slice(-FILE_ROWS);
+    it.shown = keepOrder(it.shown, last.map((f) => f.path));
+    rows(parts.files, it.shown.map((path) => last.find((f) => f.path === path)), () => {
+      const li = el("li"), name = el("span", "pu-file");
+      name.append(el("b"), el("small"));
+      li.append(name, el("span", "pu-lines"));
+      return li;
+    }, (li, f) => {
+      const cut = f.path.lastIndexOf("/") + 1;
+      li.dataset.path = li.title = f.path;
+      li.dataset.on = String(live && work.at === "file" && work.file === f.path);
+      setText(li.firstChild.firstChild, f.path.slice(cut));
+      setText(li.firstChild.lastChild, f.path.slice(0, cut));
+      setText(li.lastChild, [f.added && `+${f.added}`, f.removed && `−${f.removed}`].filter(Boolean).join(" "));
+    });
+    if (work.preview && it.asked !== work.preview) loadPicture(it, work.preview);
+    parts.empty.hidden = Boolean(it.picture);
+    parts.look.hidden = !it.picture;
+  }
+
+  /** The picture comes on its own, only when it changed: events stay small. */
+  async function loadPicture(it, version) {
+    it.asked = version;
+    try {
+      const d = await (await fetch(`/api/purposes/preview?id=${encodeURIComponent(it.p.id)}`, { cache: "no-store" })).json();
+      if (!d.ok) throw new Error(d.message);
+      if (d.version < it.version || items.get(it.p.id) !== it) return;
+      it.version = d.version;
+      it.picture = String(d.text || "");
+      it.parts.empty.hidden = Boolean(it.picture);
+      it.parts.look.hidden = !it.picture;
+      drawPicture(it);
+      if (readingId === it.p.id) fillReader();
+    } catch { if (it.asked === version) it.asked = 0; } // the next event asks again
+  }
+  function drawPicture(it) {
+    if (!it.picture || !window.VoidPreview) return;
+    window.VoidPreview(it.parts.preview, it.picture, { fresh: it.fresh, onPiece: it.onPiece ||= (piece) => { it.piece = piece; measure(); } });
+  }
+
   function drawButtons(it, lost) {
     const { p, parts } = it;
     const live = LIVE.has(p.status);
     // A long question or any result can be read whole.
-    const more = live ? p.status === "waiting" && (p.question || "").length > 110 : Boolean(p.result) && it.confirm !== "dismiss";
+    const more = live ? p.status === "waiting" && (p.question || "").length > 180 : Boolean(p.result) && it.confirm !== "dismiss";
     setText(parts.more, live ? "Read it all" : "Read all");
     const look = [live, p.hc_id || "", it.confirm, lost, more].join("|");
     if (parts.buttons.dataset.look === look) return;
@@ -434,6 +572,11 @@
     parts.bar.style.transform = `scaleX(${clamp(num(left / total), 0, 1)})`;
     parts.time.classList.toggle("soon", left <= 5 * 60000);
     setText(parts.left, timeLeft(left));
+    const guess = p.status === "waiting" ? null : eta(p.work, Date.now(), Date.parse(p.ends_at));
+    parts.eta.hidden = !guess;
+    setText(parts.eta, guess?.words || "");
+    parts.eta.title = guess?.why || "";
+    parts.eta.classList.toggle("late", Boolean(guess?.late));
   }
 
   function remove(id) {
@@ -441,6 +584,7 @@
     if (!it) return;
     const focused = it.card.contains(document.activeElement);
     window.VoidMarkdown?.(it.parts.result, null);
+    window.VoidPreview?.(it.parts.preview, null);
     it.card.remove();
     items.delete(id);
     drafts.delete(id);
@@ -468,9 +612,10 @@
   }
 
   // ---- Camera ----
+  const sizeOf = (p) => ({ w: num(p.w) || CARD.w, h: num(p.h) || CARD.h });
   /** Everything standing on the canvas, by its middle. */
   const cards = () => [
-    ...[...items.values()].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), w: CARD.w, h: CARD.h, color: color(it.p.agent?.color), agent: true }; }),
+    ...[...items.values()].map((it) => { const at = it.moved || it.p; return { x: num(at.x), y: num(at.y), ...sizeOf(it.p), color: color(it.p.agent?.color), agent: true }; }),
     ...[...cardsDrawn.values()].map((c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h })),
   ];
   const changed = () => { for (const tell of watchers) tell(); };
@@ -480,7 +625,7 @@
     clearTimeout(keep); // The next visit starts where this one ended.
     keep = setTimeout(() => { try { localStorage.setItem(CAMERA_KEY, JSON.stringify(middle())); } catch {} tellView(); }, 400);
     const far = cam.z < FAR;
-    if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(); }
+    if (far !== field.classList.contains("far")) { field.classList.toggle("far", far); measure(false); }
     if (far) world.style.setProperty("--far-text", `${Math.min(46, 11.5 / cam.z)}px`);
     paint();
     changed();
@@ -721,14 +866,37 @@
   });
 
   // ---- Arrows ----
-  /** Where each card's arrow stays, read after the cards change and never inside the animation. */
-  function measure() {
+  /** What an agent's ship is at: the file, the picture or the step its last tool was about, or its question. */
+  function workplace(it) {
+    const { p, parts } = it, work = p.work || {};
+    if (p.status === "waiting") return parts.question;
+    if (work.at === "file") { const row = [...parts.files.children].find((li) => li.dataset.path === work.file); if (row) return row; }
+    if (work.at === "preview") return it.piece?.isConnected ? it.piece : parts.frame;
+    return parts.steps.querySelector('[data-state="active"]') || parts.doing;
+  }
+  /**
+   * Where each card's ship stays: in the empty edge left of what it works on, so that it covers no words. Read after
+   * the cards change and never inside the animation. It flies only when its work is somewhere else than before.
+   */
+  function measure(flies = true) {
     for (const it of items.values()) {
-      const { lane } = it.parts;
-      const c = it.card;
-      it.lane = lane.offsetParent && lane.offsetHeight
-        ? { x: lane.offsetLeft - c.offsetWidth / 2 + 6, y: lane.offsetTop - c.offsetHeight / 2 + 3 }
-        : { x: 24 - c.offsetWidth / 2, y: c.offsetHeight / 2 - 6 };
+      const c = it.card, w = c.offsetWidth, h = c.offsetHeight, place = LIVE.has(it.p.status) ? workplace(it) : null;
+      const was = it.lane;
+      if (place?.getClientRects().length && w && !field.classList.contains("far")) {
+        const z = c.getBoundingClientRect().width / w || 1;
+        const box = c.getBoundingClientRect(), r = place.getBoundingClientRect();
+        const column = place.closest(".pu-work, .pu-shows").getBoundingClientRect(), frame = it.parts.frame.getBoundingClientRect();
+        let y = r.top + Math.min(r.height / 2, 11 * z);
+        if (it.parts.frame.contains(place)) y = clamp(y, frame.top + 12 * z, frame.bottom - 12 * z); // a piece can be cut off
+        it.lane = { x: (column.left - box.left) / z - w / 2 + 4, y: (y - box.top) / z - h / 2 - 4 };
+      } else it.lane = { x: 24 - w / 2, y: h / 2 - 6 };
+      const a = arrows.get(it.p.id);
+      if (!was || !a || a.it !== it || Math.hypot(was.x - it.lane.x, was.y - it.lane.y) < 6) continue;
+      if (still.matches || !frame || !flies) { a.x = a.y = 0; a.hop = null; continue; }
+      a.x += was.x - it.lane.x;
+      a.y += was.y - it.lane.y;
+      a.hop = hop(a, { x: 0, y: 0 }, () => 0.62);
+      a.hop.dur = clamp(0.5 + Math.hypot(a.x, a.y) / 500, 0.5, 1.1);
     }
   }
 
@@ -774,6 +942,7 @@
     for (const [id, w] of want) {
       let a = arrows.get(id);
       if (!a) arrows.set(id, (a = makeArrow(id, w)));
+      if (a.it && a.it === w.it && !a.gone) a.mode = w.mode; // measure() already sent it to its question, or back to work
       if (a.mode !== w.mode || a.gone) {
         const old = baseOf(a);
         a.mode = w.mode;
@@ -814,7 +983,9 @@
     const base = baseOf(a);
     a.sx = (base.x + a.x) * cam.z + cam.x;
     a.sy = (base.y + a.y) * cam.z + cam.y;
-    a.node.style.transform = `translate3d(${a.sx.toFixed(1)}px, ${a.sy.toFixed(1)}px, 0)`;
+    // At work it is part of its card and as large as the card is; from far away it keeps its size, to be found.
+    if (a.mode !== "leaving") a.size = a.it && cam.z >= FAR ? 0.7 * cam.z : 1;
+    a.node.style.transform = `translate3d(${a.sx.toFixed(1)}px, ${a.sy.toFixed(1)}px, 0) scale(${num(a.size).toFixed(3)})`;
   }
   function paint() { for (const a of arrows.values()) place(a); }
   function animate(now) {
@@ -1019,7 +1190,7 @@
     const it = card && items.get(card);
     if (card && !c && !it) return false;
     const at = it ? it.moved || it.p : null;
-    const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: CARD.w, h: it.card.offsetHeight || CARD.h } : { x, y, w: 500, h: 320 };
+    const box = c ? { x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h } : at ? { x: num(at.x), y: num(at.y), w: sizeOf(it.p).w, h: it.card.offsetHeight || CARD.h } : { x, y, w: 500, h: 320 };
     touched = true;
     order(async () => {
       bring(box);
@@ -1115,7 +1286,7 @@
   };
   window.VoidPurposes = {
     /** What the purposes cover, as the server sees it (bridge/purposes.mjs), so both find the same free spot. */
-    boxes: () => [...items.values()].map(({ p }) => ({ x: num(p.x) - CARD.w / 2, y: num(p.y) - CARD.h / 2, w: CARD.w, h: CARD.h })),
+    boxes: () => [...items.values()].map(({ p }) => { const { w, h } = sizeOf(p); return { x: num(p.x) - w / 2, y: num(p.y) - h / 2, w, h }; }),
     // A reload would take away a goal or an answer half written.
     writing: () => Boolean((formOpen && goal.value.trim()) || [...drafts.values()].some((t) => t.trim())),
   };

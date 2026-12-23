@@ -5,24 +5,30 @@ import { shadcnComponentDefinitions as ui } from "@json-render/shadcn/catalog";
 import { z } from "zod";
 import { LAYOUT_LIMITS } from "./protocol";
 
+/** What only shows what it was given. A purpose's preview is made of these, and has no actions (preview.tsx). */
+const plain = {
+  Card: ui.Card, Stack: ui.Stack, Grid: ui.Grid, Separator: ui.Separator, Tabs: ui.Tabs, Accordion: ui.Accordion,
+  Table: ui.Table, Heading: ui.Heading, Text: ui.Text, Badge: ui.Badge, Alert: ui.Alert, Progress: ui.Progress,
+  Image: ui.Image, Button: ui.Button, Input: ui.Input, Select: ui.Select, Checkbox: ui.Checkbox, Switch: ui.Switch,
+  Slider: ui.Slider,
+  Markdown: {
+    props: z.object({ content: z.string() }),
+    description: "Rich text: lists, tables, highlighted code, and diagrams with a ```mermaid block. Use it for any diagram.",
+    example: { content: "```mermaid\nflowchart LR\n  A[Idea] --> B[Plan]\n```" },
+  },
+  Steps: {
+    props: z.object({
+      items: z.array(z.object({ title: z.string(), detail: z.string().nullable(), state: z.enum(["done", "active", "todo", "blocked"]) })),
+    }),
+    description: "A plan or the progress of work, one row per step.",
+    example: { items: [{ title: "Read the code", detail: null, state: "done" }] },
+  },
+};
+export const previewCatalog = defineCatalog(schema, { components: plain, actions: {} });
+
 export const catalog = defineCatalog(schema, {
   components: {
-    Card: ui.Card, Stack: ui.Stack, Grid: ui.Grid, Separator: ui.Separator, Tabs: ui.Tabs, Accordion: ui.Accordion,
-    Table: ui.Table, Heading: ui.Heading, Text: ui.Text, Badge: ui.Badge, Alert: ui.Alert, Progress: ui.Progress,
-    Image: ui.Image, Button: ui.Button, Input: ui.Input, Select: ui.Select, Checkbox: ui.Checkbox, Switch: ui.Switch,
-    Slider: ui.Slider,
-    Markdown: {
-      props: z.object({ content: z.string() }),
-      description: "Rich text: lists, tables, highlighted code, and diagrams with a ```mermaid block. Use it for any diagram.",
-      example: { content: "```mermaid\nflowchart LR\n  A[Idea] --> B[Plan]\n```" },
-    },
-    Steps: {
-      props: z.object({
-        items: z.array(z.object({ title: z.string(), detail: z.string().nullable(), state: z.enum(["done", "active", "todo", "blocked"]) })),
-      }),
-      description: "A plan or the progress of work, one row per step.",
-      example: { items: [{ title: "Read the code", detail: null, state: "done" }] },
-    },
+    ...plain,
     FleetMap: {
       props: z.object({}),
       slots: ["default"],
@@ -65,3 +71,35 @@ export const canvasPrompt = () =>
     "",
     catalog.prompt({ mode: "inline", system: "You can generate UI on the canvas with the components below." }),
   ].join("\n");
+
+/** For the brief of a purpose's agent. `{{file}}` is where it draws: bridge/purposes.mjs says which file that is. */
+export function previewPrompt() {
+  const list = /AVAILABLE COMPONENTS[^\n]*\n+((?:- .*\n)+)/.exec(previewCatalog.prompt())?.[1];
+  if (!list) throw new Error("the catalog does not list its components");
+  const components = list
+    .replace(/^(- (?:Input|Select|Checkbox|Switch|Slider): .*? - [^.]*\.).*$/gm, "$1")
+    .replace(/, checks\?: Array<\{.*?\}>(, validateOn\?: (?:"\w+"(?: \| )?)+)?/g, "") // a picture takes no input
+    .replace(/, className\?: string/g, "")
+    .replace(/ (Use|Bind|validateOn)[^.]*(\$bindState|on\.press|validation|controls timing)[^.]*(\([^)]*\))?\./g, "")
+    .replace(/, and diagrams with a ```mermaid block\. Use it for any diagram\./, ". No mermaid, no pictures.")
+    .replace(/ \[events: \w+\]/g, "");
+  return `## The preview: a picture of what you are making
+
+Your card shows what is in {{file}}, drawn piece by piece as you write it. Draw what the person will get: the page or screen itself in miniature, a sample of the output, a before and after. Nobody can click it.
+
+- Start it when your plan is written: the outline first, then each part once it is real. Show only what you made, and say so where something is still missing.
+- Write it with the Write tool, and add to it with Edit: replace the last line with itself and the new lines. Void does not see what the shell writes there.
+- It is not part of your work: never commit it, and do not spend more than a few moments on it.
+- Every line is one JSON patch (RFC 6902). \`/root\` comes first, then a parent before its children. A child that is named but not there yet shows once its line arrives. Every element has type, props and children.
+- To change a piece, add a line that replaces it, such as {"op":"replace","path":"/elements/title/props/text","value":"New words"}.
+- Images only as data: addresses. Nothing is loaded from anywhere, and nothing you write there is run.
+
+{"op":"add","path":"/root","value":"page"}
+{"op":"add","path":"/elements/page","value":{"type":"Card","props":{"title":"Sign in"},"children":["words","go"]}}
+{"op":"add","path":"/elements/words","value":{"type":"Text","props":{"text":"Welcome back."},"children":[]}}
+{"op":"add","path":"/elements/go","value":{"type":"Button","props":{"label":"Continue"},"children":[]}}
+
+The components:
+
+${components}`;
+}

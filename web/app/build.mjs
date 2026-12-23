@@ -2,7 +2,7 @@
 import { $ } from "bun";
 import fs from "node:fs";
 import path from "node:path";
-import { canvasPrompt } from "./src/catalog.ts";
+import { canvasPrompt, previewPrompt } from "./src/catalog.ts";
 
 process.chdir(import.meta.dir);
 const out = path.resolve("../matrix/dist");
@@ -23,6 +23,7 @@ await $`bunx tailwindcss -i src/app.css -o ${next}/chat.css --minify`.quiet();
 fs.writeFileSync(`${next}/chat.css`, fs.readFileSync(`${next}/chat.css`, "utf8").replaceAll("DM Sans Variable", "DM Sans"));
 fs.cpSync("node_modules/@fontsource-variable/dm-sans/files", `${next}/files`, { recursive: true, filter: (f) => !f.includes(".") || /latin(-ext)?-wght/.test(f) });
 fs.writeFileSync(`${next}/canvas-prompt.md`, canvasPrompt());
+fs.writeFileSync(`${next}/preview-prompt.md`, previewPrompt());
 fs.rmSync(out, { recursive: true, force: true });
 fs.renameSync(next, out);
 console.log(`built ${out}`);

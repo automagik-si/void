@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
 import { Markdown } from "./markdown";
+import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look } from "./protocol";
 import { registry, reply } from "./registry";
 
@@ -27,7 +28,7 @@ type Field = {
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[] }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void } }
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[] }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -297,12 +298,14 @@ const mount = document.createElement("div");
 document.body.append(mount);
 createRoot(mount).render(<App />);
 
-// The plain scripts beside this one draw agents' markdown with the chat's own renderer.
+// The plain scripts beside this one draw agents' markdown with the chat's own renderer, and their previews with preview.tsx.
 const drawn = new WeakMap<HTMLElement, Root>();
-window.VoidMarkdown = (el, text) => {
-  if (text === null) return drawn.get(el)?.unmount(); // The element is going away.
+function drawIn(el: HTMLElement, what: React.ReactNode) {
+  if (what === null) { drawn.get(el)?.unmount(); drawn.delete(el); return; } // The element is going away.
   const root = drawn.get(el) ?? createRoot(el);
   drawn.set(el, root);
-  root.render(<Markdown text={text} />);
-};
+  root.render(what);
+}
+window.VoidMarkdown = (el, text) => drawIn(el, text === null ? null : <Markdown text={text} />);
+window.VoidPreview = (el, text, options) => drawIn(el, text === null ? null : <Preview text={text} {...options} />);
 dispatchEvent(new Event("void-markdown"));

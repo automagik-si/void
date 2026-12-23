@@ -13,12 +13,16 @@ import path from "node:path";
 import { formatToolLabel } from "./copilot-stream.mjs";
 import { AGENTS, DEFAULT_AGENT, isAgent } from "./purpose-agents.mjs";
 import { createPurposeHost, MODULES } from "./purpose-terminal.mjs";
+import { createWork, pause, PREVIEW_FILE, readWork, unpause, workView } from "./purpose-work.mjs";
 
 const COLORS = ["#FF8754", "#5AA9FF", "#34D3A5", "#B98CFF", "#F7C548", "#FF7AB6"]; // so that arrows can be told apart
 const LIVE = new Set(["starting", "working", "waiting"]);
 const ID = /^p[a-z0-9]{6}$/;
-const CELL = { w: 420, h: 320, columns: 4 };
-const CARD = { w: 360, h: 300 }; // its place is its middle
+const CELL = { w: 700, h: 480, columns: 4 };
+// A card's place is its middle. At work it is large from its first moment to its last, so that nothing on it moves
+// when a step or a picture arrives. Ended, it stays large only if there is a picture to look at.
+const AT_WORK = { w: 640, h: 440 };
+const ENDED = { w: 360, h: 300 };
 const EVENT_MS = 250;
 const SIGN_IN_MS = 60_000;
 const signedOutText = ({ name, program }) => `Its ${name} sign-in ended. Use ${program} once on this computer, then start it again.`;
@@ -28,7 +32,7 @@ const IN_TERMINAL = "It is waiting in its terminal.";
 export const PURPOSE_TOOL = {
   name: "void_purpose",
   description:
-    "Purposes: give a goal and a time limit to one separate agent that works in its own copy of the code and shows as a card. The goal and the time limit cannot change after the start. Use action='start', 'list', 'stop', 'answer' (when it is waiting on a question) or 'dismiss' (remove an ended card).",
+    "Purposes: give a goal and a time limit to one separate agent that works in its own copy of the code and shows as a card. The goal and the time limit cannot change after the start. Use action='start', 'list' (with each one's steps and files), 'stop', 'answer' (when it is waiting on a question) or 'dismiss' (remove an ended card).",
   inputSchema: {
     type: "object",
     properties: {
@@ -56,7 +60,7 @@ const git = (cwd, args) => new Promise((resolve, reject) => {
     (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout.trim())));
 });
 
-function brief(p) {
+function brief(p, picture) {
   const modules = p.modules.length ? `\n- The packages in ${p.modules.join(" and ")} are there, read-only, so tests can run. Nothing can be installed.` : "";
   return `You are working on one purpose in Void, on your own.
 
@@ -69,12 +73,20 @@ Your time ends at ${new Date(p.ends_at).toString()}. Neither the goal nor that t
 - Commit your work there with clear messages. Never push.
 - Your final message is what the person reads. Keep it short, in plain words, with the result first.
 - If you cannot go on without the person, end your turn with a message that starts with "QUESTION:".
-`;
+
+The person sees a card about your work while you do it. It is made from what your tools do, so:
+
+- Before you start, write your plan with TodoWrite: 3 to 8 steps of about the same size, named in plain words. Mark each one done as soon as it is done, not later: the time left is worked out from that.
+- Change files with Edit and Write, not through the shell: only those show.
+${picture ? `
+${picture.trim()}
+` : ""}`;
 }
 
 export function createPurposeManager({
   stateDir,
   repoRoot,
+  previewPrompt = path.join(repoRoot, "web", "matrix", "dist", "preview-prompt.md"), // written by web/app/build.mjs
   workDir = process.env.VOID_PURPOSE_DIR || path.join(stateDir, "purposes"),
   onEvent = () => {},
   onNews = () => {}, // for the copilot: every change to Void goes through it
@@ -101,7 +113,10 @@ export function createPurposeManager({
     }
   }
 
-  const view = ({ own, ...p }) => ({ ...p });
+  for (const p of records) p.own = { ...p.own, work: { ...createWork(), ...p.own?.work } };
+
+  const size = (p) => (live(p) || p.own.work.preview ? AT_WORK : ENDED);
+  const view = ({ own, ...p }) => ({ ...p, ...size({ ...p, own }), work: workView(own.work) });
   const list = () => records.map(view);
   const find = (id) => (typeof id === "string" && ID.test(id) ? records.find((p) => p.id === id) : null);
   const agentOf = (p) => AGENTS[p.agent.id];
@@ -122,10 +137,24 @@ export function createPurposeManager({
     for (const p of records) {
       const t = entries.get(p.id)?.terminal;
       if (t) p.own.offset = t.position().offset;
+      keepPreview(p); // before the place in the log is: a picture read twice is better than one never read
     }
     save();
     lastEvent = Date.now(); // after the save: a slow disk must not bring the next event closer
     onEvent({ type: "purposes", purposes: list(), max });
+  }
+
+  const previewPath = (p) => path.join(workDir, `${p.id}.preview.jsonl`);
+  function previewOf(p) {
+    const e = entry(p);
+    if (e.preview === undefined) try { e.preview = fs.readFileSync(previewPath(p), "utf8"); } catch { e.preview = ""; }
+    return e.preview;
+  }
+  function keepPreview(p) {
+    const e = entries.get(p.id);
+    if (!e?.redrawn) return;
+    e.redrawn = false;
+    try { fs.writeFileSync(previewPath(p), e.preview, { mode: 0o600 }); } catch (err) { console.error(`[purposes] cannot keep the preview of ${p.id}: ${err.message}`); }
   }
 
   // At most one event per EVENT_MS, and always one after the last change.
@@ -153,6 +182,8 @@ export function createPurposeManager({
 
   function set(p, fields) {
     if (Object.entries(fields).every(([k, v]) => p[k] === v)) return;
+    if (fields.status === "waiting") pause(p.own.work, now());
+    else if (fields.status) unpause(p.own.work, now());
     Object.assign(p, fields);
     changed();
   }
@@ -234,11 +265,15 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
 
   function onRecord(p, rec) {
     const e = entry(p);
+    const drawing = rec.tool_input?.file_path === PREVIEW_FILE;
+    const { changed: worked, preview } = readWork(p.own.work, rec, { roots: [host.copy(spec(p)), spec(p).copy], now: now(), preview: () => previewOf(p) });
+    if (preview !== undefined) Object.assign(e, { preview, redrawn: true });
+    if (worked) changed();
     for (const a of e.reader.read(rec)) {
       if (!live(p)) return;
       // A turn goes on only with a prompt or a new tool: other lines can be logged after it ended.
       if (a.kind === "prompt" || a.kind === "tool_start") {
-        const doing = a.kind === "prompt" ? "Thinking" : formatToolLabel(a.name, a.params).label;
+        const doing = a.kind === "prompt" ? "Thinking" : drawing ? "Drawing the preview" : a.name === "TodoWrite" ? "Updating its steps" : formatToolLabel(a.name, a.params).label;
         if (a.kind === "prompt") { e.block = ""; p.own.said = ""; }
         e.blocked = false;
         set(p, { status: "working", question: null, doing });
@@ -285,6 +320,11 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     end(p, "failed", `Its terminal was closed before it finished.${asked}`);
   }
 
+  // Void runs without its page built, too: then nobody would see a preview, and the agent is not asked for one.
+  function picturePrompt() {
+    try { return fs.readFileSync(previewPrompt, "utf8").replaceAll("{{file}}", PREVIEW_FILE); } catch { return ""; }
+  }
+
   async function begin(p) {
     const s = spec(p);
     const e = entry(p);
@@ -299,7 +339,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       p.own.base = await git(s.copy, ["rev-parse", "HEAD"]);
       if (!live(p)) return;
       const modules = MODULES.filter((m) => fs.existsSync(path.join(repoRoot, m)));
-      fs.writeFileSync(s.briefPath, brief({ ...p, copy: host.copy(s), modules }), { mode: 0o600 });
+      fs.writeFileSync(s.briefPath, brief({ ...p, copy: host.copy(s), modules }, picturePrompt()), { mode: 0o600 });
       await host.prepare(s);
       if (!live(p)) return;
       const terminal = follow(p);
@@ -318,8 +358,8 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
 
   function freeSpot(near) {
     if (spot) {
-      const at = spot(CARD.w, CARD.h, near);
-      return { x: at.x + CARD.w / 2, y: at.y + CARD.h / 2 };
+      const at = spot(AT_WORK.w, AT_WORK.h, near);
+      return { x: at.x + AT_WORK.w / 2, y: at.y + AT_WORK.h / 2 };
     }
     for (let i = 0; ; i++) {
       const x = (i % CELL.columns) * CELL.w;
@@ -352,7 +392,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       status: "starting",
       doing: "", question: null, result: null, commits: 0, unsaved: false, hc_id: null,
       ...freeSpot(typeof near === "string" ? near : null),
-      own: { offset: 0, said: "" },
+      own: { offset: 0, said: "", work: createWork() },
     };
     records.push(p);
     save();
@@ -406,6 +446,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     const s = spec(p);
     remove(s.copy);
     remove(s.runDir);
+    remove(previewPath(p));
     records = records.filter((r) => r !== p);
     entries.delete(p.id);
     save();
@@ -473,6 +514,10 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
   async function act(action, body, createdBy) {
     if (!running) return fail(503, "not_here", "Purposes run only in the Void server.");
     if (action === "list") return { ok: true, purposes: list(), max };
+    if (action === "preview") {
+      const p = find(body.id);
+      return p ? { ok: true, version: p.own.work.preview, text: previewOf(p) } : unknown();
+    }
     if (action === "start") return start(body, createdBy);
     if (action === "answer") return answer(body);
     if (action === "stop") return stop(body);
@@ -486,21 +531,21 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
     tick,
     list,
     /** What the purposes cover on the canvas. */
-    boxes: () => records.map((p) => ({ x: p.x - CARD.w / 2, y: p.y - CARD.h / 2, ...CARD })),
+    boxes: () => records.map((p) => { const { w, h } = size(p); return { x: p.x - w / 2, y: p.y - h / 2, w, h }; }),
     /** The void_purpose tool. */
     tool({ action, ...args } = {}) {
-      if (action === "move") return fail(400, "unknown_action", "Void does not know that action.");
+      if (action === "move" || action === "preview") return fail(400, "unknown_action", "Void does not know that action.");
       return act(action, args, "copilot");
     },
     /** The /api/purposes routes. The caller has already checked the login. */
     async handleHttp(req, url, { corsHeaders = {} } = {}) {
-      const route = /^\/api\/purposes(?:\/(answer|stop|move|dismiss))?$/.exec(url.pathname);
+      const route = /^\/api\/purposes(?:\/(answer|stop|move|dismiss|preview))?$/.exec(url.pathname);
       if (!route) return null;
       let action = route[1];
       if (!action) action = req.method === "GET" ? "list" : req.method === "POST" ? "start" : null;
-      else if (req.method !== "POST") action = null;
+      else if (req.method !== (action === "preview" ? "GET" : "POST")) action = null;
       if (!action) return null;
-      const body = action === "list" ? {} : await req.json().catch(() => null);
+      const body = req.method === "GET" ? { id: url.searchParams.get("id") } : await req.json().catch(() => null);
       const { status = 200, ...out } = await act(action, body || {}, "human");
       return Response.json(out, { status, headers: corsHeaders });
     },

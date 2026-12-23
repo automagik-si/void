@@ -5,7 +5,7 @@ import {runInNewContext} from "node:vm";
 
 const window = {};
 runInNewContext(readFileSync(new URL("../purposes.js",import.meta.url),"utf8"), {window});
-const {CARD,ZOOM,zoomAt,fit,timeLeft,duration,ease,step} = window.VoidPurposesCore;
+const {CARD,ZOOM,zoomAt,fit,timeLeft,duration,eta,stepWindow,keepOrder,ease,step} = window.VoidPurposesCore;
 
 test("zoom keeps the point under the pointer still, also at its limits",()=>{
   let cam = {x:37,y:-12,z:1};
@@ -87,6 +87,7 @@ function page() {
     replaceChildren(...c) { this.children = c; }
     contains() { return false; }
     querySelector() { return null; }
+    getClientRects() { return []; } // nothing is laid out here
     setAttribute() {} addEventListener() {} focus() {} remove() {} reset() {}
   }
   const all = (e) => [e,...e.children.filter(c=>c instanceof El).flatMap(all)];
@@ -124,4 +125,52 @@ test("a working Codex purpose parks the Codex ship on its card",()=>{
   listeners["void-sse-event"]({detail:{type:"purposes",purposes}});
   const arrow = made.find(e=>e.className==="pf-arrow in");
   assert.equal(arrow.children[0].src,"/matrix/ships/codex.png");
+});
+
+const min = 60000;
+const plan = (...states) => states.map((state,i)=>({title:`s${i}`,state}));
+
+test("when it will be done comes only from steps that were done",()=>{
+  const steps = plan("done","done","active","todo","todo");
+  const say = (work,now,ends=1000*min) => eta(work,now,ends)?.words;
+  assert.equal(eta({steps:[]},0,1),null);
+  assert.equal(eta(undefined,0,1),null);
+  assert.equal(say({steps,pace:{from:0,last:0,done:0}},9*min),"Too early to say when");
+  assert.equal(say({steps:plan("done","todo"),pace:{from:0,last:4*min,done:1}},5*min),"Too early to say when");
+  const pace = {from:0,last:10*min,done:2}; // five minutes each
+  assert.equal(say({steps,pace},10*min),"Done in about 15 min");
+  assert.equal(say({steps,pace},14*min),"Done in about 10 min"); // rounded to five
+  assert.equal(say({steps:plan("done","done","active"),pace},11*min),"Done in about 4 min");
+  assert.equal(say({steps:plan("done","done","done"),pace},11*min),"All steps done, finishing");
+  assert.match(eta({steps,pace},10*min,1000*min).why,/^2 steps took 10 min; 3 to go\.$/);
+});
+
+test("a step that takes longer than the others makes the guess grow, never shrink to nothing",()=>{
+  const steps = plan("done","done","active","todo","todo"), pace = {from:0,last:10*min,done:2};
+  const at = (now) => eta({steps,pace},now,1e12).words;
+  assert.equal(at(15*min),"Done in about 10 min");
+  assert.equal(at(16*min),"Done in more than 10 min");
+  assert.equal(at(60*min),"Done in more than 40 min");
+  assert.equal(eta({steps:plan("done","done","active"),pace},30*min,1e12).words,"Last step, longer than the others");
+});
+
+test("a guess that does not fit in the time left says so",()=>{
+  const work = {steps:plan("done","done","todo","todo"),pace:{from:0,last:20*min,done:2}};
+  assert.deepEqual({...eta(work,20*min,30*min)},{words:"Needs about 20 min: too long",late:true,why:"2 steps took 20 min; 2 to go."});
+  assert.equal(eta(work,20*min,41*min).late,false);
+});
+
+test("the steps in sight are those around the one it is on",()=>{
+  const names = (steps,room) => stepWindow(steps,room).map((s)=>s.title).join(" ");
+  const many = plan("done","done","done","done","active","todo","todo","todo","todo");
+  assert.equal(names(many,4),"s3 s4 s5 s6");
+  assert.equal(names(many.slice(0,3),4),"s0 s1 s2");
+  assert.equal(names(plan("done","done","done","done","done"),3),"s2 s3 s4");
+  assert.equal(names(plan("todo","todo","todo","todo"),3),"s0 s1 s2");
+  assert.equal(names([],3),"");
+});
+
+test("rows keep their place until another one comes",()=>{
+  assert.deepEqual([...keepOrder(["a","b","c"],["b","c","a"])],["a","b","c"]);
+  assert.deepEqual([...keepOrder(["a","b","c"],["c","a","d"])],["a","c","d"]);
 });

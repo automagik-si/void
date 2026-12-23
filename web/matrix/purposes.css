@@ -17,6 +17,46 @@
 .pu[data-status="waiting"] { border: 2px solid #d68f12; padding: 11px 13px 13px; }
 .pu:focus-within { z-index: 2; }
 .pu.dragging { z-index: 3; }
+/* At work: on the left what it does, on the right what comes of it. Each side keeps an empty edge for its ship. */
+.pu[data-size="large"] { max-height: none; padding: 14px 18px 16px; gap: 8px; }
+.pu[data-size="large"][data-status="waiting"] { padding: 13px 17px 15px; }
+.pu-columns { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+.pu-work { display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 0; }
+.pu-work > *, .pu-shows > * { margin: 0; }
+.pu[data-size="large"] .pu-columns { flex: 1 1 0; display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 14px; padding-top: 4px; }
+.pu[data-size="large"] :is(.pu-work, .pu-shows) { padding-left: 32px; }
+.pu[data-size="large"][data-status]:not([data-status="starting"], [data-status="working"], [data-status="waiting"]) .pu-work { padding-left: 0; }
+:is(.pu-plan, .pu-made) h3 { margin: 0 0 4px; font: 600 12.5px/1.4 "DM Sans", system-ui, sans-serif; letter-spacing: 0; color: var(--space-muted); }
+:is(.pu-plan, .pu-made) ol { list-style: none; margin: 0; padding: 0; }
+.pu-plan li { position: relative; padding: 3px 0; line-height: 20px; white-space: nowrap; overflow: visible; color: var(--ink); transition: color .3s ease; }
+.pu-plan li > .pu-step { display: block; overflow: hidden; text-overflow: ellipsis; }
+.pu-mark { position: absolute; left: -24px; width: 16px; text-align: center; color: var(--space-muted); }
+.pu-plan [data-state="done"] { color: var(--space-muted); }
+.pu-plan [data-state="done"] .pu-mark { color: #178a62; font-weight: 700; }
+:root:not([data-theme="day"]) .pu-plan [data-state="done"] .pu-mark { color: #4fd1a0; }
+.pu-plan [data-state="active"] { font-weight: 650; }
+.pu-shows { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.pu-frame { position: relative; flex: 1 1 0; min-height: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--vc-page); overflow: hidden; }
+.pu-preview { position: absolute; inset: 8px; }
+.pu-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 0 30px; text-align: center; font-size: 13px; color: var(--space-muted); }
+.pf-btn.pu-look { position: absolute; right: 6px; bottom: 6px; min-height: 28px; padding: 3px 10px; font-size: 12.5px; background: var(--vc-panel); opacity: 0; transition: opacity .2s ease; }
+.pu:is(:hover, :focus-within) .pu-look { opacity: 1; }
+@media (hover: none) { .pf-btn.pu-look { opacity: 1; } }
+.pu-made { flex: none; }
+.pu-made li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; font-size: 13px; line-height: 20px; white-space: nowrap; }
+.pu-file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pu-file b { font-weight: 500; } .pu-made [data-on="true"] b { font-weight: 700; }
+.pu-file small { margin-left: 7px; font-size: 12px; color: var(--space-muted); }
+.pu-lines { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--space-muted); }
+.pu-eta { flex: none; } .pu-eta.late { color: var(--ink); font-weight: 650; }
+.pu-eta.late::before { content: "! "; color: #d68f12; font-weight: 800; }
+
+/* The picture itself (web/app/src/preview.tsx). Nothing in it can be pressed, and nothing in it reaches outside its box. */
+.pp { position: relative; width: 100%; height: 100%; overflow: hidden; contain: content; pointer-events: none; font-size: 14px; line-height: 1.5; }
+.pp-paper { position: absolute; left: 0; top: 0; padding: 2px; transform-origin: 0 0; transition: transform .5s ease; }
+.pp.cut { -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+.pp.whole { height: auto; }
+.pp-broken { margin: 0; color: var(--space-muted); }
 .pu-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: grab; touch-action: none; border-radius: 6px; }
 .pu-head:focus-visible { outline: 2px solid var(--space-accent); outline-offset: 2px; }
 .pu-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -35,17 +75,18 @@
 .pu-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--ink) 45%, transparent); transform-origin: left; }
 .pu-time.soon { color: var(--ink); font-weight: 650; }
 .pu-time.soon .pu-bar i { background: #d68f12; }
-.pu-doing { -webkit-line-clamp: 1; color: var(--space-muted); }
-.pu-question { -webkit-line-clamp: 3; white-space: pre-line; }
+.pu-doing { -webkit-line-clamp: 1; font-size: 13px; color: var(--space-muted); }
+.pu-question { -webkit-line-clamp: 7; white-space: pre-line; }
 .pu-answer { display: flex; gap: 8px; }
 .pu-answer input { flex: 1; min-width: 0; }
-.pu-lane { height: 24px; }
 .pu-how { font-size: 13px; color: var(--space-muted); }
 .pu-result { max-height: 84px; font-size: 13.5px; line-height: 1.5; overflow: hidden; }
 .pu-result .vc-prose { font-size: 13.5px; }
 .pu-result .vc-prose :is(h1, h2, h3, h4) { font-size: 1em; margin: 0 0 2px; }
 .pu-result .vc-prose > * { margin-block: 0 4px; }
-.pu-result:not([hidden]) { -webkit-mask-image: linear-gradient(#000 62px, transparent 84px); mask-image: linear-gradient(#000 62px, transparent 84px); }
+.pu[data-size="large"] .pu-result { flex: 0 1 auto; max-height: 215px; min-height: 0; }
+.pu[data-size="large"] .pu-result:not([hidden]) { -webkit-mask-image: linear-gradient(#000 180px, transparent 215px); mask-image: linear-gradient(#000 180px, transparent 215px); }
+.pu[data-size="small"] .pu-result:not([hidden]) { -webkit-mask-image: linear-gradient(#000 62px, transparent 84px); mask-image: linear-gradient(#000 62px, transparent 84px); }
 .pu-more { margin-left: auto; border-color: transparent; text-decoration: underline; }
 
 .pf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -69,7 +110,7 @@
 .pf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* Far away: the goal and the status, in letters that stay readable. */
-.far .pu { gap: .35em; max-height: 300px; font-size: var(--far-text, 22px); line-height: 1.2; }
+.far .pu { gap: .35em; font-size: var(--far-text, 22px); line-height: 1.2; }
 .far .pu > :not(.pu-head, .pu-goal) { display: none !important; }
 .far .pu-head { flex-direction: column-reverse; align-items: flex-start; gap: .2em; }
 .far .pu-name { display: none; }
@@ -100,12 +141,15 @@
 .pf-times input:checked + span { background: var(--ink); color: var(--vc-page); border-color: transparent; font-weight: 650; }
 .pf-hint { margin: 0; font-size: 13px; color: var(--space-muted); }
 .pf-reader h2 { margin-right: 36px; }
+.pf-reader.wide { width: min(980px, 100% - 20px); }
+.pf-picture { padding: 14px; border: 1px solid var(--edge); border-radius: 12px; background: var(--vc-page); }
+.pf-reader [hidden] { display: none; }
 .pf-reader .vc { font-size: 15px; line-height: 1.55; white-space: normal; }
 .pf-reader > .pf-close { position: sticky; top: 0; float: right; width: 32px; padding: 0; font-size: 20px; border-radius: 50%; background: var(--vc-panel); }
 
 /* Ships of agents: screen-sized whatever the zoom, parked on their card. The copilot's own is drawn by dock.js. */
 .pf-arrows { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-.pf-arrow { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity .6s ease; }
+.pf-arrow { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; transition: opacity .6s ease; }
 .pf-arrow.in { animation: pfIn .5s ease both; }
 .pf-arrow.out { opacity: 0; transition-duration: 1s; }
 .pf-arrow img { display: block; width: 40px; height: 40px; translate: -6px -14px; filter: drop-shadow(0 3px 5px #0003); }
@@ -113,7 +157,7 @@
 .pf-arrow.ship { display: none; } body.ship-flat .pf-arrow.ship { display: block; }
 @keyframes pfIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  body.field-moving #void-field, body.field-moving #copilot-strip, .pf-arrow { transition: none !important; animation: none; }
+  body.field-moving #void-field, body.field-moving #copilot-strip, .pf-arrow, .pp-paper, .pu * { transition: none !important; animation: none; }
 }
 
 /* A terminal opened while the field is up lies on the field, never on the chat. */

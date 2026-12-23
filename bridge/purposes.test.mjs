@@ -447,6 +447,7 @@ esac
     const at = argv.indexOf(path.join(repo, "bridge", "node_modules"));
     assert.deepEqual(argv.slice(at - 2, at), ["--ro-bind", modules], "the packages are there, read-only, links resolved");
 
+    assert.equal(argv[argv.indexOf("CLAUDE_CODE_ENABLE_TASKS") + 1], "0", "without this Claude Code has no TodoWrite");
     assert.ok(argv.includes("/tmp/.void-bin/bun"), "plain `bun` works inside");
 
     // The agent gets an access token and nothing that can renew it
@@ -620,7 +621,73 @@ esac
     assert.ok(!PURPOSE_TOOL.inputSchema.required.includes("agent"));
   }
 
-  console.log(canJail ? "purposes.test.mjs: all 14 suites passed" : "purposes.test.mjs: 13 suites passed, SKIPPED the jail: bwrap cannot run here");
+  // 15. The card at work: steps, files and the preview come out of the hook log, and outlive a restart
+  {
+    const PREVIEW = "/tmp/void-preview.jsonl";
+    const previewPrompt = path.join(root, "preview-prompt.md");
+    fs.writeFileSync(previewPrompt, "Draw in {{file}}.\n");
+    const t = await started({ previewPrompt });
+    const brief = fs.readFileSync(t.term.s.briefPath, "utf8");
+    assert.ok(brief.includes(`Draw in ${PREVIEW}.`) && brief.includes("TodoWrite"));
+    const use = (term, tool_name, tool_input, tool_response = {}) => {
+      term.rec("PreToolUse", { tool_use_id: "u", tool_name, tool_input });
+      const doing = t.one()?.doing;
+      term.rec("PostToolUse", { tool_use_id: "u", tool_name, tool_input, tool_response });
+      return doing;
+    };
+    const todos = (...states) => ({ todos: states.map((status, i) => ({ content: `Step ${i}`, status })) });
+    const large = t.one();
+    assert.deepEqual([large.w, large.h, large.work.steps, large.work.preview], [640, 440, [], 0], "large from its first moment");
+    assert.deepEqual(t.m.boxes(), [{ x: large.x - 320, y: large.y - 220, w: 640, h: 440 }]);
+    t.term.rec("UserPromptSubmit", { prompt: "go" });
+    use(t.term, "TodoWrite", todos("in_progress", "pending"));
+    t.clock.at += 60_000;
+    use(t.term, "TodoWrite", todos("completed", "in_progress"));
+    use(t.term, "Write", { file_path: path.join(t.copy(), "b.txt"), content: "b\n" }, { type: "create" });
+    assert.equal(use(t.term, "Write", { file_path: PREVIEW, content: "one" }), "Drawing the preview");
+    const { work } = t.one();
+    assert.deepEqual([work.steps.map((s) => s.state), work.pace.done, work.pace.last - work.pace.from, work.files, work.at], [["done", "active"], 1, 60_000, [{ path: "b.txt", added: 1, removed: 0 }], "preview"]);
+    const look = (of) => of.api(`/api/purposes/preview?id=${t.id}`);
+    assert.deepEqual(await look(t), { status: 200, ok: true, version: 1, text: "one" });
+    assert.ok(!JSON.stringify(t.m.list()).includes('"one"'), "events do not carry the picture");
+    assert.equal((await t.api("/api/purposes/preview?id=../../etc/passwd")).error, "not_found");
+    assert.equal(await t.api("/api/purposes/preview", { id: t.id }), null, "it can only be read");
+    assert.equal((await t.m.tool({ action: "preview", id: t.id })).error, "unknown_action");
+
+    // A question stops the clock of its pace
+    t.term.rec("Stop", { last_assistant_message: "QUESTION: red?" });
+    t.clock.at += 10 * 60_000;
+    await t.api("/api/purposes/answer", { id: t.id, text: "yes" });
+    assert.equal(t.clock.at - t.one().work.pace.last, 0);
+
+    // Written while Void was away
+    t.m.close();
+    const away = { tool_use_id: "v", tool_name: "Edit", tool_input: { file_path: PREVIEW, old_string: "one", new_string: "one\ntwo" } };
+    t.term.rec("PostToolUse", away);
+    const u = restart(t);
+    await u.m.settled();
+    assert.deepEqual(await look(u), { status: 200, ok: true, version: 2, text: "one\ntwo" });
+    assert.equal(u.one().work.steps.length, 2);
+
+    // It stays on the card after the end, and goes with the card
+    turn(u.host.last(), "Done.");
+    await u.m.settled();
+    assert.deepEqual([u.one().status, u.one().w, u.one().commits], ["done", 640, 0]);
+    assert.equal((await look(u)).text, "one\ntwo");
+    const kept = path.join(u.stateDir, "purposes", `${t.id}.preview.jsonl`);
+    assert.equal(fs.statSync(kept).mode & 0o777, 0o600);
+    assert.equal((await u.api("/api/purposes/dismiss", { id: t.id })).ok, true);
+    assert.ok(!fs.existsSync(kept));
+
+    // Without a picture an ended card is small; without the page built, the agent is not asked for one
+    const v = await started({ previewPrompt: path.join(root, "nowhere.md") });
+    assert.ok(!fs.readFileSync(v.term.s.briefPath, "utf8").includes("preview"));
+    turn(v.term, "Done.");
+    await v.m.settled();
+    assert.deepEqual([v.one().w, v.one().h], [360, 300]);
+  }
+
+  console.log(canJail ? "purposes.test.mjs: all 15 suites passed" : "purposes.test.mjs: 14 suites passed, SKIPPED the jail: bwrap cannot run here");
 } finally {
   for (const m of managers) m.close();
   fs.rmSync(root, { recursive: true, force: true });
