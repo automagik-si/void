@@ -60,6 +60,8 @@ import {
   listRoomsSummary,
   readThreadMessages,
   postMatrixMessage,
+  setDelivery,
+  setOverseers,
   clearActiveConversation,
   createMatrixSseResponse,
   readHcTerminalStates,
@@ -71,7 +73,7 @@ import {
   listConnectedUiClients,
   broadcastMatrixEvent,
 } from "./matrix-backend.mjs";
-import { forGuest } from "./guest-view.mjs";
+import { forGuest, isAside } from "./guest-view.mjs";
 import { createScriptEngine } from "./world-script.mjs";
 import { createCopilotManager } from "./copilot.mjs";
 import { createSpaceManager } from "./spaces.mjs";
@@ -88,6 +90,8 @@ import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createThings } from "./things.mjs";
+import { createOverseers, OVERSEER_TOOL } from "./overseers.mjs";
+import { createOwnerWords } from "./owner-words.mjs";
 import { createCardAnswers } from "./card-answers.mjs";
 import { createPractice } from "./practice.mjs";
 import { currentVersion } from "./version.mjs";
@@ -198,11 +202,40 @@ const cardAnswers = createCardAnswers({
   waiting: (id) => crew.waiting(id),
   send: (words, { human, agent, sent }) => copilotManager.sendHumanMessage(words, { ownerName: human?.name || OWNER_NAME, agent, sent }),
   show: (id, answer) => things.setAnswer(id, answer),
+  overseer: (human, thing, words) => overseers.answered(human, thing, words),
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
 const things = createThings({ proofs, kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: () => listConnectedUiClients().length > 0 });
 // The page an agent makes, at a name of its own.
 const previews = createPreviews({ file: path.join(STATE_DIR, "previews.json"), port: PORT, ownPorts: OWN_PORTS, task: (id) => things.get(id), signedIn: (cookie) => Boolean(getHumanByCookie(cookie)) });
+const overseers = createOverseers({
+  stateDir: STATE_DIR,
+  things,
+  here: `http://127.0.0.1:${PORT}`,
+  origin: PUBLIC_ORIGIN,
+  tell: (text) => copilotManager.tell("overseers", text),
+  words: createOwnerWords({ file: path.join(STATE_DIR, "owner-words.jsonl") }),
+  onRead({ to, at, text, card, message }) {
+    if (message) setDelivery(message, "delivered");
+    if (card) things.setAnswer(card.id, { to: overseers.get(to)?.name ?? to, at, text, state: "delivered" });
+  },
+  onEvent: showOverseers,
+  isTaken: (id) => canonicalActorId(id) !== id || isHumanAddress(id) || id === canonicalActorId(OWNER_NAME) || Boolean(getActor(id))
+    || copilotManager.catalog.some((c) => copilotManager.matchesActor(c, id)) || listPairedAgents().some((a) => a.agent_id === id),
+  room: {
+    say: ({ id, name }, text) => {
+      const { ok, message, error } = postMatrixMessage({ room: "void", thread: "room:void", sender_id: id, sender_name: name, sender_kind: "agent", text, move_to: null, overseer: true });
+      return ok ? { ok, id: message.id } : { ok, error };
+    },
+    // What was said to the room, and nothing else: a copilot's words for its own person come by there too.
+    read: (limit) => readThreadMessages({ room: "void", thread: "room:void", limit: 100 }).messages.filter((m) => !isAside(m)).slice(-limit)
+      .map((m) => ({ id: m.id, at: new Date(m.ts).toISOString(), from: m.sender_name, from_id: m.sender_id, text: m.text })),
+  },
+});
+/** They can be called and written to as soon as they are invited. */
+function showOverseers() { for (const { id, name } of overseers.list()) if (!getActor(id)) upsertActor({ id, name, kind: "agent", status: "" }); }
+showOverseers();
+setOverseers((id) => Boolean(overseers.get(id)));
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   const copilot = copilotManager.getState();
@@ -965,6 +998,7 @@ const TOOLS = [
     },
   },
   PURPOSE_TOOL,
+  OVERSEER_TOOL,
 ];
 
 const RESOURCES = [
@@ -988,6 +1022,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
   switch (name) {
     case "void_purpose":
       return purposeManager.tool(args);
+    case "void_overseer":
+      return await overseers.tool(args, Boolean(ownCopilot(actor, meta)));
     /* ---- v2 Zero-Shot Pilot Tools ---- */
     case "void_sense": {
       const scope = args.scope || "world";
@@ -1729,7 +1765,7 @@ if (process.argv.includes("--stdio")) {
   const OPEN_ROUTES = new Set([
     "/health", "/signin", "/favicon.ico", "/api/sdk/void.d.ts",
     // These check who is asking themselves:
-    "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim",
+    "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim", "/api/overseers/join",
     "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say",
   ]);
   // The files of the sign-in page and the app, and the ways to sign in.
@@ -1973,6 +2009,11 @@ if (process.argv.includes("--stdio")) {
           move_to: body.move_to || null,
           ...(body.reply_timeout_ms != null ? { reply_timeout_ms: body.reply_timeout_ms } : {}),
         });
+        // The owner's own words to an overseer: into the record, where they wait for it.
+        if (out.ok && isOwner && attribution.operator_mode === "self") {
+          const { id, thread, text } = out.message, direct = thread.startsWith("dm:") && overseers.get(thread.split(":").find((x) => overseers.get(x)));
+          for (const o of direct ? [direct] : thread === "room:void" ? overseers.named(text) : []) if (overseers.said(human, o, { where: direct ? "direct" : "chat", text, message: id })) setDelivery(id, "waiting");
+        }
         return Response.json(human && !isOwner ? forGuest(out, canonicalActorId(human.id)) : out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
       if (url.pathname === "/api/matrix/unfocus" && req.method === "POST") {
@@ -2356,7 +2397,14 @@ if (process.argv.includes("--stdio")) {
         return new Response(renderWebMessengerHtml(human), { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
 
+      const overseersResp = practice ? null : await overseers.handleHttp(req, url, { human });
+      if (overseersResp) return overseersResp;
+
       if (url.pathname === "/mcp") {
+        // An overseer's pass opens its own small server, never the one below.
+        const overseer = practice ? undefined : overseers.verify(req.headers.get("authorization"));
+        if (overseer) return overseers.handleMcp(req, overseer, { local: isLoopbackIp(srv?.requestIP?.(req)?.address) });
+        if (overseer === null) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "This pass has ended." } }, { status: 401, headers: corsHeaders });
         // A practice world accepts only its own logins; every other bridge uses agent bearer tokens.
         const mcpAuth = practice ? { ok: true, auth: null } : await authenticateMcpRequest(req, srv);
         if (!mcpAuth.ok) {

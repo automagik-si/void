@@ -5,6 +5,7 @@
  * face's frame. What is not known is left out.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { Answer } from "./answer";
 import { duration } from "./crew";
 import { Dash } from "./dash";
 import { LivePage } from "./live-page";
@@ -196,6 +197,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
       <h2><button type="button">{name}</button></h2>
       {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}
       {question && <p className="vt-ask">{question}</p>}
+      <Answer thing={thing} />
       {ended && <p>{String(note)}</p>}
       {now?.started_at && <Dash key={now.id} agent={now} />}
       {promised.length > 0 && <Bar all={promised} />}

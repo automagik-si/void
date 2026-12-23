@@ -124,7 +124,7 @@ export default {
           // What the person said of it, oldest first.
           verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS } } } },
           links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
-          ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" } } },
+          ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" }, from: text } }, // from: the overseer who asks
         },
       },
     },

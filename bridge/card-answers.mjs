@@ -13,6 +13,7 @@ export function createCardAnswers({
   waiting, // (agent id) => [{ words }] that have not reached it yet, or null when nothing is known of it
   send, // (words, { human, agent, sent }) => what sendHumanMessage answers; sent(ok): whether the copilot's terminal took them
   show, // (thing id, answer) => the card gets it
+  overseer = async () => null, // (human, thing, words) => { to, at } when it answers an overseer's question (overseers.mjs)
 }) {
   const last = new Map(); // thing id -> its last answer: { to, words, answer }
   function move(id, one, state) {
@@ -22,11 +23,16 @@ export function createCardAnswers({
   }
 
   return {
-    async act(_name, { text }, thing, human) {
+    /** `pressed`: with a button of the page itself, not from a face, whose words an agent may have written. */
+    async act(_name, { text, question }, thing, human, pressed = false) {
       if (human?.role !== "owner") return fail(403, "owner_only", "Only the owner of this Void can answer.");
       const said = typeof text === "string" ? text.trim() : "";
       if (!said) return fail(400, "text_required", "There was nothing to send.");
       if (said.length > MAX_ANSWER) return fail(400, "too_long", `An answer has at most ${MAX_ANSWER} letters.`);
+      // It answers what the person saw, and nothing that came there since.
+      if (question !== undefined && question !== thing.data?.ask?.text) return fail(409, "question_changed", "The question is another one now. Read it again.");
+      const taken = pressed && question !== undefined ? await overseer(human, thing, said) : null;
+      if (taken) { show(thing.id, { text: said, ...taken, state: "waiting" }); return { ok: true }; }
       const crew = await agents();
       const its = namesOf(thing.data?.agent).map((n) => crew.find((a) => a.id === n || a.title === n)).filter(Boolean);
       const agent = its.find((a) => !a.ended_at) ?? its[0] ?? null;

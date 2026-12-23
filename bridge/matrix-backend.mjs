@@ -545,6 +545,10 @@ export function browserAttribution(body, human) {
   return {operator_mode:body.operator_mode, account_source:"automagik"};
 }
 
+/** Overseers (overseers.mjs) have their own way in. Nobody else speaks under their names, whatever they call themselves. */
+let isOverseer = () => false;
+export function setOverseers(test) { isOverseer = test; }
+
 export function postMatrixMessage({
   room = "void",
   thread = null,
@@ -559,11 +563,13 @@ export function postMatrixMessage({
   move_to = null,
   reply_timeout_ms = DEFAULT_REPLY_TIMEOUT_MS,
   aside = null, // true: words of a copilot for its own person, which nobody said to the room
+  overseer = false, // only overseers.mjs says so, for the one whose pass it checked
 } = {}) {
   const clean = String(text || "").trim();
   if (!clean) return { ok: false, status: 400, error: "empty message" };
 
   const fromId = canonicalActorId(sender_id);
+  if (!overseer && isOverseer(fromId)) return { ok: false, status: 403, error: "name_of_an_overseer" };
   const fromActor = actors.get(fromId) || upsertActor({
     id: fromId,
     name: sender_name || fromId,
@@ -684,6 +690,9 @@ export function postMatrixMessage({
       }
     }
   }
+
+  // Nothing is typed into an overseer's terminal: a dialog there would take the words for its answer. They wait (overseers.mjs).
+  for (const a of pingTargets.splice(0)) if (!isOverseer(a.id)) pingTargets.push(a);
 
   if (!assisted) {
     fromActor.speech = clean.slice(0, 140);
@@ -890,6 +899,15 @@ export function postMatrixMessage({
   };
 }
 
+/** How far words got that Void does not send itself. */
+export function setDelivery(id, delivery) {
+  const msg = threadStore.messages.find((m) => m.id === id);
+  if (!msg) return;
+  msg.delivery = delivery;
+  saveThreadsStore();
+  emitDeliveryEvent(msg);
+}
+
 export function clearActiveConversation() {
   threadStore.active_conversation = null;
   broadcastMatrixEvent({ type: "unfocus", active_conversation: null });
@@ -1000,6 +1018,12 @@ export function dispatchUiCommand({
       error: `unsupported_ui_op: ${op}`,
       supported_ops: UI_OPS,
     });
+  }
+
+  // What stands in the field for an overseer counts as the owner's own words once it is sent, so no agent puts any there.
+  const whose = [params?.actor_id, ...String(params?.thread ?? "").split(":")].filter(Boolean).map(canonicalActorId);
+  if (op === "set_draft" && (!whose.length || whose.some((id) => isOverseer(id)))) {
+    return Promise.resolve({ ok: false, status: 403, kind: "screen_action", error: "say_who, and not an overseer: only the owner writes to one" });
   }
 
   let target = null;

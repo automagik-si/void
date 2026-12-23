@@ -26,7 +26,7 @@ const named = (name) => typeof name === "string" && /^[\w.:-]{1,64}$/.test(name)
 const badName = (what) => fail(400, "bad_name", `${what} is 1 to 64 letters, digits or _ . : -`);
 const TIMES = { shown: ["shown_at"], checked: ["shown_at", "checked_at"] };
 /** A list of results with the times only the bridge writes: when each was first ready, and when it was ticked. */
-function timed(list, before, at) {
+export function timed(list, before, at) {
   return list.map((r) => {
     if (!r || typeof r !== "object") return r;
     const { shown_at, checked_at, ...own } = r, old = Array.isArray(before) ? before.find((o) => o.text === r.text) : null;
@@ -243,7 +243,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (maker && actors.has(`${thing.kind} ${name}`)) return fail(403, "not_for_a_face", "Only a button of the page does that.");
     const given = args && typeof args === "object" && !Array.isArray(args) ? args : {};
     const run = actors.get(`${thing.kind} ${name}`) ?? actors.get(thing.kind) ?? (name === "answer" ? onAnswer : null);
-    return run ? run(name, given, thing, human) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
+    return run ? run(name, given, thing, human, maker === null) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
   /** What the person chose, or what holds when they said nothing (settings.mjs). */
@@ -384,11 +384,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   }
   const placed = new Set(); // the things whose writer said where they stand
   /** Lays `data` over version `from` of what is there; a key that is null goes away. In turn with every other write. */
-  const patch = (id, kind, data, from) => inTurn(async () => {
+  const patch = (id, kind, data, from, by) => inTurn(async () => {
     const old = things.get(id), next = { ...old?.data };
     if (old?.version !== from) return fail(409, "changed", "It changed a moment ago. Look again.");
     for (const [key, value] of Object.entries(data)) if (value === null) delete next[key]; else next[key] = value;
-    return isDeepStrictEqual(next, old?.data) ? { ok: true } : put({ id, kind, data: next });
+    return isDeepStrictEqual(next, old?.data) ? { ok: true } : put({ id, kind, data: next }, by);
   });
   const keepsResults = (kind) => Boolean(kinds.get(kind)?.schema?.properties?.results);
 

@@ -8,7 +8,7 @@ import { showRoom } from "./unit";
 
 const today = (ms: number) => new Date(ms).toDateString() === new Date().toDateString();
 const when = (ms: number) => new Date(ms).toLocaleString([], { ...(today(ms) ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
-const SENT: Record<string, string> = { pending: "on its way", queued: "on its way", unconfirmed: "maybe not delivered", delivered: "delivered", timeout: "no answer yet", failed: "not delivered" };
+const SENT: Record<string, string> = { pending: "on its way", queued: "on its way", unconfirmed: "maybe not delivered", waiting: "waits until it is read", delivered: "delivered", timeout: "no answer yet", failed: "not delivered" };
 
 /** Who wrote, when, and the words. */
 export function RoomTalk({ words, quiet }: { words: Words[]; quiet: string }) {
