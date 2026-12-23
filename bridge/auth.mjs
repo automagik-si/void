@@ -288,7 +288,7 @@ export async function startOidcLogin({ inviteToken = null, pet = "human", return
   for (const [key, flow] of pendingOidcFlows) {
     if (Date.now() - flow.createdAt > 300_000) pendingOidcFlows.delete(key);
   }
-  const destination = returnTo === "/window" ? "/auth/window" : ["/xr", "/messenger"].includes(returnTo) ? returnTo : "/matrix";
+  const destination = returnTo === "/window" ? "/auth/window" : returnTo === "/messenger" ? returnTo : "/matrix";
   // Keep the conversation local to this one login. Neither state nor the
   // registered callback URL sent to the identity provider carries the actor.
   const actorId = returnTo === "/matrix" ? matrixDmId(dm) : null;
@@ -767,8 +767,6 @@ export function renderJoinHtml({ invite, token, people, messages }) {
   .pills { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 22px; }
   .pill { background:#111216; border:1px solid var(--line); border-radius:99px; padding:4px 11px; font-size:12px; color:var(--cyan); }
   .pill em { color:var(--muted); font-style:normal; margin-left:4px; font-size:10px; text-transform:uppercase; }
-  label { display:block; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin:12px 0 6px; }
-  select, input { width:100%; background:#111216; border:1px solid var(--line); color:var(--fg); border-radius:10px; padding:10px 12px; font-size:14px; }
   .btn { display:inline-flex; justify-content:center; align-items:center; width:100%; margin-top:18px; padding:12px 16px; border-radius:10px; border:none; background:var(--accent); color:#121216; font-weight:700; font-size:14px; cursor:pointer; text-decoration:none; }
   .meta { margin-top:16px; color:var(--muted); font-size:11px; font-family:ui-monospace,monospace; }
 </style>
@@ -780,13 +778,6 @@ export function renderJoinHtml({ invite, token, people, messages }) {
     <div class="pills">${peoplePills || '<span class="pill">● Void Ready</span>'}</div>
     <form method="GET" action="/auth/oidc/start">
       <input type="hidden" name="invite" value="${escapeHtml(token)}" />
-      <label for="pet">Choose Your Codex v2 Avatar Pet</label>
-      <select id="pet" name="pet">
-        <option value="alex">Alex Owl (Library Owl)</option>
-        <option value="antigravity">Antigravity Prism</option>
-        <option value="claude">Claude Sunburst</option>
-        <option value="codex">Codex Hex</option>
-      </select>
       <button class="btn" type="submit">Continue with Automagik ID →</button>
     </form>
     <div class="meta">Issuer: ${escapeHtml(OIDC_ISSUER)} · ${messages.length} recent messages in #void</div>

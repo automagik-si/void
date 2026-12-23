@@ -6,15 +6,15 @@
 
 ---
 
-Void replaces scattered chat tabs, hidden terminals, and static windows with one calm, live spatial world where humans and AI agents share real presence, inspectable hardware telemetry, interactive terminals, and deterministic counterfactual simulations — from a desktop browser, an `arca-os` kiosk, or **Meta Quest 2 WebXR**.
+Void replaces scattered chat tabs, hidden terminals, and static windows with one calm, live spatial world where humans and AI agents share real presence, inspectable hardware telemetry, interactive terminals, and deterministic counterfactual simulations — from a desktop browser or an `arca-os` kiosk.
 
 ## Three-Layer Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  3. PROJECTION · web/                                                   │
-│     Single Renderer: 2.5D WebGPU / Three.js + WebXR (Meta Quest 2)      │
-│     Unfold spatial workspace · live PTY terminals · Metal River · XR    │
+│     Matrix workspace in the browser                                     │
+│     Rooms · direct messages · live PTY terminals · canvas               │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  2. FORESIGHT · world-model/                                            │
 │     Compact World Model (JEPA / calibrated direct baseline)             │
@@ -24,7 +24,7 @@ Void replaces scattered chat tabs, hidden terminals, and static windows with one
 │  1. TRUTH & LAW · kernel/ (Rust `void-kernel`) + bridge/ (Bun MCP)      │
 │     Versioned event log · expiring capability gates · optimistic locks  │
 │     Zero-side-effect counterfactual forks (named SplitMix64 streams)    │
-│     Streamable HTTP MCP (`void_ui`, `void_chat`, `void_invite`)         │
+│     Streamable HTTP MCP (`void_view`, `void_talk`, `void_admin`)        │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -34,10 +34,9 @@ Void replaces scattered chat tabs, hidden terminals, and static windows with one
 |---|---|
 | [`kernel/`](./kernel) | Standalone Rust World Kernel (`void-kernel`): versioned objects, capability enforcement, actor-scoped projections, and order-invariant counterfactual branch forks (`[A,B,C] ≡ [C,B,A]`). |
 | [`world-model/`](./world-model) | Pluggable JEPA / Foresight interface + calibrated failure-inclusive baseline + strict rule-supremacy gate. |
-| [`bridge/`](./bridge) | Bun HTTP/HTTPS + Streamable HTTP MCP gateway (`void_ui` screen-action bus with split `screen:*` vs `api_read:*` telemetry, reliable DM delivery, Automagik ID OIDC PKCE/EdDSA, native PTY WebSocket bridge). |
-| [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, Metal River live telemetry, 3-Future Fork Bench, live terminals, `<50ms` HMR). |
+| [`bridge/`](./bridge) | Bun HTTP/HTTPS + Streamable HTTP MCP gateway (`void_view` screen-action bus with split `screen:*` vs `api_read:*` telemetry, reliable DM delivery, Automagik ID OIDC PKCE/EdDSA, native PTY WebSocket bridge). |
+| [`web/matrix/`](./web/matrix) | Spatial 2.5D desktop workspace (Unfold design system, `◇ 2.5D` depth-plane mode, 3-Future Fork Bench, live terminals, `<50ms` HMR). |
 | [`web/app/`](./web/app) | The copilot chat and canvas: Streamdown for markdown, json-render for UI a copilot draws from its reply. `npm run web:build` writes it to `web/matrix/dist`. |
-| [`web/xr/`](./web/xr) | Dedicated 2.5D Three.js + WebXR room for Meta Quest 2 (`immersive-vr` & `immersive-ar` passthrough) synced live with the same Void gateway. |
 | [`beings/`](./beings) | Portable Being card schema (`card.json` + ephemeral `runtime.json`) so agent identities outlive individual terminal sessions. |
 
 ## Quickstart
@@ -51,13 +50,12 @@ npm run kernel:test
 (cd bridge && bun install) && (cd web/app && bun install)
 npm test
 
-# 3. Start Void locally (Matrix at /matrix, Quest 2 WebXR at /xr, MCP at /mcp)
+# 3. Start Void locally (Matrix at /matrix, MCP at /mcp)
 npm run dev
 ```
 
 Open:
 - **Spatial Desktop (2D / 2.5D):** `http://127.0.0.1:7777/matrix`
-- **Meta Quest 2 WebXR Room:** `http://127.0.0.1:7777/xr`
 - **Streamable HTTP MCP:** `http://127.0.0.1:7777/mcp`
 - **Split Latency Telemetry:** `http://127.0.0.1:7777/telemetry`
 
@@ -124,7 +122,7 @@ It needs `hc`, `bwrap` and Claude Code or Codex on Linux, and `mksquashfs` and `
 | Variable | Default | Purpose |
 |---|---|---|
 | `VOID_PORT` | `7777` | HTTP server port |
-| `VOID_HTTPS_PORT` | `7743` | Optional HTTPS port (for Quest 2 WebXR over LAN/Tailscale when TLS certs exist) |
+| `VOID_HTTPS_PORT` | `7743` | Optional HTTPS port (when TLS certs exist) |
 | `VOID_STATE_DIR` | `~/.local/state/void` | Local threads, telemetry, invites, and OIDC owner state |
 | `VOID_BEINGS_DIR` | `~/.agents/beings` | Directory of portable Being folders (`<id>/card.json`) |
 | `VOID_OWNER_ID` / `VOID_OWNER_NAME` | `owner` / `Owner` | Local host human identity when running unauthenticated |

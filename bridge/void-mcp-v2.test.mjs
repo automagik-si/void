@@ -3,10 +3,6 @@
  * Verifies:
  *  - Server-side dead-reckoning pose integration (`x/y -> target_x/target_y`, `arrived`, `eta_ms`, `teleport`)
  *  - `getActor` & `ROOM_ANCHORS`
- *  - Clean 5-tool MCP surface (`void_sense`, `void_pilot`, `void_talk`, `void_view`, `void_admin`)
- *  - Zero `/tmp/void.sock` zombie tools in `tools/list`
- *  - Actionable `retired_native_socket` error on legacy `void_state`/`void_scene`/`void_run`
- *  - Zero-shot `void_pilot` (fly_to / follow / dock / where) + `void_talk` DM auto-thread
  */
 
 import assert from "node:assert/strict";
@@ -18,12 +14,19 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "void-mcp-v2-"));
 process.env.VOID_STATE_DIR = path.join(tmpRoot, "state");
 process.env.VOID_BEINGS_DIR = path.join(tmpRoot, "beings");
 process.env.ARCA_VOID_DISABLE_WATCH = "1";
+process.env.VOID_EMPTY = "0";
 fs.mkdirSync(process.env.VOID_STATE_DIR, { recursive: true });
 fs.mkdirSync(process.env.VOID_BEINGS_DIR, { recursive: true });
 
 const backend = await import("./matrix-backend.mjs");
 
 try {
+  const initial = backend.listRoomsSummary();
+  assert.ok(initial.rooms.some(room => room.id === "metal-river"));
+  assert.deepEqual(initial.threads, []);
+  assert.equal(initial.active_conversation, null);
+  assert.deepEqual(backend.readThreadMessages().messages, []);
+
   // 1. Dead-reckoning integrates x/y over time toward target_x/target_y
   const a0 = backend.upsertActor({ id: "pilot-test", x: 0, y: 0, teleport: true });
   assert.equal(a0.x, 0);

@@ -45,21 +45,21 @@ try {
   // 1. Every route in the bridge needs a login, except these
   const open = [
     "/health", "/signin", "/api/sdk/void.d.ts", "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim",
-    "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say", "/", "/matrix", "/xr", "/void", // pages go to the sign-in
+    "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say", "/", "/matrix", // pages go to the sign-in
   ];
-  const openUnder = ["/matrix/", "/ds/", "/vendor/", "/auth/", "/join/", "/.well-known/", "/xr/"];
+  const openUnder = ["/matrix/", "/ds/", "/vendor/", "/auth/", "/join/", "/.well-known/"];
   const source = fs.readFileSync(path.join(import.meta.dirname, "void-bridge.mjs"), "utf8");
   const routes = [...new Set([...source.matchAll(/url\.pathname(?:\.startsWith\(| === )"([^"]+)"/g)].map((m) => m[1]))]
     .concat("/api/voice/config", "/api/voice/transcribe", "/no-such-route")
     .filter((r) => !open.includes(r) && !openUnder.some((p) => r.startsWith(p)));
-  assert.ok(routes.length > 40 && routes.includes("/api/copilot/message") && routes.includes("/squad/spawn"), `found ${routes.length}`);
+  assert.ok(routes.length > 40 && routes.includes("/api/copilot/message") && routes.includes("/chat"), `found ${routes.length}`);
   for (const route of routes) {
     for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, {}, {}, method)).status, 401, `${method} ${route}`);
   }
   for (const [route, status] of [["/health", 200], ["/signin", 200], ["/ds/fonts.css", 200], ["/matrix/ships/human.png", 200]]) {
     assert.equal((await send(route, {}, {}, "GET")).status, status, route);
   }
-  for (const route of ["/matrix", "/messenger", "/xr"]) {
+  for (const route of ["/matrix", "/messenger"]) {
     assert.equal((await fetch(here + route, { redirect: "manual" })).status, 302, `${route} goes to the sign-in`);
   }
   // Without a login: no messages, no walking as a person, no speaking as a person
@@ -68,6 +68,29 @@ try {
   assert.equal((await send("/api/matrix/walk", {}, { id: "owner", x: 1, y: 1 })).status, 401);
   assert.equal((await send("/api/matrix/say", {}, { sender_id: "owner", text: "hi" })).status, 401);
   assert.equal((await send("/api/copilot", signedIn, {}, "GET")).status, 200);
+  const retired = {
+    GET: ["/world", "/state", "/xr", "/xr/", "/void", "/ontology", "/api/metal", "/api/federation/mesh"],
+    POST: ["/xr/pose", "/squad/spawn", "/api/matrix/squad",
+      ...["link", "cross", "appearance", "messages", "objects", "governance"].map(name => "/api/federation/" + name)],
+  };
+  for (const [method, paths] of Object.entries(retired)) {
+    for (const route of paths) {
+      assert.equal((await send(route, signedIn, {}, method)).status, 404, route);
+    }
+  }
+  const summary = await (await send("/telemetry", signedIn, {}, "GET")).json();
+  assert.ok(summary.by_op);
+  assert.equal("socket" in summary, false);
+  const sent = await (await send("/chat", signedIn, { text: "Hello from Messenger" })).json();
+  assert.equal(sent.message.sender_id, owner.id);
+  const chat = await (await send("/chat", signedIn, {}, "GET")).json();
+  assert.deepEqual(chat.messages, [sent.message]);
+  assert.deepEqual(chat.people.map(person => person.id), [owner.id]);
+  const task = await (await send("/chat", signedIn, { channel: "plans", text: "/task Review notes" })).json();
+  const plans = await (await send("/chat?channel=plans", signedIn, {}, "GET")).json();
+  assert.deepEqual(plans.messages, [task.message]);
+  assert.equal(task.task.title, "Review notes");
+  assert.deepEqual(plans.tasks, [task.task]);
 
   // 2. Scripts need a login, and run as the person who signed in
   const code = { code: "return world.me", author: "someone-else" };

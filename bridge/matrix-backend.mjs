@@ -3,7 +3,6 @@
  * - Canonical deduplicated Metaverse Actors loaded from ~/.agents/beings/<id>/card.json
  * - Slack-style Rooms + Proximity Threads + Reliable Delivery + Native Harness Ping-Back
  * - Automagik ID Agent Identity Pairing integration
- * - Live Bare-Metal Telemetry (/api/metal) for Metal River UI
  * - Bun 1.4+ Native PTY WebSocket Bridge (`hc attach <id>`) — Matrix HMR never kills terminals!
  * - <50ms Live HMR Watcher on web/matrix/
  * - Bridges counterfactual forks directly to the standalone Rust `void-kernel` binary
@@ -80,8 +79,6 @@ function seedDefaultActors() {
   const paired = loadAgentIdentities();
   // Load every portable Being from ~/.agents/beings/*/card.json!
   const diskBeings = loadBeingsFromDisk();
-  let tasks = [];
-  try { tasks = JSON.parse(fs.readFileSync(path.join(STATE_DIR,"tasks.json"),"utf8")); } catch {}
   for (const { card, runtime, folder } of diskBeings) {
     const id = canonicalActorId(card.id);
     if (card.kind === "human" || isHumanAddress(id)) continue;
@@ -355,27 +352,13 @@ function loadThreadsStore() {
     }
     return {
       rooms: { ...DEFAULT_ROOMS },
-      messages: [
-        {
-          id: "m_welcome_1",
-          room: "void",
-          thread: pairThreadId("antigravity", DEFAULT_OWNER_ID),
-          sender_id: "antigravity",
-          sender_name: "Antigravity",
-          sender_kind: "agent",
-          color: "#6AD2F8",
-          text: "Void spatial OS live. Tag any agent below, toggle 2.5D depth or Quest WebXR above, or open a live terminal without losing a session.",
-          time: new Date().toTimeString().slice(0, 5),
-          ts: Date.now(),
-        },
-      ],
-      active_conversation: { a: DEFAULT_OWNER_ID, b: "antigravity", thread: pairThreadId("antigravity", DEFAULT_OWNER_ID) },
+      messages: [],
+      active_conversation: null,
     };
   }
 }
 
 const threadStore = loadThreadsStore();
-let lastManualAgentSendTs = 0;
 const pendingReplyTimers = new Map();
 
 function defaultHcPingExecutor(hcId, pingLine, onDone) {
@@ -713,7 +696,6 @@ export function postMatrixMessage({
     fromActor.speech_at = Date.now();
   }
   if (fromActor.kind === "agent") {
-    lastManualAgentSendTs = Date.now();
     fromActor.pose = "waving";
     fromActor.status = `replied · ${fromActor.hc_id || "live"}`;
   }
@@ -919,11 +901,6 @@ export function clearActiveConversation() {
   return { ok: true };
 }
 
-export function shouldMirrorTranscriptReply() {
-  // If Antigravity just replied explicitly via `void_chat` in the last 12 seconds, don't double-post!
-  return Date.now() - lastManualAgentSendTs > 12000;
-}
-
 /* -------------------- SSE Matrix Event Bus + Live <50ms HMR -------------------- */
 
 const matrixSseClients = new Set();
@@ -933,7 +910,6 @@ const pendingUiCmds = new Map();
 
 export const UI_OPS = [
   "read_ui_state",
-  "toggle_metal",
   "toggle_fork",
   "toggle_25d",
   "frame_office",
@@ -1297,64 +1273,6 @@ export function buildScopedMcpLaunch(kind = "codex", { actorId = null, mcpUrl = 
   };
 }
 
-export function spawnHcSquadMember(kind = "terminal", cwd = process.cwd()) {
-  let args;
-  let label;
-  let pet = "codex";
-  let color = "#9CC5A1";
-  const provisionalId = `${kind}-${Date.now().toString(36).slice(-4)}`;
-  let mcpLaunch = null;
-  if (kind === "claude") {
-    mcpLaunch = buildScopedMcpLaunch("claude", { actorId: provisionalId });
-    args = ["run", "--bg", "--", ...mcpLaunch.args];
-    label = "Claude Code";
-    pet = "claude";
-    color = "#E08B67";
-  } else if (kind === "agy" || kind === "antigravity") {
-    args = ["run", "--bg", "agy"];
-    label = "Antigravity";
-    pet = "antigravity";
-    color = "#6AD2F8";
-  } else if (kind === "codex") {
-    mcpLaunch = buildScopedMcpLaunch("codex", { actorId: provisionalId });
-    args = ["run", "--bg", "--", ...mcpLaunch.args];
-    label = "Codex";
-    pet = "codex";
-    color = "#9CC5A1";
-  } else {
-    args = ["run", "--bg", "bash", "-l"];
-    label = "Terminal";
-    pet = "alex";
-    color = "#D9B45A";
-  }
-  const r = spawnSync("hc", args, { cwd, env: HC_ENV, encoding: "utf8", timeout: 5000 });
-  const out = `${r.stdout || ""} ${r.stderr || ""}`.trim();
-  const match = out.match(/\b(t[a-z0-9]{2,6})\b/);
-  const hc_id = match ? match[1] : null;
-  if (hc_id && kind !== "terminal") {
-    upsertActor({
-      id: `${kind}-${hc_id}`,
-      name: `${label} (${hc_id})`,
-      kind: "agent",
-      pet,
-      color,
-      hc_id,
-      task_id: `task-${kind}-${hc_id}`,
-      generation: 1,
-      purpose: `Ephemeral ${label} squad worker (${hc_id})`,
-      started_at: new Date().toISOString(),
-      ttl_hours: 24,
-      phase: "executar/observar",
-      receipt: "ready",
-      x: 180 + Math.round((Math.random() - 0.5) * 180),
-      y: 120 + Math.round((Math.random() - 0.5) * 140),
-      status: `${hc_id} · live`,
-      pose: "waving",
-    });
-  }
-  return { ok: r.status === 0, hc_id, output: out, kind, label, mcp_scoped: Boolean(mcpLaunch), mcp_url: mcpLaunch?.mcp_url || null };
-}
-
 /**
  * Bun WebSocket handlers for live `hc attach <id>` PTY streaming!
  * Closing the WebSocket sends Ctrl+\ (\x1c) to detach cleanly — the `hc` session NEVER dies!
@@ -1419,142 +1337,6 @@ export const ptyWebsocketHandlers = {
   },
 };
 
-/* -------------------- Live Bare-Metal Telemetry (/api/metal) -------------------- */
-
-let prevCpuStats = null;
-const history = { cpu: [], ram: [], gpu: [] };
-
-function readCpuTimes() {
-  const lines = fs.readFileSync("/proc/stat", "utf8").split("\n");
-  const out = {};
-  for (const line of lines) {
-    if (!line.startsWith("cpu")) break;
-    const parts = line.trim().split(/\s+/);
-    const nums = parts.slice(1).map(Number);
-    const idle = (nums[3] || 0) + (nums[4] || 0);
-    const total = nums.reduce((a, b) => a + b, 0);
-    out[parts[0]] = { idle, total };
-  }
-  return out;
-}
-
-function readFirstNum(p) {
-  try { return Number(fs.readFileSync(p, "utf8").trim()); } catch { return null; }
-}
-
-function findAmdgpuCard() {
-  try {
-    for (const c of fs.readdirSync("/sys/class/drm")) {
-      if (!/^card\d+$/.test(c)) continue;
-      const dev = `/sys/class/drm/${c}/device`;
-      if (fs.existsSync(`${dev}/gpu_busy_percent`)) return dev;
-    }
-  } catch {}
-  return null;
-}
-
-const AMDGPU_DEV = findAmdgpuCard();
-
-export function sampleMetalTelemetry() {
-  const curCpu = readCpuTimes();
-  let cpuTotal = 0;
-  const threads = [];
-  if (prevCpuStats) {
-    const dt = Math.max(1, curCpu.cpu.total - prevCpuStats.cpu.total);
-    const di = curCpu.cpu.idle - prevCpuStats.cpu.idle;
-    cpuTotal = Math.max(0, Math.min(100, Math.round(((dt - di) / dt) * 100)));
-    for (let i = 0; i < 64; i++) {
-      const k = `cpu${i}`;
-      if (!curCpu[k] || !prevCpuStats[k]) break;
-      const tdt = Math.max(1, curCpu[k].total - prevCpuStats[k].total);
-      const tdi = curCpu[k].idle - prevCpuStats[k].idle;
-      threads.push(Math.max(0, Math.min(100, Math.round(((tdt - tdi) / tdt) * 100))));
-    }
-  } else {
-    for (let i = 0; i < 64; i++) {
-      if (!curCpu[`cpu${i}`]) break;
-      threads.push(0);
-    }
-  }
-  prevCpuStats = curCpu;
-
-  // Memory
-  const mem = {};
-  for (const l of fs.readFileSync("/proc/meminfo", "utf8").split("\n")) {
-    const m = l.match(/^(\w+):\s+(\d+)/);
-    if (m) mem[m[1]] = Number(m[2]) * 1024;
-  }
-  const ramTotalGb = (mem.MemTotal || 0) / 1073741824;
-  const ramUsedGb = ((mem.MemTotal || 0) - (mem.MemAvailable || 0)) / 1073741824;
-  const ramPct = ramTotalGb > 0 ? Math.round((ramUsedGb / ramTotalGb) * 100) : 0;
-
-  // Load & Uptime
-  const load1 = Number(fs.readFileSync("/proc/loadavg", "utf8").split(" ")[0] || 0);
-  const uptimeSecs = Number(fs.readFileSync("/proc/uptime", "utf8").split(" ")[0] || 0);
-
-  // GPU (AMD Radeon 890M)
-  let gpuBusy = 0, vramUsedGb = 0, vramTotalGb = 0, gttUsedGb = 0, gttTotalGb = 0, gpuTemp = 0, gpuWatts = 0;
-  if (AMDGPU_DEV) {
-    gpuBusy = readFirstNum(`${AMDGPU_DEV}/gpu_busy_percent`) || 0;
-    vramUsedGb = (readFirstNum(`${AMDGPU_DEV}/mem_info_vram_used`) || 0) / 1073741824;
-    vramTotalGb = (readFirstNum(`${AMDGPU_DEV}/mem_info_vram_total`) || 0) / 1073741824;
-    gttUsedGb = (readFirstNum(`${AMDGPU_DEV}/mem_info_gtt_used`) || 0) / 1073741824;
-    gttTotalGb = (readFirstNum(`${AMDGPU_DEV}/mem_info_gtt_total`) || 0) / 1073741824;
-    try {
-      const hwmons = fs.readdirSync(`${AMDGPU_DEV}/hwmon`);
-      if (hwmons[0]) {
-        const hw = `${AMDGPU_DEV}/hwmon/${hwmons[0]}`;
-        gpuTemp = Math.round((readFirstNum(`${hw}/temp1_input`) || 0) / 1000);
-        gpuWatts = Math.round((readFirstNum(`${hw}/power1_average`) || readFirstNum(`${hw}/power1_input`) || 0) / 1000000);
-      }
-    } catch {}
-  }
-
-  // CPU Temp (k10temp)
-  let cpuTemp = 0;
-  try {
-    for (const hw of fs.readdirSync("/sys/class/hwmon")) {
-      const name = fs.readFileSync(`/sys/class/hwmon/${hw}/name`, "utf8").trim();
-      if (name === "k10temp" || name === "coretemp") {
-        cpuTemp = Math.round((readFirstNum(`/sys/class/hwmon/${hw}/temp1_input`) || 0) / 1000);
-        break;
-      }
-    }
-  } catch {}
-
-  // PSI
-  const readPsi = (f) => {
-    try {
-      const m = fs.readFileSync(`/proc/pressure/${f}`, "utf8").match(/avg10=([0-9.]+)/);
-      return m ? Number(m[1]) : 0;
-    } catch { return 0; }
-  };
-
-  history.cpu.push(cpuTotal); if (history.cpu.length > 48) history.cpu.shift();
-  history.ram.push(ramPct); if (history.ram.length > 48) history.ram.shift();
-  history.gpu.push(gpuBusy); if (history.gpu.length > 48) history.gpu.shift();
-
-  return {
-    host: "ryzen-hx-470",
-    ts: Date.now(),
-    cpu: { total: cpuTotal, temp: cpuTemp, load1, threads, history: history.cpu },
-    ram: { used_gb: Number(ramUsedGb.toFixed(1)), total_gb: Math.round(ramTotalGb), pct: ramPct, history: history.ram },
-    gpu: {
-      name: "Radeon 890M",
-      busy: gpuBusy,
-      temp: gpuTemp,
-      watts: gpuWatts,
-      vram_used: Number(vramUsedGb.toFixed(2)),
-      vram_total: Number(vramTotalGb.toFixed(1)),
-      gtt_used: Number(gttUsedGb.toFixed(2)),
-      gtt_total: Number(gttTotalGb.toFixed(1)),
-      history: history.gpu,
-    },
-    npu: "XDNA2",
-    psi: { cpu: readPsi("cpu"), mem: readPsi("memory"), io: readPsi("io") },
-    uptime_hours: Math.floor(uptimeSecs / 3600),
-  };
-}
 /* -------------------- Isolated 3-Future World Simulation Fork (Zero Real Side Effects!) -------------------- */
 // Implements the exact World-Simulation decision contract (`world-decision.example.v1`) with
 // named per-event deterministic PRNG streams so sibling branches share identical exogenous disturbances!
@@ -1755,6 +1537,3 @@ export function runThreeFutureFork({
     branches: forward,
   };
 }
-
-// Warm up initial CPU delta
-sampleMetalTelemetry();

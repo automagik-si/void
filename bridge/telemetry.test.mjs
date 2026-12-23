@@ -23,7 +23,7 @@ const before = fs.statSync(file).size;
 const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "void-bridge.mjs")], {
   env: {
     ...process.env, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"),
-    VOID_SOCK: path.join(dir, "absent.sock"), VOID_HOST: "127.0.0.1", VOID_PORT: String(port),
+    VOID_HOST: "127.0.0.1", VOID_PORT: String(port),
     VOID_EMPTY: "1", VOID_MCP_REQUIRE_AUTH: "0", ARCA_VOID_DISABLE_WATCH: "1",
   },
   stdout: "ignore", stderr: "inherit",
@@ -39,7 +39,9 @@ try {
   console.log(`Startup telemetry: ${before} → ${after} bytes`);
   const stream = await fetch(base + "/mcp");
   assert.equal(stream.status, 200);
-  assert.equal((await (await fetch(base + "/health")).json()).sse_clients, 1);
+  const health = await (await fetch(base + "/health")).json();
+  assert.equal(health.sse_clients, 1);
+  assert.equal("sock" in health, false);
   await Bun.sleep(950);
   await stream.body.cancel();
   const idleSize = fs.statSync(file).size;

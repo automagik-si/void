@@ -104,7 +104,7 @@ try {
   assert.equal((await ada.http("DELETE", undefined, bob.sid)).status, 403);
 
   // Nothing else on the bridge answers, above all not the routes that run code or terminals.
-  for (const [method, p] of [["POST", "/run"], ["POST", "/api/matrix/squad"], ["POST", "/api/kernel/objects"], ["GET", "/matrix"], ["GET", "/chat"]]) {
+  for (const [method, p] of [["POST", "/run"], ["POST", "/api/matrix/say"], ["POST", "/api/kernel/objects"], ["GET", "/matrix"], ["GET", "/chat"]]) {
     const res = await ada.http(method, method === "POST" ? { code: "return 1" } : undefined, {}, info.mcp.replace("/mcp", p));
     assert.equal(res.status, 404, p);
   }

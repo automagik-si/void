@@ -1,6 +1,6 @@
 # Void Architecture
 
-Void separates **truth**, **foresight**, and **rendering** so one codebase runs everywhere (desktop browser, bare-metal `arca-os` kiosk, and Meta Quest 2 WebXR) without maintaining duplicate engines or letting learned models override system rules.
+Void separates **truth**, **foresight**, and **rendering** so one codebase runs everywhere (desktop browser and `arca-os` kiosk) without maintaining duplicate engines or letting learned models override system rules.
 
 ## 1. Standalone Rust World Kernel (`kernel/`)
 
@@ -43,14 +43,13 @@ Without `--state-dir` nothing is kept after a stop, and only the newest 64 MiB o
 - `selectSafeAction` filters out `blocked_actions` from the Rust kernel *before* comparing model scores — a predicted approval never counts as approval.
 - Starts with a calibrated direct predictor (`EmpiricalDirectPredictor`) as the falsifiable baseline that any compact JEPA (`JepaForesightAdapter`) must outperform on held-out Brier score and paired fork loss.
 
-## 3. Single 2.5D Renderer (`web/`)
+## 3. Matrix and the bridge
 
-Instead of maintaining separate native and web UI engines, Void commits to **one GPU-composited WebGPU / Three.js + WebXR renderer**:
+The Bun bridge serves Matrix at `/matrix` and Messenger at `/messenger`. Matrix gets rooms, messages and presence from `/api/matrix/world` and live updates from `/api/matrix/events`. The bridge keeps saved conversations and starts new stores with no messages or selected DM.
 
-- **`web/matrix/`**: Calm spatial workspace with `◇ 2.5D` layered depth planes, live `xterm.js` PTY terminals, Metal River telemetry, Automagik ID RFC 8628 pairing, and `<50ms` SSE HMR.
-- **`web/xr/`**: High-DPI 2.5D floating planes in stereo space for **Meta Quest 2** via WebXR (`immersive-vr` and `immersive-ar` passthrough) — accessible by URL with zero sideloaded APK.
-- **`AVS-01` Screen-Action Bus (`void_ui` / `POST /api/matrix/ui`)**: Gives agents direct, typed control over live viewport actions (`toggle_metal`, `toggle_fork`, `toggle_25d`, `frame_office`, `open_dm`, `close_dm`, `set_draft`, `read_draft`) with explicit `apply_ms` / `paint_ms` / `transport_ms` telemetry strictly separated from `api_read:*` calls.
+Agents use `void_view` to inspect the viewport, open DMs and edit drafts. The browser acknowledges commands through `/api/matrix/ui/ack`. Screen timing and API read telemetry are recorded separately.
+World scripts use the kernel directly through their bindings. Signed-in clients can access the kernel through `/api/kernel/*`. The SDK is available at `/api/sdk/void.d.ts`.
 
-## 4. Intentional Presence (Zero Transcript Scraping)
+## 4. Messages and presence
 
-Agents inhabit Void intentionally via MCP (`void_chat`, `void_ui`) or explicit `POST /api/matrix/say` with `reply_to=<id>`. Void never scrapes private terminal logs into chat — deep terminal sessions stay behind interactive PTY attach.
+Agents can send room messages and DMs with `void_talk`, the `void_chat` compatibility tool or `POST /api/matrix/say`. Replies use `reply_to` to identify the original message. Messenger uses `/chat` for channels and shared tasks and `/people` for authenticated humans and connected MCP agents.

@@ -76,7 +76,7 @@ try {
   await assert.rejects(login({sub:"another"}), /Invitation required/);
   const invite = auth.createInvite({single_use:true});
   const guest = await login({sub:"another"}, {picture:"file:///invalid"}, {inviteToken:invite.token,returnTo:"/xr"});
-  assert.equal(guest.destination,"/xr");
+  assert.equal(guest.destination,"/matrix");
   assert.equal(guest.person.picture,"");
   assert.notEqual(guest.person.id,viewer.id);
   await assert.rejects(login({sub:"third"}, {}, {inviteToken:invite.token}));
@@ -90,7 +90,7 @@ try {
     ["/matrix","studio&return_to=xr","/matrix"],
     ["/matrix","x".repeat(97),"/matrix"],
     ["https://other.invalid","studio","/matrix"],
-    ["/xr","studio","/xr"],
+    ["/xr","studio","/matrix"],
     ["/messenger","studio","/messenger"],
   ]) {
     const flow = await login({}, {}, {returnTo,dm});

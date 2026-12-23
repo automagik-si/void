@@ -20,7 +20,7 @@ const backend = await import("./matrix-backend.mjs");
 
 try {
   // 1. No connected UI client -> honest 503
-  const noCli = await backend.dispatchUiCommand({ op: "toggle_metal" });
+  const noCli = await backend.dispatchUiCommand({ op: "read_ui_state" });
   assert.equal(noCli.ok, false);
   assert.equal(noCli.status, 503);
   assert.equal(noCli.error, "no_ui_client");
@@ -41,18 +41,12 @@ try {
 
   // 4. Connected responsive client -> A/B/C round-trip + timing telemetry
   const mockDrafts = new Map();
-  let metalVisible = false;
-  let office = null;
   let activeDm = null;
   const unregLive = backend.registerUiClientForTests("ui_live", (cmd) => {
     assert.equal(cmd.type, "ui_cmd");
     let result = null;
-    if (cmd.op === "toggle_metal") {
-      metalVisible = typeof cmd.params.visible === "boolean" ? cmd.params.visible : !metalVisible;
-      result = { metal_visible: metalVisible };
-    } else if (cmd.op === "frame_office") {
-      office = cmd.params.office;
-      result = { office };
+    if (cmd.op === "read_ui_state") {
+      result = { ready: true };
     } else if (cmd.op === "open_dm") {
       activeDm = `dm:${cmd.params.actor_id}:owner`;
       result = { actor_id: cmd.params.actor_id, thread: activeDm };
@@ -68,25 +62,23 @@ try {
         client_id: "ui_live",
         ok: true,
         result,
-        ui_state: { metal_visible: metalVisible, office, active_dm: activeDm, viewport: { w: 1024, h: 660 } },
+        ui_state: { active_dm: activeDm, viewport: { w: 1024, h: 660 } },
         apply_ms: 1.4,
         paint_ms: 6.2,
       });
     }, 5);
   });
 
-  // A: Toggle Metal
-  const resA = await backend.dispatchUiCommand({ op: "toggle_metal", params: { visible: true } });
+  // A: Read viewport state
+  const resA = await backend.dispatchUiCommand({ op: "read_ui_state" });
   assert.equal(resA.ok, true);
   assert.equal(resA.kind, "screen_action");
-  assert.equal(resA.result.metal_visible, true);
+  assert.equal(resA.ui_state.viewport.w, 1024);
   assert.equal(resA.timing.apply_ms, 1.4);
   assert.equal(resA.timing.paint_ms, 6.2);
   assert.ok(resA.timing.total_ms >= 0);
 
-  // B: Frame office + Open DM Codex
-  const resB1 = await backend.dispatchUiCommand({ op: "frame_office", params: { office: "ux-dogfood" } });
-  assert.equal(resB1.result.office, "ux-dogfood");
+  // B: Open a DM
   const resB2 = await backend.dispatchUiCommand({ op: "open_dm", params: { actor_id: "codex-t01" } });
   assert.equal(resB2.result.thread, "dm:codex-t01:owner");
 

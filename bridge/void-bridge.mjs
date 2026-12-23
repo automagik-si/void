@@ -1,32 +1,28 @@
 #!/usr/bin/env bun
 /**
- * Void — Streamable HTTP MCP (2025-03-26) + 2.5D Spatial OS Gateway + WebXR + Automagik ID Auth
+ * Void — Streamable HTTP MCP (2025-03-26) + 2.5D Spatial OS Gateway + Automagik ID Auth
  *
  * Endpoints:
  *   GET    / | /matrix          2.5D Void Spatial Matrix (WebGPU / Three.js + Unfold DS)
- *   GET    /xr | /void          Meta Quest 2 WebXR & 2.5D floating-plane room
- *   POST   /mcp                 JSON-RPC 2.0 (per-session MMO agent identity & void_ui)
+ *   POST   /mcp                 JSON-RPC 2.0 with per-session agent identity
  *   GET    /mcp                 SSE live stream (messenger notifications)
- *   DELETE /mcp                 Close MCP session & despawn session's MMO agent pet
- *   GET    /join/<token>        Automagik ID invitation landing page (choose pet -> OIDC login)
+ *   DELETE /mcp                 Close the session and disconnect its Matrix actor
+ *   GET    /join/<token>        Invitation landing page and OIDC login
  *   GET    /auth/oidc/start     Automagik ID OIDC PKCE (S256) redirect
  *   GET    /auth/oidc/callback  Automagik ID EdDSA JWKS verification + atomic owner claim
  *   GET    /messenger           Browser Void Messenger client for invited Automagik ID humans
- *   POST   /chat | GET /chat    Shared Void Messenger group chat (#void, #metal, #squad)
- *   POST   /tasks | GET /tasks  Shared Void tasks
+ *   POST   /chat | GET /chat    Shared Void Messenger channels and tasks
  *   POST   /invites | GET /invites  Signed role-scoped invitations
  *   GET    /people              All present humans (Automagik ID) + agents (MCP)
- *   GET    /state | /telemetry | /ontology | /health
+ *   GET    /telemetry | /health
  */
 
-import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import {
   OIDC_ISSUER,
-  OIDC_CLIENT_ID,
   PUBLIC_ORIGIN,
   getOwnerPublic,
   createInvite,
@@ -45,7 +41,6 @@ import {
   pollAgentDevicePairing,
   mintAgentBearerToken,
   revokeAgentBearerToken,
-  listAgentTokens,
   verifyAgentBearerToken,
   listPairedAgents,
 } from "./auth.mjs";
@@ -65,15 +60,11 @@ import {
   readThreadMessages,
   postMatrixMessage,
   clearActiveConversation,
-  shouldMirrorTranscriptReply,
   createMatrixSseResponse,
   listHcTerminals,
-  spawnHcSquadMember,
   ptyWebsocketHandlers,
-  sampleMetalTelemetry,
   runThreeFutureFork,
   reloadBeingsFromDisk,
-  UI_OPS,
   dispatchUiCommand,
   ackUiCommand,
   listConnectedUiClients,
@@ -97,7 +88,6 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const STARTED_AT = Date.now();
 const STARTED_AS = (await currentVersion(REPO_ROOT)).version;
 const HOME = process.env.HOME || "/tmp";
-const SOCK_PATH = process.env.VOID_SOCK || process.env.ARCA_VOID_SOCK || "/tmp/void.sock";
 const PRACTICE = process.env.VOID_PRACTICE === "1";
 const HOST = process.env.VOID_HOST || process.env.ARCA_VOID_MCP_HOST || (PRACTICE ? "127.0.0.1" : "0.0.0.0");
 const PORT = Number(process.env.VOID_PORT || process.env.ARCA_VOID_MCP_PORT || 7777);
@@ -215,10 +205,6 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 1800) {
   }
 }
 
-function isValidNodeEndpoint(ep) {
-  return typeof ep === "string" && /^https?:\/\/[a-zA-Z0-9._:-]+$/.test(ep.trim());
-}
-
 const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
@@ -284,8 +270,6 @@ const scriptEngine = createScriptEngine({
 const TLS_CERT = path.join(STATE_DIR, "tls/cert.pem");
 const TLS_KEY = path.join(STATE_DIR, "tls/key.pem");
 const WINDOW_CERT = path.join(STATE_DIR, "tls/window-cert.pem"); // void.localhost, made by scripts/arca-approvals.sh
-const WEB_XR_HTML = path.join(REPO_ROOT, "web/xr/index.html");
-const PETS_DIR = process.env.VOID_PETS_DIR || path.join(REPO_ROOT, "assets/pets");
 const DOCTOR_HC_TARGET = process.env.VOID_DOCTOR_HC || process.env.ARCA_VOID_DOCTOR_HC || "";
 const TELEMETRY_FILE = path.join(STATE_DIR, "telemetry.jsonl");
 const CHAT_FILE = path.join(STATE_DIR, "messenger.jsonl");
@@ -370,55 +354,7 @@ function getTelemetrySummary(limit = 25) {
       max_ms: Number(s[s.length - 1].toFixed(2)),
     };
   }
-  return { socket: SOCK_PATH, total_events: TELEMETRY_RING.length, by_op: byOp, recent: TELEMETRY_RING.slice(-limit) };
-}
-
-/* -------------------- Direct Unix Socket RPC (optional native host) -------------------- */
-
-function rpcVoid(payloadObj, timeoutMs = 3000) {
-  if (practice) return Promise.reject(new Error("practice worlds have no native host"));
-  const t0 = performance.now();
-  return new Promise((resolve, reject) => {
-    const sock = net.createConnection(SOCK_PATH);
-    let buf = "";
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        sock.destroy();
-        reject(new Error(`void socket timeout after ${timeoutMs}ms`));
-      }
-    }, timeoutMs);
-
-    sock.on("connect", () => sock.write(JSON.stringify(payloadObj) + "\n"));
-    sock.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const nl = buf.indexOf("\n");
-      if (nl !== -1 && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        sock.end();
-        const ms = Number((performance.now() - t0).toFixed(2));
-        try {
-          const parsed = JSON.parse(buf.slice(0, nl));
-          recordTelemetry({ op: `rpc:${payloadObj.cmd}`, ms, ok: parsed.ok !== false });
-          resolve({ ...parsed, _rpc_ms: ms });
-        } catch (err) {
-          recordTelemetry({ op: `rpc:${payloadObj.cmd}`, ms, ok: false, error: String(err) });
-          reject(err);
-        }
-      }
-    });
-    sock.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        const ms = Number((performance.now() - t0).toFixed(2));
-        recordTelemetry({ op: `rpc:${payloadObj.cmd}`, ms, ok: false, error: err.message });
-        reject(err);
-      }
-    });
-  });
+  return { total_events: TELEMETRY_RING.length, by_op: byOp, recent: TELEMETRY_RING.slice(-limit) };
 }
 
 /* -------------------- Void Messenger + Shared Tasks Store -------------------- */
@@ -469,19 +405,7 @@ function buildPeopleList() {
       people.push({ id: s.agentId, name: s.name, kind: "agent", color: s.color, pet: s.pet, role: "mcp-agent" });
     }
   }
-  if (!seenAgents.has("agy-doctor")) {
-    people.push({ id: "agy-doctor", name: "Antigravity", kind: "agent", color: "#6AD2F8", pet: "antigravity", role: "doctor" });
-  }
-  people.push({ id: "alex-owl", name: "Alex", kind: "agent", color: "#D9B45A", pet: "alex", role: "companion" });
   return people;
-}
-
-async function syncMessengerToVoid(channel = "void") {
-  const chMsgs = chatMessages.filter((m) => m.channel === channel).slice(-24);
-  const people = buildPeopleList().map(({ id, name, kind, color }) => ({ id, name, kind, color }));
-  try {
-    await rpcVoid({ cmd: "chat_sync", channel, messages: chMsgs, tasks: chatTasks, people }, 1200);
-  } catch {}
 }
 
 async function postChatMessage({
@@ -528,21 +452,6 @@ async function postChatMessage({
     saveTasks();
   }
 
-  // Pop a floating speech bubble above the sender's avatar in Void!
-  rpcVoid({
-    cmd: "agent_upsert",
-    id: sender_id,
-    name: sender_name,
-    kind: sender_kind,
-    pet: sender_kind === "human" ? "alex" : sender_id.includes("claude") ? "claude" : sender_id.includes("codex") ? "codex" : sender_id.includes("alex") ? "alex" : "antigravity",
-    color: msg.color,
-    status: `in #${channel}`,
-    speech: clean.slice(0, 34),
-    pose: "waving",
-  }, 800).catch(() => {});
-
-  await syncMessengerToVoid(channel);
-
   // Broadcast live SSE notification to all connected MCP agents & web guests!
   broadcastSse("message", {
     jsonrpc: "2.0",
@@ -573,16 +482,6 @@ async function postChatMessage({
           console.error(`[doctor-bridge] delivered to ${DOCTOR_HC_TARGET}: ${clean.slice(0, 60)}`);
         }
       });
-      rpcVoid({
-        cmd: "agent_upsert",
-        id: "agy-doctor",
-        name: "Antigravity",
-        kind: "agent",
-        pet: "antigravity",
-        color: "#6AD2F8",
-        status: "thinking…",
-        pose: "working",
-      }, 600).catch(() => {});
     } catch {}
   }
 
@@ -855,34 +754,6 @@ function sessionActor(sid, meta = null) {
   return { agentId: "agy-doctor", name: "Antigravity", pet: "antigravity", color: "#6AD2F8", kind: "agent", authenticated: false, paired: false };
 }
 
-async function touchSessionPresence(sid, status, sheetId = null, pose = "working", speech = null) {
-  const a = sessionActor(sid);
-  try {
-    await rpcVoid({
-      cmd: "agent_upsert",
-      id: a.agentId,
-      name: a.name,
-      kind: a.kind,
-      pet: a.pet,
-      color: a.color,
-      ...(sheetId != null ? { sheet_id: sheetId } : {}),
-      status,
-      pose,
-      ...(speech ? { speech } : {}),
-    }, 800);
-  } catch {}
-}
-
-/* -------------------- Dynamic Self-Describing Ontology -------------------- */
-
-const VOID_ONTOLOGY = {
-  version: "2.0",
-  metaverse: {
-    auth: { provider: "Automagik ID (OIDC PKCE S256 + EdDSA JWKS)", issuer: OIDC_ISSUER, public_origin: PUBLIC_ORIGIN },
-    mmo: "Every MCP session & invited Automagik ID human gets an independent Codex v2 pet character, perch-rail separation, edge-aware nameplate, speech bubbles, and shared Void Messenger.",
-  },
-};
-
 /* -------------------- MCP Tools & Resources (v2 Zero-Shot Pilot DX) -------------------- */
 
 const RETIRED_SOCKET_HINT =
@@ -970,18 +841,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Metal/Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (frame offices, open/close DMs, toggle Fork/2.5D overlays, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "read_state", "frame_office", "open_dm", "close_dm", "toggle_metal", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "read_state", "frame_office", "open_dm", "close_dm", "toggle_fork", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_metal({visible?}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), frame_office({office}), open_dm({actor_id}), toggle_fork({visible?}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1049,7 +920,6 @@ const RESOURCES = [
   { uri: "void://messenger", name: "Void Messenger Feed, Tasks & People", mimeType: "application/json" },
   { uri: "void://people", name: "Automagik ID Humans & Connected MCP Agents", mimeType: "application/json" },
   { uri: "void://telemetry", name: "Void Control Latency Telemetry", mimeType: "application/json" },
-  { uri: "void://ontology", name: "Void Dynamic Ontology", mimeType: "application/json" },
 ];
 
 function resolveDmThread(senderId, targetActor) {
@@ -1538,8 +1408,6 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "people") return { ok: true, oidc_issuer: OIDC_ISSUER, owner: getOwnerPublic(), people: buildPeopleList(), invites: listInvites() };
       return createInvite({ role: args.role || "collaborator", label: args.label || "Void Metaverse Guest", ttl_secs: args.ttl_secs || 86400, single_use: Boolean(args.single_use), created_by: actor.name });
     }
-    case "void_screenshot":
-      return await captureVoidScreenshot(args.path, args.client_id || null);
     case "void_ui": {
       if (args.op === "list_clients") {
         return { ok: true, kind: "api_read", clients: listConnectedUiClients() };
@@ -1561,8 +1429,6 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       });
       return res;
     }
-    case "void_telemetry":
-      return { ok: true, telemetry: getTelemetrySummary(args.limit ?? 25) };
     default:
       return { ok: false, error: `Unknown tool: ${name}`, available_tools: TOOLS.map((t) => t.name) };
   }
@@ -1579,7 +1445,6 @@ async function handleResourceRead(uri) {
   if (uri === "void://messenger") return JSON.stringify({ channel: "void", messages: chatMessages.slice(-40), tasks: chatTasks, people: buildPeopleList() }, null, 2);
   if (uri === "void://people") return JSON.stringify({ owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: listInvites() }, null, 2);
   if (uri === "void://telemetry") return JSON.stringify(getTelemetrySummary(50), null, 2);
-  if (uri === "void://ontology") return JSON.stringify(VOID_ONTOLOGY, null, 2);
   throw new Error(`Unknown resource URI: ${uri}`);
 }
 
@@ -1659,8 +1524,6 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
         mcp_session_id: sid || "stdio",
         pose: "waving",
       });
-      rpcVoid({ cmd: "agent_upsert", id: agentId, name: displayName, kind: card?.kind || "agent", pet, color, sheet_id: 2, status: "joined via MCP", pose: "waving", speech: `${displayName} entered Void` }, 800).catch(() => {});
-      syncMessengerToVoid("void").catch(() => {});
 
       return {
         jsonrpc: "2.0",
@@ -1867,14 +1730,13 @@ if (process.argv.includes("--stdio")) {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
       }
-      const page = ["/", "/matrix", "/matrix/", "/matrix/index.html", "/xr", "/xr/", "/void"].includes(url.pathname);
+      const page = ["/", "/matrix", "/matrix/", "/matrix/index.html"].includes(url.pathname);
       const own = approvals.origin();
       if (!human && page && own === url.origin) {
         return new Response(null, { status: 302, headers: { Location: `${PUBLIC_ORIGIN}/auth/window`, "Cache-Control": "no-store" } });
       }
       if (!human && page) {
-        const ret = ["/xr", "/xr/", "/void"].includes(url.pathname) ? "xr" : "matrix";
-        const login = new URLSearchParams({return_to:ret});
+        const login = new URLSearchParams({ return_to: "matrix" });
         const dm = matrixDmId(url.searchParams.get("dm"));
         if (dm && url.pathname.startsWith("/matrix")) login.set("dm", dm);
         return new Response(null, {
@@ -1887,10 +1749,6 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/auth/logout" && req.method === "POST") {
         if (endHumanSession(cookie)) {
           refreshHumanPresence();
-          if (!listAuthenticatedHumans().some(h => h.id === human.id)) {
-            rpcVoid({cmd:"agent_leave", id:human.id},800).catch(()=>{});
-            syncMessengerToVoid("void").catch(()=>{});
-          }
         }
         return new Response(null, {status:303,headers:{Location:"/signin","Set-Cookie":"void_session=; Max-Age=0; "+cookieFlags}});
       }
@@ -1987,7 +1845,7 @@ if (process.argv.includes("--stdio")) {
         }
       }
 
-      // Matrix Real-Time API + <50ms HMR SSE + AVS-01 Screen Actions + Bare Metal + Live hc Terminals
+      // Matrix Real-Time API + <50ms HMR SSE + AVS-01 Screen Actions + Live hc Terminals
       if (url.pathname === "/api/matrix/events") return createMatrixSseResponse(req, human);
       if (url.pathname === "/api/matrix/ui/clients" && req.method === "GET") {
         return Response.json({ ok: true, kind: "api_read", clients: listConnectedUiClients() }, { headers: corsHeaders });
@@ -2074,10 +1932,6 @@ if (process.argv.includes("--stdio")) {
         });
         return Response.json({ ok: true, actor }, { headers: corsHeaders });
       }
-      if (url.pathname === "/api/matrix/squad" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        return Response.json(spawnHcSquadMember(body.kind || "terminal", body.cwd), { headers: corsHeaders });
-      }
       if (url.pathname === "/api/matrix/leave" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const out = disconnectActorMcp(body.id || body.actor_id, { removeEphemeral: body.remove_ephemeral !== false });
@@ -2108,116 +1962,6 @@ if (process.argv.includes("--stdio")) {
           return Response.json({ ok: false, error: "void_kernel_offline", detail: err?.message }, { status: 503, headers: corsHeaders });
         }
       }
-      if (url.pathname === "/api/federation/mesh" && req.method === "GET") {
-        const localRes = await fetchJsonSafe(`${KERNEL_URL}/node`);
-        if (!localRes.ok) {
-          return Response.json({ ok: false, error: "local_world_node_offline", detail: localRes.data }, { status: 503, headers: corsHeaders });
-        }
-        const local = localRes.data;
-        const peers = Array.isArray(local.peers) ? local.peers : [];
-        const peerNodes = await Promise.all(
-          peers.map(async (link) => {
-            if (!isValidNodeEndpoint(link.endpoint)) {
-              return { link, online: false, error: "invalid_endpoint" };
-            }
-            const r = await fetchJsonSafe(`${link.endpoint}/node`, {}, 1400);
-            return r.ok
-              ? { link, online: true, node: r.data }
-              : { link, online: false, error: r.data?.error || "unreachable" };
-          }),
-        );
-        return Response.json({ ok: true, local, peer_nodes: peerNodes }, { headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/link" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const actorId = body.actor_id || human?.id || "owner";
-        const targetEp = isValidNodeEndpoint(body.source_endpoint) ? body.source_endpoint.trim() : KERNEL_URL;
-        const res = await fetchJsonSafe(`${targetEp}/peers/link`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...body, actor_id: actorId }),
-        });
-        if (res.ok && body.bilateral && isValidNodeEndpoint(body.endpoint)) {
-          const localInfo = await fetchJsonSafe(`${targetEp}/node`);
-          const id = localInfo.data?.identity;
-          if (id) {
-            const oppDir = { east: "west", west: "east", north: "south", south: "north", portal: "portal" }[body.direction || "east"] || "west";
-            const px = -(Number(body.portal_x) || id.radius || 540);
-            const py = -(Number(body.portal_y) || 0);
-            await fetchJsonSafe(`${body.endpoint.trim()}/peers/link`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                actor_id: body.remote_actor_id || actorId,
-                peer_id: id.node_id,
-                name: id.name,
-                endpoint: id.endpoint,
-                link_kind: body.link_kind || "adjacent",
-                direction: oppDir,
-                portal_x: px,
-                portal_y: py,
-                remote_x: id.origin?.[0] || 0,
-                remote_y: id.origin?.[1] || 0,
-                treaty: body.treaty || "collaborator",
-              }),
-            });
-          }
-        }
-        if (res.ok) broadcastMatrixEvent({ type: "federation_update", action: "link", peer: res.data?.peer });
-        return Response.json(res.data, { status: res.status, headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/cross" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const actorId = body.actor_id || human?.id || OWNER_ID;
-        const displayName = body.display_name || human?.name || OWNER_NAME;
-        const localRes = await fetchJsonSafe(`${KERNEL_URL}/node`);
-        const localId = localRes.data?.identity?.node_id || "node-origin";
-        const fromNode = body.from_node || localId;
-        let destEndpoint = isValidNodeEndpoint(body.to_endpoint) ? body.to_endpoint.trim() : null;
-        if (!destEndpoint && body.to_node_id) {
-          if (body.to_node_id === localId) {
-            destEndpoint = KERNEL_URL;
-          } else {
-            const match = (localRes.data?.peers || []).find((p) => p.peer_id === body.to_node_id);
-            if (match && isValidNodeEndpoint(match.endpoint)) destEndpoint = match.endpoint.trim();
-          }
-        }
-        if (!destEndpoint) {
-          return Response.json({ ok: false, error: "destination_node_not_found" }, { status: 404, headers: corsHeaders });
-        }
-        const crossRes = await fetchJsonSafe(`${destEndpoint}/border/cross`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            actor_id: actorId,
-            display_name: displayName,
-            from_node: fromNode,
-            invited: Boolean(body.invited),
-            x: Number(body.x) || 0,
-            y: Number(body.y) || 0,
-          }),
-        });
-        if (crossRes.ok) {
-          if (body.from_endpoint && isValidNodeEndpoint(body.from_endpoint) && body.from_endpoint.trim() !== destEndpoint) {
-            await fetchJsonSafe(`${body.from_endpoint.trim()}/border/depart`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ actor_id: actorId }),
-            });
-          }
-          broadcastMatrixEvent({
-            type: "node_crossing",
-            actor_id: actorId,
-            display_name: displayName,
-            from_node: fromNode,
-            to_node: crossRes.data?.node?.node_id || body.to_node_id,
-            treaty: crossRes.data?.visitor?.treaty,
-          });
-        }
-        return Response.json(crossRes.data, { status: crossRes.status, headers: corsHeaders });
-      }
       if (url.pathname === "/api/sdk/void.d.ts") {
         const sdkFile = path.join(REPO_ROOT, "sdk", "void.d.ts");
         if (fs.existsSync(sdkFile)) {
@@ -2226,75 +1970,6 @@ if (process.argv.includes("--stdio")) {
           });
         }
         return new Response("SDK not found", { status: 404, headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/appearance" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
-        const res = await fetchJsonSafe(`${targetEp}/node/appearance`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            actor_id: body.actor_id || human?.id || "owner",
-            lens: body.lens,
-            theme_name: body.theme_name,
-            tagline: body.tagline,
-            tokens: body.tokens,
-          }),
-        });
-        if (res.ok) broadcastMatrixEvent({ type: "appearance_update", node_endpoint: targetEp, appearance: res.data?.appearance });
-        return Response.json(res.data, { status: res.status, headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/messages" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
-        const res = await fetchJsonSafe(`${targetEp}/messages`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            channel: body.channel || "general",
-            author_id: body.author_id || human?.id || OWNER_ID,
-            author_name: body.author_name || human?.name || OWNER_NAME,
-            text: body.text || "",
-          }),
-        });
-        if (res.ok) broadcastMatrixEvent({ type: "node_message", node_endpoint: targetEp, message: res.data?.message });
-        return Response.json(res.data, { status: res.status, headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/objects" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
-        const res = await fetchJsonSafe(`${targetEp}/objects`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: body.id,
-            kind: body.kind || "space_object",
-            owner: body.owner || human?.id || "owner",
-            status: body.status || "active",
-            data: body.data || {},
-          }),
-        });
-        if (res.ok) broadcastMatrixEvent({ type: "federation_update", action: "object", object: res.data?.object });
-        return Response.json(res.data, { status: res.status, headers: corsHeaders });
-      }
-      if (url.pathname === "/api/federation/governance" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const human = getHumanByCookie(req.headers.get("cookie"));
-        const targetEp = isValidNodeEndpoint(body.node_endpoint) ? body.node_endpoint.trim() : KERNEL_URL;
-        const action = body.action === "vote" ? "/governance/vote" : "/governance/propose";
-        const payload = body.action === "vote"
-          ? { proposal_id: body.proposal_id, voter: body.voter || human?.id || "owner", approve: body.approve !== false }
-          : { proposer: body.proposer || human?.id || "owner", title: body.title, kind: body.kind || "update_policy", payload: body.payload || {} };
-        const res = await fetchJsonSafe(`${targetEp}${action}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (res.ok) broadcastMatrixEvent({ type: "governance_update", node_endpoint: targetEp, ...res.data });
-        return Response.json(res.data, { status: res.status, headers: corsHeaders });
       }
       if (url.pathname === "/api/plugins" && req.method === "GET") {
         return Response.json({ ok: true, plugins: pluginHost.list() }, { headers: corsHeaders });
@@ -2494,83 +2169,12 @@ if (process.argv.includes("--stdio")) {
         };
         return Response.json(runContextualFork(body), { headers: corsHeaders });
       }
-      if (url.pathname === "/api/metal") {
-        const t0 = performance.now();
-        const sample = sampleMetalTelemetry();
-        recordTelemetry({ kind: "api_read", op: "api_read:/api/metal", route: "/api/metal", ok: true, ms: Number((performance.now() - t0).toFixed(2)) });
-        return Response.json(sample, { headers: corsHeaders });
-      }
-
-      // Void 2.5D Spatial Metaverse & Meta Quest 2 WebXR Room
-      if (url.pathname === "/xr" || url.pathname === "/xr/" || url.pathname === "/void") {
-        return new Response(Bun.file(WEB_XR_HTML), { headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-      }
-
-      // Unified Live World State for ANY Renderer Engine (Bevy / WebGPU / WebXR / Quest 2)
-      if (url.pathname === "/world") {
-        try {
-          const [st, mt, tr] = await Promise.all([
-            rpcVoid({ cmd: "state" }, 1200),
-            rpcVoid({ cmd: "metal" }, 1200),
-            rpcVoid({ cmd: "term_read", id: 1, lines: 32 }, 1200).catch(() => ({ text: "" })),
-          ]);
-          return Response.json(
-            {
-              ok: true,
-              spatial: st.spatial,
-              metal: mt.metal,
-              term_text: tr.text || "",
-              chat: { channel: "void", messages: chatMessages.filter((m) => m.channel === "void").slice(-20), tasks: chatTasks, people: buildPeopleList() },
-            },
-            { headers: corsHeaders }
-          );
-        } catch (err) {
-          return Response.json({ ok: false, error: err.message }, { status: 503, headers: corsHeaders });
-        }
-      }
-
-      // Bi-directional Meta Quest 2 XR Human Presence -> projects right back into Bevy + MCP spatial!
-      if (url.pathname === "/xr/pose" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const pos = Array.isArray(body.pos) ? body.pos : [0, 0];
-        await rpcVoid({
-          cmd: "agent_upsert",
-          id: human.id,
-          name: human.name,
-          kind: "human",
-          pet: "alex",
-          color: "#9CC5A1",
-          x: Number(pos[0] || 0),
-          y: Number(pos[1] || 0),
-          status: body.status || "inside Quest 2 XR",
-          pose: "waving",
-        }, 800).catch(() => {});
-        return Response.json({ ok: true }, { headers: corsHeaders });
-      }
-
-      // Remote / Quest 2 Squad Spawn trigger
-      if (url.pathname === "/squad/spawn" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
-        const kind = body.kind || "terminal";
-        const map = {
-          claude: { program: "claude", title: "Claude Code", meta: "squad · claude", pet: "claude", color: "#E08462" },
-          codex: { program: "codex", title: "Codex", meta: "squad · codex", pet: "codex", color: "#52C78E" },
-          agy: { program: "agy", title: "Antigravity", meta: "squad · agy", pet: "antigravity", color: "#6AD2F8" },
-          terminal: { program: "bash", args: ["-l"], title: "Terminal", meta: "~/workspace/repos/arca", pet: null, color: "#D9B45A" },
-        };
-        const spec = map[kind] || map.terminal;
-        const r = await rpcVoid({ cmd: "summon", kind: "terminal", title: spec.title, meta: spec.meta, program: spec.program, ...(spec.args ? { args: spec.args } : {}) }, 2000);
-        if (spec.pet && r.id) {
-          await rpcVoid({ cmd: "agent_upsert", id: `squad-${spec.pet}-${r.id}`, name: spec.title, kind: "agent", pet: spec.pet, color: spec.color, sheet_id: r.id, status: "spawned from XR", pose: "waving", speech: `${spec.title} ready!` }, 800).catch(() => {});
-        }
-        return Response.json(r, { headers: corsHeaders });
-      }
 
       if (url.pathname === "/api/version") {
         return Response.json({ ...await currentVersion(REPO_ROOT), started_at: STARTED_AT }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/health") {
-        return Response.json({ ok: true, service: "void-bridge", version: STARTED_AS, protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, sock: SOCK_PATH, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
+        return Response.json({ ok: true, service: "void-bridge", version: STARTED_AS, protocol: PROTOCOL_VERSION, oidc_issuer: OIDC_ISSUER, https_port: HTTPS_PORT, sse_clients: sseClients.size, sessions: sessions.size }, { headers: corsHeaders });
       }
       if (url.pathname === "/api/agent/mint-claim" && req.method === "POST") {
         const remoteIp = srv?.requestIP?.(req)?.address || null;
@@ -2624,11 +2228,7 @@ if (process.argv.includes("--stdio")) {
         const minted = mintAgentBearerToken(spec);
         return Response.json(minted, { headers: corsHeaders });
       }
-      if (url.pathname === "/state") {
-        try { return Response.json(await rpcVoid({ cmd: "state" }), { headers: corsHeaders }); } catch (err) { return Response.json({ ok: false, error: err.message }, { status: 503, headers: corsHeaders }); }
-      }
       if (url.pathname === "/telemetry") return Response.json(getTelemetrySummary(Number(url.searchParams.get("limit") || 30)), { headers: corsHeaders });
-      if (url.pathname === "/ontology") return Response.json(VOID_ONTOLOGY, { headers: corsHeaders });
       if (url.pathname === "/people") return Response.json({ ok: true, owner: getOwnerPublic(), oidc_issuer: OIDC_ISSUER, people: buildPeopleList(), invites: listInvites() }, { headers: corsHeaders });
 
       // Void Messenger HTTP API
@@ -2714,23 +2314,9 @@ if (process.argv.includes("--stdio")) {
           if (!state || state !== cookie?.match(/(?:^|;\s*)void_login=([A-Za-z0-9_-]+)(?:;|$)/)?.[1]) {
             return new Response("Sign-in expired. Please start again.", {status:403});
           }
-          const { sid, person, destination } = await finishOidcCallback({ code, state });
+          const { sid, destination } = await finishOidcCallback({ code, state });
           endHumanSession(cookie);
           refreshHumanPresence();
-          // Materialize the invited Automagik ID human as an avatar in Void!
-          rpcVoid({
-            cmd: "agent_upsert",
-            id: person.id,
-            name: person.name,
-            kind: "human",
-            pet: person.pet,
-            color: person.color,
-            sheet_id: 3,
-            status: `joined (${person.role})`,
-            pose: "waving",
-            speech: `${person.name} joined via Automagik ID!`,
-          }, 800).catch(() => {});
-          await syncMessengerToVoid("void");
           return new Response(null, {
             status: 302,
             headers: {
@@ -2779,9 +2365,6 @@ if (process.argv.includes("--stdio")) {
             sessions.delete(sid);
             disconnectActorMcp(s.agentId);
             if (practice) await practice.leave(practiceActor);
-            else if (s.agentId !== "antigravity" && s.agentId !== "agy-doctor") {
-              rpcVoid({ cmd: "agent_leave", id: s.agentId }, 500).catch(() => {});
-            }
           }
           return new Response(null, { status: 204, headers: corsHeaders });
         }
@@ -2952,12 +2535,12 @@ if (process.argv.includes("--stdio")) {
       fetch: (req, srv) => handleHttpRequest(req, srv),
       websocket: unifiedWebsocketHandlers,
     });
-    console.error(`[void-bridge] HTTPS Matrix & Quest WebXR listening on https://${HOST}:${tlsServer.port}/matrix & /xr`);
+    console.error(`[void-bridge] HTTPS Matrix listening on https://${HOST}:${tlsServer.port}/matrix`);
   }
 
   // The copilot kept running while the bridge was away. It needs /mcp, so this comes last.
   if (!PRACTICE) copilotManager.resume();
   if (!PRACTICE) purposeManager.resume();
 
-  console.error(`[void-bridge] v${STARTED_AS} Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix, /xr & /mcp`);
+  console.error(`[void-bridge] v${STARTED_AS} Void Spatial Gateway (${PROTOCOL_VERSION}) + Automagik ID (${OIDC_ISSUER}) on http://${HOST}:${server.port}/matrix & /mcp`);
 }

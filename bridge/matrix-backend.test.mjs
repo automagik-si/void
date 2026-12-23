@@ -23,8 +23,8 @@ fs.writeFileSync(
   path.join(stateDir, "matrix_threads.json"),
   JSON.stringify({
     rooms: { void: { id: "void", title: "#void", topic: "legacy" } },
-    messages: [],
-    active_conversation: null,
+    messages: [{ id: "saved", room: "void", thread: "dm:alex:owner", sender_id: "alex", text: "Saved reply" }],
+    active_conversation: { a: "owner", b: "alex", thread: "dm:alex:owner" },
   }),
 );
 
@@ -74,6 +74,8 @@ try {
   // 1. world-sim must appear in rooms even from legacy store
   const summary0 = backend.listRoomsSummary();
   assert.ok(summary0.rooms.some((r) => r.id === "world-sim"), "world-sim must be in rooms");
+  assert.equal(summary0.active_conversation.thread, "dm:alex:owner");
+  assert.equal(backend.readThreadMessages({ thread: "dm:owner:alex" }).messages[0].text, "Saved reply");
 
   // 2. Round-trip happy path + single-reply dedup + thread/room pinning
   const pings = [];
