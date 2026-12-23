@@ -5,6 +5,22 @@
  * 3. Ctrl+K / Cmd+K Instant Spatial Command Palette (stations, ships, terminals, artifacts, Rust forks)
  */
 (() => {
+  /** The Workbench, and each terminal that is running now. */
+  function terminalItems(workbench) {
+    if (!workbench) return [];
+    return [
+      { label: "▣ Workbench", tag: "Ctrl+Shift+B", keywords: "workbench split terminal side pane", run: () => workbench.toggleWorkbench() },
+      ...workbench.running().map(({ id, title }) => ({
+        label: `>_ Terminal · ${title}`,
+        tag: id,
+        keywords: "terminal shell attach workbench",
+        run: () => workbench.openTab(id),
+      })),
+    ];
+  }
+  window.VoidWorldLayerCore = { terminalItems };
+  if (typeof document === "undefined") return;
+
   const ART_GLYPHS = { pr: "↗", verdict: "✓", screenshot: "✦", alert: "⚠", fork: "⑂", note: "✎" };
   let stations = [];
   let artifacts = [];
@@ -195,7 +211,7 @@
         score += idx === 0 ? 12 : 6;
         continue;
       }
-      // Subsequence fuzzy fallback (e.g. "englog" -> "engine logs")
+      // Subsequence fuzzy fallback (e.g. "wrkbn" -> "workbench")
       let hi = 0, matched = 0;
       for (const ch of tok) {
         const f = h.indexOf(ch, hi);
@@ -211,22 +227,7 @@
   function buildPaletteItems(query) {
     const q = String(query || "").trim();
     const items = [];
-    // Workbench quick-dock
-    items.push({
-      label: "▣ Open Dockable Split Workbench (Agent + Rust Engine Logs)",
-      tag: "Ctrl+Shift+B",
-      keywords: "workbench split terminal side pane rust engine logs",
-      run: () => window.VoidWorkbench?.toggleWorkbench(),
-    });
-    items.push({
-      label: ">_ Rust MMO Engine Logs (void-engine-logs)",
-      tag: "rust:void-kernel :7788",
-      keywords: "rust kernel mmo server engine logs console",
-      run: () => {
-        if (window.VoidWorkbench) window.VoidWorkbench.openTab("void-engine-logs", "Rust Engine · void-kernel", { role: "secondary" });
-        else if (typeof openHcTerminal === "function") openHcTerminal("void-engine-logs", "Rust Engine · void-kernel");
-      },
-    });
+    items.push(...terminalItems(window.VoidWorkbench));
     // Modular Void Plugins (live ON/OFF toggles!)
     for (const p of window.VoidCopilot?.getPlugins?.() || []) {
       items.push({
@@ -299,17 +300,6 @@
         keywords: `ship being actor ${a.id} ${a.name || ""} ${a.role || ""} ${a.purpose || ""}`,
         run: () => { if (typeof openRightSlider === "function" && a.kind !== "human") openRightSlider(a.id); },
       });
-      if (a.hc_id && !String(a.hc_id).includes("/")) {
-        items.push({
-          label: `>_ Terminal · ${a.name || a.id} (${a.hc_id})`,
-          tag: "workbench tab",
-          keywords: `terminal shell attach ${a.hc_id} ${a.name || ""} ${a.id}`,
-          run: () => {
-            if (window.VoidWorkbench) window.VoidWorkbench.openTab(a.hc_id, a.name || a.id, { role: "primary" });
-            else if (typeof openHcTerminal === "function") openHcTerminal(a.hc_id, a.name || a.id);
-          },
-        });
-      }
     }
     for (const art of artifacts) {
       if (art.resolved) continue;

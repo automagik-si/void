@@ -313,10 +313,11 @@ esac
     assert.equal((await terminal.send("hi", null)).ok, false);
     assert.doesNotMatch(fs.readFileSync(calls, "utf8"), /^run /m, "a program that is gone stays gone");
     const opening = terminal.open({ fresh: true });
-    await wait(150);
+    const started = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : "").split("\n").find((l) => l.startsWith("run "));
+    for (let i = 0; i < 200 && !started(); i++) await wait(50); // on a busy computer a program takes its time to start
     terminal.close();
     await opening;
-    const run = fs.readFileSync(calls, "utf8").split("\n").find((l) => l.startsWith("run "));
+    const run = started();
     assert.match(run, /--label purpose=existo para x -- mine --flag/);
     await createCopilotTerminal(cfg, on).close({ kill: true });
     assert.match(fs.readFileSync(calls, "utf8"), /kill own --json/, "removed by name when Void has no address");

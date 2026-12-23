@@ -1,11 +1,8 @@
-/* Void Dockable Multi-Tab Split Workbench — Develop Void from inside Void! */
+/* The Workbench: the terminals running now, beside the chat. workbench.js measures its place. */
 
 #void-workbench {
   position: fixed;
-  top: 72px;
-  bottom: 16px;
-  left: 16px;
-  width: min(640px, 48vw);
+  box-sizing: border-box;
   z-index: 62;
   display: flex;
   flex-direction: column;
@@ -16,19 +13,17 @@
   border: 1px solid rgba(235, 230, 218, 0.16);
   box-shadow: 0 22px 64px rgba(0, 0, 0, 0.45);
 }
-#void-workbench[hidden] { display: none !important; }
-#void-workbench.dock-right { left: auto; right: 16px; }
-#void-workbench.dock-full { left: 16px; right: 16px; width: auto; top: 68px; bottom: 16px; }
+#void-workbench[hidden] { display: none; }
+#void-workbench.no-room { visibility: hidden; }
 
-/* A conversation stays readable beside an open terminal. */
-@media (min-width: 900px) {
-  body.chat-open:is([data-workbench="left"], [data-workbench="right"]) #copilot-strip {
-    width: min(var(--chat-width, 620px), 100vw - var(--wb-space) - 64px);
-  }
-  body[data-workbench="left"] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { visibility: hidden; }
-  body.chat-open[data-workbench="left"] #copilot-strip { left: calc(50% + var(--wb-space) / 2); }
-  body.chat-open[data-workbench="right"] #copilot-strip { left: calc(50% - var(--wb-space) / 2); }
-}
+/* The chat makes room. The id is written twice to win over every other width of the chat, its terminal's too (cockpit.css). */
+body[data-workbench="side"] #copilot-strip#copilot-strip { --wb-want: 580px; left: var(--wb-chat-middle); width: min(var(--wb-want), var(--wb-chat-width)); }
+body.chat-open[data-workbench="side"] #copilot-strip#copilot-strip { --wb-want: var(--chat-width, 620px); }
+body.chat-open.chat-terminal[data-workbench="side"] #copilot-strip#copilot-strip { --wb-want: 1000px; }
+body[data-workbench="stack"] #copilot-strip#copilot-strip .cs-sky-chat { max-height: min(var(--chat-height, 30vh), 30vh); }
+body.chat-all[data-workbench="stack"] #copilot-strip#copilot-strip .cs-sky-chat { max-height: 40vh; }
+body.chat-terminal[data-workbench="stack"] #copilot-strip#copilot-strip { height: 44vh; }
+body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { visibility: hidden; }
 
 .wb-bar {
   display: flex;
@@ -47,11 +42,10 @@
   overflow-x: auto;
   scrollbar-width: none;
   flex: 1;
+  min-width: 0;
 }
 .wb-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   border: 1px solid rgba(235, 230, 218, 0.12);
   background: rgba(255, 255, 255, 0.03);
   color: #a9a296;
@@ -60,18 +54,17 @@
   font: 550 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
   cursor: pointer;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 72px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .wb-tab.active {
   background: rgba(106, 210, 248, 0.14);
   border-color: rgba(106, 210, 248, 0.48);
   color: #f4f1ea;
 }
-.wb-tab .wb-x {
-  margin-left: 2px;
-  opacity: 0.6;
-  font-weight: 700;
-}
-.wb-tab .wb-x:hover { opacity: 1; color: #ff8754; }
 .wb-controls {
   display: flex;
   align-items: center;
@@ -90,15 +83,19 @@
 .wb-btn:hover { border-color: #6ad2f8; color: #ffffff; }
 .wb-btn.on { background: rgba(51, 214, 168, 0.18); border-color: rgba(51, 214, 168, 0.5); color: #52e5b8; }
 
+.wb-btn[hidden], .wb-panes[hidden], .wb-empty[hidden] { display: none; }
+@media (max-width: 779px) and (min-height: 480px) { .wb-side, .wb-full { display: none; } } /* there is only one place for it */
+.wb-empty { margin: auto; padding: 20px; font: 450 15px/1.45 "DM Sans", sans-serif; text-align: center; }
+
 .wb-panes {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-rows: 1fr;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   background: #0b0d12;
 }
 .wb-panes.split-2 {
-  grid-template-rows: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1px;
   background: rgba(235, 230, 218, 0.14);
 }
@@ -120,6 +117,9 @@
   font: 500 11px/1.2 "IBM Plex Mono", ui-monospace, monospace;
   color: #8f96a6;
 }
+.wb-pane-head { gap: 10px; }
+.wb-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-pane-id { flex: none; }
 .wb-term-mount {
   flex: 1;
   min-height: 0;
@@ -141,4 +141,4 @@
   z-index: 4;
 }
 #void-workbench.dock-right .wb-resize-handle { right: auto; left: 0; }
-#void-workbench.dock-full .wb-resize-handle { display: none; }
+#void-workbench.stacked .wb-resize-handle { display: none; }

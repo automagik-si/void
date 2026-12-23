@@ -740,7 +740,7 @@
     for (const it of items.values()) {
       const { p } = it;
       if (!LIVE.has(p.status)) continue;
-      out.set(p.id, { mode: p.status === "waiting" ? "rest" : "work", it, name: p.agent?.name || "Agent", color: color(p.agent?.color), kind: p.agent?.kind });
+      out.set(p.id, { mode: p.status === "waiting" ? "rest" : "work", it, name: p.agent?.name || "Agent", color: color(p.agent?.color), kind: p.agent?.id });
     }
     // The copilot's ship is here only while it does something here; otherwise it is docked (dock.js).
     const s = copilot();

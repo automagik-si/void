@@ -1,74 +1,120 @@
 /**
- * Void Dockable Multi-Tab Split Workbench (`Ctrl+Shift+B`)
+ * The Workbench (`Ctrl+Shift+B`): the terminals that are running now, beside the chat.
  *
- * Lets you develop Void from INSIDE Void:
- * - Dock Left / Right / Fullscreen, drag-resizable width
- * - Split 2-pane mode (e.g. primary Agent Terminal on top + live Rust `void-engine-logs` below!)
- * - Crisp Nerd/Mono typography, exact ResizeObserver FitAddon (zero clipped bottom rows),
- *   Ctrl+Shift+C / Ctrl+Shift+V clipboard copy/paste, and clean Esc/click focus release.
+ * - Its tabs are the copilot's terminal and those of live purposes, and nothing else. They come and go with them.
+ * - It takes only free space: the chat moves over (workbench.css), and what is still in the way is cut off the panel.
+ * - Dock left / right, the whole width above the chat, drag to resize, two panes at once.
  */
 (() => {
+  // ---- Pure: which terminals, and where the panel goes ----
+  const LIVE = new Set(["starting", "working", "waiting"]);
+  const EMPTY = "No terminal is running now.";
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  /** The terminals to show: [{ id, title }], the copilot's first, each purpose by its goal. */
+  function running(copilot, purposes, gone = new Set()) {
+    const list = [];
+    const add = (id, title) => { if (id && !gone.has(id) && !list.some((t) => t.id === id)) list.push({ id, title }); };
+    add(copilot?.hc_id, copilot?.name || "Copilot");
+    for (const p of purposes || []) if (LIVE.has(p?.status)) add(p.hc_id, String(p.goal || "").replace(/\s+/g, " ").trim() || "Purpose");
+    return list;
+  }
+
+  /**
+   * Where the panel wants to be, and the room it leaves for the chat. "side": next to each other. "stack": the panel
+   * above, the chat below, on a phone held upright or at full width.
+   */
+  function plan(view, { dock = "left", width = null } = {}) {
+    const top = 72;
+    if (dock === "full" || (view.w < 780 && view.h >= 480)) {
+      const m = view.w < 780 ? 8 : 16;
+      return { mode: "stack", panel: { left: m, top, right: view.w - m, bottom: view.h - m } };
+    }
+    const m = 16, w = clamp(width ?? Math.min(640, view.w * 0.48), 240, Math.max(240, view.w - 3 * m - 320));
+    const left = dock === "right" ? view.w - m - w : m;
+    const room = view.w - w - 3 * m, from = dock === "right" ? m : 2 * m + w;
+    return {
+      mode: "side",
+      panel: { left, top, right: left + w, bottom: view.h - m },
+      chat: { middle: from + room / 2, width: room },
+    };
+  }
+
+  /** The largest part of the panel that touches none of `taken`. */
+  function cut(panel, taken, gap = 12) {
+    let r = { ...panel };
+    const area = (a) => Math.max(0, a.right - a.left) * Math.max(0, a.bottom - a.top);
+    for (const b of taken) {
+      if (b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top) continue;
+      r = [
+        { ...r, bottom: b.top - gap }, { ...r, top: b.bottom + gap },
+        { ...r, right: b.left - gap }, { ...r, left: b.right + gap },
+      ].reduce((best, a) => (area(a) > area(best) ? a : best));
+    }
+    return { left: r.left, top: r.top, right: Math.max(r.left, r.right), bottom: Math.max(r.top, r.bottom) };
+  }
+
+  window.VoidWorkbenchCore = { EMPTY, running, plan, cut };
+  if (typeof document === "undefined") return;
+
   const FONT_STACK = '"JetBrainsMono Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "IBM Plex Mono", "Ubuntu Sans Mono", monospace';
-  const STORAGE_KEY = "void.workbench.v1";
 
   let root = null;
   let tabsEl = null;
   let panesEl = null;
+  let emptyEl = null;
+  let splitBtn = null;
   let splitMode = true;
   let dockMode = "left"; // left | right | full
-  let activePrimaryId = null;
-  let secondaryId = "void-engine-logs";
+  let userWidth = null;
+  let activeId = null;
+  let drawn = "";
+  let purposes = [];
+  const gone = new Set(); // terminals that turned out to be closed, whatever the list says
   const sessions = new Map(); // id -> { id, title, term, fit, ws, mountEl, paneEl, ro }
+
+  // Words from agents only ever go in as text.
+  function make(tag, className, text = "", title = "") {
+    const e = document.createElement(tag);
+    e.className = className;
+    if (text) e.textContent = text;
+    if (title) e.title = title;
+    if (tag === "button") e.type = "button";
+    return e;
+  }
+  const isOpen = () => Boolean(root && !root.hidden);
+  const list = () => running(window.VoidCopilot?.get?.(), purposes, gone);
 
   function ensureUi() {
     if (root) return;
-    root = document.createElement("section");
+    root = make("section", "");
     root.id = "void-workbench";
     root.hidden = true;
-    root.setAttribute("aria-label", "Void Dockable Workbench");
-    root.innerHTML = `
-      <div class="wb-bar">
-        <div class="wb-tabs" id="wb-tabs"></div>
-        <div class="wb-controls">
-          <button class="wb-btn on" id="wb-split" title="Split 2 panes (Agent + Rust Engine Logs)">Split</button>
-          <button class="wb-btn" id="wb-side" title="Dock Left / Right">⇄</button>
-          <button class="wb-btn" id="wb-full" title="Toggle Fullscreen">⤢</button>
-          <button class="wb-btn" id="wb-close" title="Close Workbench (Ctrl+Shift+B)">×</button>
-        </div>
-      </div>
-      <div class="wb-panes" id="wb-panes"></div>
-      <div class="wb-resize-handle" id="wb-resize"></div>
-    `;
-    document.body.appendChild(root);
-    tabsEl = root.querySelector("#wb-tabs");
-    panesEl = root.querySelector("#wb-panes");
+    root.setAttribute("aria-label", "Workbench");
+    const bar = make("div", "wb-bar"), controls = make("div", "wb-controls");
+    tabsEl = make("div", "wb-tabs");
+    panesEl = make("div", "wb-panes");
+    emptyEl = make("p", "wb-empty", EMPTY);
+    emptyEl.setAttribute("role", "status");
+    splitBtn = make("button", "wb-btn on", "Split", "Show two terminals at once");
+    const sideBtn = make("button", "wb-btn wb-side", "⇄", "Dock left / right");
+    const fullBtn = make("button", "wb-btn wb-full", "⤢", "Use the whole width above the chat");
+    const closeBtn = make("button", "wb-btn", "×", "Close (Ctrl+Shift+B)");
+    const handle = make("div", "wb-resize-handle");
+    controls.append(splitBtn, sideBtn, fullBtn, closeBtn);
+    bar.append(tabsEl, controls);
+    root.append(bar, emptyEl, panesEl, handle);
+    document.body.append(root);
 
-    root.querySelector("#wb-split").onclick = () => {
+    splitBtn.onclick = () => {
       splitMode = !splitMode;
-      root.querySelector("#wb-split").classList.toggle("on", splitMode);
-      syncPaneVisibility();
+      splitBtn.classList.toggle("on", splitMode);
+      showPanes();
     };
-    root.querySelector("#wb-side").onclick = () => {
-      dockMode = dockMode === "left" ? "right" : "left";
-      applyDockClass();
-    };
-    root.querySelector("#wb-full").onclick = () => {
-      dockMode = dockMode === "full" ? "left" : "full";
-      applyDockClass();
-    };
-    root.querySelector("#wb-close").onclick = () => closeWorkbench();
+    sideBtn.onclick = () => { dockMode = dockMode === "left" ? "right" : "left"; layout(); };
+    fullBtn.onclick = () => { dockMode = dockMode === "full" ? "left" : "full"; layout(); };
+    closeBtn.onclick = closeWorkbench;
 
-    // The chat moves over instead of hiding behind the panel (see workbench.css).
-    const makeRoom = () => {
-      const width = root.hidden || dockMode === "full" ? 0 : root.offsetWidth;
-      document.body.style.setProperty("--wb-space", `${width}px`);
-      document.body.dataset.workbench = width ? dockMode : "";
-    };
-    new ResizeObserver(makeRoom).observe(root);
-    new MutationObserver(makeRoom).observe(root, { attributeFilter: ["hidden", "class"] });
-
-    // Drag-resize width cleanly
-    const handle = root.querySelector("#wb-resize");
     let resizing = false;
     handle.addEventListener("pointerdown", (e) => {
       resizing = true;
@@ -77,31 +123,52 @@
     });
     handle.addEventListener("pointermove", (e) => {
       if (!resizing) return;
-      const w = dockMode === "right" ? window.innerWidth - e.clientX - 16 : e.clientX - 16;
-      const clamped = Math.max(360, Math.min(window.innerWidth - 180, w));
-      root.style.width = `${clamped}px`;
-      fitAllVisible();
+      userWidth = dockMode === "right" ? window.innerWidth - e.clientX - 16 : e.clientX - 16;
+      layout();
     });
-    handle.addEventListener("pointerup", () => { resizing = false; fitAllVisible(); });
+    for (const end of ["pointerup", "pointercancel"]) handle.addEventListener(end, () => { resizing = false; });
 
-    // Topbar launch button
+    window.addEventListener("resize", layout);
+    new MutationObserver(layout).observe(document.body, { attributeFilter: ["class"] });
+    // A terminal opened from a card takes the same place, so only one of the two is there.
+    const sheet = document.getElementById("term-sheet");
+    if (sheet) new MutationObserver(() => { if (!sheet.hidden) closeWorkbench(); }).observe(sheet, { attributeFilter: ["hidden"] });
+
     const topActions = document.querySelector(".top-actions");
-    if (topActions && !document.getElementById("btn-workbench")) {
-      const btn = document.createElement("button");
+    if (topActions) {
+      const btn = make("button", "quiet-pill", "Workbench", "The terminals running now (Ctrl+Shift+B)");
       btn.id = "btn-workbench";
-      btn.type = "button";
-      btn.className = "quiet-pill";
-      btn.textContent = "Workbench";
-      btn.title = "Dockable Multi-Tab Terminal + Rust Engine Logs (Ctrl+Shift+B)";
       btn.onclick = () => toggleWorkbench();
       topActions.prepend(btn);
     }
   }
 
-  function applyDockClass() {
+  // ---- Its place ----
+  let strip = null;
+  const chatSize = new ResizeObserver(() => layout());
+  function layout() {
+    if (!root) return;
+    const body = document.body;
+    if (root.hidden) { delete body.dataset.workbench; return; }
+    const now = document.getElementById("copilot-strip"); // made by copilot.js when there is a chat
+    if (now && now !== strip) { strip = now; chatSize.observe(strip); }
+
+    const p = plan({ w: window.innerWidth, h: window.innerHeight }, { dock: dockMode, width: userWidth });
+    if (p.chat) {
+      body.style.setProperty("--wb-chat-middle", `${p.chat.middle}px`);
+      body.style.setProperty("--wb-chat-width", `${p.chat.width}px`);
+    }
+    if (body.dataset.workbench !== p.mode) body.dataset.workbench = p.mode;
     root.classList.toggle("dock-right", dockMode === "right");
-    root.classList.toggle("dock-full", dockMode === "full");
-    fitAllVisible();
+    root.classList.toggle("stacked", p.mode === "stack");
+
+    // Measured after the chat moved over: whatever it is really covering stays free.
+    const taken = [strip, body.classList.contains("field-open") ? null : document.getElementById("conv-popover")]
+      .filter((e) => e && !e.hidden).map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+    const r = cut(p.panel, taken);
+    Object.assign(root.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
+    root.classList.toggle("no-room", r.bottom - r.top < 40 || r.right - r.left < 80);
+    showPanes();
   }
 
   function attachPty(sess) {
@@ -139,10 +206,7 @@
         }).catch(() => {});
         return false;
       }
-      if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.code === "KeyB") {
-        toggleWorkbench();
-        return false;
-      }
+      if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.code === "KeyB") return false; // the page's own listener answers it
       return true;
     });
 
@@ -162,15 +226,18 @@
       const rows = term.rows || 24;
       const ws = new WebSocket(`${proto}//${location.host}/ws/hc/${encodeURIComponent(sess.id)}?cols=${cols}&rows=${rows}`);
       ws.binaryType = "arraybuffer";
-      ws.onopen = () => { setTimeout(fitAndResize, 60); };
+      let openedAt = 0;
+      ws.onopen = () => { openedAt = Date.now(); setTimeout(fitAndResize, 60); };
       ws.onmessage = (ev) => {
         if (typeof ev.data === "string") term.write(ev.data);
         else term.write(new Uint8Array(ev.data));
       };
       ws.onclose = () => {
         if (sess.closed) return;
-        if (sess.reconnects) { setTimeout(() => { if (!sess.closed) connectWs(); }, 1500); return; }
-        term.write("\r\n\x1b[90m[detached · click tab to reconnect]\x1b[0m\r\n");
+        // Opened and shut at once, again and again: that terminal is gone. Never opened: Void is restarting.
+        if (openedAt) sess.fails = Date.now() - openedAt < 2000 ? (sess.fails || 0) + 1 : 0;
+        if (sess.fails >= 3 && sess.onGone) { sess.onGone(); return; }
+        setTimeout(() => { if (!sess.closed) connectWs(); }, 1500);
       };
       sess.ws = ws;
     };
@@ -179,7 +246,8 @@
       if (sess.ws?.readyState === WebSocket.OPEN) sess.ws.send(data);
     });
 
-    const ro = new ResizeObserver(() => fitAndResize());
+    let settle = 0; // the chat grows while it is written: one resize at its end, not one for each line
+    const ro = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(fitAndResize, 80); });
     ro.observe(sess.mountEl);
 
     sess.term = term;
@@ -198,118 +266,114 @@
 
   /** A live terminal inside any element, such as the chat. */
   function mountTerminal(mountEl, hcId) {
-    const sess = { id: hcId, mountEl, reconnects: true };
+    const sess = { id: hcId, mountEl };
     attachPty(sess);
     return { focus: () => sess.term?.focus(), close: () => detachPty(sess) };
   }
 
-  function openTab(hcId, title = hcId, { role = "primary" } = {}) {
-    ensureUi();
-    if (!hcId) return;
-    if (!sessions.has(hcId)) {
-      const paneEl = document.createElement("div");
-      paneEl.className = "wb-pane";
-      paneEl.innerHTML = `
-        <div class="wb-pane-head">
-          <span>● ${title} (${hcId})</span>
-          <span>Ctrl+Shift+C/V · hc attach</span>
-        </div>
-        <div class="wb-term-mount"></div>
-      `;
-      panesEl.appendChild(paneEl);
-      const sess = { id: hcId, title, paneEl, mountEl: paneEl.querySelector(".wb-term-mount") };
-      sessions.set(hcId, sess);
-      attachPty(sess);
+  // ---- Tabs and panes ----
+  /** Makes the tabs match what is running. */
+  function sync() {
+    if (!isOpen()) return;
+    const terms = list();
+    const look = JSON.stringify([terms, activeId]);
+    if (look !== drawn) {
+      for (const sess of [...sessions.values()]) if (!terms.some((t) => t.id === sess.id)) drop(sess);
+      if (!terms.some((t) => t.id === activeId)) activeId = terms[0]?.id || null;
+      drawn = JSON.stringify([terms, activeId]);
+      tabsEl.replaceChildren(...terms.map((t) => {
+        const b = make("button", `wb-tab${t.id === activeId ? " active" : ""}`, t.title, t.title);
+        b.setAttribute("aria-pressed", String(t.id === activeId));
+        b.onclick = () => openTab(t.id);
+        return b;
+      }));
+      emptyEl.hidden = terms.length > 0;
+      panesEl.hidden = !terms.length;
+      splitBtn.hidden = terms.length < 2;
     }
-    if (role === "secondary") secondaryId = hcId;
-    else activePrimaryId = hcId;
-    root.hidden = false;
-    renderTabs();
-    syncPaneVisibility();
-    setTimeout(() => {
-      const primary = sessions.get(activePrimaryId);
-      primary?.term?.focus();
-    }, 60);
+    layout();
   }
 
-  function closeTab(hcId) {
-    const sess = sessions.get(hcId);
-    if (!sess) return;
+  function showPanes() {
+    const terms = list();
+    const other = splitMode && root.offsetHeight >= 360 ? terms.find((t) => t.id !== activeId) : null;
+    const shown = terms.filter((t) => t.id === activeId || t === other);
+    for (const t of shown) if (!sessions.has(t.id)) attach(t);
+    for (const sess of sessions.values()) sess.paneEl.hidden = !shown.some((t) => t.id === sess.id);
+    panesEl.classList.toggle("split-2", shown.length > 1);
+  }
+
+  function attach({ id, title }) {
+    const paneEl = make("div", "wb-pane"), head = make("div", "wb-pane-head"), mountEl = make("div", "wb-term-mount");
+    head.append(make("span", "wb-pane-name", title, title), make("span", "wb-pane-id", id));
+    paneEl.append(head, mountEl);
+    panesEl.append(paneEl);
+    const sess = { id, title, paneEl, mountEl, onGone: () => { gone.add(id); sync(); } };
+    sessions.set(id, sess);
+    attachPty(sess);
+  }
+
+  function drop(sess) {
     detachPty(sess);
     sess.paneEl.remove();
-    sessions.delete(hcId);
-    if (activePrimaryId === hcId) {
-      activePrimaryId = [...sessions.keys()].find((k) => k !== secondaryId) || [...sessions.keys()][0] || null;
-    }
-    if (!sessions.size) closeWorkbench();
-    else {
-      renderTabs();
-      syncPaneVisibility();
-    }
+    sessions.delete(sess.id);
   }
 
-  function renderTabs() {
-    tabsEl.innerHTML = "";
-    for (const sess of sessions.values()) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "wb-tab" + (sess.id === activePrimaryId || (splitMode && sess.id === secondaryId) ? " active" : "");
-      b.innerHTML = `<span>${sess.title}</span><span class="wb-x" title="Detach tab">×</span>`;
-      b.onclick = (e) => {
-        if (e.target.classList.contains("wb-x")) { closeTab(sess.id); return; }
-        activePrimaryId = sess.id;
-        renderTabs();
-        syncPaneVisibility();
-        sess.term?.focus();
-      };
-      tabsEl.appendChild(b);
-    }
+  /** Opens the Workbench on this terminal, if it is running. */
+  function openTab(id) {
+    if (list().some((t) => t.id === id)) activeId = id;
+    if (isOpen()) sync();
+    else openWorkbench();
+    focusActive();
   }
 
-  function syncPaneVisibility() {
-    let shown = 0;
-    for (const sess of sessions.values()) {
-      const show = sess.id === activePrimaryId || (splitMode && sess.id === secondaryId && sess.id !== activePrimaryId);
-      sess.paneEl.hidden = !show;
-      if (show) shown++;
-    }
-    panesEl.classList.toggle("split-2", shown > 1);
-    fitAllVisible();
+  function focusActive() {
+    if (window.innerWidth < 780) return; // it would bring up the keyboard over half the phone
+    setTimeout(() => { if (isOpen()) sessions.get(activeId)?.term?.focus(); }, 60);
   }
 
-  function fitAllVisible() {
-    requestAnimationFrame(() => {
-      for (const sess of sessions.values()) sess.fitAndResize?.();
-    });
-  }
-
-  function openDefaultWorkbench() {
+  function openWorkbench() {
     ensureUi();
-    // Auto-pair the user's primary agent terminal + live Rust MMO engine logs side-by-side!
-    const actors = typeof state !== "undefined" && state.actors ? Array.from(state.actors.values()) : [];
-    const primaryActor = actors.find((a) => a.id === "antigravity" && a.hc_id) || actors.find((a) => a.hc_id && !String(a.hc_id).includes("/"));
-    if (primaryActor?.hc_id) openTab(primaryActor.hc_id, primaryActor.name || primaryActor.id, { role: "primary" });
-    openTab("void-engine-logs", "Rust Engine · void-kernel", { role: primaryActor ? "secondary" : "primary" });
+    gone.clear();
+    const sheet = document.getElementById("term-sheet");
+    if (sheet && !sheet.hidden && typeof closeHcTerminal === "function") {
+      const id = state.openTermHcId;
+      closeHcTerminal(true);
+      if (list().some((t) => t.id === id)) activeId = id; // it goes on here
+    }
+    root.hidden = false;
+    sync();
+    focusActive();
+    loadPurposes();
   }
 
   function closeWorkbench() {
-    if (root) root.hidden = true;
-    try { localStorage.setItem(STORAGE_KEY, "0"); } catch {}
+    if (!isOpen()) return;
+    root.hidden = true;
+    for (const sess of [...sessions.values()]) drop(sess); // the programs keep running
+    drawn = "";
+    layout();
   }
 
   function toggleWorkbench() {
-    ensureUi();
-    if (root.hidden) {
-      if (!sessions.size) openDefaultWorkbench();
-      else {
-        root.hidden = false;
-        syncPaneVisibility();
-      }
-      try { localStorage.setItem(STORAGE_KEY, "1"); } catch {}
-    } else {
-      closeWorkbench();
-    }
+    if (isOpen()) closeWorkbench();
+    else openWorkbench();
   }
+
+  // ---- What is running ----
+  async function loadPurposes() {
+    try {
+      const d = await (await fetch("/api/purposes", { cache: "no-store" })).json();
+      if (d.ok && Array.isArray(d.purposes)) { purposes = d.purposes; sync(); }
+    } catch {} // The next event brings them.
+  }
+  window.addEventListener("void-sse-event", (e) => {
+    const d = e.detail;
+    if (d?.type === "purposes" && Array.isArray(d.purposes)) { purposes = d.purposes; sync(); }
+    else if (d?.type === "init") loadPurposes();
+    else if (d?.type === "copilot_state") setTimeout(sync); // once copilot.js has read it
+  });
+  window.addEventListener("void-chat", sync);
 
   window.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.shiftKey && e.code === "KeyB") {
@@ -320,7 +384,8 @@
 
   function init() {
     ensureUi();
-    window.VoidWorkbench = { mountTerminal, openTab, closeTab, toggleWorkbench, openDefaultWorkbench };
+    loadPurposes();
+    window.VoidWorkbench = { mountTerminal, openTab, toggleWorkbench, running: list };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

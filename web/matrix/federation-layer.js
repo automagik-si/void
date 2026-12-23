@@ -372,7 +372,7 @@ return { spawned: "war-room-rfc", progress: room.progress };`;
             <textarea id="lm-ts-code" spellcheck="false">${esc(DEFAULT_TS_SAMPLE)}</textarea>
             <div style="display:flex;gap:8px">
               <button type="button" class="wi-btn primary" id="lm-ts-run">▶ Run TypeScript</button>
-              <button type="button" class="wi-btn" id="lm-ts-open-wb">Open Split Workbench</button>
+              <button type="button" class="wi-btn" id="lm-ts-open-wb">Open Workbench</button>
             </div>
             <pre class="lm-ts-out" id="lm-ts-out">Ready — full Bun TypeScript transpilation inside isolated sandbox.</pre>
           </div>

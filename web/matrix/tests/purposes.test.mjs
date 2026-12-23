@@ -72,7 +72,7 @@ test("no function of the canvas is declared twice",()=>{
 
 // A page with just enough in it for the form: elements that keep what they are given.
 function page() {
-  const made = [], posts = [];
+  const made = [], posts = [], listeners = {};
   class El {
     constructor(tag) {
       Object.assign(this,{tag,children:[],dataset:{},hidden:false,value:"",textContent:"",offsetWidth:0,offsetHeight:0});
@@ -93,14 +93,14 @@ function page() {
   const body = new El("body");
   const observer = class { observe() {} };
   const context = {
-    window:{}, addEventListener(){}, setTimeout, clearTimeout, setInterval:()=>0, clearInterval(){}, innerWidth:1200, innerHeight:800,
+    window:{}, addEventListener(name,fn){ listeners[name] = fn; }, setTimeout, clearTimeout, setInterval:()=>0, clearInterval(){}, innerWidth:1200, innerHeight:800,
     matchMedia:()=>({matches:true,addEventListener(){}}), ResizeObserver:observer, MutationObserver:observer, localStorage:{getItem:()=>null,setItem(){}},
     document:{body,documentElement:new El("html"),hidden:false,createElement:t=>new El(t),getElementById:()=>null,querySelector:()=>null,addEventListener(){},readyState:"complete"},
     FormData:class { constructor(f) { this.f = f; } get(n) { return all(this.f).find(e=>e.name===n && e.checked)?.value ?? null; } },
     fetch:async(url,o)=>{ if (o?.method==="POST") posts.push(JSON.parse(o.body)); return {json:async()=>({ok:false,message:"Codex is not installed on this computer."})}; },
   };
   runInNewContext(readFileSync(new URL("../purposes.js",import.meta.url),"utf8"),context);
-  return {made,posts,all};
+  return {made,posts,all,listeners};
 }
 
 test("the form offers the agents Void has, claude first, and sends the one chosen",async()=>{
@@ -116,4 +116,12 @@ test("the form offers the agents Void has, claude first, and sends the one chose
   await form.onsubmit({preventDefault(){}});
   assert.deepEqual(posts,[{goal:"Fix it",ttl_min:60,agent:"claude"},{goal:"Fix it",ttl_min:60,agent:"codex"}]);
   assert.equal(all(form).find(e=>e.className==="pf-error").textContent,"Codex is not installed on this computer.","the reason is shown in the form");
+});
+
+test("a working Codex purpose parks the Codex ship on its card",()=>{
+  const {made,listeners} = page();
+  const purposes = [{id:"p1",status:"working",agent:{id:"codex",name:"Codex"}}];
+  listeners["void-sse-event"]({detail:{type:"purposes",purposes}});
+  const arrow = made.find(e=>e.className==="pf-arrow in");
+  assert.equal(arrow.children[0].src,"/matrix/ships/codex.png");
 });
