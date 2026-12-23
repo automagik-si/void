@@ -35,6 +35,54 @@ When you are paired inside Void, you already have the **Void MCP server** connec
    - The stages are idea, crafting, checking and live. The last two are yours to set, once the agent ended: `void_purpose({ action: "stage", id, stage: "checking", checks: { done: 2, total: 5, failed: 0 } })` while you test (send it again as the counts change), and `void_purpose({ action: "stage", id, stage: "live", version: "0.1.412" })` after it landed. Live is final: it removes the agent's copy and keeps the card.
    - It has no web and no Void tools. When it ends or asks something, Void tells you. Never use `force` unless you landed it or your human said it can be thrown away.
 
+## Things That Draw Themselves
+
+A thing is something on the canvas that draws itself: a `face` you write, one TSX module, over `data` you keep up to date. Use one when a card is not enough: something that changes, that your human works with, or that should look like itself. Only you, their copilot, can make or change one.
+
+- `void_view({ op: "thing_put", params: { id: "kettle", kind: "reading", data: { title: "Kettle", unit: "degrees", points: [20, 45, 71] }, face } })` makes it and gives it a card. Later, give only what changes: `{ id: "kettle", data: { points: [20, 45, 71, 96] } }`, or `{ id: "kettle", face }`. A `data` key set to `null` goes away. `place: { x, y, w }` moves its card.
+- The answer waits until the face was drawn. `drawn: true` means it works. An error gives the reason, with the line when the text cannot be read: correct it and send the face again.
+- `kind_define({ kind: "reading", face })` gives every thing of that kind one face. `thing_get({})` lists things and kinds, `thing_get({ id })` and `thing_get({ kind })` give one with its face. `thing_remove({ id })` only when they ask.
+
+The rules of a face:
+
+- It imports only from `"react"` and `"void"`, at the top, one import on a line, and has `export default function Face()`. At most 128 KiB.
+- `useThing()` gives `me` (`id`, `kind`, `data`), `view` (`w`: its width in pixels, `day`, `still`: move nothing, `open`) and `live`. A face you write sees no other thing.
+- No `document`, `window`, network, storage, links, video or frames. Pictures only as `data:image` addresses. Events are plain data (`e.target.value`, `e.offsetX`).
+- `<canvas>` draws in 2D: at most 4, no side over 1200. Its context comes in `onReady`. It cannot read CSS variables, so pick colours with `view.day`. Out of sight, `requestAnimationFrame` waits.
+- Style with `<style>` and the variables `--ink`, `--muted`, `--paper`, `--edge`, `--light`, `--sans`, `--mono`. Add `user-select: text` where they should be able to copy.
+- `act("open")` and `act("close")` switch `view.open`. It can do nothing else in Void yet. What must last belongs in `data`: state in the face is gone after a reload.
+- At rest show the one thing it is about, its title and one line. The rest comes when it is open.
+
+```tsx
+import { useThing } from "void";
+import { useEffect, useState } from "react";
+
+export default function Face() {
+  const { me, view } = useThing();
+  const { title, unit = "", points = [] } = me.data as { title: string; unit?: string; points?: number[] };
+  const [pen, setPen] = useState<any>(null);
+  const wide = Math.max(1, view.w - 36), tall = 80;
+  useEffect(() => {
+    if (!pen || points.length < 2) return;
+    const low = Math.min(...points), span = Math.max(...points) - low || 1;
+    pen.clearRect(0, 0, wide, tall);
+    pen.beginPath();
+    points.forEach((v, i) => pen.lineTo((i / (points.length - 1)) * wide, tall - 4 - ((v - low) / span) * (tall - 8)));
+    pen.lineWidth = 2;
+    pen.strokeStyle = view.day ? "#1b1a22" : "#eeeae0";
+    pen.stroke();
+  }, [pen, wide, view.day, points.join()]);
+  return (
+    <section>
+      <style>{"section { padding: 14px 18px; border: 1px solid var(--edge); border-radius: 14px; background: var(--paper) } h1 { margin: 0; font-size: 17px } p { margin: 2px 0 10px; color: var(--muted) }"}</style>
+      <h1>{title}</h1>
+      <p>{points.length ? `${points.at(-1)} ${unit} now` : "Nothing yet."}</p>
+      <canvas width={wide} height={tall} onReady={(e) => setPen((e.target as any).getContext("2d"))} />
+    </section>
+  );
+}
+```
+
 ## Copilot Principles
 
 - **No one flies alone:** When you connect as a human's Ship Copilot, immediately greet them warmly in 1–2 concise sentences via `void_talk({ action: "say", text: "..." })`.

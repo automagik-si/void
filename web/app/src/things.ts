@@ -12,6 +12,7 @@ type Drawn = {
   held: number; full: boolean; // of a whole card: how many things stand in it, and whether one was turned away
   open: boolean; told: string; face: string | null; // what it was given last
   bad: Map<string, string>; good: string; // faces that failed here and why, and the last one that worked
+  said: string; // which face and version Void last heard of as drawn
   acts: number[]; at: number; asked: number; // when it was last given something, and pings it has not answered
 };
 
@@ -55,7 +56,7 @@ function codeOf(hash: string) {
 }
 
 /** The kinds a thing shows. A face that an agent made shows only its own thing. */
-const showsOf = (t: ThingData) => (t.face?.by === "agent" ? [] : Array.isArray(t.data.shows) ? (t.data.shows as unknown[]).filter((k) => typeof k === "string") : []) as string[];
+const showsOf = (t: ThingData) => (t.face?.by === "agent" || kinds.get(t.kind)?.face?.by === "agent" || !Array.isArray(t.data.shows) ? [] : t.data.shows.filter((k) => typeof k === "string")) as string[];
 
 /** Its own face, the last one that worked, its kind's, or none (""): the first that compiles and did not fail here. */
 async function choose(f: Drawn, t: ThingData) {
@@ -139,7 +140,7 @@ function greet(win: Window, token: string) {
   void tell(f);
 }
 function frame(win: Window, el: HTMLIFrameElement | null, id: string, above: Drawn | null, token = "") {
-  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", acts: [], at: 0, asked: 0 };
+  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", said: "", acts: [], at: 0, asked: 0 };
   frames.set(win, f);
   return f;
 }
@@ -189,7 +190,11 @@ addEventListener("message", (e: MessageEvent & { userActivation?: UserActivation
     const card = cardOf(f);
     if (card.full) { card.full = false; for (const g of [...frames.values()]) if (cardOf(g) === card) offerAll(g); } // there is room again
   }
-  else if (m.t === "good" && m.face) { if (f.good !== m.face) { f.good = String(m.face); void post("said", { id: f.id, face: f.good }); } }
+  else if (m.t === "good" && typeof m.face === "string") {
+    if (m.face) f.good = m.face;
+    const drawn = `${m.face} ${m.v}`;
+    if (f.said !== drawn) { f.said = drawn; void post("said", { id: f.id, face: m.face, version: m.v }); } // whoever wrote it waits for this
+  }
   else if (m.t === "bad" && m.face) {
     failed(f, String(m.face), String(m.why).slice(0, 500));
     if (!m.kept) void tell(f); // it shows nothing yet; otherwise the last picture stays until something changes
@@ -268,7 +273,11 @@ addEventListener("void-sse-event", (e) => {
   const d = (e as CustomEvent).detail;
   if (d?.type === "init") return void load();
   if (d?.type !== "things" || !ready) return;
-  for (const t of d.changed as ThingData[]) things.set(t.id, t);
+  for (const t of d.changed as ThingData[]) {
+    // Written again: a face that failed with what was there before gets another try.
+    if (things.get(t.id)?.version !== t.version) for (const f of frames.values()) if (f.id === t.id && f.bad.size) { f.bad.clear(); f.said = ""; f.told = ""; f.face = null; }
+    things.set(t.id, t);
+  }
   for (const id of d.removed as string[]) things.delete(id);
   for (const k of (d.kinds ?? []) as Kind[]) kinds.set(k.kind, k);
   for (const [id, now] of Object.entries(d.live ?? {})) if (now) live.set(id, now); else live.delete(id);

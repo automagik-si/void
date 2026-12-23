@@ -8,7 +8,7 @@ import type { Op } from "./dom";
 declare const WORKER: string; // worker.ts, built into this file by build.mjs
 
 const TAGS = new Set(("div span p h1 h2 h3 h4 h5 h6 b i em strong small s u sub sup mark code pre kbd samp var br hr wbr ul ol li dl dt dd table caption thead tbody tfoot tr td th colgroup col " +
-  "figure figcaption blockquote q cite time abbr article section header footer main nav aside details summary form fieldset legend label button input textarea select option optgroup progress meter output img " +
+  "figure figcaption blockquote q cite time abbr article section header footer main nav aside details summary form fieldset legend label button input textarea select option optgroup progress meter output img canvas " +
   "bdi bdo ruby rt rp address menu").split(" "));
 const SVG_TAGS = new Set(("svg g path circle ellipse rect line polyline polygon text tspan textPath defs use symbol marker clipPath mask pattern linearGradient radialGradient stop title desc filter " +
   "feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feTurbulence feDisplacementMap feMorphology feDropShadow foreignObject").split(" "));
@@ -20,7 +20,7 @@ const HEARD = new Set(("click dblclick input change submit keydown keyup focus b
   "pointerdown pointermove pointerup pointercancel pointerenter pointerleave pointerover pointerout mousedown mousemove mouseup mouseenter mouseleave mouseover mouseout " +
   "touchstart touchmove touchend animationend animationiteration transitionend").split(" "));
 /** What one face may ask for: elements at a time, characters it holds, and messages, changes and characters in one second. */
-const MAX = { nodes: 6000, text: 6_000_000, words: 200_000, attribute: 2_000_000, messages: 150, changes: 60_000, characters: 6_000_000, height: 6000, things: 200, picture: 1_500_000 };
+const MAX = { nodes: 6000, text: 6_000_000, words: 200_000, attribute: 2_000_000, messages: 150, changes: 60_000, characters: 6_000_000, height: 6000, things: 200, picture: 1_500_000, canvases: 4, side: 1200 };
 const START_MS = 12_000, ANSWER_MS = 3000; // a busy computer takes long to start a worker, but one that runs answers
 const GESTURE_MS = 1500;
 const INTERACTIVE = "button, input, textarea, select, label, summary, [draggable], [data-hold]";
@@ -43,6 +43,8 @@ type Run = {
   ears: WeakMap<Node, Set<string>>; types: Set<string>;
   styles: number; css: string; sheet: CSSStyleSheet;
   asked: number; sent: number; second: { at: number; messages: number; changes: number; characters: number };
+  owes: number; // the ping after which the page hears that the latest state was drawn
+  canvases: Set<HTMLCanvasElement>; seen: boolean;
 };
 let shown: Run | null = null; // the one on the screen
 let next: Run | null = null; // a newer one that has drawn nothing yet
@@ -57,7 +59,8 @@ function tellNote(text: string) { note.textContent = text; note.hidden = !text; 
 function end(run: Run | null) {
   if (!run) return;
   run.dead = true;
-  run.worker.terminate();
+  run.worker.terminate(); // its drawing stops with it
+  for (const c of run.canvases) { sight.unobserve(c); inSight.delete(c); }
   if (run === next) next = null;
 }
 
@@ -77,7 +80,7 @@ function start(face: string, code: string, trouble: string) {
   const root = document.createElement("div");
   root.className = "face";
   const run: Run = { worker, root, drawn: false, dead: false, face, trouble, nodes: new Map([[0, root]]), ids: new WeakMap([[root as Node, 0]]), held: new Map(), text: 0, ears: new WeakMap(), types: new Set(),
-    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 } };
+    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 }, owes: 0, canvases: new Set(), seen: true };
   next = run;
   worker.onmessage = (e) => { if (!run.dead) try { heard(run, e.data); } catch (err) { failed(run, String((err as Error).message)); } };
   worker.onerror = (e) => { e.preventDefault(); if (!run.drawn) failed(run, e.message || "It cannot be read."); };
@@ -89,6 +92,7 @@ function start(face: string, code: string, trouble: string) {
 function state(run: Run) {
   if (!said || run.dead) return;
   run.worker.postMessage({ t: "state", state: { ...said, view: { ...(said.view as object), w } } });
+  run.worker.postMessage({ t: "ping", n: (run.owes = ++run.sent) });
   ask(run);
 }
 
@@ -107,7 +111,10 @@ function heard(run: Run, m: Record<string, unknown>) {
   if (now - run.second.at > 1000) run.second = { at: now, messages: 0, changes: 0, characters: 0 };
   if (++run.second.messages > MAX.messages) throw new Error("It sent more than can be drawn, so it was stopped.");
   if (!m || typeof m !== "object") return;
-  if (m.t === "pong") { if (m.n === run.asked) run.asked = 0; }
+  if (m.t === "pong") {
+    if (m.n === run.asked) run.asked = 0;
+    if (m.n === run.owes && run === shown) good(run);
+  }
   else if (m.t === "bad") failed(run, String(m.why).slice(0, 500));
   else if (m.t === "ops" && Array.isArray(m.ops)) {
     if ((run.second.changes += m.ops.length) > MAX.changes) throw new Error("It draws too much at once.");
@@ -127,7 +134,7 @@ function heard(run: Run, m: Record<string, unknown>) {
     size.disconnect();
     size.observe(layer);
     tellNote(run.trouble);
-    toPage({ t: "good", face: run.face });
+    good(run);
   } else if (m.t === "act" && run === shown) {
     // The person's own doing, seen by this frame and not by the face: a press, a key, a drop.
     if (now - pressed.at > GESTURE_MS || pressed.left < 1) return;
@@ -136,6 +143,8 @@ function heard(run: Run, m: Record<string, unknown>) {
     if (typeof m.name === "string" && m.name.length <= 64 && args.length <= MAX.attribute) toPage({ t: "act", name: m.name, args: JSON.parse(args), how: pressed.how });
   }
 }
+
+const good = (run: Run) => toPage({ t: "good", face: run.face, v: (said?.me as { version?: number } | undefined)?.version });
 
 const isId = (v: unknown): v is number => Number.isInteger(v);
 /** Every character is counted once where it is held, and again in the second it came. */
@@ -184,6 +193,7 @@ function apply(run: Run, [op, id, a, b]: Op) {
     if (!child || child === run.root || places.has(node) || !(node instanceof Element)) return;
     const move = (node as unknown as { moveBefore?: typeof node.insertBefore }).moveBefore;
     if (move && child.isConnected && node.isConnected) move.call(node, child, before); else node.insertBefore(child, before); // a moved frame does not start again
+    if (child instanceof HTMLCanvasElement) hand(run, a as number, child);
   } else if (op === "r") {
     if (node === run.root) return;
     (node as ChildNode).remove();
@@ -226,6 +236,10 @@ function make(run: Run, tag: string, svg: boolean): Element {
   }
   const el = document.createElement(TAGS.has(name) ? name : "div");
   if (el instanceof HTMLButtonElement) el.type = "button";
+  if (el instanceof HTMLCanvasElement) {
+    if (run.canvases.size >= MAX.canvases) throw new Error(`It has too many canvases: at most ${MAX.canvases}.`);
+    run.canvases.add(el);
+  }
   return el;
 }
 
@@ -238,6 +252,8 @@ function attribute(run: Run, id: number, el: HTMLElement, name: string, value: s
     return;
   }
   if (value !== null) count(run, id, low, value, MAX.attribute);
+  // A canvas that was handed to the worker takes its size from there.
+  if (el instanceof HTMLCanvasElement && (low === "width" || low === "height")) { if (!handed.has(el)) el[low] = Math.max(0, Math.min(MAX.side, Number(value) || 0)); return; }
   if (low === "style") el.style.cssText = plainStyle(value ?? "");
   else if (el instanceof SVGElement) {
     if (low === "href" || low === "xlink:href") { if (value === null || /^#[\w-]+$/.test(value)) set(el, "href", value); }
@@ -258,10 +274,34 @@ function forget(run: Run, node: Node) {
       for (const n of run.held.get(id)?.values() ?? []) run.text -= n;
       run.held.delete(id);
     }
+    if (n instanceof HTMLCanvasElement) { run.canvases.delete(n); sight.unobserve(n); inSight.delete(n); }
     if (places.has(n)) for (const [token, t] of things) if (t.el === n) { things.delete(token); toPage({ t: "gone", token }); }
   }
 }
 function* all(node: Node): Generator<Node> { for (const c of node.childNodes) { yield c; yield* all(c); } }
+
+// ---- Drawing in two dimensions ----
+const handed = new WeakSet<HTMLCanvasElement>(), inSight = new Set<Element>();
+/** The worker draws on it, this shows it. */
+function hand(run: Run, id: number, canvas: HTMLCanvasElement) {
+  if (handed.has(canvas)) return;
+  handed.add(canvas);
+  const off = canvas.transferControlToOffscreen();
+  run.seen = false; // until it is found on the screen
+  run.worker.postMessage({ t: "sight", seen: false });
+  run.worker.postMessage({ t: "canvas", id, canvas: off }, [off]);
+  sight.observe(canvas);
+}
+/** A face whose canvases nobody sees stands still (worker.ts). */
+function look() {
+  for (const run of [shown, next]) {
+    if (!run?.canvases.size || run.dead) continue;
+    const seen = !document.hidden && [...run.canvases].some((c) => inSight.has(c));
+    if (seen !== run.seen) run.worker.postMessage({ t: "sight", seen: (run.seen = seen) });
+  }
+}
+const sight = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) inSight.add(e.target); else inSight.delete(e.target); look(); });
+document.addEventListener("visibilitychange", look);
 
 /** Another thing stands here: a frame like this one, inside this one, once the page has said that it may. */
 function nest(el: HTMLElement, id: string) {
@@ -376,7 +416,8 @@ addEventListener("message", (e) => {
     for (const [name, value] of Object.entries(m.vars ?? {})) document.documentElement.style.setProperty(name, String(value));
     said = m.state;
     clearInterval(hello);
-    if (typeof m.code === "string" && m.face !== (next ?? shown)?.face) return start(String(m.face), m.code, String(m.trouble ?? ""));
+    const last = next ?? shown;
+    if (typeof m.code === "string" && (m.face !== last?.face || last?.dead)) return start(String(m.face), m.code, String(m.trouble ?? ""));
     const now = next ?? shown;
     if (now && !now.dead && m.face === now.face) { now.trouble = String(m.trouble ?? ""); if (now === shown) tellNote(now.trouble); }
     for (const run of [shown, next]) if (run) state(run);

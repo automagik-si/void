@@ -1,10 +1,11 @@
 /**
  * Things: objects of the world (kernel/) that are drawn on the canvas, each by its own face. This keeps what the page
- * needs of them, tells it when one changes, and decides what a face may do. It knows no kind: a kind says itself which
- * actions it has, and whoever registers for one (`onAct`) carries them out.
+ * needs of them, tells it when one changes, makes them for a copilot, and decides what a face may do. It knows no kind:
+ * a kind says itself which actions it has, and whoever registers for one (`onAct`) carries them out.
  *
  *   face   thing.data.face, else its kind's, else none. The page gets its hash and fetches the compiled text once.
  *   live   what is happening now (`setLive`). It goes to the page and is never written to the world.
+ *   world  what others write there is read from its record of changes, while a page is open.
  */
 import { compileFace, hashOf } from "./face-compile.mjs";
 
@@ -12,14 +13,19 @@ const fail = (status, error, message) => ({ ok: false, status, error, message })
 const MAX_KEPT = 300; // compiled faces
 /** What a face made by an agent may do, whatever its kind declares: answer the question of its own thing. */
 const AGENT_MAY = new Set(["answer"]);
+/** A kind's face that somebody other than the owner gave counts as one an agent made. */
+const byAgent = (kind) => Boolean(kind?.face && kind.registered_by && kind.registered_by !== "owner");
+const named = (name) => typeof name === "string" && /^[\w.:-]{1,64}$/.test(name) && !/^(__proto__|constructor|prototype)$/.test(name);
+const badName = (what) => fail(400, "bad_name", `${what} is 1 to 64 letters, digits or _ . : -`);
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, every = 2000, patience = 10_000, settle = 400 }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
   const troubles = new Map(); // thing id -> { face, why }: what a page said of the face it drew
   const actors = new Map(); // kind -> (name, args, thing, who) => answer
-  let loaded = null;
+  const awaited = new Set(); // who waits to hear what a page made of a face
+  let loaded = null, seq = 0; // seq: how far the world's record was read
 
   async function kernel(path, body) {
     try {
@@ -36,17 +42,61 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     const { face, face_by, ...data } = t.data ?? {};
     return { id: t.id, kind: t.kind, version: t.version, status: t.status, owner: t.owner ?? null, data, face: faceOf(face, face_by) };
   };
-  const viewKind = (k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: faceOf(k.face) });
+  const viewKind = (k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: faceOf(k.face, byAgent(k) && "agent") });
 
   function load() {
     return (loaded ??= (async () => {
-      const [w, o] = await Promise.all([kernel("/world"), kernel("/ontology")]);
-      if (!w.ok || !o.ok) { loaded = null; return w.ok ? o : w; }
+      const w = await kernel("/world"), o = w.ok ? await kernel("/ontology") : w; // in this order: what changes in between is read again
+      if (!o.ok) { loaded = null; return o; }
+      seq = w.events_count ?? 0;
       for (const k of o.types) kinds.set(k.kind, k);
       for (const t of w.objects) things.set(t.id, t);
       return { ok: true };
     })());
   }
+
+  /** Keeps what is new and tells the page. An object that is null is gone. */
+  function take(objects, types) {
+    const changed = [], removed = [], defined = [];
+    for (const [name, k] of types) if (kinds.get(name)?.version !== k.version) { kinds.set(name, k); defined.push(viewKind(k)); }
+    for (const [id, o] of objects) {
+      const old = things.get(id);
+      if (!o) { if (things.delete(id)) { removed.push(id); live.delete(id); troubles.delete(id); } }
+      else if (old?.version !== o.version || old.updated_at_ms !== o.updated_at_ms) { things.set(id, o); changed.push(view(o)); }
+    }
+    if (changed.length || removed.length || defined.length) onEvent({ type: "things", changed, removed, ...(defined.length && { kinds: defined }) });
+  }
+
+  async function read() {
+    const there = await load();
+    if (!there.ok) return there;
+    const objects = new Map(), types = new Map();
+    for (let more = true; more;) {
+      const d = await kernel(`/events?since=${seq}`);
+      if (!d.ok) return d;
+      if (d.head_seq < seq) { // a world that started again: read all of it
+        const had = [...things.keys()];
+        loaded = null; things.clear(); kinds.clear();
+        const again = await load();
+        if (again.ok) onEvent({ type: "things", changed: [...things.values()].map(view), removed: had.filter((id) => !things.has(id)), kinds: [...kinds.values()].map(viewKind) });
+        return again;
+      }
+      for (const { seq: at, kind, object_id: id, payload } of d.events) {
+        if (kind === "object.created" || kind === "object.updated") objects.set(id, payload.object);
+        else if (kind === "object.removed") objects.set(id, null);
+        else if (kind === "object.claimed") { const old = objects.get(id) ?? things.get(id); if (old) objects.set(id, { ...old, ...payload, status: "claimed" }); }
+        else if (kind === "ontology.defined") types.set(payload.type.kind, payload.type);
+        seq = at;
+      }
+      more = d.more && d.events.length > 0;
+    }
+    take(objects, types);
+    return { ok: true };
+  }
+  let reading = Promise.resolve();
+  /** One read at a time, so that an older one never comes after a newer one. */
+  const sync = () => (reading = reading.then(read).catch(() => fail(500, "not_readable", "Void could not read the world's record.")));
+  setInterval(() => { if (watched()) void sync(); }, every).unref?.();
 
   /** Creates a thing or changes it. `data` replaces all of it, as in the kernel. */
   async function put({ id, kind, data, status, owner }, actor = "owner") {
@@ -54,15 +104,15 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (!there.ok) return there;
     const d = await kernel("/objects", { id, kind, data, status, owner, actor_id: actor });
     if (!d.ok) return d;
-    things.set(d.object.id, d.object);
-    onEvent({ type: "things", changed: [view(d.object)], removed: [] });
+    await sync();
     return { ok: true, thing: d.object };
   }
   async function define({ kind, label, schema, actions, face }, actor = "owner") {
+    const there = await load();
+    if (!there.ok) return there;
     const d = await kernel("/ontology/define", { kind, label, schema, actions, face, registered_by: actor });
     if (!d.ok) return d;
-    kinds.set(kind, d.type);
-    onEvent({ type: "things", changed: [], removed: [], kinds: [viewKind(d.type)] });
+    await sync();
     return { ok: true, kind: d.type };
   }
 
@@ -81,8 +131,9 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return made;
   }
 
+  const agentMade = (t) => Boolean(t.data?.face && t.data.face_by === "agent") || byAgent(kinds.get(t.kind));
   /** What a container shows: only kinds its own data names. A face an agent made shows nothing but its own thing. */
-  const showsOf = (t) => (t.data?.face && t.data.face_by === "agent" ? [] : Array.isArray(t.data?.shows) ? t.data.shows : []);
+  const showsOf = (t) => (!agentMade(t) && Array.isArray(t.data?.shows) ? t.data.shows : []);
 
   /** A face did something. `from` is the thing it draws, `id` the one it means. The page is asked, never believed. */
   async function act({ from, id, name, args } = {}, who = null) {
@@ -92,14 +143,132 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (!thing || !maker) return fail(404, "not_found", "There is no such thing.");
     if (thing !== maker && !showsOf(maker).includes(thing.kind)) return fail(403, "not_yours", "A face acts only on its own thing, or on what its thing shows.");
     if (!kinds.get(thing.kind)?.actions?.includes(name)) return fail(403, "no_such_action", `A ${thing.kind} has no action "${String(name).slice(0, 40)}".`);
-    if (maker.data?.face && maker.data.face_by === "agent" && !AGENT_MAY.has(name)) return fail(403, "not_for_this_face", "A face its agent made can only answer.");
+    if (agentMade(maker) && !AGENT_MAY.has(name)) return fail(403, "not_for_this_face", "A face its agent made can only answer.");
     const given = args && typeof args === "object" && !Array.isArray(args) ? args : {};
     const run = actors.get(thing.kind);
     return run ? run(name, given, thing, who) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
+  // ---- For a copilot (void_view) ----
+
+  /** What a page says of a face it drew, or could not draw. */
+  function heard(said) {
+    if (!things.has(said.id)) return;
+    if (said.why) troubles.set(said.id, { face: said.face, why: said.why });
+    else if (troubles.get(said.id)?.face === said.face) troubles.delete(said.id);
+    awaited.forEach((f) => f(said));
+  }
+
+  /** Waits for a page to say that it drew this version of a thing with this face, or why it could not. */
+  function drawing(id, face, version) {
+    return new Promise((done) => {
+      const end = (out) => { clearTimeout(timer); awaited.delete(hear); done(out); };
+      let timer = setTimeout(() => end({ drawn: false, note: "A page is open but has not said that it drew it." }), patience);
+      const hear = (said) => {
+        if (said.id !== id || said.face !== face) return;
+        if (said.why) return end({ drawn: false, why: said.why });
+        if (said.version >= version) { clearTimeout(timer); timer = setTimeout(() => end({ drawn: true }), settle); } // what runs after the drawing may still fail
+      };
+      awaited.add(hear);
+    });
+  }
+
+  async function answer(t, out) {
+    if (!watched()) return { ...out, drawn: false, note: "No page is open, so nothing has drawn it yet." };
+    const face = t.data?.face || kinds.get(t.kind)?.face;
+    const { why, ...drawn } = await drawing(t.id, face ? hashOf(face) : "", t.version);
+    if (!why) return { ...out, ...drawn };
+    return { ...out, ...drawn, ...fail(422, "face_does_not_work", `It is saved, but its face does not work: ${why}`) };
+  }
+
+  /** Compiled before anything is written, so that the world never gets a face that cannot be read. */
+  async function unreadable(face) {
+    if (face == null || face === "") return null;
+    if (typeof face !== "string") return fail(400, "bad_face", "face is one text: a TSX module.");
+    if (!face.trim()) return null;
+    const hash = keep(face), { error } = await code(hash);
+    if (!error) return null;
+    compiled.delete(hash); // a busy computer can be why, so it is tried again next time
+    return fail(422, "face_does_not_work", error);
+  }
+
+  const OPS = {
+    thing_get({ id, kind }) {
+      if (id !== undefined) {
+        const t = things.get(id);
+        if (!t) return fail(404, "not_found", "There is no such thing.");
+        const { face = null, face_by, ...data } = t.data ?? {};
+        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
+      }
+      if (kind !== undefined) {
+        const k = kinds.get(kind);
+        return k ? { ok: true, kind, label: k.label, schema: k.schema, actions: k.actions ?? [], face: k.face ?? null } : fail(404, "not_found", "There is no such kind.");
+      }
+      return {
+        ok: true,
+        things: [...things.values()].map((t) => ({ id: t.id, kind: t.kind, version: t.version, title: t.data?.title })),
+        kinds: [...kinds.values()].map((k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: Boolean(k.face) })),
+      };
+    },
+
+    /** Makes a thing or changes it. Only what is given changes; a key of `data` that is null goes away. */
+    async thing_put({ id, kind, data, face, place }, by) {
+      if (!named(id)) return badName("id");
+      const old = things.get(id);
+      if (!old && !named(kind)) return fail(400, "kind_needed", "A new thing needs a kind: a short name, such as note.");
+      if (data !== undefined && (!data || typeof data !== "object" || Array.isArray(data) || "face" in data || "face_by" in data)) return fail(400, "bad_data", "data is an object, and a face is given as face, not inside it.");
+      const bad = await unreadable(face);
+      if (bad) return bad;
+      const next = { ...old?.data };
+      for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
+      if (face !== undefined) {
+        delete next.face;
+        delete next.face_by;
+        if (face?.trim()) Object.assign(next, { face, face_by: "agent" });
+      }
+      const write = !old || data !== undefined || face !== undefined || (kind !== undefined && kind !== old.kind);
+      if (write) {
+        const d = await put({ id, kind, data: next }, by);
+        if (!d.ok) return d;
+        troubles.delete(id);
+      }
+      const t = things.get(id);
+      const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, make: !old || place !== undefined }) ?? null;
+      const out = { ok: true, id, version: t.version, card };
+      if (!write) return out;
+      return card ? answer(t, out) : { ...out, drawn: false, note: "It has no card of its own on the canvas. Give a place to make one." };
+    },
+
+    async thing_remove({ id }, by) {
+      if (!things.has(id)) return fail(404, "not_found", "There is no such thing.");
+      const d = await kernel("/objects/remove", { id, actor_id: by });
+      if (!d.ok) return d;
+      await sync();
+      canvas?.unstand(id);
+      return { ok: true, removed: id };
+    },
+
+    async kind_define({ kind, label, schema, actions, face }, by) {
+      if (!named(kind)) return badName("kind");
+      const bad = await unreadable(face);
+      if (bad) return bad;
+      const old = kinds.get(kind);
+      const d = await define({ kind, label: label ?? old?.label, schema: schema ?? old?.schema, actions: actions ?? old?.actions, face }, by);
+      if (!d.ok) return d;
+      const out = { ok: true, kind, version: d.kind.version };
+      const shown = face && [...things.values()].find((t) => t.kind === kind && !t.data?.face && canvas?.showing(t.id));
+      return shown ? answer(shown, out) : out;
+    },
+  };
+
   return {
     load, put, define, setLive, act, code,
+    /** The thing_* and kind_define operations of void_view. `by` names the owner's copilot; anybody else may only look. Null when it is not one of them. */
+    tool(op, params, by) {
+      if (!Object.hasOwn(OPS, op)) return null;
+      if (op !== "thing_get" && !by) return Promise.resolve(fail(403, "not_your_copilot", "Only your human's own copilot may make or change things."));
+      return sync().then((there) => (there.ok ? OPS[op](params || {}, by) : there));
+    },
     get: (id) => things.get(id) ?? null,
     kind: (name) => kinds.get(name) ?? null,
     trouble: (id) => troubles.get(id) ?? null,
@@ -110,7 +279,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       if (!route || req.method !== (route === "act" || route === "said" ? "POST" : "GET")) return null;
       let out;
       if (route === "list") {
-        const there = await load();
+        const there = await sync();
         out = there.ok ? { ok: true, things: [...things.values()].map(view), kinds: [...kinds.values()].map(viewKind), live: Object.fromEntries(live) } : there;
       } else if (route === "face") {
         // As data, never as a script: nothing in Void may run it by its address.
@@ -119,9 +288,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const body = (await req.json().catch(() => null)) || {};
         if (route === "act") out = await act(body, human?.id ?? null);
         else {
-          const face = String(body.face ?? "").slice(0, 64);
-          if (things.has(body.id) && body.why) troubles.set(body.id, { face, why: String(body.why).slice(0, 600) });
-          else if (troubles.get(body.id)?.face === face) troubles.delete(body.id);
+          heard({ id: body.id, face: String(body.face ?? "").slice(0, 64), why: body.why ? String(body.why).slice(0, 600) : null, version: Number(body.version) || 0 });
           out = { ok: true };
         }
       }

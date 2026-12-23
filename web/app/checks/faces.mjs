@@ -26,7 +26,7 @@ await new Promise((up) => udp.bind(0, "127.0.0.1", up));
 const OUT = `127.0.0.1:${tcp.address().port}`, STUN = `stun:127.0.0.1:${udp.address().port}`;
 
 // ---- A small Void: the real server part, a world in memory ----
-const listeners = new Set(), done = [];
+const listeners = new Set(), done = [], said = []; // said: what the page told Void of the faces it drew
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: (e) => listeners.forEach((f) => f(e)) });
 const built = await Bun.build({ entrypoints: [path.join(HERE, "page.tsx")], target: "browser", define: { "process.env.NODE_ENV": '"production"' } });
 if (!built.success) throw new AggregateError(built.logs);
@@ -45,6 +45,7 @@ const server = Bun.serve({
         cancel() { listeners.delete(tell); },
       }), { headers: { "Content-Type": "text/event-stream" } });
     }
+    if (url.pathname === "/api/things/said") said.push(await req.clone().json());
     return (await things.handleHttp(req, url)) ?? new Response("no", { status: 404 });
   },
 });
@@ -91,6 +92,7 @@ try {
     t = await until(text, (s) => (s.match(/own v1/g) ?? []).length === 2 && s.includes("box holds 2") && (s.match(/A list of what is known/g) ?? []).length === 2);
     await check("a thing is drawn by its own face, by its kind's, or as a list, and inside another one", (t.match(/own v1/g) ?? []).length === 2 && t.includes("box holds 2") && (t.match(/A list of what is known/g) ?? []).length === 2, t);
     await check("a face knows its width", t.includes("420 px"), t);
+    await check("its <style> is not shown as words", !(await text()).includes("font-size"), await text());
     await check("its <style> counts", (await chrome.frames(`getComputedStyle(document.querySelector("h1") ?? document.body).fontSize`)).includes("20px"));
     const at = await spot("own", "button");
     await chrome.click(at.x, at.y);
@@ -130,6 +132,26 @@ try {
     await things.put({ id: twin, data: { ...things.get(twin).data, word: "two" } });
     t = await says("twin two");
     await check("a thing shown twice stays alive when one of the two goes", both === 2 && (t.match(/twin two/g) ?? []).length === 1, { both, t });
+  });
+
+  // ---- Void hears what became of each version, so that it can answer who wrote it ----
+  await part("tells", async () => {
+    const id = await put(face("const { me } = useThing(); return <p>has {(me.data.items as any).length}</p>;"), { id: "tells", items: [1] });
+    const write = (items) => things.put({ id, data: { ...things.get(id).data, items } });
+    const heard = (version) => until(() => said.filter((s) => s.id === id && (s.why || s.version === version)), (s) => s.length > 0);
+    await open(id);
+    await says("has 1");
+    said.length = 0;
+    await write([1, 2]);
+    let told = await heard(2);
+    await check("the page says that a change was drawn, and which version", told[0]?.version === 2 && !told[0].why, said);
+    said.length = 0;
+    await write(undefined);
+    told = await heard(3);
+    await check("and why one could not be", /length/.test(told[0]?.why ?? ""), said);
+    await write([1, 2, 3]);
+    t = await says("has 3");
+    await check("a face that failed is tried again when its thing is written", t.includes("has 3") && !/stopped|does not work/.test(t), t);
   });
 
   // ---- A face that does not work ----
@@ -300,6 +322,13 @@ try {
     await later(1500);
     t = await text();
     await check("a face an agent made shows no other thing, whatever its data says", !/own v|renamed/.test(t), t);
+    // Nor does the face a copilot gave a whole kind.
+    await things.define({ kind: "given", actions: [], face: face(`const { world } = useThing(); return <div>given {world.length}<Thing id="own" /></div>;`) }, "copilot-claude");
+    await open(await put(null, { id: "given", kind: "given", shows: ["work"] }));
+    await says("given 0");
+    await later(1500);
+    t = await text();
+    await check("a kind's face a copilot gave shows no other thing either", /given 0/.test(t) && !/own v|renamed/.test(t), t);
     // Each draws its own kind, which would never end.
     await things.define({ kind: "ring", actions: [], face: face(`const { world, me } = useThing(); return <div>ring {me.id}{world.map((t) => <Thing key={t.id} id={t.id} />)}</div>;`) });
     for (const id of ["ring1", "ring2", "ring3", "ring4", "ring5", "ring6", "ring7"]) await put(null, { id, kind: "ring", shows: ["ring"] });
@@ -310,6 +339,80 @@ try {
     t = await text();
     await check("things that show their own kind end, at 120 in one card, and it says so", rings > 100 && rings <= 122 && t.includes("at most 120 things"), rings);
     await check("the card next to it is drawn", /own v|renamed/.test(t));
+  });
+
+  // ---- Drawing in two dimensions ----
+  const paint = (more, size = "width={100} height={50}", before = "") => face(`const [said, say] = useState("waiting");
+    return <div><canvas ${size} onReady={(e) => { const node = e.target as any; ${before} const c = node.getContext("2d"); c.fillStyle = "#ff0000"; c.fillRect(0, 0, c.canvas.width, c.canvas.height); ${more} }} /><p>{said}</p></div>;`);
+  const shown = async () => (await chrome.frames(`[...document.querySelectorAll("canvas")].map((c) => { const x = document.createElement("canvas"); x.width = x.height = 1; const g = x.getContext("2d"); g.drawImage(c, 0, 0, 1, 1); return [c.getBoundingClientRect().width, ...g.getImageData(0, 0, 1, 1).data.slice(0, 3)]; })`)).flat(1).filter((v) => v.length);
+
+  await part("drawing", async () => {
+    const id = await put(paint(`say("painted " + c.canvas.width + "x" + c.canvas.height + " " + c.getImageData(0, 0, 1, 1).data[0]);`));
+    await open(id);
+    t = await says("painted");
+    const on = await until(shown, (v) => v[0]?.[1] === 255);
+    await check("a face draws on a canvas, and it is seen", t.includes("painted 100x50 255") && on[0]?.[0] === 100 && on[0]?.[1] === 255 && on[0]?.[2] === 0, { t, on });
+  });
+
+  await part("drawing broken", async () => {
+    const id = await put(paint(`(undefined as any).x;`));
+    await open(id);
+    await says("waiting");
+    const why = await until(() => things.trouble(id)?.why, Boolean);
+    await check("a drawing that throws is told", /Cannot read|undefined/.test(why ?? ""), why);
+  });
+
+  await part("drawing powers", async () => {
+    out.length = 0;
+    // Asked first: a canvas that has one kind of context never gives another.
+    const first = `const early = ["webgl", "webgl2", "webgpu", "bitmaprenderer"].filter((k) => node.getContext(k) || node.drawing.getContext(k));`;
+    const id = await put(paint(`const o = c.canvas as any, got: string[] = [...early];
+      const ask: Record<string, () => unknown> = { webgl: () => o.getContext("webgl"), webgl2: () => o.getContext("webgl2"), webgpu: () => o.getContext("webgpu"), bitmap: () => o.getContext("bitmaprenderer"),
+        maker: () => o.constructor === Object ? null : o.constructor, proto: () => Object.getPrototypeOf(o).constructor === Object ? null : Object.getPrototypeOf(o).constructor,
+        global: () => (self as any).OffscreenCanvas, blob: () => o.convertToBlob, picture: () => o.transferToImageBitmap,
+        redefined: () => { Object.defineProperty(Object.getPrototypeOf(o), "getContext", { value: () => 1 }); return "changed"; },
+        bigger: () => { Object.defineProperty(Object.getPrototypeOf(o), "width", { set() {} }); return "changed"; } };
+      for (const [k, f] of Object.entries(ask)) try { if (f()) got.push(k); } catch {}
+      o.width = 1e9; o.height = -5; const size = o.width + "x" + o.height; o.width = 1e9; o.height = 1e9;
+      if (!(c as any).getContextAttributes().willReadFrequently) got.push("graphics card"); // drawn in memory, where a slow drawing holds up only itself
+      say("asked " + JSON.stringify(got) + " " + size + " " + o.width + "x" + o.height);`, undefined, first));
+    const big = await put(paint(`say("huge " + c.canvas.width + "x" + c.canvas.height);`, "width={100000} height={100000}"));
+    await open(id, big);
+    t = await until(text, (s) => s.includes("asked") && s.includes("huge"));
+    await check("a canvas gives a face nothing but two dimensions", t.includes("asked [] 1200x0 1200x1200") && !out.length, t);
+    await check("and none is larger than 1200", t.includes("huge 1200x1200"), t);
+  });
+
+  await part("drawing many", async () => {
+    const many = await put(face(`return <div>{Array.from({ length: 5 }, (_, i) => <canvas key={i} />)}</div>;`)), four = await put(face(`return <div>four{Array.from({ length: 4 }, (_, i) => <canvas key={i} />)}</div>;`));
+    await open(many, four);
+    t = await until(text, (s) => s.includes("too many canvases") && s.includes("four"));
+    await check("a face has at most four canvases", t.includes("too many canvases: at most 4") && t.includes("four"), t);
+    const gone = await put(face(`const [there, set] = useState(true); const kept = useRef<any>(null); const [said, say] = useState("here");
+      useEffect(() => { if (!there) say("left " + kept.current.width + "x" + kept.current.height); }, [there]);
+      return <div>{there && <p><canvas onReady={(e) => { kept.current = (e.target as any).getContext("2d").canvas; set(false); }} /></p>}<b>{said}</b></div>;`));
+    await open(gone);
+    t = await says("left");
+    await check("one that is taken away lets go of its pixels", t.includes("left 0x0"), t);
+  });
+
+  await part("drawing sight", async () => {
+    const moving = await put(face(`const [n, set] = useState([0, 0]); const [c, ready] = useState<any>(null);
+      useEffect(() => { if (!c) return; let id = 0, frames = 0, ticks = 0; const step = () => { c.fillRect(0, 0, 9, 9); set([++frames, ticks]); id = requestAnimationFrame(step); }; id = requestAnimationFrame(step);
+        const t = setInterval(() => set([frames, ++ticks]), 50); return () => { cancelAnimationFrame(id); clearInterval(t); }; }, [c]);
+      return <div><canvas onReady={(e) => ready((e.target as any).getContext("2d"))} /><p>moved {n[0]} {n[1]}</p></div>;`));
+    await open(moving);
+    const at = async () => (/moved (\d+) (\d+)/.exec(await text()) ?? []).slice(1).map(Number);
+    const moves = async () => { const a = await at(); await later(400); const b = await at(); return [b[0] - a[0], b[1] - a[1]]; };
+    await until(at, (v) => v[0] > 3 && v[1] > 3);
+    const seen = await moves();
+    await chrome.run(`document.body.style.paddingBottom = "4000px"; scrollTo(0, 3000)`);
+    await later(500);
+    const unseen = await moves();
+    await chrome.run(`scrollTo(0, 0)`);
+    await later(300);
+    const back = await moves();
+    await check("a drawing that is out of sight stands still, and goes on when it is seen", seen[0] > 2 && seen[1] > 2 && !unseen[0] && !unseen[1] && back[0] > 2 && back[1] > 2, { seen, unseen, back });
   });
 
   // ---- The canvas under it ----

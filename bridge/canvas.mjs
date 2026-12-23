@@ -192,6 +192,28 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     return { ok: true, look };
   }
 
+  // ---- Things of the world (things.mjs): each stands on a card of its own, drawn by its face ----
+  const cardOf = (thing) => state.cards.find((c) => c.spec.elements[c.spec.root]?.type === "Thing" && c.spec.elements[c.spec.root].props?.id === thing);
+  const placed = (c) => (c ? { id: c.id, x: c.x, y: c.y, w: c.w } : null);
+  /** Its card, named and moved as asked. With `make` it gets one when it has none. */
+  function stand(thing, { title, place, make } = {}) {
+    const card = cardOf(thing);
+    if (!card && !make) return null;
+    const id = card?.id ?? (find(thing) ? `thing:${thing}`.slice(0, 64) : thing);
+    const patches = card ? [{ op: "add", path: "/card", value: id }]
+      : [{ op: "add", path: "/root", value: id }, { op: "add", path: `/elements/${id}`, value: { type: "Thing", props: { id: thing }, children: [] } }];
+    if (title) patches.push({ op: "add", path: "/title", value: title });
+    if (place) patches.push({ op: "add", path: "/place", value: place });
+    const was = state.current;
+    put(patches, author(), false);
+    state.current = was; // a reply that goes on drawing stays with its own card
+    save();
+    return placed(cardOf(thing));
+  }
+  function unstand(thing) {
+    for (let card; (card = cardOf(thing));) remove({ id: card.id });
+  }
+
   const summary = (c) => ({ id: c.id, title: titled(c).title, x: c.x, y: c.y, w: c.w, h: c.h, by: c.by, updated_at: c.updated_at, words: wordsOf(c.spec), ...(view ? { in_view: covers(c, view) } : {}) });
   const OPS = {
     canvas: (p) => {
@@ -208,6 +230,9 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   return {
     list: () => state.cards.map(titled),
     apply,
+    stand,
+    unstand,
+    showing: (thing) => placed(cardOf(thing)),
     /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
       const taken = [...avoid(), ...state.cards];

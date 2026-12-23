@@ -15,8 +15,8 @@ export const connect = (to: typeof post) => { post = to; };
 
 export const EVENTS = ("click dblclick input change submit keydown keyup focus blur focusin focusout paste drop dragover dragenter dragleave wheel scroll toggle contextmenu " +
   "pointerdown pointermove pointerup pointercancel pointerenter pointerleave pointerover pointerout mousedown mousemove mouseup mouseenter mouseleave mouseover mouseout " +
-  "touchstart touchmove touchend animationend animationiteration transitionend").split(" ");
-const STAYS = new Set(["focus", "blur", "pointerenter", "pointerleave", "mouseenter", "mouseleave", "scroll", "toggle"]);
+  "touchstart touchmove touchend animationend animationiteration transitionend ready").split(" ");
+const STAYS = new Set(["focus", "blur", "pointerenter", "pointerleave", "mouseenter", "mouseleave", "scroll", "toggle", "ready"]);
 
 type Listener = (this: Node, e: unknown) => void;
 class Node {
@@ -25,6 +25,7 @@ class Node {
   childNodes: Node[] = [];
   heard: Record<string, Set<Listener>> = {};
   kept: { value: unknown; checked: unknown } = { value: "", checked: false };
+  drawing?: OffscreenCanvas; // of a <canvas>, once the frame has handed it over
   style = styleOf(this.id);
   constructor(readonly nodeType: number, readonly localName: string, readonly namespaceURI: string, private words = "") {}
   get ownerDocument() { return doc; }
@@ -48,10 +49,15 @@ class Node {
     if (!all) return;
     all.splice(all.indexOf(this), 1);
     this.parentNode = null;
+    empty(this);
     tell("r", this.id);
   }
   contains(node: Node | null): boolean { return !!node && (node === this || this.contains(node.parentNode)); }
-  setAttribute(name: string, value: unknown) { tell("a", this.id, name, String(value)); }
+  setAttribute(name: string, value: unknown) {
+    if (this.drawing && (name === "width" || name === "height")) this.drawing[name] = Number(value); // worker.ts holds it to what is allowed
+    tell("a", this.id, name, String(value));
+  }
+  getContext(type: string) { return this.drawing?.getContext(type as "2d") ?? null; }
   removeAttribute(name: string) { tell("a", this.id, name, null); }
   addEventListener(type: string, listener: Listener) {
     if (!this.heard[type]?.size) tell("e", this.id, type, true);
@@ -88,6 +94,20 @@ export const doc = {
 
 /** Id 0 is the frame's own root. */
 export const root = new Node(1, "div", "http://www.w3.org/1999/xhtml");
+
+/** A canvas that is gone lets go of its pixels, whoever still holds it. */
+function empty(node: Node) {
+  if (node.drawing) node.drawing.width = node.drawing.height = 0;
+  node.childNodes.forEach(empty);
+}
+
+/** The frame handed over the canvas of a <canvas>: the face hears `onReady`. */
+export function canvas(id: number, drawing: OffscreenCanvas) {
+  const node = find(id);
+  if (!node) return;
+  node.drawing = drawing;
+  happened("ready", id, {});
+}
 
 const find = (id: number, at = root): Node | null => { if (at.id === id) return at; for (const c of at.childNodes) { const n = find(id, c); if (n) return n; } return null; };
 

@@ -4,7 +4,7 @@
  * worker. What it returns goes to frame.ts as a list of changes, and that decides what is drawn. When it hangs, the
  * frame ends this worker and nothing else stops.
  */
-import { connect, flush, happened, root } from "./dom"; // first: Preact looks for `document` when it loads
+import { canvas, connect, flush, happened, root } from "./dom"; // first: Preact looks for `document` when it loads
 import * as React from "preact/compat";
 
 type State = { me: Thing; world: Thing[]; live: unknown; view: Record<string, unknown> };
@@ -12,6 +12,40 @@ type Thing = { id: string; kind: string; version: number; data: Record<string, u
 
 const send = postMessage.bind(globalThis) as (message: unknown) => void;
 const hear = addEventListener.bind(globalThis);
+
+// A face draws in two dimensions, in memory and no larger than this, on a canvas the frame made. It can make none itself,
+// and nothing that would let a drawing run on the graphics card, where a slow one holds up the whole page.
+const MAX_SIDE = 1200;
+const Canvas = (globalThis as { OffscreenCanvas?: { prototype: OffscreenCanvas } }).OffscreenCanvas;
+if (Canvas) {
+  const proto = Canvas.prototype, context = proto.getContext as (this: OffscreenCanvas, type: string, how: object) => unknown;
+  const fixed = (name: string, is: PropertyDescriptor) => Object.defineProperty(proto, name, { configurable: false, ...is });
+  fixed("getContext", { writable: false, value(this: OffscreenCanvas, type: unknown) { return type === "2d" ? context.call(this, "2d", { willReadFrequently: true }) : null; } });
+  for (const side of ["width", "height"]) {
+    const { get, set } = Object.getOwnPropertyDescriptor(proto, side)!;
+    fixed(side, { get, set(this: OffscreenCanvas, v: unknown) { set!.call(this, Math.max(0, Math.min(MAX_SIDE, Math.floor(Number(v)) || 0))); } });
+  }
+  for (const name of ["constructor", "convertToBlob", "transferToImageBitmap"]) fixed(name, { writable: false, value: undefined });
+}
+
+// While nobody sees what a face draws, its animation frames wait and its intervals skip.
+let seen = true, pending = 0, frames = 0;
+const waiting = new Map<number, (at: number) => void>();
+const nextFrame = (globalThis as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame?.bind(globalThis);
+const every = setInterval.bind(globalThis) as (f: () => void, ms?: number) => number;
+function pump() {
+  if (pending || !seen || !waiting.size || !nextFrame) return;
+  pending = nextFrame((at) => {
+    pending = 0;
+    if (seen) for (const [id, f] of [...waiting]) if (waiting.delete(id)) try { f(at); } catch (e) { queueMicrotask(() => { throw e; }); }
+    pump();
+  });
+}
+Object.assign(globalThis, {
+  requestAnimationFrame: (f: (at: number) => void) => { waiting.set(++frames, f); pump(); return frames; },
+  cancelAnimationFrame: (id: number) => { waiting.delete(id); },
+  setInterval: (f: unknown, ms?: number, ...args: unknown[]) => every(() => { if (seen && typeof f === "function") f(...args); }, ms),
+});
 
 // What a face may use besides the language itself. The policy of the frame already forbids the network; this leaves nothing to try it with.
 const KEEP = new Set(("Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError " +
@@ -70,6 +104,8 @@ function draw() {
 connect((ops) => send({ t: "ops", ops }));
 hear("message", ({ data: m }: MessageEvent) => {
   if (m.t === "ping") send({ t: "pong", n: m.n });
+  else if (m.t === "canvas") { try { canvas(m.id, m.canvas); flush(); } catch (e) { stop(e); } } // drawing is part of being drawn
+  else if (m.t === "sight") { seen = m.seen === true; pump(); }
   else if (m.t === "state") {
     state = m.state;
     if (drawn) watching.forEach((f) => f()); else draw();

@@ -160,7 +160,12 @@ const purposeManager = createPurposeManager({
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
-const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt) => broadcastMatrixEvent(evt) });
+const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt) => broadcastMatrixEvent(evt), canvas, watched: () => listConnectedUiClients().length > 0 });
+/** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
+function ownCopilot(actor, meta) {
+  const copilot = copilotManager.getState();
+  return !meta?.auth && !actor.authenticated && copilot && copilotManager.matchesActor(copilot, actor.agentId) ? actor.agentId : null;
+}
 
 const pluginHost = await createPluginHost({
   pluginsDir: path.join(REPO_ROOT, "plugins"),
@@ -198,6 +203,7 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 1800) {
   }
 }
 
+const NO_FACE = { ok: false, error: "face_needs_void_view", message: "Give a face with void_view: thing_put or kind_define." };
 const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
@@ -205,8 +211,9 @@ const scriptEngine = createScriptEngine({
     if (scope === "actors") return { actors };
     return { me: actorId, actors, ...listRoomsSummary() };
   },
-  defineType: (spec) => kernelSyncPost("/ontology/define", spec),
-  upsertObject: (spec) => kernelSyncPost("/objects", spec),
+  // A face is code that runs in a person's page: it comes in only through void_view, which asks who is there.
+  defineType: (spec) => (spec.face === undefined ? kernelSyncPost("/ontology/define", spec) : NO_FACE),
+  upsertObject: (spec) => (spec.data?.face === undefined ? kernelSyncPost("/objects", spec) : NO_FACE),
   getNodeInfo: () => kernelSyncGet("/node"),
   setAppearance: (patch) => {
     const out = kernelSyncPost("/node/appearance", patch);
@@ -827,18 +834,18 @@ const TOOLS = [
   {
     name: "void_view",
     description:
-      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing.",
+      "The canvas and what the human sees. op='canvas' lists every card deployed on the permanent canvas with its coordinates and words, and says what the human sees now (view, in_view; params.id gives one whole card), 'canvas_draw' puts patch lines on the canvas at once, while you still work, so the human sees a card grow piece by piece, 'canvas_show' sends your ship and the human's view to a card or to x,y and taps it, 'canvas_move' has your ship carry one to a side of what the human sees (side), beside another card (beside, side), or to x,y, 'canvas_remove' takes one away (only when asked). The other ops control the live Matrix viewport camera and UI panels (open/close DMs, toggle the 2.5D view, inspect live UI state). Returns live ui_state (including cam + rendered actor poses) and apply_ms/paint_ms/total_ms timing. Things: 'thing_put' makes or changes a thing of the world that draws itself with its own face (a small TSX module; read the void skill first) and gives it a card, 'thing_get' reads one, 'thing_remove' takes one away (only when asked), 'kind_define' gives all things of a kind one face. Only your human's own copilot may make or change them.",
     inputSchema: {
       type: "object",
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "thing_remove", "kind_define", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1188,8 +1195,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     }
 
     case "void_view": {
-      const drawn = canvas.tool(args.op, args.params);
-      if (drawn) return drawn;
+      const drawn = canvas.tool(args.op, args.params) ?? things.tool(args.op, args.params, ownCopilot(actor, meta));
+      if (drawn) return await drawn;
       const opMap = { read_state: "read_ui_state" };
       const mappedOp = opMap[args.op] || args.op;
       const res = await dispatchUiCommand({
@@ -1927,6 +1934,7 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname.startsWith("/api/kernel/")) {
         const sub = url.pathname.slice("/api/kernel".length);
+        if (!isOwner && req.method !== "GET" && /^\/(objects|ontology)/.test(sub)) return ownerOnly();
         const query = req.method === "GET" ? url.search : "";
         try {
           const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };

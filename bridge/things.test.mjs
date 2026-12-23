@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createWorld } from "../web/app/checks/world.mjs";
+import { createCanvas } from "./canvas.mjs";
 import { compileFace, MAX_FACE, takeImports } from "./face-compile.mjs";
 import { createThings } from "./things.mjs";
 
@@ -129,6 +130,104 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   assert.equal(things.trouble("mine").why, "It broke.");
   await get("/api/things/said", { id: "mine", face: mine.face.hash });
   assert.equal(things.trouble("mine"), null);
+}
+// ---- A copilot makes and changes things ----
+{
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-thing-"));
+  const events = [], world = createWorld(), canvas = createCanvas({ stateDir });
+  let open = false;
+  const things = createThings({ kernelUrl: "http://world", fetch: world, canvas, watched: () => open, patience: 300, settle: 20, onEvent: (e) => events.push(e) });
+  const tool = (op, params, by = "copilot-claude") => things.tool(op, params, by);
+  const say = (body) => things.handleHttp(new Request("http://void/api/things/said", { method: "POST", body: JSON.stringify(body) }), new URL("http://void/api/things/said"));
+  /** A page that answers for every thing it is told of, after drawing it. */
+  let why = null;
+  const page = () => { for (const e of events.splice(0)) for (const t of e.changed ?? []) if (open) setTimeout(() => say({ id: t.id, face: t.face?.hash ?? "", version: t.version, ...(why && { why }) }), 5); };
+  const answered = async (promise) => { const timer = setInterval(page, 2); try { return await promise; } finally { clearInterval(timer); } };
+
+  assert.equal(things.tool("canvas", {}, "copilot-claude"), null, "other operations are not its business");
+  for (const [op, params] of [["thing_put", { id: "a", kind: "note" }], ["thing_remove", { id: "a" }], ["kind_define", { kind: "note" }]]) {
+    assert.equal((await tool(op, params, null)).error, "not_your_copilot", op);
+  }
+  assert.equal((await tool("thing_get", {}, null)).things.length, 0, "anybody may look, and nothing was made");
+
+  const made = await tool("thing_put", { id: "tea", kind: "note", data: { title: "Tea", minutes: 3, left: 1 }, face: face("return <p>one</p>;") });
+  assert.deepEqual([made.ok, made.version, made.drawn, made.card.id], [true, 1, false, "tea"]);
+  assert.match(made.note, /No page is open/);
+  assert.equal(canvas.list()[0].spec.elements.tea.props.id, "tea");
+  assert.equal(canvas.list()[0].title, "Tea");
+
+  // Only what is given changes.
+  await tool("thing_put", { id: "tea", data: { minutes: 4, left: null } });
+  let got = await tool("thing_get", { id: "tea" });
+  assert.deepEqual([got.data, got.kind, got.version], [{ title: "Tea", minutes: 4 }, "note", 2]);
+  assert.match(got.face, /one/);
+  await tool("thing_put", { id: "tea", face: face("return <p>two</p>;") });
+  got = await tool("thing_get", { id: "tea" });
+  assert.deepEqual(got.data, { title: "Tea", minutes: 4 });
+  assert.match(got.face, /two/);
+
+  // A face that cannot be read is refused with its line, and nothing changes.
+  const broken = await tool("thing_put", { id: "tea", data: { minutes: 9 }, face: "export default function Face() {\n  return <p>\n}" });
+  assert.deepEqual([broken.ok, broken.error], [false, "face_does_not_work"]);
+  assert.match(broken.message, /^Line \d/);
+  assert.equal((await tool("thing_get", { id: "tea" })).version, 3);
+  for (const [params, error] of [
+    [{ id: "a b", kind: "note" }, "bad_name"], [{ id: "__proto__", kind: "note" }, "bad_name"], [{ id: "new" }, "kind_needed"],
+    [{ id: "tea", data: [1] }, "bad_data"], [{ id: "tea", data: { face: "x" } }, "bad_data"], [{ id: "tea", data: { face_by: "owner" } }, "bad_data"],
+  ]) assert.equal((await tool("thing_put", params)).error, error, JSON.stringify(params));
+
+  // A place moves its card and writes nothing.
+  const moved = await tool("thing_put", { id: "tea", place: { x: 900, y: -200 } });
+  assert.deepEqual([moved.version, moved.card.x, moved.card.y], [3, 900, -200]);
+  // A card a person took away stays away when the thing changes.
+  canvas.tool("canvas_remove", { id: "tea" });
+  assert.equal((await tool("thing_put", { id: "tea", data: { minutes: 5 } })).card, null);
+  assert.equal(canvas.list().length, 0);
+  assert.equal((await tool("thing_put", { id: "tea", place: { x: 0, y: 0 } })).card.id, "tea");
+
+  // With a page open, the answer says what became of the drawing.
+  open = true;
+  events.length = 0;
+  assert.equal((await answered(tool("thing_put", { id: "tea", data: { minutes: 6 } }))).drawn, true);
+  why = "items is not defined";
+  const threw = await answered(tool("thing_put", { id: "tea", face: face("return <p>{items}</p>;") }));
+  assert.deepEqual([threw.ok, threw.drawn, threw.error], [false, false, "face_does_not_work"]);
+  assert.match(threw.message, /It is saved.*items is not defined/);
+  assert.equal((await tool("thing_get", { id: "tea" })).trouble, "items is not defined");
+  why = null;
+  const fixed = await answered(tool("thing_put", { id: "tea", face: face("return <p>three</p>;") }));
+  assert.deepEqual([fixed.ok, fixed.drawn, (await tool("thing_get", { id: "tea" })).trouble], [true, true, undefined]);
+  const silent = await tool("thing_put", { id: "tea", data: { minutes: 7 } });
+  assert.match(silent.note, /has not said/);
+  open = false;
+
+  // A kind gives all its things one face. It counts as one an agent made: it shows no other thing and can only answer.
+  const kind = await tool("kind_define", { kind: "shelf", actions: ["sort", "answer"], face: face("return <p>shelf</p>;") });
+  assert.deepEqual([kind.ok, kind.version], [true, 1]);
+  await tool("kind_define", { kind: "shelf", label: "Shelf" });
+  const shelf = await tool("thing_get", { kind: "shelf" });
+  assert.deepEqual([shelf.label, shelf.actions, /shelf/.test(shelf.face)], ["Shelf", ["sort", "answer"], true], "only what is given changes");
+  await tool("thing_put", { id: "shelf", kind: "shelf", data: { shows: ["note"] } });
+  const act = async (from, id, name) => (await things.act({ from, id, name })).error;
+  assert.equal(await act("shelf", "shelf", "sort"), "not_for_this_face");
+  assert.equal(await act("shelf", "tea", "answer"), "not_yours");
+  const list = await (await things.handleHttp(new Request("http://void/api/things"), new URL("http://void/api/things"))).json();
+  assert.equal(list.kinds.find((k) => k.kind === "shelf").face.by, "agent");
+
+  // What others write into the world shows up.
+  events.length = 0;
+  await world("http://world/objects", { body: JSON.stringify({ id: "late", kind: "note", data: { title: "Late" } }) });
+  assert.equal((await tool("thing_get", { id: "late" })).data.title, "Late");
+  assert.deepEqual(events.flatMap((e) => e.changed.map((t) => t.id)), ["late"]);
+  await world("http://world/objects/remove", { body: JSON.stringify({ id: "late" }) });
+  assert.equal((await tool("thing_get", { id: "late" })).error, "not_found");
+  assert.deepEqual(events.at(-1).removed, ["late"]);
+
+  // Gone with its card.
+  assert.equal((await tool("thing_remove", { id: "tea" })).ok, true);
+  assert.equal(canvas.showing("tea"), null);
+  assert.equal((await tool("thing_get", { id: "tea" })).error, "not_found");
+  fs.rmSync(stateDir, { recursive: true });
 }
 {
   const things = createThings({ kernelUrl: "http://world", fetch: async () => { throw new Error("down"); } });
