@@ -1,5 +1,5 @@
 /**
- * "Open on your phone or Mac", for the owner at their computer, and for an admin on any device they are in on: a code a
+ * "Open on your phone or another computer", for the owner at their computer, and for an admin on any device they are in on: a code a
  * phone's camera reads and a person can type. It signs one device of theirs in, within two minutes (bridge/away.mjs).
  * Nothing is shown to guests, on the owner's own such devices, or while Void has no address for it.
  */
@@ -12,7 +12,7 @@
   const ask = async (method) => (await fetch("/api/phone", { method, cache: "no-store" })).json();
   const put = (...parts) => { clearTimeout(over); box.replaceChildren(...parts); box.hidden = !parts.length; };
   const failed = () => put(offer(), el("p", "Void does not answer. Try again."));
-  const offer = (text = "Open on your phone or Mac") => button(text, () => code().catch(failed), { className: "quiet-pill" });
+  const offer = (text = "Open on your phone or another computer") => button(text, () => code().catch(failed), { className: "quiet-pill" });
 
   async function show() {
     const mine = ++turn;

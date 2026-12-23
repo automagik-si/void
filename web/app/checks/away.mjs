@@ -82,7 +82,7 @@ try {
 
   // ---- Before anybody signed in ----
   await phone.go(`${AWAY}/matrix`);
-  await check("the phone, not signed in, says how it is done", /On the computer Void runs on, press your picture, then Open on your phone or Mac/.test(await until(() => plain(phone), (t) => /signed in/.test(t ?? ""))), await plain(phone));
+  await check("the phone, not signed in, says how it is done", /On the computer Void runs on, press your picture, then Open on your phone or another computer/.test(await until(() => plain(phone), (t) => /signed in/.test(t ?? ""))), await plain(phone));
 
   // ---- The computer shows the code ----
   await computer.send("Network.setCookie", { name: "void_session", value: guestSid, url: here });
@@ -101,7 +101,7 @@ try {
   // The picture moves to its place while the page builds itself: aim again until the panel is open.
   const open = () => js(computer, `document.querySelector("#profile-panel").matches(":popover-open")`);
   await until(async () => { await later(1000); if (await open()) return true; await press(computer, "#inspect-author"); await later(500); return open(); }, Boolean, 40_000);
-  await check("the owner finds it under their picture", (await until(() => words(computer))) === "Open on your phone or Mac", await words(computer));
+  await check("the owner finds it under their picture", (await until(() => words(computer))) === "Open on your phone or another computer", await words(computer));
   await later(800); // the panel has come to rest
   await press(computer, "#phone button");
   const picture = await until(drawn), { link } = await js(computer, "window.gave");
@@ -116,7 +116,7 @@ try {
   await phone.go("about:blank");
   await phone.go(link);
   await check("the owner's phone is signed in and shows Void", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, [await js(phone, "location.href"), await plain(phone)]);
-  await check("the computer says so", (await until(() => words(computer), (t) => /signed in/.test(t ?? ""))) === "Open on your phone or Mac One device is signed in. Sign it out", await words(computer));
+  await check("the computer says so", (await until(() => words(computer), (t) => /signed in/.test(t ?? ""))) === "Open on your phone or another computer One device is signed in. Sign it out", await words(computer));
   await shot(computer, "signed-in");
   const { result: { cookies } } = await phone.send("Network.getCookies", { urls: [AWAY] }), kept = cookies[0] ?? {};
   await check("it holds one cookie, for this address alone and out of reach of scripts", cookies.length === 1 && kept.name === "__Host-void_phone" && kept.secure && kept.httpOnly && kept.domain === NAME && (await js(phone, "document.cookie")) === "", cookies.map(({ value, ...c }) => c));
@@ -153,7 +153,7 @@ try {
   // ---- The computer signs it out ----
   await press(computer, "#phone p button");
   await check("signed out from the computer, the phone shows nothing of Void any more", /This device is not signed in/.test(await until(() => plain(phone), (t) => /not signed in/.test(t ?? ""))), await plain(phone));
-  await check("and the computer offers it again", (await until(() => words(computer), (t) => t === "Open on your phone or Mac")) === "Open on your phone or Mac", await words(computer));
+  await check("and the computer offers it again", (await until(() => words(computer), (t) => t === "Open on your phone or another computer")) === "Open on your phone or another computer", await words(computer));
   await phone.go("about:blank");
   await phone.go(link);
   await check("the old code is over", /This code is over/.test(await until(() => plain(phone), (t) => /over/.test(t ?? ""))), await plain(phone));
@@ -221,7 +221,7 @@ try {
 
   // ---- His next device, by himself ----
   await phone.run(`document.querySelector("#profile-panel").showPopover()`);
-  await check("he finds the same as the owner under his picture", (await until(() => words(phone), (t) => t)) === "Open on your phone or Mac", await words(phone));
+  await check("he finds the same as the owner under his picture", (await until(() => words(phone), (t) => t)) === "Open on your phone or another computer", await words(phone));
   await press(phone, "#phone button");
   const his2 = await until(() => js(phone, `[...document.querySelectorAll("#phone b")].map((b) => b.textContent)`), (b) => b?.length === 2);
   await check("with a picture for the camera and a code to type", (await js(phone, `Boolean(document.querySelector("#phone svg"))`)) && his2[0] === AWAY && /^\w{4}-\w{4}$/.test(his2[1]), his2);
@@ -229,7 +229,7 @@ try {
   const tablet = await openChrome({ width: 820, height: 900, args });
   try {
     await tablet.go(`${AWAY}/matrix`);
-    await check("his other device says how", /press your picture, then Open on your phone or Mac/.test(await until(() => plain(tablet), (t) => /signed in/.test(t ?? ""))), await plain(tablet));
+    await check("his other device says how", /press your picture, then Open on your phone or another computer/.test(await until(() => plain(tablet), (t) => /signed in/.test(t ?? ""))), await plain(tablet));
     await shot(tablet, "bob-other");
     await press(tablet, "input");
     await tablet.type(his2[1].toLowerCase());
@@ -237,8 +237,8 @@ try {
     await check("he is in there, as himself", (await ready(tablet)) && JSON.stringify(await js(tablet, `[window.VoidViewer().name, window.VoidViewer().role]`)) === '["Bob","admin"]', await plain(tablet));
     await check("and sees his talk there", /Welcome, Bob\./.test(await until(() => chat(tablet), (t) => /Welcome/.test(t ?? ""))), await chat(tablet));
     await tablet.run(`document.querySelector("#phone").replaceChildren(); document.head.append(Object.assign(document.createElement("script"), { src: "/matrix/phone.js" }))`);
-    await check("the offer is there also when its script comes late", /^Open on your phone or Mac/.test(await until(() => words(tablet), Boolean, 5000)), await words(tablet));
-    await check("the first one says so", (await until(() => words(phone), (t) => /other device/.test(t ?? ""))) === "Open on your phone or Mac You are in on one other device. Sign it out", await words(phone));
+    await check("the offer is there also when its script comes late", /^Open on your phone or another computer/.test(await until(() => words(tablet), Boolean, 5000)), await words(tablet));
+    await check("the first one says so", (await until(() => words(phone), (t) => /other device/.test(t ?? ""))) === "Open on your phone or another computer You are in on one other device. Sign it out", await words(phone));
     await press(phone, "#phone p button");
     await check("and signs it out", /This device is not signed in/.test(await until(() => plain(tablet), (t) => /not signed in/.test(t ?? ""))), await plain(tablet));
   } finally { await tablet.close(); }

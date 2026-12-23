@@ -67,10 +67,10 @@
     for (const one of [tag, line]) if (state) one.dataset.is = state; else delete one.dataset.is;
     const worded = Boolean(tag.dataset.word);
     tag.dataset.word = word;
-    if (!small.matches || (!word && !worded)) return;
-    clearTimeout(folding);
+    if (!word && !worded) return;
+    clearTimeout(folding); // what was new steps back for it
     words.textContent = line.title = word;
-    line.hidden = !word;
+    line.hidden = !word || !small.matches;
   }
 
   function drawList() {
@@ -268,8 +268,9 @@
   addEventListener("pageswap", (e) => { e.viewTransition?.ready.catch(() => {}); if (!left) e.viewTransition?.skipTransition(); });
   if (kept?.typed) drawn.then(() => {
     const { room, from, to } = kept.typed, field = document.querySelector(room ? "#void-room input" : "#cs-input"), at = document.activeElement;
-    if (!field || field.closest(".small") || (at !== document.body && !at?.matches(fields))) return; // the chat is small, or they went on elsewhere
-    field.focus({ preventScroll: true });
+    if (!field || (at !== document.body && !at?.matches(fields))) return; // they went on elsewhere
+    if (at !== field && field.closest(".small")) return; // to go there would open the small chat
+    if (at !== field) field.focus({ preventScroll: true });
     field.setSelectionRange(from, to);
   });
 })();

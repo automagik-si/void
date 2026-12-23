@@ -61,7 +61,7 @@ const SCRIPT = `(async () => {
   if (code) return enter(code, "This code is over. Make a new one on the computer Void runs on, then scan it or type it here.");
   try {
     if ((await fetch("/auth/session")).ok) return location.replace("/matrix");
-    say("This device is not signed in. On the computer Void runs on, press your picture, then Open on your phone or Mac. Scan the code, or type it here.");
+    say("This device is not signed in. On the computer Void runs on, press your picture, then Open on your phone or another computer. Scan the code, or type it here.");
   } catch { say("Void does not answer. Try again."); }
 })();`;
 /** A press uses the link up, not the opening: chat programs open links by themselves, in a browser of their own. */
@@ -90,7 +90,7 @@ const COME_IN = `(() => {
         say("That code does not work. Look again, or make a new one: each works once, for two minutes.");
       } catch { say("Void does not answer. Try again."); }
     };
-    return say("This device is not signed in. Open the link you were sent. Or, where you are in already, press your picture, then Open on your phone or Mac, and scan the code or type it here.");
+    return say("This device is not signed in. Open the link you were sent. Or, where you are in already, press your picture, then Open on your phone or another computer, and scan the code or type it here.");
   }
   button.hidden = false;
   say("This opens Void on this device. The link works once, so open it in the browser you want to use.");

@@ -179,7 +179,7 @@ try {
     const gone = stop(bridge);
     await until(() => js(`document.getElementById("void-version").dataset.is`), (is) => is === "updating", 6000);
     await check("while the server is away the tag says that it is updating", (await js(`document.getElementById("void-version").dataset.word`)) === "updating" && (await number()) === next, await js("seen.words"));
-    if (small) await check("on a phone under the bar", (await reach(".uv-line")) && (await line()) === "updating", await line());
+    await check("in place of what was new, on a phone in the line itself", (await line()) === (small ? "updating" : null), await line());
     await check("and nothing else on the screen speaks of an error", !(await js(`document.body.innerText`)).match(/error|failed|not answer|unavailable|disconnected/i), (await js(`document.body.innerText`)));
     await shot(`${size}-updating`);
     await check("the server ended as it always did", (await gone) === "SIGTERM", await gone);
@@ -188,15 +188,24 @@ try {
     await later(1800);
     await check("a page in which somebody writes waits, says so, and is still the old one", (await born()) === page_ && (await number()) === next && (await js(`document.getElementById("void-version").dataset.is`)) === "waits", await js("seen.words"));
     await shot(`${size}-waits`);
+    if (small) { // the chat fills a phone: nothing disturbs the words, and the line is there once one goes back
+      await chrome.run("history.back()");
+      await check("the line waits behind the chat, and is there when one goes back", await until(() => reach(".uv-line")) && (await line()) === "new version waits", await line());
+      await later(400);
+    }
     const there = await cam();
     await press(small ? ".uv-line" : "#void-version");
     await anew(page_);
     await ready();
     await until(line);
     await later(600);
-    await check("a press takes it now, and the words are still there, with the cursor where it was", (await js(`(() => { const i = document.getElementById("cs-input"); return [i.value, document.activeElement === i, i.selectionStart]; })()`)).join() === "Could the bench stand under,true,10", await js(`(() => { const i = document.getElementById("cs-input"); return [i.value, document.activeElement?.id, i.selectionStart]; })()`));
+    const typed = await js(`(() => { const i = document.getElementById("cs-input"); return [i.value, ...(${small} ? [] : [document.activeElement === i, i.selectionStart])]; })()`);
+    await check("a press takes it now, and the words are still there, on a large screen with the cursor where it was", typed.join() === (small ? "Could the bench stand under" : "Could the bench stand under,true,10"), typed);
     await check("so is the view", near(await cam(), there), [there, await cam()]);
     await check("the line says what this one brought", (await line()) === "The bench stands in the shade", await line());
+
+    await until(number, (n) => n === `v0.1.${Number(start.split(".")[2]) + 2}`); // a page that is left halfway shows it again from the start
+    await until(() => js(`!document.querySelector(".uv-light") && !document.querySelector(".uv-sign")`));
 
     // ---- Several at once, and somebody who wants no motion ----
     await chrome.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -211,7 +220,6 @@ try {
     await ready();
     await later(600);
     await check("a page loaded once more keeps the line and does not begin again", (await line()) === "Three · and 2 more" && (await js("seen.signs + seen.light")) === 0, await line());
-    if (small) await check("the way back to the card in front is offered, as before", await js(`document.body.classList.contains("off-front")`));
     await until(line, (l) => l === null, 15_000);
     await check("after some seconds the line is gone", (await line()) === null && (await js(`document.getElementById("void-version").dataset.is ?? null`)) === null, await line());
     await check("no script failed", chrome.errors.length === 0, chrome.errors);
