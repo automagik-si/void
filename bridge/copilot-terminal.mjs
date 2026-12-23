@@ -32,9 +32,6 @@ export function hookSettings(logPath, script = HOOK_SCRIPT, bun = process.execPa
   return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ type: "command", command, timeout: 10 }] }]])) };
 }
 
-/** The built-in todo list, for the copilot and its background agents: Claude Code leaves it out on newer models. */
-const TODO_TOOLS = { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1", CLAUDE_CODE_ENABLE_TASKS: "0" };
-
 /** Void's status line keeps the numbers the ship shows. The person's own status line still prints below it. */
 export function statusSettings(statusPath, script = STATUS_SCRIPT, home = process.env.HOME || os.homedir()) {
   let own = null;
@@ -88,7 +85,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   if (program.hooks) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.closeSync(fs.openSync(logPath, "a", 0o600));
-    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, env: { ...TODO_TOOLS, ...cfg.settings?.env }, ...hookSettings(logPath), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...cfg.settings, ...hookSettings(logPath), ...(cfg.statusPath ? statusSettings(cfg.statusPath) : {}) }, null, 2), { mode: 0o600 });
   }
 
   function readLog() {

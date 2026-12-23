@@ -310,8 +310,6 @@ esac
     const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
     assert.equal(settings.autoMemoryEnabled, false);
     assert.ok(settings.hooks.Stop);
-    assert.equal(settings.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, "1", "a card shows the agents' todos");
-    assert.equal(settings.env.CLAUDE_CODE_ENABLE_TASKS, "0", "agents in the background only get TodoWrite");
     assert.equal((await terminal.send("hi", null)).ok, false);
     assert.doesNotMatch(fs.readFileSync(calls, "utf8"), /^run /m, "a program that is gone stays gone");
     const opening = terminal.open({ fresh: true });
