@@ -37,15 +37,21 @@
   const chatEl = document.createElement("div");
   chatEl.id = "cs-sky-chat";
   chatEl.className = "cs-sky-chat";
+  const lineEl = document.createElement("div"); // all that is left of the conversation while the chat is small (web/app/src/fold.tsx)
   const asksEl = document.createElement("div"); // what waits for the person's yes: right above the line they type in
+  asksEl.className = "cs-asks";
+
+  const stateLabel = () => activity.label || (activity.state === "working" ? "Thinking…" : "Turn failed");
 
   function publishChat() {
     window.VoidChatState = session && phase === "connected" ? {
       host: chatEl,
+      line: lineEl,
       asks: asksEl,
       name: session.name || "Copilot",
       messages: session.messages || [],
       streaming: activity?.state === "working" ? String(activity.streaming_text || "").trim() : "",
+      doing: activity?.state === "working" || activity?.state === "error" ? stateLabel() : "",
     } : null;
     document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
     window.dispatchEvent(new Event("void-chat"));
@@ -841,7 +847,7 @@
     const accent = session?.color || "#24D7B2";
     const elapsed = activity?.started_at ? fmtElapsed(Date.now() - activity.started_at) : "0.0s";
     const steps = Array.isArray(activity?.steps) ? activity.steps : [];
-    const label = !working && !errored ? "Details" : activity?.label || (working ? "Thinking…" : "Turn failed");
+    const label = working || errored ? stateLabel() : "Details";
     const tokens = activity?.usage?.total_tokens || 0;
 
     slot.hidden = false;
@@ -943,7 +949,10 @@
   function focusChatBar() {
     if (chatTerm) { chatTerm.focus(); return; }
     const inp = stripEl?.querySelector("#cs-input");
-    if (inp && document.activeElement !== inp) inp.focus();
+    if (!inp || document.activeElement === inp) return;
+    stripEl.dataset.quiet = ""; // nobody pressed it: a small chat stays small
+    inp.focus();
+    delete stripEl.dataset.quiet;
   }
 
   function renderSession(sess) {
@@ -1001,7 +1010,7 @@
       </form>
     `;
 
-    stripEl.prepend(chatEl);
+    stripEl.prepend(chatEl, lineEl);
     stripEl.querySelector("#cs-form").before(asksEl);
 
     const form = stripEl.querySelector("#cs-form");

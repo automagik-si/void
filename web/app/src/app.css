@@ -54,6 +54,19 @@ body.chat-open .cs-sky-chat {
 }
 body.chat-open #inspect-author > span:last-child { display: none; }
 
+/* The small chat (fold.tsx): one line, what waits for a yes, and the line to write in. It grows from its foot. */
+#copilot-strip { justify-content: flex-end; }
+#copilot-strip .cs-line { display: none; }
+body.chat-open:not(.chat-terminal) #copilot-strip.small :is(.cs-sky-chat, .cs-live-slot) { display: none; }
+body.chat-open #copilot-strip.small .cs-line {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 22px 2px; border: 0; background: none; color: var(--space-muted);
+  font: 400 14px/1.4 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer;
+}
+.cs-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-line i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--space-accent); }
+.cs-line:hover, .cs-line[data-more] { color: var(--space-ink); }
+.cs-line:focus-visible { outline: 2px solid var(--space-accent); outline-offset: -3px; border-radius: 22px 22px 8px 8px; }
+
 .vc-chat { display: flex; flex-direction: column; gap: 14px; font-size: var(--chat-text, 15px); line-height: 1.55; }
 .vc-to { display: block; font-size: 12px; font-weight: 600; opacity: .7; }
 .vc-line.human {

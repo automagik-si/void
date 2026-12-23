@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Approvals } from "./approvals";
 import { useAgents } from "./agent-log";
 import type { CrewHost } from "./crew";
+import { OneLine, useFold } from "./fold";
 import { Markdown } from "./markdown";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
@@ -19,7 +20,8 @@ import { assign, type Assigned } from "./places";
 import { thingOf, watchThings } from "./things";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; text: string; to?: { title: string } };
-type ChatState = { host: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string } | null;
+/** `line` is what the small chat shows of it (fold.tsx), `doing` what the copilot is at while it works. */
+type ChatState = { host: HTMLElement; line: HTMLElement; asks: HTMLElement; name: string; messages: Message[]; streaming: string; doing: string } | null;
 type Stored = Card & { by?: { name?: string; color?: string } | null };
 type Placed = Box & { el: HTMLElement; title: string };
 type Field = {
@@ -42,9 +44,13 @@ const subscribe = (changed: () => void) => {
 };
 const actions = { reply: (params: Record<string, unknown>) => reply(String(params.text ?? "")) };
 
-const LAYOUT_KEY = "void.chat.layout.2";
+const LAYOUT_KEY = "void.chat.layout.3", OLD_LAYOUT_KEY = "void.chat.layout.2";
 function savedLayout(): Layout {
-  try { return { ...START.layout, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") }; } catch { return START.layout; }
+  try {
+    const old = JSON.parse(localStorage.getItem(OLD_LAYOUT_KEY) ?? "{}");
+    if (old.chatHeight === 30) delete old.chatHeight; // it was the standard, and saved without anybody choosing it
+    return { ...START.layout, ...old, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") };
+  } catch { return START.layout; }
 }
 
 async function send(action: string, body: object) {
@@ -292,13 +298,16 @@ function App() {
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* private window */ }
   }, [layout.chatWidth, layout.textSize, layout.chatHeight]);
 
+  const answer = messages.findLast((m) => m.from === "copilot");
+  const { more, inside } = useFold(chat?.host.parentElement ?? null, answer?.id ?? "");
+
   if (!chat) return null;
   return (
     <>
       <Canvas {...canvas} />
       <Fleet cards={canvas.cards} />
       {createPortal(
-        <div ref={body} className="vc vc-chat">
+        <div ref={body} className="vc vc-chat" {...inside}>
           {first > 0 && (
             <button type="button" className="vc-earlier" aria-expanded={all} onClick={() => setOpenedAt(all ? null : now)}>{all ? "Only the last" : "Earlier"}</button>
           )}
@@ -307,6 +316,7 @@ function App() {
         </div>,
         chat.host,
       )}
+      <OneLine place={chat.line} doing={chat.doing} text={answer?.text ?? ""} more={more} />
       <Approvals place={chat.asks} />
     </>
   );
