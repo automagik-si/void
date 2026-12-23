@@ -162,7 +162,7 @@ const spaceManager = createSpaceManager({
 const purposeManager = createPurposeManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
-  onEvent: (evt) => broadcastMatrixEvent(evt),
+  onEvent: (evt, others) => broadcastMatrixEvent(evt, others),
   spot: (w, h, near) => canvas.spot(w, h, near),
   onNews: (text) => copilotManager.tell("purposes", text),
 });
@@ -2024,7 +2024,7 @@ if (process.argv.includes("--stdio")) {
       if (pluginResp) return pluginResp;
       const crewResp = await crew.handleHttp(req, url, { human, corsHeaders });
       if (crewResp) return crewResp;
-      const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders });
+      const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders, human });
       if (purposeResp) return purposeResp;
       if (url.pathname.startsWith("/api/canvas")) await things.load(); // which cards are private
       const canvasResp = await canvas.handleHttp(req, url, { corsHeaders, human });

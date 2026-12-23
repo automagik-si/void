@@ -575,7 +575,8 @@ esac
     const m = await started({}, { goal: "g", model: "claude-sonnet-5-6" });
     assert.deepEqual([m.one().agent.model_name, m.term.s.model], ["Sonnet 5.6", "claude-sonnet-5-6"]);
     for (const model of ["", "--yolo", "a b", 7, ["x"], "a\nb"]) assert.equal((await m.api("/api/purposes", { goal: "g", model })).error, "bad_model");
-    const t = await started({}, { goal: "g", ttl_min: 30, agent: "codex" });
+    const news = [];
+    const t = await started({ onEvent: (...e) => news.push(e) }, { goal: "g", ttl_min: 30, agent: "codex" });
     assert.deepEqual(t.one().agent, { id: "codex", name: "Codex", color: "#FF8754" }); // the card shows this name
     assert.equal(t.term.s.agent, "codex");
     const log = (type, payload) => {
@@ -588,6 +589,16 @@ esac
     said("UserMessage", "Your goal: g");
     log("response_item", { type: "custom_tool_call", call_id: "c", name: "exec", input: 'await tools.exec_command({cmd:"bun test"})' });
     assert.equal(t.one().doing, "Running bun test");
+    // What it used is the owner's alone, in the answer and in the news.
+    log("event_msg", { type: "token_count", info: { total_token_usage: { input_tokens: 9, cached_input_tokens: 4, output_tokens: 2 } } });
+    const seenBy = async (role) => {
+      const url = new URL("http://void/api/purposes");
+      return (await (await t.m.handleHttp(new Request(url), url, { human: role && { role } })).json()).purposes[0].work.tokens;
+    };
+    assert.deepEqual([await seenBy("owner"), await seenBy("member"), await seenBy(null)], [{ written: 2, read: 5, reused: 4 }, undefined, undefined]);
+    await new Promise((r) => setTimeout(r, 700)); // the news goes out on a beat
+    const [mine, others] = news.at(-1);
+    assert.deepEqual([mine.purposes[0].work.tokens?.written, others.purposes[0].work.tokens], [2, undefined]);
     log("event_msg", { type: "turn_aborted" });
     assert.equal(t.one().status, "working", "Esc in its terminal is not the end");
     log("event_msg", { type: "task_complete", last_agent_message: "QUESTION: red or blue?" });

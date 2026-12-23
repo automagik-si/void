@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { GAP_CAP_MS } from "./estimate.mjs";
+import PRICES from "./prices.json" with { type: "json" };
 
 const RECENT = 8; // ended agents still listed
 const DAY = 86_400_000;
@@ -101,7 +102,31 @@ export function previewOf(text, ownPorts = []) {
   return found;
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map() });
+/** What one reply used, and what that costs at the API's list price: null when the price is not known. */
+function countOf({ model, usage: u }) {
+  const written = u.output_tokens || 0, fresh = u.input_tokens || 0, stored = u.cache_creation_input_tokens || 0, reused = u.cache_read_input_tokens || 0;
+  const short = u.cache_creation?.ephemeral_5m_input_tokens || 0, long = u.cache_creation?.ephemeral_1h_input_tokens || 0;
+  let price = PRICES.models[String(model).replace(/-\d{8}$/, "")];
+  if (Array.isArray(price?.[0])) price = price.find(([upTo]) => upTo === null || fresh + stored + reused <= upTo).slice(1);
+  // A faster mode has prices of its own, and a write whose lifetime is not said has two.
+  const known = price && (u.speed ?? "standard") === "standard" && short + long === stored;
+  const cost = known ? (fresh * price[0] + short * price[1] + long * price[2] + reused * price[3] + written * price[4]) / 1e6 * (u.inference_geo === "us" ? 1.1 : 1) : null;
+  return { written, read: fresh + stored, reused, cost };
+}
+
+/** Of all its replies: what they read and wrote, and what that would cost. */
+function spentBy(replies) {
+  if (!replies.size) return { tokens: null, cost_usd: null };
+  const tokens = { written: 0, read: 0, reused: 0 };
+  let cost = 0;
+  for (const one of replies.values()) {
+    for (const k in tokens) tokens[k] += one[k];
+    cost = cost === null || one.cost === null ? null : cost + one.cost;
+  }
+  return { tokens, cost_usd: cost === null ? null : Math.round(cost * 1e4) / 1e4 };
+}
+
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, heard: [], end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -173,7 +198,11 @@ function take(a, record, ownPorts) {
     }
     return;
   }
-  if (message.model && message.model !== "<synthetic>") a.model = message.model;
+  if (message.model && message.model !== "<synthetic>") {
+    a.model = message.model;
+    // One reply is written once per block, each time with its count so far.
+    if (message.id && message.usage) a.replies.set(message.id, countOf(message));
+  }
   for (const b of blocks) {
     if (b.type === "text" && b.text?.trim()) {
       a.words = b.text;
@@ -300,6 +329,7 @@ export function createCrew({
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
       doing: end ? "" : a.doing, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
+      step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
       preview_url: a.preview_url, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], talk: talkOf(a.heard, wrote(id)), estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {

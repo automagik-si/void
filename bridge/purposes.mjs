@@ -179,6 +179,9 @@ export function createPurposeManager({
     fs.renameSync(`${file}.tmp`, file);
   }
 
+  // What a purpose used is the owner's alone.
+  const forGuest = ({ work: { tokens, ...work }, ...p }) => ({ ...p, work });
+
   function flush() {
     clearTimeout(eventTimer);
     eventTimer = null;
@@ -189,7 +192,8 @@ export function createPurposeManager({
     }
     save();
     lastEvent = Date.now(); // after the save: a slow disk must not bring the next event closer
-    onEvent({ type: "purposes", purposes: list(), max });
+    const purposes = list();
+    onEvent({ type: "purposes", purposes, max }, { type: "purposes", purposes: purposes.map(forGuest), max });
   }
 
   const previewPath = (p) => path.join(workDir, `${p.id}.preview.jsonl`);
@@ -672,7 +676,7 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       return act(action, args, "copilot");
     },
     /** The /api/purposes routes. The caller has already checked the login. */
-    async handleHttp(req, url, { corsHeaders = {} } = {}) {
+    async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
       const route = /^\/api\/purposes(?:\/(plan|launch|answer|stop|move|dismiss|preview))?$/.exec(url.pathname);
       if (!route) return null;
       let action = route[1];
@@ -681,6 +685,10 @@ ${words.length > 2000 ? `${words.slice(0, 2000)}…` : words}`);
       if (!action) return null;
       const body = req.method === "GET" ? { id: url.searchParams.get("id") } : await req.json().catch(() => null);
       const { status = 200, ...out } = await act(action, body || {}, "human");
+      if (human?.role !== "owner") {
+        if (out.purposes) out.purposes = out.purposes.map(forGuest);
+        if (out.purpose) out.purpose = forGuest(out.purpose);
+      }
       return Response.json(out, { status, headers: corsHeaders });
     },
     /** Resolves once every start and cleanup under way has finished. */

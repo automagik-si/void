@@ -36,6 +36,7 @@ export const workView = (w) => ({
   steps: w.steps, pace: w.pace, at: w.at, file: w.file, preview: w.preview,
   files: w.files.slice(-SENT_FILES).map(({ path: file, added, removed }) => ({ path: file, added, removed })),
   file_count: w.files.length,
+  ...(w.tokens && { tokens: w.tokens }), // only Codex's records say it
 });
 
 /** Waiting for a person says nothing about the agent's pace. */
@@ -135,6 +136,16 @@ function readCodexWork(w, rec, { roots, now, preview }) {
     return at;
   };
   for (const act of codexReaders.get(w)(rec)) {
+    if (act.kind === "tokens") {
+      w.tokens = act.tokens;
+      out.changed = true;
+      continue;
+    }
+    if (act.kind === "plan") {
+      const steps = act.steps.slice(0, MAX_STEPS).map((s) => ({ title: clip(s.title, 120), state: s.state }));
+      if (!w.plan) out.changed = setSteps(w, steps, now) || out.changed; // the file it was asked to keep goes first
+      continue;
+    }
     const to = go(act.changes);
     if (act.kind === "call") {
       if (to) out.as = { name: "Edit", params: { file_path: to } };

@@ -132,3 +132,18 @@ const OK = "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the 
 }
 
 console.log("codex-records.test.mjs: all passed");
+
+// Its plan and its tokens, as its records say them
+{
+  const c = codex();
+  c.log("response_item", { type: "function_call", call_id: "p1", name: "update_plan", arguments: JSON.stringify({ plan: [{ step: "Read", status: "completed" }, { step: "Change", status: "in_progress" }, { step: "Check", status: "pending" }] }) });
+  assert.deepEqual(c.w.steps, [{ title: "Read", state: "done" }, { title: "Change", state: "active" }, { title: "Check", state: "todo" }]);
+  assert.ok(!("tokens" in workView(c.w)), "nothing is said, nothing is claimed");
+  c.log("event_msg", { type: "token_count", info: null });
+  c.log("event_msg", { type: "token_count", info: { total_token_usage: { input_tokens: 900, cached_input_tokens: 600, output_tokens: 50 } } });
+  assert.deepEqual(workView(c.w).tokens, { written: 50, read: 300, reused: 600 });
+  // The list in its own file goes first.
+  c.patched({ [STEPS_FILE]: { type: "add", content: "- [>] Mine\n" } });
+  c.log("response_item", { type: "function_call", call_id: "p2", name: "update_plan", arguments: JSON.stringify({ plan: [{ step: "Other", status: "pending" }] }) });
+  assert.deepEqual(c.w.steps.map((s) => s.title), ["Mine"]);
+}

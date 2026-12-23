@@ -43,7 +43,7 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null, files: [], tests: [],
+    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], step: "Draw it", tokens: null, cost_usd: null, preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, talk: [], estimate: "about a minute", report: null, files: [], tests: [],
     recent: [["say", 1, "Starting.", 1], ["other", 2, "Uses TaskCreate", 2], ["other", 3, "Uses TaskUpdate", 4], ["check", 4, "Run the tests", 5]].map(([kind, n, what, s]) => ({ n, at: stamp(s), kind, what })),
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
@@ -236,6 +236,40 @@ try {
   assert.deepEqual([a.recent.length, a.files.length, a.tests.length, a.files.at(-1).name], [12, 12, 8, "f19.ts"]);
   assert.ok(a.recent.every((r, i) => !i || r.n > a.recent[i - 1].n) && a.recent.every((r) => r.what.length <= 90));
   assert.ok(!JSON.stringify(a).includes("/made/up"), "no folder reaches the list");
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- What it used, and what that would cost ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-cost-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-c.meta.json"), JSON.stringify({ description: "Cost" }));
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  const agent = async () => (await its.list())[0];
+  const usage = (input, five, hour, read, output, more = {}) => ({
+    input_tokens: input, cache_creation_input_tokens: five + hour, cache_read_input_tokens: read, output_tokens: output,
+    cache_creation: { ephemeral_5m_input_tokens: five, ephemeral_1h_input_tokens: hour }, speed: "standard", inference_geo: "global", ...more,
+  });
+  let s = 0;
+  const reply = (id, model, u) => fs.appendFileSync(path.join(sub, "agent-c.jsonl"), `${JSON.stringify(says(++s, [{ type: "text", text: "so" }], { id, model, usage: u }))}\n`);
+  reply("m1", "claude-opus-5-6", usage(1_000_000, 0, 0, 0, 1));
+  reply("m1", "claude-opus-5-6", usage(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000)); // the same reply, further on
+  let a = await agent();
+  assert.deepEqual([a.tokens, a.cost_usd], [{ written: 1_000_000, read: 3_000_000, reused: 1_000_000 }, 4 + 5 + 8 + 0.2 + 20], "one reply counts once, with its last count");
+  reply("m2", "claude-sonnet-5-6", usage(0, 0, 0, 0, 1_000_000)); // it can change model
+  assert.equal((await agent()).cost_usd, 37.2 + 10);
+  reply("m3", "claude-haiku-5-5-20261001", usage(50_000, 0, 0, 50_000, 1_000_000));
+  assert.equal((await agent()).cost_usd, 47.7055, "a small prompt has the small price");
+  reply("m4", "claude-haiku-5-5", usage(50_000, 0, 0, 50_001, 0));
+  assert.equal((await agent()).cost_usd, 47.733, "one token more, the other price");
+  reply("m5", "claude-made-up-9", usage(10, 0, 0, 0, 10));
+  a = await agent();
+  assert.deepEqual([a.cost_usd, a.tokens.written], [null, 3_000_010], "a model without a price: no guess, but its tokens");
+  fs.writeFileSync(path.join(sub, "agent-c.jsonl"), "");
+  reply("f", "claude-opus-5-6", usage(10, 0, 0, 0, 10, { speed: "fast" }));
+  assert.equal((await agent()).cost_usd, null, "another speed has another price");
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
 }

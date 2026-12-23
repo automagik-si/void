@@ -1,5 +1,5 @@
 /**
- * What Codex's session records (rollout-*.jsonl) say about the files it changes.
+ * What Codex's session records (rollout-*.jsonl) say about the files it changes, its plan and its tokens.
  *
  * What a patch did to each file comes in a record of its own (`patch_apply_end`, or `item_completed` with a FileChange),
  * also when a script (`exec`) made the patch. That one is believed. Only a session that has none is read by the text of
@@ -94,6 +94,8 @@ const said = (out) => (Array.isArray(out) ? out.map((c) => c?.text || "").join("
  * `read(rec)` gives what a record says, in order:
  *   { kind: "call", changes }     a tool starts. `changes`: what it is about to change, as far as that is known
  *   { kind: "changes", changes }  these files were changed
+ *   { kind: "plan", steps }       its own list, as it now is
+ *   { kind: "tokens", tokens }    what the whole session used so far
  */
 export function createCodexRecords() {
   const calls = new Map(); // call_id -> its changes, until its output says how it went
@@ -124,14 +126,22 @@ export function createCodexRecords() {
     return all.length ? [{ kind: "changes", changes: all }] : [];
   }
 
+  const PLAN = { completed: "done", in_progress: "active", pending: "todo" };
+  const planned = (plan) => ({ kind: "plan", steps: (Array.isArray(plan) ? plan : []).map((s) => ({ title: s?.step, state: PLAN[s?.status] || "todo" })) });
+
   return function read(rec) {
     const p = rec.payload || {};
     if (rec.type === "event_msg") {
+      const used = p.type === "token_count" && p.info?.total_token_usage;
+      if (used) return [{ kind: "tokens", tokens: { written: used.output_tokens || 0, read: (used.input_tokens || 0) - (used.cached_input_tokens || 0), reused: used.cached_input_tokens || 0 } }];
       const it = p.type === "patch_apply_end" ? p : p.type === "item_completed" && p.item?.type === "FileChange" ? p.item : null;
       return it ? patched(it.call_id || it.id, it.changes, it.success !== false && !["failed", "declined"].includes(it.status)) : [];
     }
     if (rec.type !== "response_item") return [];
-    if (p.type === "function_call") return begin(p.call_id, p.name, parse(p.arguments).input);
+    if (p.type === "function_call") {
+      const args = parse(p.arguments);
+      return p.name === "update_plan" ? [planned(args.plan)] : begin(p.call_id, p.name, args.input);
+    }
     if (p.type === "custom_tool_call") return begin(p.call_id, p.name, p.input);
     if (p.type === "function_call_output" || p.type === "custom_tool_call_output") return finish(p.call_id, p.output);
     return [];
