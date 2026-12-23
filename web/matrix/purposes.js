@@ -277,7 +277,7 @@
   });
 
   // ---- Cards ----
-  function build(p) {
+  function buildCard(p) {
     const card = el("article", "pu");
     card.dataset.id = p.id;
     const parts = {
@@ -326,7 +326,7 @@
   function upsert(p) {
     let it = items.get(p.id);
     const was = it?.p.status;
-    if (!it) items.set(p.id, (it = build(p)));
+    if (!it) items.set(p.id, (it = buildCard(p)));
     if (was && was !== p.status) {
       it.confirm = "";
       it.parts.note.textContent = "";

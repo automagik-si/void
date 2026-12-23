@@ -58,3 +58,14 @@ test("arrows stay finite and near where they are sent, whatever the frame length
     assert.ok(Math.hypot(a.x-before.x,a.y-before.y)<600);
   }
 });
+
+// In one scope the second function of a name silently replaces the first: `build` twice once emptied the whole
+// canvas as soon as a purpose existed.
+test("no function of the canvas is declared twice",()=>{
+  for (const file of ["purposes.js","cockpit.js","dock.js"]) {
+    const code = readFileSync(new URL(`../${file}`,import.meta.url),"utf8");
+    const names = [...code.matchAll(/^ {2}(?:async )?function (\w+)/gm)].map((m)=>m[1]);
+    assert.ok(names.length>0,file);
+    assert.deepEqual(names.filter((n,i)=>names.indexOf(n)!==i),[],file);
+  }
+});
