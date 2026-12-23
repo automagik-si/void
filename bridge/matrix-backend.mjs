@@ -1070,13 +1070,17 @@ export function subscribeMatrixEventsForTests(fn) {
   return () => matrixEventListeners.delete(fn);
 }
 
-export function broadcastMatrixEvent(evt) {
+/** `others` is what pages of people who are not the owner get instead of `evt`; null: nothing. */
+export function broadcastMatrixEvent(evt, others = evt) {
   for (const fn of matrixEventListeners) {
     try { fn(evt); } catch {}
   }
   const payload = `data: ${JSON.stringify(evt)}\n\n`;
+  const rest = others === evt ? payload : others && `data: ${JSON.stringify(others)}\n\n`;
   for (const send of matrixSseClients) {
-    try { send(payload); } catch { matrixSseClients.delete(send); }
+    const mine = send.owner ? payload : rest;
+    if (!mine) continue;
+    try { send(mine); } catch { matrixSseClients.delete(send); }
   }
 }
 
@@ -1133,6 +1137,7 @@ export function createMatrixSseResponse(req, human = null) {
     start(controller) {
       const enc = new TextEncoder();
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
+      sendFn.owner = human?.role === "owner";
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);
         matrixSseClients.delete(sendFn);
@@ -1225,6 +1230,25 @@ export function runningHcTerminals(data) {
   // Several can be called "bash": then the folder each is in tells them apart.
   const many = (label) => out.filter((t) => t.label === label).length > 1;
   return out.map(({ id, label, folder }) => ({ id, label: folder && many(label) ? `${label} · ${folder}` : label }));
+}
+
+/** For Void's own reading, never for a page: each running terminal's address, name, place and whether it is at work. */
+export function hcTerminalStates(data) {
+  const rows = data?.terminals ?? data;
+  return (Array.isArray(rows) ? rows : []).filter((t) => !t?.state || t.state === "live").map((t) => {
+    const id = String(t?.address || t?.id || "");
+    const title = [t?.name, t?.labels?.purpose, t?.label, t?.where].find((v) => typeof v === "string" && v.trim()) || id;
+    return { id, title, state: t?.status === "working" || t?.status === "done" ? t.status : "idle", where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
+  }).filter((t) => t.id);
+}
+
+/** As readRunningHcTerminals, with those states. */
+export function readHcTerminalStates() {
+  return new Promise((resolve) => {
+    execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      try { resolve(err ? null : hcTerminalStates(JSON.parse(stdout))); } catch { resolve(null); }
+    });
+  });
 }
 
 /** The same, asked of `hc` now. Null when `hc` does not answer, which is not the same as nothing running. */

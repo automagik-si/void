@@ -29,7 +29,7 @@ function wordsOf(spec, max = 280) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString() }) {
+export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], author = () => null, now = () => new Date().toISOString(), hidden = () => false }) {
   const file = path.join(stateDir, "canvas.json");
   const removedFile = path.join(stateDir, "canvas-removed.jsonl");
   let state = { cards: [], current: null };
@@ -45,6 +45,19 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   const places = new Map(); // card id -> where a page already draws it while its reply is being written
   const find = (id) => state.cards.find((c) => c.id === id);
   const titled = (c) => ({ ...c, title: c.title || titleOf(c.id, c.spec) });
+  /** A card that shows a thing only the owner may know of (`hidden` says which): nobody else gets it or touches it. */
+  const secret = (c) => Object.values(c?.spec.elements ?? {}).some((e) => e?.type === "Thing" && hidden(e.props?.id));
+  /** Events go out twice: as they are, and without a word of those cards. `gone` are the cards taken away. */
+  const emit = (evt, gone = []) => {
+    const theirs = new Set([...gone, ...state.cards].filter(secret).map((c) => c.id));
+    onEvent(evt, {
+      ...evt,
+      changed: evt.changed.filter((c) => !theirs.has(c.id)),
+      removed: evt.removed.filter((id) => !theirs.has(id)),
+      look: theirs.has(evt.look?.card) ? null : evt.look,
+      ...(evt.towed && { towed: evt.towed.filter((id) => !theirs.has(id)) }),
+    });
+  };
 
   function save() {
     fs.mkdirSync(stateDir, { recursive: true });
@@ -85,7 +98,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     const towed = changed.filter((c) => { const old = before.get(c.id); return old && (old.x !== c.x || old.y !== c.y); }).map((c) => c.id);
     const look = next.look && (!next.look.card || find(next.look.card)) ? next.look : null;
     if (changed.length || removed.length || look) {
-      onEvent({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look, towed });
+      emit({ type: "canvas", changed: changed.map(titled), removed: removed.map((c) => c.id), look, towed }, removed);
     }
     return { changed: changed.map((c) => c.id), removed: removed.map((c) => c.id) };
   }
@@ -108,7 +121,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     if (!card) return fail(404, "not_found", "There is no such card on the canvas.");
     Object.assign(card, patch);
     save();
-    onEvent({ type: "canvas", changed: [titled(card)], removed: [], look: null, towed: towed ? [id] : [] });
+    emit({ type: "canvas", changed: [titled(card)], removed: [], look: null, towed: towed ? [id] : [] });
     return { ok: true, card: titled(card) };
   }
 
@@ -180,7 +193,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     keepRemoved([card]);
     state = { cards: state.cards.filter((c) => c !== card), current: state.current === id ? null : state.current };
     save();
-    onEvent({ type: "canvas", changed: [], removed: [id], look: null });
+    emit({ type: "canvas", changed: [], removed: [id], look: null }, [card]);
     return { ok: true, removed: id };
   }
 
@@ -188,7 +201,7 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   function show({ id, x, y } = {}) {
     const look = id ? { card: String(id) } : { x: Math.round(x), y: Math.round(y) };
     if (id ? !find(id) : ![x, y].every(isPlace)) return fail(404, "not_found", "Give the id of a card on the canvas, or x and y.");
-    onEvent({ type: "canvas", changed: [], removed: [], look });
+    emit({ type: "canvas", changed: [], removed: [], look });
     return { ok: true, look };
   }
 
@@ -215,11 +228,23 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
   }
 
   const summary = (c) => ({ id: c.id, title: titled(c).title, x: c.x, y: c.y, w: c.w, h: c.h, by: c.by, updated_at: c.updated_at, words: wordsOf(c.spec), ...(view ? { in_view: covers(c, view) } : {}) });
+  const NONE = () => fail(404, "not_found", "There is no such card on the canvas.");
+  /** Whether what somebody else asks for reaches a card that is not theirs. */
+  function reaches(op, p) {
+    const taken = (id) => secret(find(id));
+    if (op !== "canvas_draw") return taken(p.id) || taken(p.beside);
+    if (!Array.isArray(p.patches)) return false;
+    let at = state.current;
+    return p.patches.some((line) => {
+      if (line?.path === "/card") at = line.value;
+      return taken(at) || (typeof line?.path === "string" && line.path.startsWith("/cards/") && taken(line.path.slice(7)));
+    });
+  }
   const OPS = {
-    canvas: (p) => {
-      if (!p.id) return { ok: true, view, cards: state.cards.map(summary) };
+    canvas: (p, trusted) => {
+      if (!p.id) return { ok: true, view, cards: state.cards.filter((c) => trusted || !secret(c)).map(summary) };
       const card = find(p.id);
-      return card ? { ok: true, card: titled(card) } : fail(404, "not_found", "There is no such card on the canvas.");
+      return card ? { ok: true, card: titled(card) } : NONE();
     },
     canvas_draw: draw,
     canvas_show: show,
@@ -233,26 +258,28 @@ export function createCanvas({ stateDir, onEvent = () => {}, avoid = () => [], a
     stand,
     unstand,
     showing: (thing) => placed(cardOf(thing)),
+    hasSecret: () => state.cards.some(secret),
     /** A free spot for something of this size, near a card when one is named, else where the person looks. The answer is its top left corner. */
     spot(w, h, near = null) {
       const taken = [...avoid(), ...state.cards];
       const by = near && find(near);
       return freeSpot(taken, w, h, by || view);
     },
-    /** The canvas_* operations of void_view. Null when it is not one of them. */
-    tool: (op, params) => (Object.hasOwn(OPS, op) ? OPS[op](params || {}) : null),
+    /** The canvas_* operations of void_view. `trusted` is the owner's copilot. Null when it is not one of them. */
+    tool: (op, params, trusted = true) => (!Object.hasOwn(OPS, op) ? null : !trusted && reaches(op, params || {}) ? NONE() : OPS[op](params || {}, trusted)),
     /** The /api/canvas routes. The caller has already checked the login. */
-    async handleHttp(req, url, { corsHeaders = {} } = {}) {
+    async handleHttp(req, url, { corsHeaders = {}, human = null } = {}) {
+      const owner = human?.role === "owner";
       const action = /^\/api\/canvas(?:\/(move|measure|remove|view|place))?$/.exec(url.pathname);
       if (!action) return null;
       let out;
       if (!action[1]) {
         if (req.method !== "GET") return null;
-        out = { ok: true, cards: state.cards.map(titled) };
+        out = { ok: true, cards: state.cards.filter((c) => owner || !secret(c)).map(titled) };
       } else {
         if (req.method !== "POST") return null;
         const body = (await req.json().catch(() => null)) || {};
-        out = { move: (b) => move(b), measure, remove, view: look, place: choose }[action[1]](body);
+        out = !owner && secret(find(body.id)) ? NONE() : { move: (b) => move(b), measure, remove, view: look, place: choose }[action[1]](body);
       }
       const { status = 200, ...rest } = out;
       return Response.json(rest, { status, headers: corsHeaders });

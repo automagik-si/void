@@ -31,7 +31,7 @@ type Field = {
   show(look: Look): boolean;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: { openTab(id: string): void }; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);

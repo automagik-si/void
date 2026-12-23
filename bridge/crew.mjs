@@ -16,6 +16,8 @@ const AGAIN = 1000; // never read more often
 const TICK = 10_000; // another session, a new folder, an agent going quiet: nothing on disk says these
 const MAX_REPORT = 8000;
 
+// A command that runs tests or checks, where a command starts: reading a test file is not one.
+const CHECK = /(?:^|[;&|(\n]|\b(?:bunx|npx|timeout \d+)\b|\b[A-Z_]+=\S*)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:test|typecheck)\b|(?:bun|node)(?: run| test)? +[^;&|\n]*?(?:\.test\.[cm]?[jt]sx?|checks\/\S+\.mjs)|cargo (?:test|clippy|check)\b|tsc\b|pytest\b|go test\b|(?:(?:ba)?sh )?\S*(?:chk|pii-check)\.sh\b)/;
 const clip = (s, n) => {
   const clean = String(s ?? "").replace(/\s+/g, " ").trim();
   return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean;
@@ -34,7 +36,7 @@ export function previewOf(text, ownPorts = []) {
   return found;
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, end: null, reopened: false });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, model: null, doing: "", tool_calls: 0, steps: [], words: "", report: null, preview_url: null, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -50,6 +52,11 @@ function take(a, record, ownPorts) {
   if (type === "user") {
     for (const b of blocks) {
       if (b.type === "tool_result") {
+        if (a.checking.delete(b.tool_use_id)) {
+          a.checks.run++;
+          a.checks.last_failed = Boolean(b.is_error);
+          if (b.is_error) a.checks.failed++;
+        }
         const step = a.steps.find((s) => s.use === b.tool_use_id);
         const id = step && /#(\d+)/.exec(JSON.stringify(b.content ?? ""))?.[1];
         if (id) step.id = id;
@@ -78,6 +85,7 @@ function take(a, record, ownPorts) {
       if (a.end) goOn();
       a.tool_calls++;
       a.doing = clip(input.description || formatToolLabel(b.name, input).label, 80);
+      if (b.name === "Bash" && !input.run_in_background && CHECK.test(String(input.command ?? ""))) a.checking.add(b.id);
       if (b.name === "TodoWrite" && Array.isArray(input.todos)) a.steps = input.todos.map((t) => ({ title: clip(t.content, 120), state: STATES[t.status] || "todo" }));
       else if (b.name === "TaskCreate") a.steps.push({ use: b.id, id: null, title: clip(input.subject, 120), state: "todo" });
       else if (b.name === "TaskUpdate") {
@@ -157,7 +165,7 @@ export function createCrew({
       id, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at,
       doing: end ? "" : a.doing, tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
-      preview_url: a.preview_url, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
+      preview_url: a.preview_url, checks: { ...a.checks }, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
     if (!end && estimates) {
       try { one.estimate = estimates.guess({ type: one.type, started_at, last_at, active_ms: a.active }) ?? null; } catch {}
@@ -207,14 +215,20 @@ export function createCrew({
     pending.unref?.();
   }
 
+  /** Reads again when something is written, and now and then. */
+  function watch() {
+    if (!tick) { tick = setInterval(poke, TICK); tick.unref?.(); }
+  }
+
   return {
     list,
+    watch,
     /** GET /api/crew, for the owner only. Watching starts when somebody first looks. */
     async handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
       if (url.pathname !== "/api/crew" || req.method !== "GET") return null;
       const headers = { ...corsHeaders, "Cache-Control": "no-store" };
       if (human?.role !== "owner") return Response.json({ ok: false, error: "owner_only", message: "Only the owner of this Void sees the crew." }, { status: 403, headers });
-      if (!tick) { tick = setInterval(poke, TICK); tick.unref?.(); }
+      watch();
       return Response.json({ ok: true, agents: await list() }, { headers });
     },
     close() {

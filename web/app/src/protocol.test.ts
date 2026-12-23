@@ -53,7 +53,7 @@ test("cards never cover each other or what else is there, and a chosen place is 
   boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) =>
     expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true)));
   const chosen = applyPatches(screen, [...readReply(card("mine")).patches, { op: "add", path: "/place", value: { x: 1000, y: -400, w: 9999 } }]);
-  expect(chosen.cards.at(-1)).toMatchObject({ x: 1000, y: -400, w: 1200 });
+  expect(chosen.cards.at(-1)).toMatchObject({ x: 1000, y: -400, w: 1800 });
   // A wider card that already has its place stays there.
   const wider = applyPatches(chosen, [{ op: "add", path: "/card", value: "c0" }, { op: "add", path: "/place", value: { w: 900 } }]);
   expect(wider.cards[0]).toMatchObject({ x: screen.cards[0]!.x, y: screen.cards[0]!.y, w: 900 });

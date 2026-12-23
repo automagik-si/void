@@ -31,7 +31,7 @@ export const START: Screen = {
   look: null,
   layout: Object.fromEntries(Object.entries(LAYOUT_LIMITS).map(([k, l]) => [k, l.start])) as Layout,
 };
-export const CARD_WIDTH = { min: 260, max: 1200, start: 560 };
+export const CARD_WIDTH = { min: 260, max: 1800, start: 560 };
 export const FAR_AWAY = 100_000;
 const GUESS_H = 420;
 const GAP = 40;

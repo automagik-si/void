@@ -43,7 +43,7 @@ try {
   let [a] = await crew.list();
   assert.deepEqual({ ...a, estimate: a.estimate.words }, {
     id: "aaa", title: "Build aaa", type: "builder", model: "made-up-model", state: "working", started_at: stamp(0), ended_at: null, last_at: stamp(5),
-    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", estimate: "about a minute", report: null,
+    doing: "Run the tests", tool_calls: 3, steps: [{ title: "Draw it", state: "active" }], preview_url: "http://127.0.0.1:5173/x", checks: { run: 0, failed: 0, last_failed: false }, estimate: "about a minute", report: null,
   });
   assert.deepEqual(asked.at(-1), { type: "builder", started_at: stamp(0), last_at: stamp(5), active_ms: Date.parse(stamp(5)) - Date.parse(stamp(0)) });
   assert.deepEqual(events, [{ type: "crew" }], "the event carries no words");
@@ -106,4 +106,35 @@ try {
 } finally {
   crew.close();
   fs.rmSync(home, { recursive: true, force: true });
+}
+
+// ---- Checks: a command that runs tests counts once its answer is there. Reading a test file does not. ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-checks-"));
+  const sub = path.join(at, "projects", "-made-up", "s1", "subagents");
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, "agent-c.meta.json"), JSON.stringify({ description: "Check it" }));
+  const add = (rec) => fs.appendFileSync(path.join(sub, "agent-c.jsonl"), `${JSON.stringify(rec)}\n`);
+  const bash = (id, command) => add(says(1, [use("Bash", { command }, id)]));
+  const answered = (id, is_error) => add(hears(2, [{ type: "tool_result", tool_use_id: id, content: "", ...(is_error && { is_error }) }]));
+  const its = createCrew({ session: () => "s1", claudeDir: at });
+  const checks = async () => (await its.list())[0].checks;
+  bash("a", "bun test");
+  assert.deepEqual(await checks(), { run: 0, failed: 0, last_failed: false }, "still running");
+  answered("a", true);
+  assert.deepEqual(await checks(), { run: 1, failed: 1, last_failed: true });
+  bash("b", "cd web/app && bun test && bunx tsc -p .");
+  answered("b");
+  assert.deepEqual(await checks(), { run: 2, failed: 1, last_failed: false });
+  for (const [i, command] of ["cargo clippy", "TMPDIR=/x bun bridge/crew.test.mjs", "timeout 60 npm test", "bash /made/up/chk.sh .", "bun checks/faces.mjs"].entries()) {
+    bash(`y${i}`, command);
+    answered(`y${i}`);
+  }
+  for (const [i, command] of ["cat bridge/crew.test.mjs", "grep -n tsc package.json", "ls checks", "git commit -m 'bun test passes'"].entries()) {
+    bash(`n${i}`, command);
+    answered(`n${i}`, true);
+  }
+  assert.deepEqual(await checks(), { run: 7, failed: 1, last_failed: false });
+  its.close();
+  fs.rmSync(at, { recursive: true, force: true });
 }

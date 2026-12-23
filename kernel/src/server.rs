@@ -47,6 +47,9 @@ pub struct OntologyType {
     /// The module that draws things of this kind. The kernel keeps it and never looks inside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<String>,
+    /// What is of this kind is for the owner alone. The bridge keeps it from everybody else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -930,6 +933,15 @@ fn route(
                     return;
                 }
             };
+            // Left out, it stays as it was: a new face or label never opens a private kind.
+            let private = match body_json.get("private") {
+                None => st.ontology.get(&kind).is_some_and(|o| o.private),
+                Some(serde_json::Value::Bool(private)) => *private,
+                Some(_) => {
+                    refuse_violation(stream, "ontology_violation", &Violation { path: "private".into(), reason: "must be true or false".into() });
+                    return;
+                }
+            };
             let next_ver = st.ontology.get(&kind).map(|o| o.version + 1).unwrap_or(1);
             let entry = OntologyType {
                 kind: kind.clone(),
@@ -943,6 +955,7 @@ fn route(
                 registered_by: registered_by.clone(),
                 version: next_ver,
                 face,
+                private,
             };
             st.ontology.insert(kind.clone(), entry.clone());
             st.record(&registered_by, "ontology.defined", None, serde_json::json!({ "type": entry }));
@@ -1280,6 +1293,25 @@ mod tests {
             assert_eq!(status, 200);
             self
         }
+    }
+
+    #[test]
+    fn a_private_kind_stays_private_until_somebody_says_otherwise() {
+        let dir = temp_dir("private");
+        let mut w = World::open(practice(Some(dir.clone())));
+        let define = |w: &mut World, extra: serde_json::Value| {
+            let mut body = json!({ "kind": "note", "registered_by": "a" });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            w.post("/ontology/define", body)
+        };
+        assert_eq!(define(&mut w, json!({ "private": true })).1["type"]["private"], true);
+        assert_eq!(define(&mut w, json!({ "label": "Note" })).1["type"]["private"], true);
+        assert_eq!(define(&mut w, json!({ "private": "no" })).0, 422);
+        drop(w);
+        let mut w = World::open(practice(Some(dir.clone())));
+        assert_eq!(w.get("/ontology")["types"][0]["private"], true, "kept over a restart");
+        assert_eq!(define(&mut w, json!({ "private": false })).1["type"].get("private"), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

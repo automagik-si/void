@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { LivePage } from "./live-page";
 import { PlainMarkdown } from "./markdown";
 
@@ -12,6 +13,7 @@ type Estimate = { low_ms: number; high_ms: number; words: string; why: string };
 export type Agent = {
   id: string; title: string; type: string | null; model: string | null; state: string; started_at: string; ended_at: string | null; last_at: string;
   doing: string; tool_calls: number; steps: Step[]; preview_url: string | null; estimate: Estimate | null; report: string | null;
+  checks?: { run: number; failed: number; last_failed: boolean };
 };
 export type Purpose = {
   id: string; goal: string; title?: string; status: string; stage?: string; doing?: string; question?: string; result?: string;
@@ -233,3 +235,22 @@ export function Crew({ title }: { title?: string }) {
     </>
   );
 }
+
+/** The panel alone, for an agent that a face names by its id or its exact title, with or without a Crew card. */
+function Looked({ agent, onClose }: { agent: string; onClose: () => void }) {
+  const { agents, note } = useSyncExternalStore(subscribe, () => feed);
+  const ship = crewOf(agents, []).find((s) => s.id === agent || s.name === agent);
+  const last = useRef<Ship | null>(null);
+  last.current = ship ?? last.current;
+  const gone = !ship && !last.current && (agents.length > 0 || Boolean(note));
+  useEffect(() => { if (gone) onClose(); }, [gone]);
+  return last.current ? <Peek ship={last.current} onClose={onClose} /> : null;
+}
+let closeLooked: (() => void) | null = null;
+if (typeof document !== "undefined") addEventListener("void-look", (e) => {
+  closeLooked?.();
+  const at = document.createElement("div"), root = createRoot(at);
+  const close = () => { if (closeLooked !== close) return; closeLooked = null; setTimeout(() => root.unmount()); };
+  closeLooked = close;
+  root.render(<Looked agent={String((e as CustomEvent).detail.agent)} onClose={close} />);
+});

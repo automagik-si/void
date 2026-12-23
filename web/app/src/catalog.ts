@@ -75,7 +75,7 @@ export const canvasPrompt = () =>
     '- **Work that takes longer than a moment is built live:** `void_view({ op: "canvas_draw", params: { patches: [ ...the same patches as objects... ] } })` shows at once, in the middle of your work. Put the card down first with what is planned, then add each piece when it is ready (`/card`, then the new elements and the parent\'s `children`): your ship carries every piece to its place. The human should never wait in front of an empty canvas.',
     '- `/root` starts a card, so send it first. Its value is the name of the card: short, and telling what it is, such as `launch-plan`, never `main`. The name of a card that exists draws that card again in its place, so use it to update one and a new name for anything new.',
     '- `{"op":"add","path":"/title","value":"Launch plan"}` is the title people see on the map.',
-    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1200, normally 560). Add x and y only to choose the spot yourself; otherwise it opens in a free spot where the human is looking.',
+    '- `{"op":"add","path":"/place","value":{"w":720}}` sets the width (260-1800, normally 560). Add x and y only to choose the spot yourself; otherwise it opens in a free spot where the human is looking.',
     '- `{"op":"add","path":"/card","value":"launch-plan"}` goes on with a card from before: the patches after it change that card.',
     '- `{"op":"add","path":"/look","value":"launch-plan"}` flies the human to a card, or to `{"x":0,"y":0}`. When they ask about something that is on the canvas, take them there and answer.',
     '- `{"op":"remove","path":"/cards/launch-plan"}` removes a card. Only when the human asks.',

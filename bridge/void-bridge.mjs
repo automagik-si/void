@@ -62,6 +62,7 @@ import {
   clearActiveConversation,
   createMatrixSseResponse,
   listHcTerminals,
+  readHcTerminalStates,
   readRunningHcTerminals,
   ptyWebsocketHandlers,
   reloadBeingsFromDisk,
@@ -117,6 +118,7 @@ const copilotManager = createCopilotManager({
   onSay: (text, session) => canvas.apply(text, { id: session.id, name: session.name, color: session.color }),
 });
 
+let pluginHost = null; // made below; the crew tells it what changed
 // The copilot's own subagents, as Claude Code writes them down, and how long such agents took before.
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude");
 const estimates = createEstimates({ projectsDir: path.join(CLAUDE_DIR, "projects"), cacheFile: path.join(STATE_DIR, "estimates.json") });
@@ -125,7 +127,7 @@ const crew = createCrew({
   claudeDir: CLAUDE_DIR,
   estimates,
   ownPorts: [PORT, HTTPS_PORT, Number(new URL(KERNEL_URL).port)],
-  onEvent: (evt) => broadcastMatrixEvent(evt),
+  onEvent: (evt) => { broadcastMatrixEvent(evt); void pluginHost?.refresh(); },
 });
 
 // Web pages shown on the canvas are real tabs of a headless Chrome, which never opens a port of Void's own.
@@ -145,7 +147,8 @@ const approvals = createApprovals({
 const windowCodes = new Map(); // one-time ways to carry a sign-in from PUBLIC_ORIGIN to that address
 const canvas = createCanvas({
   stateDir: STATE_DIR,
-  onEvent: (evt) => broadcastMatrixEvent(evt),
+  onEvent: (evt, others) => broadcastMatrixEvent(evt, others),
+  hidden: (thing) => things.hidden(thing),
   avoid: () => purposeManager.boxes(),
   author: () => { const s = copilotManager.getState(); return s && { id: s.id, name: s.name, color: s.color }; },
 });
@@ -164,18 +167,20 @@ const purposeManager = createPurposeManager({
   onNews: (text) => copilotManager.tell("purposes", text),
 });
 
-const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt) => broadcastMatrixEvent(evt), canvas, watched: () => listConnectedUiClients().length > 0 });
+const things = createThings({ kernelUrl: KERNEL_URL, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, watched: () => listConnectedUiClients().length > 0 });
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   const copilot = copilotManager.getState();
   return !meta?.auth && !actor.authenticated && copilot && copilotManager.matchesActor(copilot, actor.agentId) ? actor.agentId : null;
 }
 
-const pluginHost = await createPluginHost({
+pluginHost = await createPluginHost({
   pluginsDir: path.join(REPO_ROOT, "plugins"),
   stateDir: STATE_DIR,
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
+// What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
+if (!practice) void pluginHost.bring({ things, crew, terminals: readHcTerminalStates, watched: () => listConnectedUiClients().length > 0 });
 
 function kernelSyncGet(endpoint) {
   try {
@@ -208,6 +213,7 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 1800) {
 }
 
 const NO_FACE = { ok: false, error: "face_needs_void_view", message: "Give a face with void_view: thing_put or kind_define." };
+const NOT_YOURS = { ok: false, error: "not_yours", message: "That is private to the owner." };
 const scriptEngine = createScriptEngine({
   stateDir: STATE_DIR,
   getWorldState: (scope, actorId) => {
@@ -216,9 +222,17 @@ const scriptEngine = createScriptEngine({
     return { me: actorId, actors, ...listRoomsSummary() };
   },
   // A face is code that runs in a person's page: it comes in only through void_view, which asks who is there.
-  defineType: (spec) => (spec.face === undefined ? kernelSyncPost("/ontology/define", spec) : NO_FACE),
-  upsertObject: (spec) => (spec.data?.face === undefined ? kernelSyncPost("/objects", spec) : NO_FACE),
-  getNodeInfo: () => kernelSyncGet("/node"),
+  // A script of anybody but the owner or their copilot neither reads nor touches what is private.
+  defineType: (spec, trusted) => {
+    if (spec.face !== undefined) return NO_FACE;
+    return !trusted && (spec.private !== undefined || things.isPrivate(String(spec.kind ?? "").trim())) ? NOT_YOURS : kernelSyncPost("/ontology/define", spec);
+  },
+  upsertObject: (spec, trusted) => {
+    if (spec.data?.face !== undefined) return NO_FACE;
+    const old = trusted ? null : kernelSyncGet(`/objects/${encodeURIComponent(String(spec.id ?? "").trim())}`).object;
+    return !trusted && (things.isPrivate(spec.kind) || things.isPrivate(old?.kind)) ? NOT_YOURS : kernelSyncPost("/objects", spec);
+  },
+  getNodeInfo: (trusted) => (trusted ? kernelSyncGet("/node") : things.redact(kernelSyncGet("/node"))),
   setAppearance: (patch) => {
     const out = kernelSyncPost("/node/appearance", patch);
     if (out?.ok) broadcastMatrixEvent({ type: "appearance_update", appearance: out.appearance });
@@ -940,6 +954,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
         return { ok: true, kind: "api_read", clients: listConnectedUiClients() };
       }
       if (scope === "screenshot") {
+        // A picture of the window shows what stands on the canvas, so an agent from outside gets none while something there is private.
+        if (meta?.auth && !ownCopilot(actor, meta) && canvas.hasSecret()) return NOT_YOURS;
         return await captureVoidScreenshot(args.path, args.client_id || null);
       }
       if (scope === "viewport") {
@@ -1199,7 +1215,8 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
     }
 
     case "void_view": {
-      const drawn = canvas.tool(args.op, args.params) ?? things.tool(args.op, args.params, ownCopilot(actor, meta));
+      const mine = ownCopilot(actor, meta);
+      const drawn = canvas.tool(args.op, args.params, Boolean(mine)) ?? things.tool(args.op, args.params, mine);
       if (drawn) return await drawn;
       const opMap = { read_state: "read_ui_state" };
       const mappedOp = opMap[args.op] || args.op;
@@ -1289,7 +1306,10 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
       if (action === "list") return { ok: true, scripts: scriptEngine.listScripts() };
       if (action === "stop") return scriptEngine.stopScript(args.script_id);
       if (action === "traces") return { ok: true, traces: scriptEngine.readTraces(args.limit ?? 30) };
+      const trusted = Boolean(ownCopilot(actor, meta));
+      if (!trusted) await things.sync();
       return await scriptEngine.runScript({
+        trusted,
         author: canonId,
         intent: args.intent || "",
         code: args.code || "",
@@ -1950,9 +1970,22 @@ if (process.argv.includes("--stdio")) {
         try {
           const opts = { method: req.method, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500) };
           if (req.method === "POST") opts.body = await req.text();
+          // Anybody but the owner gets the world without what is private, so it must be known what is.
+          if (!isOwner) {
+            const there = await things.sync();
+            if (!there.ok) return Response.json({ ok: false, error: there.error }, { status: there.status, headers: corsHeaders });
+            let named = null;
+            try { named = JSON.parse(opts.body).object_id; } catch {}
+            if (named && things.isPrivate(things.get(named)?.kind)) return Response.json({ ok: false, error: "object_not_found" }, { status: 404, headers: corsHeaders });
+          }
           const kr = await fetch(`${KERNEL_URL}${sub}${query}`, opts);
-          const text = await kr.text();
-          return new Response(text, { status: kr.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+          let text = await kr.text(), status = kr.status;
+          if (!isOwner) {
+            const said = JSON.parse(text), left = things.redact(said);
+            if (said.object && !left.object) return Response.json({ ok: false, error: "object_not_found" }, { status: 404, headers: corsHeaders });
+            text = JSON.stringify(left);
+          }
+          return new Response(text, { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         } catch (err) {
           return Response.json({ ok: false, error: "void_kernel_offline", detail: err?.message }, { status: 503, headers: corsHeaders });
         }
@@ -1993,7 +2026,8 @@ if (process.argv.includes("--stdio")) {
       if (crewResp) return crewResp;
       const purposeResp = await purposeManager.handleHttp(req, url, { corsHeaders });
       if (purposeResp) return purposeResp;
-      const canvasResp = await canvas.handleHttp(req, url, { corsHeaders });
+      if (url.pathname.startsWith("/api/canvas")) await things.load(); // which cards are private
+      const canvasResp = await canvas.handleHttp(req, url, { corsHeaders, human });
       if (canvasResp) return canvasResp;
       const thingResp = await things.handleHttp(req, url, { corsHeaders, human });
       if (thingResp) return thingResp;
@@ -2113,7 +2147,10 @@ if (process.argv.includes("--stdio")) {
       }
       if (url.pathname === "/api/world/scripts" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
+        const trusted = human?.role === "owner";
+        if (!trusted) await things.sync();
         const out = await scriptEngine.runScript({
+          trusted,
           author: human.id,
           intent: body.intent || "",
           code: body.code || "",

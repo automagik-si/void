@@ -15,14 +15,14 @@ export function createWorld() {
     if (pathname === "/ontology") return answer({ types: [...types.values()] });
     if (pathname === "/ontology/define") {
       const face = b.face === undefined ? types.get(b.kind)?.face : b.face;
-      const type = { kind: b.kind, label: b.label ?? b.kind, schema: b.schema ?? {}, actions: b.actions ?? [], ...(face && { face }), registered_by: b.registered_by, version: (types.get(b.kind)?.version ?? 0) + 1 };
+      const type = { kind: b.kind, label: b.label ?? b.kind, schema: b.schema ?? {}, actions: b.actions ?? [], ...(face && { face }), ...((b.private ?? types.get(b.kind)?.private) && { private: true }), registered_by: b.registered_by, version: (types.get(b.kind)?.version ?? 0) + 1 };
       types.set(b.kind, type);
       record("ontology.defined", null, { type });
       return answer({ type });
     }
     if (pathname === "/objects") {
       const old = objects.get(b.id);
-      const object = { id: b.id, kind: b.kind ?? old?.kind, version: (old?.version ?? 0) + 1, owner: b.owner ?? old?.owner ?? null, status: b.status ?? old?.status ?? "active", data: b.data ?? old?.data ?? {} };
+      const object = { id: b.id, kind: b.kind ?? old?.kind, version: (old?.version ?? 0) + 1, owner: b.owner ?? old?.owner ?? null, status: b.status ?? old?.status ?? "active", data: b.data ?? old?.data ?? {}, updated_at_ms: Date.now() };
       objects.set(b.id, object);
       record(old ? "object.updated" : "object.created", b.id, { object });
       return answer({ object });

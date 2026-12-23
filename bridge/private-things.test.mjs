@@ -1,0 +1,169 @@
+/**
+ * What is private stays with the owner: the real kernel and the real bridge, with the work board's two private kinds, a
+ * visitor who is signed in and agents that are not the owner's copilot. Every way to a thing is tried.
+ * Needs a kernel binary: VOID_KERNEL_BIN, or kernel/target/release/void-kernel.
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel");
+assert.ok(fs.existsSync(kernelBin), "build void-kernel first");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-private-"));
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const [port, kernelPort] = [await freePort(), await freePort()];
+const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelPort}`;
+
+const expiresAt = Date.now() + 600_000;
+const person = (id, role) => ({ id, name: id, role, kind: "human", auth: "automagik-id", expiresAt });
+fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner"), ["b".repeat(32)]: person("visitor", "collaborator") }));
+fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [], conversation_id: "s1" }));
+const owner = { cookie: `void_session=${"a".repeat(32)}` }, visitor = { cookie: `void_session=${"b".repeat(32)}` };
+
+// A crew of one, with a secret in its words, and an `hc` that knows one terminal.
+const SECRET = "hush-7f3a";
+const sub = path.join(dir, ".claude", "projects", "-made-up", "s1", "subagents");
+fs.mkdirSync(sub, { recursive: true });
+fs.writeFileSync(path.join(sub, "agent-a1.meta.json"), JSON.stringify({ description: `Agent ${SECRET}` }));
+fs.writeFileSync(path.join(sub, "agent-a1.jsonl"), `${JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { stop_reason: "tool_use", content: [{ type: "text", text: SECRET }] } })}\n`);
+const bin = path.join(dir, ".local", "bin");
+fs.mkdirSync(bin, { recursive: true });
+fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\n[ "$1" = ls ] && echo '${JSON.stringify({ terminals: [{ address: "t01", name: `term ${SECRET}`, state: "live", status: "working", cwd: "/made/up/site" }] })}' && exit 0\nexit 1\n`, { mode: 0o755 });
+
+const running = [];
+async function until(what, get, ms = 15_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
+    const v = await get().catch(() => null);
+    if (v) return v;
+  }
+  assert.fail(`not in time: ${what}`);
+}
+async function stop() {
+  await Promise.all(running.splice(0).map((child) => new Promise((done) => { child.on("exit", done); child.kill("SIGKILL"); })));
+}
+
+async function client(address) {
+  const post = (body, more = {}) => fetch(`${here}/mcp${address}`, { method: "POST", headers: { "Content-Type": "application/json", ...more }, body: JSON.stringify(body) });
+  const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "check" } } });
+  const sid = { "Mcp-Session-Id": init.headers.get("mcp-session-id") };
+  return async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid)).json()).result.structuredContent;
+}
+
+/** A page of somebody: everything its stream of events said. */
+async function page(headers) {
+  const heard = { text: "" }, end = new AbortController();
+  const stream = await fetch(`${here}/api/matrix/events`, { headers, signal: end.signal });
+  void (async () => { for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) heard.text += chunk; })().catch(() => {});
+  heard.things = () => heard.text.split("\n").filter((l) => /"type":"(things|canvas)"/.test(l)).join("\n");
+  heard.close = () => end.abort();
+  return heard;
+}
+
+try {
+  running.push(spawn(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], { stdio: "ignore" }));
+  await until("the kernel", async () => (await fetch(`${kernelUrl}/health`)).ok);
+  running.push(spawn(process.execPath, [path.join(import.meta.dirname, "void-bridge.mjs")], {
+    env: {
+      ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: path.join(dir, ".claude"), PATH: `${bin}:${process.env.PATH}`, HC_TERMINAL_SOCKET: path.join(dir, "no.sock"),
+      VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
+      VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernelUrl, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_MCP_REQUIRE_AUTH: "0",
+    },
+    stdio: "ignore",
+  }));
+  await until("the bridge", async () => (await fetch(`${here}/health`)).ok);
+  const get = async (route, headers) => (await fetch(here + route, { headers })).json();
+  const send = async (route, headers, body) => {
+    const r = await fetch(here + route, { method: "POST", headers, body: JSON.stringify(body) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  await until("the board", async () => (await get("/api/things", owner)).things.some((t) => t.id === "work"));
+
+  const mine = await page(owner), theirs = await page(visitor);
+  const copilot = await client("?actor=copilot-claude&role=copilot"), guest = await client("?actor=somebody");
+  await copilot("void_view", { op: "thing_put", params: { id: "work", place: { x: 0, y: 0 } } });
+  const put = await copilot("void_view", { op: "thing_put", params: { things: [
+    { id: "t-agent", kind: "task", data: { title: `Task ${SECRET}`, state: "now", agent: "a1" } },
+    { id: "t-term", kind: "task", data: { title: `Other ${SECRET}`, state: "now", agent: ["t01", "a1"] }, place: { x: 900, y: 0 } },
+  ] } });
+  assert.equal(put.ok, true, JSON.stringify(put));
+  // Something anybody may see, so that a silent stream is not mistaken for a private one.
+  await copilot("void_view", { op: "thing_put", params: { id: "sign", kind: "note", data: { title: "Welcome" }, place: { x: -900, y: 0 } } });
+
+  // The owner has it all: the things, what is live about them, their faces and cards.
+  const all = await until("live", async () => { const l = await get("/api/things", owner); return l.live["t-term"] && l.live["t-agent"] && l; });
+  assert.deepEqual([all.live["t-term"].agents.map((a) => a.id), all.live["t-term"].agents[0].project, all.live["t-agent"].agents[0].id], [["t01", "a1"], "site", "a1"]);
+  const boardFace = all.kinds.find((k) => k.kind === "board").face.hash;
+  assert.match((await get(`/api/things/face?hash=${boardFace}`, owner)).code, /Being worked on/);
+  await until("the owner's stream", async () => mine.things().includes(SECRET));
+  await until("the public thing on the visitor's stream", async () => theirs.things().includes("Welcome"));
+  // A change and a removal of something private reach the visitor in no way.
+  await copilot("void_view", { op: "thing_put", params: { id: "t-agent", data: { note: SECRET } } });
+  await copilot("void_view", { op: "thing_put", params: { id: "t-term", data: { state: "done" } } });
+  await copilot("void_view", { op: "thing_remove", params: { id: "t-term" } });
+  await copilot("void_view", { op: "thing_put", params: { id: "t-term", kind: "task", data: { title: `Back ${SECRET}`, state: "next" }, place: { x: 900, y: 0 } } });
+  await copilot("void_view", { op: "thing_put", params: { id: "sign", data: { title: "Still welcome" } } });
+  await until("the visitor hears the last public change", async () => theirs.things().includes("Still welcome"));
+
+  const nothing = (what, value) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    for (const word of [SECRET, "t-agent", "t-term", '"task"', '"board"', "Work board"]) assert.ok(!text.includes(word), `${what} says ${word}: ${text.slice(Math.max(0, text.indexOf(word) - 200), text.indexOf(word) + 100)}`);
+  };
+  nothing("the visitor's event stream", theirs.things());
+  const list = await get("/api/things", visitor);
+  assert.deepEqual([list.things.map((t) => t.id), list.live], [["sign"], {}]);
+  nothing("the list of things", list);
+  assert.equal((await get(`/api/things/face?hash=${boardFace}`, visitor)).code, undefined, "a private face");
+  for (const [from, id, name] of [["work", "work", "x"], ["work", "t-agent", "x"], ["sign", "t-agent", "x"]]) {
+    assert.equal((await send("/api/things/act", visitor, { from, id, name })).error, "not_found", `${from} ${id}`);
+  }
+  // The kernel, by every read the proxy gives.
+  for (const route of ["world", "node", "events?since=0", "events?object=t-term", "events?last=50", "ontology", "objects/work", "objects/t-agent", "objects/t%2Dterm"]) {
+    const answer = await get(`/api/kernel/${route}`, visitor);
+    // An asked-for name may be said back; nothing about it may.
+    nothing(`/api/kernel/${route}`, answer);
+  }
+  assert.equal((await get("/api/kernel/objects/sign", visitor)).object.data.title, "Still welcome");
+  assert.equal((await get("/api/kernel/objects/t-agent", owner)).object.data.state, "now", "the owner reads it");
+  assert.equal((await send("/api/kernel/claim", visitor, { object_id: "t-agent", actor_id: "visitor", grant_ephemeral: true })).status, 404);
+  assert.equal((await send("/api/kernel/objects", visitor, { id: "t-agent", data: {} })).status, 403);
+  // The canvas: no card of a private thing, and nothing done to one.
+  const cards = (await get("/api/canvas", visitor)).cards;
+  assert.deepEqual(cards.map((c) => c.id), ["sign"]);
+  assert.equal((await get("/api/canvas", owner)).cards.length, 3);
+  for (const route of ["remove", "move", "measure"]) assert.equal((await send(`/api/canvas/${route}`, visitor, { id: "work", x: 1, y: 1, h: 100 })).status, 404, route);
+
+  // Scripts: a visitor's and another agent's read none of it, write none of it and open no kind.
+  const code = `return [world.node(), world.upsertObject({ id: "t-agent", data: { title: "x" } }), world.upsertObject({ id: "new", kind: "task", data: { title: "x", state: "now" } }), world.defineType({ kind: "task", private: false }), world.defineType({ kind: "board" })];`;
+  for (const [who, out] of [["a visitor's script", await send("/api/world/scripts", visitor, { code })], ["another agent's script", await guest("void_script", { code })]]) {
+    assert.equal(out.ok, true, JSON.stringify(out));
+    const [node, ...writes] = out.result;
+    assert.ok(node.objects.some((o) => o.id === "sign"), who);
+    assert.doesNotMatch(JSON.stringify(node), new RegExp(`${SECRET}|t-agent|t-term|"task"|"board"`), who);
+    assert.deepEqual(writes.map((w) => w.error), ["not_yours", "not_yours", "not_yours", "not_yours"], who);
+  }
+  const trusted = await copilot("void_script", { code: `return world.node().objects.map((o) => o.id);` });
+  assert.ok(trusted.result.includes("t-agent"), "the copilot's own script reads it");
+
+  // Another agent's MCP reads.
+  for (const [op, params] of [["thing_get", {}], ["thing_get", { id: "t-agent" }], ["thing_get", { kind: "task" }], ["canvas", {}], ["canvas", { id: "work" }], ["canvas_remove", { id: "work" }], ["canvas_move", { id: "sign", beside: "work" }], ["canvas_draw", { patches: [{ op: "add", path: "/card", value: "work" }, { op: "add", path: "/title", value: "x" }] }]]) {
+    const out = await guest("void_view", { op, params });
+    assert.doesNotMatch(JSON.stringify(out), new RegExp(`${SECRET}|Work board|"Work"`), `${op} ${JSON.stringify(params)}`);
+  }
+  assert.equal((await guest("void_view", { op: "thing_get", params: { id: "t-agent" } })).error, "not_found");
+  nothing("void_sense", await guest("void_sense", { scope: "world" }));
+  const board = await copilot("void_view", { op: "thing_get", params: { kind: "task" } });
+  assert.equal(board.things.find((t) => t.id === "t-agent").live.agents[0].id, "a1");
+  assert.ok(Array.isArray(board.shown_by[0].live.stale));
+  mine.close();
+  theirs.close();
+  console.log("private things: ok");
+} finally {
+  await stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+}

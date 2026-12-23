@@ -161,7 +161,7 @@ export function createScriptEngine({
     }));
   }
 
-  async function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000 } = {}) {
+  async function runScript({ author = "agent", intent = "", code = "", ttl_ms = 20_000, trusted = false } = {}) {
     const src = String(code || "").trim();
     if (!src) return { ok: false, status: 400, error: "script code required" };
     if (src.length > 16_000) return { ok: false, status: 400, error: "script exceeds 16KB limit" };
@@ -218,15 +218,15 @@ export function createScriptEngine({
       },
       defineType: (spec = {}) => {
         guardOp("defineType", spec.kind || "");
-        return defineType({ ...spec, registered_by: author });
+        return defineType({ ...spec, registered_by: author }, trusted);
       },
       upsertObject: (spec = {}) => {
         guardOp("upsertObject", spec.id || "");
-        return upsertObject({ ...spec, owner: spec.owner || author, actor_id: author });
+        return upsertObject({ ...spec, owner: spec.owner || author, actor_id: author }, trusted);
       },
       node: () => {
         guardOp("node", "self");
-        return getNodeInfo();
+        return getNodeInfo(trusted);
       },
       setAppearance: (patch = {}) => {
         guardOp("setAppearance", patch.lens || patch.theme_name || "tokens");

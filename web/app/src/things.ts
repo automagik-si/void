@@ -17,6 +17,7 @@ type Drawn = {
 };
 
 const FRAME = "/matrix/dist/face.html";
+const TERMINAL = /^(?:[\w.-]+\/)?t(?=[a-z]*\d)[0-9a-z]+$/; // an `hc` address: t9w7, mac/t11s4
 const MAX_DEPTH = 3, MAX_INSIDE = 120; // things in one card, however they are nested
 const things = new Map<string, ThingData>(), kinds = new Map<string, Kind>(), live = new Map<string, unknown>();
 const frames = new Map<Window, Drawn>();
@@ -62,7 +63,7 @@ const showsOf = (t: ThingData) => (t.face?.by === "agent" || kinds.get(t.kind)?.
 async function choose(f: Drawn, t: ThingData) {
   const kinds_ = kinds.get(t.kind)?.face?.hash, wanted = t.face?.hash ?? kinds_;
   const trouble = (now: string) => (wanted && f.bad.has(wanted) ? `Its ${now && now === f.good ? "new face does not work, so this is the one before." : "face does not work."} ${f.bad.get(wanted)}` : "");
-  for (const face of [t.face?.hash, f.good, kinds_]) {
+  for (const face of [wanted, f.good, kinds_]) {
     if (!face || f.bad.has(face)) continue;
     const { code, error } = await codeOf(face);
     if (code) return { face, code, trouble: trouble(face) };
@@ -210,6 +211,14 @@ async function act(f: Drawn, m: { name: string; args: Record<string, unknown>; h
   const { id = f.id, ...args } = (m.args && typeof m.args === "object" ? m.args : {}) as Record<string, unknown>;
   if (m.name === "open" || m.name === "close") {
     for (const g of frames.values()) if ((g === f && id === f.id) || (g.above === f && g.id === id)) { g.open = m.name === "open"; void tell(g); }
+    return;
+  }
+  if (m.name === "look") { // never for a face that an agent made
+    const t = things.get(f.id);
+    if (!t || (t.face ?? kinds.get(t.kind)?.face)?.by === "agent" || typeof args.agent !== "string") return;
+    // A terminal opens itself, in the Workbench; only the owner's can attach one. An agent opens the crew's large panel.
+    if (TERMINAL.test(args.agent)) window.VoidWorkbench?.openTab(args.agent);
+    else dispatchEvent(new CustomEvent("void-look", { detail: { agent: args.agent } }));
     return;
   }
   const d = await post("act", { from: f.id, id, name: m.name, args });

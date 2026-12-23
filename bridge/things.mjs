@@ -1,7 +1,8 @@
 /**
  * Things: objects of the world (kernel/) that are drawn on the canvas, each by its own face. This keeps what the page
  * needs of them, tells it when one changes, makes them for a copilot, and decides what a face may do. It knows no kind:
- * a kind says itself which actions it has, and whoever registers for one (`onAct`) carries them out.
+ * a kind says itself which actions it has, and whoever registers for one (`onAct`) carries them out. A kind may also say
+ * that it is private: then only the owner and their copilot get anything of its things, by any way in.
  *
  *   face   thing.data.face, else its kind's, else none. The page gets its hash and fetches the compiled text once.
  *   live   what is happening now (`setLive`). It goes to the page and is never written to the world.
@@ -25,6 +26,40 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const troubles = new Map(); // thing id -> { face, why }: what a page said of the face it drew
   const actors = new Map(); // kind -> (name, args, thing, who) => answer
   const awaited = new Set(); // who waits to hear what a page made of a face
+  const declared = new Set(); // kinds said to be private here: they stay so whatever the world answers
+  let changedThen = () => {}, readFirst = async () => {}; // for who keeps `live` up to date
+  const isPrivate = (kind) => declared.has(kind) || kinds.get(kind)?.private === true;
+  const goneOpen = new Set(); // ids of things anybody could see, now removed
+  /** A thing only the owner may know of. One that was never known counts as such. */
+  const hidden = (id) => { const t = things.get(id); return t ? isPrivate(t.kind) : !goneOpen.has(id); };
+  /** `evt` for the owner's pages; the others get what is left of it. `gone`: ids they may have known that are no more. */
+  function emit(evt, gone = []) {
+    const open = {
+      ...evt,
+      changed: evt.changed.filter((t) => !isPrivate(t.kind)),
+      removed: gone,
+      ...(evt.kinds && { kinds: evt.kinds.filter((k) => !isPrivate(k.kind)) }),
+      ...(evt.live && { live: Object.fromEntries(Object.entries(evt.live).filter(([id]) => !hidden(id))) }),
+    };
+    const nothing = !open.changed.length && !open.removed.length && !open.kinds?.length && !(open.live && Object.keys(open.live).length);
+    onEvent(evt, nothing ? null : open);
+  }
+  /** The world's own answers, without what is private: for the kernel proxy and for scripts of others. */
+  function redact(answer) {
+    const marked = new Set(); // private kinds the answer itself names
+    const secretKind = (kind) => isPrivate(kind) || marked.has(kind);
+    const secret = (n) => Boolean(n && typeof n === "object" && (n.private === true || secretKind(n.kind) || secretKind(n.payload?.kind)
+      || (things.has(n.object_id) && isPrivate(things.get(n.object_id).kind)) || secret(n.payload?.object) || secret(n.payload?.type)));
+    const mark = (n) => {
+      if (!n || typeof n !== "object") return;
+      if (n.private === true && typeof n.kind === "string") marked.add(n.kind);
+      Object.values(n).forEach(mark);
+    };
+    const clean = (v) => (Array.isArray(v) ? v.filter((x) => !secret(x)).map(clean)
+      : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !secret(x)).map(([k, x]) => [k, clean(x)])) : v);
+    mark(answer);
+    return clean(answer);
+  }
   let loaded = null, seq = 0; // seq: how far the world's record was read
 
   async function kernel(path, body) {
@@ -43,6 +78,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return { id: t.id, kind: t.kind, version: t.version, status: t.status, owner: t.owner ?? null, data, face: faceOf(face, face_by) };
   };
   const viewKind = (k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: faceOf(k.face, byAgent(k) && "agent") });
+  const viewLive = (only) => Object.fromEntries([...live].filter(([id]) => only(id)));
 
   function load() {
     return (loaded ??= (async () => {
@@ -57,14 +93,25 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
 
   /** Keeps what is new and tells the page. An object that is null is gone. */
   function take(objects, types) {
-    const changed = [], removed = [], defined = [];
-    for (const [name, k] of types) if (kinds.get(name)?.version !== k.version) { kinds.set(name, k); defined.push(viewKind(k)); }
+    const changed = [], removed = [], defined = [], gone = [];
+    for (const [name, k] of types) if (kinds.get(name)?.version !== k.version) {
+      const was = isPrivate(name);
+      kinds.set(name, k);
+      defined.push(viewKind(k));
+      if (!was && isPrivate(name)) gone.push(...[...things.values()].filter((t) => t.kind === name).map((t) => t.id));
+    }
     for (const [id, o] of objects) {
       const old = things.get(id);
-      if (!o) { if (things.delete(id)) { removed.push(id); live.delete(id); troubles.delete(id); } }
-      else if (old?.version !== o.version || old.updated_at_ms !== o.updated_at_ms) { things.set(id, o); changed.push(view(o)); }
+      if (!o) {
+        if (old && isPrivate(old.kind)) removed.push(id); // the others never knew it: emit() drops it
+        else if (old) { removed.push(id); gone.push(id); goneOpen.add(id); }
+        if (things.delete(id)) { live.delete(id); troubles.delete(id); }
+      } else if (old?.version !== o.version || old.updated_at_ms !== o.updated_at_ms) { goneOpen.delete(id); things.set(id, o); changed.push(view(o)); }
     }
-    if (changed.length || removed.length || defined.length) onEvent({ type: "things", changed, removed, ...(defined.length && { kinds: defined }) });
+    if (changed.length || removed.length || defined.length) {
+      emit({ type: "things", changed, removed, ...(defined.length && { kinds: defined }) }, gone);
+      changedThen();
+    }
   }
 
   async function read() {
@@ -78,7 +125,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const had = [...things.keys()];
         loaded = null; things.clear(); kinds.clear();
         const again = await load();
-        if (again.ok) onEvent({ type: "things", changed: [...things.values()].map(view), removed: had.filter((id) => !things.has(id)), kinds: [...kinds.values()].map(viewKind) });
+        if (again.ok) emit({ type: "things", changed: [...things.values()].map(view), removed: had.filter((id) => !things.has(id)), kinds: [...kinds.values()].map(viewKind) }, had.filter((id) => hidden(id)));
         return again;
       }
       for (const { seq: at, kind, object_id: id, payload } of d.events) {
@@ -107,10 +154,13 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     await sync();
     return { ok: true, thing: d.object };
   }
-  async function define({ kind, label, schema, actions, face }, actor = "owner") {
+  async function define({ kind, label, schema, actions, face, private: secret }, actor = "owner") {
+    if (secret) declared.add(kind);
     const there = await load();
     if (!there.ok) return there;
-    const d = await kernel("/ontology/define", { kind, label, schema, actions, face, registered_by: actor });
+    const bad = await unreadable(face);
+    if (bad) return bad;
+    const d = await kernel("/ontology/define", { kind, label, schema, actions, face, private: secret, registered_by: actor });
     if (!d.ok) return d;
     await sync();
     return { ok: true, kind: d.type };
@@ -119,7 +169,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   function setLive(id, now) {
     if (JSON.stringify(live.get(id) ?? null) === JSON.stringify(now ?? null)) return;
     if (now) live.set(id, now); else live.delete(id);
-    onEvent({ type: "things", changed: [], removed: [], live: { [id]: now ?? null } });
+    emit({ type: "things", changed: [], removed: [], live: { [id]: now ?? null } });
   }
 
   function code(hash) {
@@ -192,51 +242,90 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return fail(422, "face_does_not_work", error);
   }
 
+  /** `live` for a copilot's read: long words and long lists are cut, so that a whole kind stays short to read. */
+  const brief = (v) => (typeof v === "string" ? (v.length > 160 ? `${v.slice(0, 159)}…` : v) : Array.isArray(v) ? v.slice(0, 12).map(brief)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, brief(x)])) : v);
+  const liveOf = (id) => (live.has(id) ? { live: brief(live.get(id)) } : {});
+  const shownBy = (kind) => [...things.values()].filter((t) => showsOf(t).includes(kind) && canvas?.showing(t.id));
+
+  let writing = Promise.resolve();
+  /** One write at a time: the kernel replaces all of `data`, so two that read the same would lose one of them. */
+  const inTurn = (run) => { const done = writing.then(run); writing = done.catch(() => {}); return done; };
+
+  async function write({ id, kind, data, face, place }, by) {
+    if (!named(id)) return badName("id");
+    const old = things.get(id);
+    if (!old && !named(kind)) return fail(400, "kind_needed", "A new thing needs a kind: a short name, such as note.");
+    if (data !== undefined && (!data || typeof data !== "object" || Array.isArray(data) || "face" in data || "face_by" in data)) return fail(400, "bad_data", "data is an object, and a face is given as face, not inside it.");
+    const bad = await unreadable(face);
+    if (bad) return bad;
+    const next = { ...old?.data };
+    for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
+    if (face !== undefined) {
+      delete next.face;
+      delete next.face_by;
+      if (face?.trim()) Object.assign(next, { face, face_by: "agent" });
+    }
+    const changes = !old || data !== undefined || face !== undefined || (kind !== undefined && kind !== old.kind);
+    if (changes) {
+      const d = await put({ id, kind, data: next }, by);
+      if (!d.ok) return d;
+      troubles.delete(id);
+    }
+    const t = things.get(id), shown = shownBy(t.kind);
+    // What something on the canvas already shows needs no card of its own.
+    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, make: place !== undefined || (!old && !shown.length) }) ?? null;
+    return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
+  }
+
+  async function putOne(params, by) {
+    const { changes, t, ...out } = await inTurn(() => write(params, by));
+    if (!out.ok || !changes) return out;
+    // Inside another thing it is drawn by that one's face: only a face of its own is worth waiting for.
+    if (out.card || (out.shown_by && params.face?.trim())) return answer(t, out);
+    return out.shown_by ? out : { ...out, drawn: false, note: "It has no card of its own on the canvas. Give a place to make one." };
+  }
+
   const OPS = {
-    thing_get({ id, kind }) {
+    async thing_get({ id, kind }, by) {
+      if (by) await readFirst();
+      const sees = (name) => Boolean(by) || !isPrivate(name);
       if (id !== undefined) {
         const t = things.get(id);
-        if (!t) return fail(404, "not_found", "There is no such thing.");
+        if (!t || !sees(t.kind)) return fail(404, "not_found", "There is no such thing.");
         const { face = null, face_by, ...data } = t.data ?? {};
-        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
+        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...liveOf(id), ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
       }
       if (kind !== undefined) {
         const k = kinds.get(kind);
-        return k ? { ok: true, kind, label: k.label, schema: k.schema, actions: k.actions ?? [], face: k.face ?? null } : fail(404, "not_found", "There is no such kind.");
+        const known = [...things.values()].some((t) => t.kind === kind); // things may be of a kind nobody defined
+        if ((!k && !known) || !sees(kind)) return fail(404, "not_found", "There is no such kind.");
+        const its = [...things.values()].filter((t) => t.kind === kind).map((t) => {
+          const { face, face_by, ...data } = t.data ?? {};
+          return { id: t.id, data, ...liveOf(t.id), ...(face && { face: true }), ...(troubles.has(t.id) && { trouble: troubles.get(t.id).why }) };
+        });
+        // What shows these may know of what none of them says, so what it has live comes too.
+        const around = [...things.values()].filter((t) => live.has(t.id) && showsOf(t).includes(kind) && sees(t.kind)).map((t) => ({ id: t.id, ...liveOf(t.id) }));
+        // A face from the owner's side is a file of theirs, and long: it is only said that there is one.
+        const face = k?.face && !byAgent(k) ? true : k?.face ?? null;
+        return { ok: true, kind, label: k?.label ?? kind, schema: k?.schema ?? {}, actions: k?.actions ?? [], face, things: its, ...(around.length && { shown_by: around }) };
       }
       return {
         ok: true,
-        things: [...things.values()].map((t) => ({ id: t.id, kind: t.kind, version: t.version, title: t.data?.title })),
-        kinds: [...kinds.values()].map((k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: Boolean(k.face) })),
+        things: [...things.values()].filter((t) => sees(t.kind)).map((t) => ({ id: t.id, kind: t.kind, version: t.version, title: t.data?.title })),
+        kinds: [...kinds.values()].filter((k) => sees(k.kind)).map((k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: Boolean(k.face) })),
       };
     },
 
-    /** Makes a thing or changes it. Only what is given changes; a key of `data` that is null goes away. */
-    async thing_put({ id, kind, data, face, place }, by) {
-      if (!named(id)) return badName("id");
-      const old = things.get(id);
-      if (!old && !named(kind)) return fail(400, "kind_needed", "A new thing needs a kind: a short name, such as note.");
-      if (data !== undefined && (!data || typeof data !== "object" || Array.isArray(data) || "face" in data || "face_by" in data)) return fail(400, "bad_data", "data is an object, and a face is given as face, not inside it.");
-      const bad = await unreadable(face);
-      if (bad) return bad;
-      const next = { ...old?.data };
-      for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
-      if (face !== undefined) {
-        delete next.face;
-        delete next.face_by;
-        if (face?.trim()) Object.assign(next, { face, face_by: "agent" });
-      }
-      const write = !old || data !== undefined || face !== undefined || (kind !== undefined && kind !== old.kind);
-      if (write) {
-        const d = await put({ id, kind, data: next }, by);
-        if (!d.ok) return d;
-        troubles.delete(id);
-      }
-      const t = things.get(id);
-      const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, make: !old || place !== undefined }) ?? null;
-      const out = { ok: true, id, version: t.version, card };
-      if (!write) return out;
-      return card ? answer(t, out) : { ...out, drawn: false, note: "It has no card of its own on the canvas. Give a place to make one." };
+    /** Makes a thing or changes it. Only what is given changes; a key of `data` that is null goes away. `things` does several. */
+    async thing_put({ things: several, ...one }, by) {
+      if (several === undefined) return putOne(one, by);
+      if (!Array.isArray(several) || !several.length || several.length > 100) return fail(400, "bad_things", "things is a list of 1 to 100 things, each as thing_put takes one.");
+      const results = await Promise.all(several.map(async (p) => {
+        const out = p && typeof p === "object" ? await putOne(p, by) : fail(400, "bad_things", "Each of things is an object.");
+        return { id: p?.id, ...out };
+      }));
+      return { ok: results.every((r) => r.ok), things: results };
     },
 
     async thing_remove({ id }, by) {
@@ -262,7 +351,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   };
 
   return {
-    load, put, define, setLive, act, code,
+    load, put, define, setLive, act, code, sync, hidden, redact, isPrivate,
+    keepPrivate: (kind) => { declared.add(kind); },
+    list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
+    /** `changed` hears of every change to things; `reading` is awaited before the copilot reads them. */
+    watch: ({ changed, reading: before }) => { changedThen = changed; readFirst = before; },
     /** The thing_* and kind_define operations of void_view. `by` names the owner's copilot; anybody else may only look. Null when it is not one of them. */
     tool(op, params, by) {
       if (!Object.hasOwn(OPS, op)) return null;
@@ -278,15 +371,24 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       const route = /^\/api\/things(?:\/(face|act|said))?$/.exec(url.pathname)?.[1] ?? (url.pathname === "/api/things" ? "list" : null);
       if (!route || req.method !== (route === "act" || route === "said" ? "POST" : "GET")) return null;
       let out;
+      const owner = human?.role === "owner";
+      const sees = (kind) => owner || !isPrivate(kind);
+      const shown = () => [...things.values()].filter((t) => sees(t.kind));
       if (route === "list") {
         const there = await sync();
-        out = there.ok ? { ok: true, things: [...things.values()].map(view), kinds: [...kinds.values()].map(viewKind), live: Object.fromEntries(live) } : there;
+        out = there.ok ? { ok: true, things: shown().map(view), kinds: [...kinds.values()].filter((k) => sees(k.kind)).map(viewKind), live: viewLive((id) => owner || !hidden(id)) } : there;
       } else if (route === "face") {
+        const hash = url.searchParams.get("hash") ?? "";
+        const theirs = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);
         // As data, never as a script: nothing in Void may run it by its address.
-        out = { ok: true, ...((await code(url.searchParams.get("hash") ?? "")) ?? { error: "This face is not here any more." }) };
+        out = { ok: true, ...((theirs && (await code(hash))) || { error: "This face is not here any more." }) };
       } else {
         const body = (await req.json().catch(() => null)) || {};
-        if (route === "act") out = await act(body, human?.id ?? null);
+        const there = await load();
+        const secret = !owner && [body.id, body.from].some((id) => things.has(id) && isPrivate(things.get(id).kind));
+        if (!there.ok) out = there;
+        else if (secret) out = route === "act" ? fail(404, "not_found", "There is no such thing.") : { ok: true };
+        else if (route === "act") out = await act(body, human?.id ?? null);
         else {
           heard({ id: body.id, face: String(body.face ?? "").slice(0, 64), why: body.why ? String(body.why).slice(0, 600) : null, version: Number(body.version) || 0 });
           out = { ok: true };

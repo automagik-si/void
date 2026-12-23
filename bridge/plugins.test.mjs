@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createWorld } from "../web/app/checks/world.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createThings } from "./things.mjs";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-plugins-test-"));
 const pluginsDir = path.resolve(import.meta.dir, "..", "plugins");
@@ -57,3 +59,93 @@ try {
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
+
+// ---- A plugin brings kinds, a face file that is followed, a thing made once, and what is live about them ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-bring-"));
+  const folder = path.join(at, "plugins", "shelf");
+  fs.mkdirSync(folder, { recursive: true });
+  const face = (words) => `export default function Face() { return <p>${words}</p>; }`;
+  const write = (words) => fs.writeFileSync(path.join(folder, "face.tsx"), words);
+  write(face("one"));
+  fs.writeFileSync(path.join(folder, "plugin.mjs"), `export default {
+    id: "shelf",
+    kinds: { shelf: { label: "Shelf", private: true, face: "face.tsx", schema: { type: "object" } }, open: {} },
+    things: [{ id: "top", kind: "shelf", data: { title: "Top" } }, { id: "plain", kind: "open", data: {} }],
+    live: ({ agents, terminals }) => ({ top: { agents: agents.length, terminals: terminals?.length ?? null }, plain: { agents } }),
+  };`);
+  const things = createThings({ kernelUrl: "http://world", fetch: createWorld() });
+  const host = await createPluginHost({ pluginsDir: path.join(at, "plugins"), stateDir: at });
+  let reads = 0, open = false;
+  const lives = new Map();
+  const setLive = things.setLive;
+  things.setLive = (id, now) => { lives.set(id, now); setLive(id, now); };
+  await host.bring({ things, crew: { list: async () => [{ id: "a" }] }, terminals: async () => { reads++; return []; }, watched: () => open, every: 60_000, settle: 20 });
+  const until = async (ok, what) => { for (const end = Date.now() + 5000; !ok(); await Bun.sleep(10)) assert.ok(Date.now() < end, what); };
+
+  assert.deepEqual([things.kind("shelf").private, things.kind("shelf").registered_by, things.kind("shelf").face], [true, "owner", face("one")]);
+  assert.equal(things.get("top").data.title, "Top");
+  // Live goes only onto private things, and terminals are not read while nobody looks or asks.
+  assert.deepEqual([lives.get("top"), lives.has("plain"), reads], [{ agents: 1, terminals: null }, false, 0]);
+  await things.tool("thing_get", { kind: "shelf" }, "copilot");
+  await things.tool("thing_get", { kind: "shelf" }, "copilot");
+  assert.deepEqual([reads, lives.get("top")], [1, { agents: 1, terminals: 0 }], "read once for the copilot, then kept");
+
+  // What the person changed stays; the face file is followed; a face that cannot be read is refused.
+  await things.put({ id: "top", data: { title: "Mine" } });
+  write(face("two"));
+  await until(() => things.kind("shelf").face === face("two"), "the new face was not defined");
+  const version = things.kind("shelf").version;
+  write("export default function Face() {");
+  await Bun.sleep(300);
+  assert.deepEqual([things.kind("shelf").face, things.kind("shelf").version], [face("two"), version]);
+  write(face("three"));
+  await until(() => things.kind("shelf").face === face("three"), "the mended face was not defined");
+
+  // Off: nothing live and nothing followed. On again: the same things, not written over.
+  host.toggle({ id: "shelf", enabled: false });
+  await until(() => lives.get("top") === null, "live was not cleared");
+  write(face("four"));
+  await Bun.sleep(300);
+  assert.equal(things.kind("shelf").face, face("three"));
+  host.toggle({ id: "shelf", enabled: true });
+  await until(() => things.kind("shelf").face === face("four") && lives.get("top"), "it did not come back");
+  assert.equal(things.get("top").data.title, "Mine");
+  fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- The work board's live join ----
+{
+  const { createLive } = await import("../plugins/work-board/plugin.mjs");
+  let now = 1000;
+  const live = createLive({ now: () => now });
+  const task = (id, data, updated_at_ms = 500) => ({ id, data: { state: "now", ...data }, updated_at_ms });
+  const agent = (id, state, more) => ({ id, title: `Do ${id}`, state, report: null, ...more });
+  const term = (id, state) => ({ id, title: `T ${id}`, state, where: "site", project: "site", screen: "secret" });
+  let tasks = [
+    task("byTitle", { agent: "Do a1" }), task("ended", { agent: "a2" }), task("nobody", {}), task("lost", { agent: "Gone agent" }),
+    task("busy", { agent: "t01" }), task("idle", { agent: "mac/t02" }), task("closed", { agent: "t09" }), task("later", { agent: "t03", state: "later" }),
+  ];
+  const see = (terminals) => live({ things: () => tasks, agents: [agent("a1", "working", { report: "x".repeat(3000) }), agent("a2", "done"), agent("a3", "quiet"), agent("a4", "failed")], terminals });
+  let out = see([term("t01", "working"), term("mac/t02", "idle"), term("t03", "done"), term("t04", "working"), term("t05", "idle")]);
+  assert.equal(out.byTitle.agents[0].report.length, 2000);
+  assert.deepEqual(out.busy.agents[0], { id: "t01", title: "T t01", state: "working", where: "site", project: "site" }, "nothing else of a terminal");
+  assert.deepEqual(out.work.agents.map((a) => a.id), ["a3", "t04"], "at work and on no task");
+  assert.deepEqual(out.work.stale.map((s) => s.id), ["ended", "nobody", "lost", "idle", "closed"]);
+  // Several on one task: it is only in doubt when none of them is at work.
+  tasks = [...tasks, task("pair", { agent: ["a2", "t04"] }), task("both", { agent: ["a2", "t05"] })];
+  now = 1500;
+  out = see([term("t04", "working"), term("t05", "idle")]);
+  assert.deepEqual([out.pair.agents.map((a) => a.id), out.work.stale.some((s) => s.id === "pair")], [["a2", "t04"], false]);
+  assert.equal(out.work.stale.find((s) => s.id === "both").why, "its agent ended: done; terminal t05 is idle");
+  // Whoever wrote the task after its terminal stopped knew of it; one that worked again and stopped is news.
+  tasks = tasks.map((t) => (t.id === "idle" ? { ...t, updated_at_ms: 2000 } : t));
+  now = 3000;
+  assert.ok(!see([term("mac/t02", "idle")]).work.stale.some((s) => s.id === "idle"));
+  see([term("mac/t02", "working")]);
+  now = 4000;
+  assert.ok(see([term("mac/t02", "done")]).work.stale.some((s) => s.id === "idle"));
+  // When terminals cannot be read, nothing is claimed about them.
+  assert.ok(!see(null).work.stale.some((s) => ["busy", "idle", "closed"].includes(s.id)));
+}
+console.log("plugins bring things: ok");

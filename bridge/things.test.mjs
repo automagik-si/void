@@ -234,4 +234,30 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   const r = await things.handleHttp(new Request("http://void/api/things"), new URL("http://void/api/things"));
   assert.deepEqual([r.status, (await r.json()).error], [503, "void_kernel_offline"]);
 }
+// ---- Several at once, the whole of a kind in one read, and no card for what a card already shows ----
+{
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-thing-"));
+  const canvas = createCanvas({ stateDir });
+  const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), canvas });
+  const tool = (op, params, by = "copilot") => things.tool(op, params, by);
+  await things.define({ kind: "list", face: face("return <p/>;") });
+  await things.put({ id: "all", kind: "list", data: { shows: ["item"] } });
+  assert.equal((await tool("thing_put", { id: "early", kind: "item", data: { title: "E" } })).card.id, "early", "nothing on the canvas shows it yet");
+  await tool("thing_put", { id: "all", place: { x: 0, y: 0 } });
+  const several = await tool("thing_put", { things: [{ id: "a", kind: "item", data: { title: "A", n: 1 } }, { id: "b b", kind: "item" }, { id: "c", kind: "item", data: { title: "C" }, face: "export default (" }, null, { id: "d", kind: "item", data: { title: "D" } }] });
+  assert.deepEqual([several.ok, several.things.map((r) => r.ok)], [false, [true, false, false, false, true]]);
+  assert.deepEqual([several.things[0].card, several.things[0].shown_by, several.things[0].drawn], [null, ["all"], undefined]);
+  assert.equal(things.get("c"), null, "nothing of a refused one is written");
+  // Two writes to one thing at the same moment keep both.
+  await Promise.all([tool("thing_put", { id: "a", data: { left: 1 } }), tool("thing_put", { id: "a", data: { right: 2 } })]);
+  assert.deepEqual((await tool("thing_get", { id: "a" })).data, { title: "A", n: 1, left: 1, right: 2 });
+  assert.equal((await tool("thing_put", { id: "a", place: { x: 900, y: 0 } })).card.id, "a", "a place still makes one");
+  things.setLive("all", { note: "x".repeat(500) });
+  things.setLive("d", { doing: "y" });
+  const whole = await tool("thing_get", { kind: "item" });
+  assert.deepEqual(whole.things.map((t) => [t.id, t.data.title, t.live?.doing, "face" in t]), [["early", "E", undefined, false], ["a", "A", undefined, false], ["d", "D", "y", false]]);
+  assert.equal(whole.shown_by[0].live.note.length, 160, "long words are cut");
+  assert.equal((await tool("thing_get", { kind: "list" })).face, true, "a face of the owner's side is only named");
+  fs.rmSync(stateDir, { recursive: true });
+}
 console.log("things: ok");

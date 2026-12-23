@@ -4,10 +4,13 @@
  * - Zero framework bloat: each plugin is one folder `plugins/<id>/plugin.mjs`.
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
+ * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, face: "file.tsx" } }), `things`
+ *   ([{ id, kind, data }], made once) and `live({ things, agents, terminals })`, which answers { thingId: now }.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 
 export async function createPluginHost({
@@ -17,6 +20,8 @@ export async function createPluginHost({
 }) {
   const stateFile = path.join(stateDir, "plugins.json");
   const registry = new Map(); // id -> plugin module
+  const folders = new Map(); // id -> its folder
+  let host = null; // what bring() was given
 
   function readConfig() {
     try {
@@ -44,7 +49,7 @@ export async function createPluginHost({
       try {
         const loaded = await import(pathToFileURL(modPath).href);
         const plugin = loaded.default || loaded.plugin;
-        if (plugin?.id) registry.set(plugin.id, plugin);
+        if (plugin?.id) { registry.set(plugin.id, plugin); folders.set(plugin.id, path.join(pluginsDir, entry.name)); }
       } catch (err) {
         console.error(`[void-plugins] failed to load ${entry.name}:`, err?.message || err);
       }
@@ -115,6 +120,7 @@ export async function createPluginHost({
     writeConfig(cfg);
     const plugins = list();
     onEvent({ type: "plugins_updated", plugins });
+    void host?.setup().then(() => host.refresh());
     return { ok: true, plugin: plugins.find((p) => p.id === plugin.id), plugins };
   }
 
@@ -134,5 +140,94 @@ export async function createPluginHost({
     return registry.get(id) || null;
   }
 
-  return { list, isEnabled, toggle, handleHttp, get };
+  /**
+   * Gives the world what enabled plugins bring, and keeps it so: a face file that changes is defined again, and `live` is
+   * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks.
+   */
+  async function bring({ things, crew = null, terminals = async () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150 }) {
+    const bringing = [...registry.values()].filter((p) => p.kinds || p.things || p.live);
+    // Private from the first moment, on or off, whether or not the world answers yet.
+    for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) if (spec.private) things.keepPrivate(kind);
+    const given = new Map(); // plugin id -> ids it gave something live
+    const watching = new Set();
+    let rows = null, readAt = -Infinity, done = true;
+
+    async function define(plugin, kind, { face: file, ...spec }) {
+      let face;
+      if (file) try { face = fs.readFileSync(path.join(folders.get(plugin.id), file), "utf8"); } catch {}
+      const want = { label: spec.label ?? kind, schema: spec.schema ?? {}, actions: spec.actions ?? [], private: Boolean(spec.private) };
+      const has = things.kind(kind);
+      if (has && has.registered_by === "owner" && (face === undefined || has.face === face)
+        && isDeepStrictEqual(want, { label: has.label, schema: has.schema, actions: has.actions ?? [], private: Boolean(has.private) })) return true;
+      let out = await things.define({ kind, ...want, face });
+      if (!out.ok && out.error === "face_does_not_work") {
+        console.error(`[void-plugins] ${plugin.id}: the face of ${kind} is refused and the last good one stays. ${out.message}`);
+        out = has ? { ok: true } : await things.define({ kind, ...want });
+      }
+      if (!out.ok) console.error(`[void-plugins] ${plugin.id}: ${kind} was not defined: ${out.message}`);
+      return out.ok;
+    }
+
+    async function apply() {
+      done = true;
+      for (const plugin of bringing) {
+        if (!isEnabled(plugin.id)) continue;
+        if (!(await things.load()).ok || !(await things.sync()).ok) { done = false; return; }
+        for (const [kind, spec] of Object.entries(plugin.kinds ?? {})) done = (await define(plugin, kind, spec)) && done;
+        for (const thing of plugin.things ?? []) if (!things.get(thing.id)) done = (await things.put(thing)).ok && done; // never over what is there
+        watchFaces(plugin);
+      }
+    }
+    let applying = Promise.resolve();
+    const setup = () => (applying = applying.then(apply).catch((err) => { done = false; console.error(`[void-plugins] ${err.message}`); }));
+
+    function watchFaces(plugin) {
+      const files = new Set(Object.values(plugin.kinds ?? {}).map((k) => k.face).filter(Boolean));
+      if (!files.size || watching.has(plugin.id)) return;
+      let timer = null;
+      try { // the folder, because an editor may write a new file in the old one's place
+        fs.watch(folders.get(plugin.id), (_, name) => {
+          if (name && !files.has(name)) return;
+          clearTimeout(timer);
+          timer = setTimeout(() => void setup(), settle);
+        }).unref();
+        watching.add(plugin.id);
+      } catch (err) { console.error(`[void-plugins] ${plugin.id}: its faces are not watched: ${err.message}`); }
+    }
+
+    async function tell(ask) {
+      const live = bringing.filter((p) => p.live);
+      if (!live.length) return;
+      const on = live.filter((p) => isEnabled(p.id));
+      if (on.length && (ask || watched()) && Date.now() - readAt >= every) {
+        readAt = Date.now();
+        rows = await terminals();
+      }
+      const agents = on.length && crew ? await crew.list() : [];
+      for (const plugin of live) {
+        const before = given.get(plugin.id) ?? new Set(), after = new Set();
+        const out = on.includes(plugin) ? plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows }) ?? {} : {};
+        for (const [id, now] of Object.entries(out)) {
+          // What agents and terminals do is the owner's alone, so only a private thing may carry it.
+          const t = things.get(id);
+          if (now && t && things.isPrivate(t.kind)) { things.setLive(id, now); after.add(id); }
+        }
+        for (const id of before) if (!after.has(id)) things.setLive(id, null);
+        given.set(plugin.id, after);
+      }
+    }
+    let telling = Promise.resolve();
+    const refresh = (ask = false) => (telling = telling.then(() => tell(ask)).catch((err) => console.error(`[void-plugins] ${err.message}`)));
+
+    host = { setup, refresh };
+    things.watch({ changed: () => void refresh(), reading: () => refresh(true) });
+    if (bringing.some((p) => p.live)) crew?.watch?.();
+    setInterval(() => { if (watched()) void refresh(); }, Math.min(every, 2000)).unref?.(); // a page that opens soon has it all
+    const again = setInterval(() => { if (done) clearInterval(again); else void setup().then(() => refresh()); }, retry);
+    again.unref?.();
+    await setup();
+    await refresh();
+  }
+
+  return { list, isEnabled, toggle, handleHttp, get, bring, refresh: () => host?.refresh() };
 }
