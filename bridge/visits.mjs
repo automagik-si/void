@@ -13,7 +13,7 @@ const OPEN = [
   ["GET", /^\/(matrix\/?|matrix\/index\.html)?$/, "see"], ["GET", /^\/(matrix|ds|vendor\/xterm)\/[^/]/, "see"], ["GET", /^\/auth\/session$/, "see"],
   // What stands here and what happens, each without what is private.
   ["GET", /^\/api\/(canvas|things|things\/face|things\/history|matrix\/events|matrix\/world|copilot|spaces)$/, "see"],
-  ["POST", /^\/api\/matrix\/walk$/, "see"], // where their ship is
+  ["POST", /^\/api\/matrix\/walk$/, "see"], ["GET", /^\/ws\/walk$/, "see"], // where their ship is
   ["POST", /^\/api\/matrix\/say$/, "comment"],
   ["POST", /^\/api\/(canvas\/move|things\/act|notes)$/, "edit"],
 ];

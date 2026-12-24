@@ -9,7 +9,7 @@ Object.assign(process.env, { VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir
 const person = (id, name, role) => ({ id, name, role, kind: "human", email: `${name}@example.invalid`, color: "#9CC5A1", expiresAt: Date.now() + 3_600_000 });
 const ada = person("ada", "Ada", "owner"), ben = person("human-ben", "Ben", "collaborator"), cleo = person("human-cleo", "Cleo", "admin");
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ a: ada, b: ben, c: cleo }));
-const { createMatrixSseResponse, walkAs, dropQuietPages, listActors } = await import("./matrix-backend.mjs");
+const { createMatrixSseResponse, walkAs, walkLine, dropQuietPages, listActors } = await import("./matrix-backend.mjs");
 const { personColor } = await import("./auth.mjs");
 
 function open(human, client_id) {
@@ -33,22 +33,57 @@ assert.doesNotMatch(JSON.stringify(actors), /@/, "but no address");
 console.log("1. everybody hears who comes: ok");
 
 assert.equal(b.walk().ok, true);
-assert.deepEqual(await a.take(), [{ type: "walk", id: "human-ben", x: 10, y: 20, pose: "point", view: { x: 1, y: 2, w: 900 } }]);
+const untimed = (events) => events.map(({ t, ...e }) => (assert.ok(Number.isSafeInteger(t)), e));
+assert.deepEqual(untimed(await a.take()), [{ type: "walk", id: "human-ben", x: 10, y: 20, pose: "point", view: { x: 1, y: 2, w: 900 } }]);
 assert.deepEqual(await b.take(), [], "one's own page knows it already");
 b.walk();
 assert.deepEqual(await a.take(), [], "the same place is not told twice");
 a.walk({ x: 5, pose: "<b>" });
 const [seen] = await b.take();
-assert.deepEqual(Object.keys(seen).sort(), ["id", "pose", "type", "view", "x", "y"], "a guest hears where somebody is, and nothing else");
+assert.deepEqual(Object.keys(seen).sort(), ["id", "pose", "t", "type", "view", "x", "y"], "a guest hears where somebody is, and nothing else");
 assert.equal(seen.pose, "look");
 a.walk({ writes: true, text: "secret" });
 assert.deepEqual([await b.take(), await a.take()], [[{ type: "writes", id: "ada" }], []], "that somebody writes is told to the others, and nothing of what");
+// Of a step only what changed is told: the others have the rest.
+const steps = walkLine(ben, "page-b"), whole = { x: 10, y: 20, pose: "point", view: { x: 1, y: 2, w: 900 } };
+assert.equal(steps(JSON.stringify({ x: 11 })), false, "the first word is all of it");
+assert.equal(steps(JSON.stringify(whole)), true);
+assert.equal(steps('{"x":12}'), true);
+assert.deepEqual(untimed(await a.take()), [{ type: "walk", id: "human-ben", x: 12 }]);
+assert.equal(steps('{"y":21,"view":{"w":800}}'), true);
+assert.deepEqual(untimed(await a.take()), [{ type: "walk", id: "human-ben", y: 21, view: { w: 800 } }]);
+const met = listActors().find((p) => p.id === "human-ben");
+assert.deepEqual([met.x, met.y, met.pose, met.view], [12, 21, "point", { x: 1, y: 2, w: 800 }], "who comes now hears all of it");
+for (const wrong of ["", "null", "[", '{"x":"1"}', '{"view":{"w":0}}']) { assert.equal(steps(wrong), false, wrong); assert.equal(steps(JSON.stringify({ ...whole, x: 12, y: 21, view: { x: 1, y: 2, w: 800 } })), true, "and all of it again"); }
+assert.equal(walkLine(ben, "page-a")(JSON.stringify(whole)), false, "on nobody else's page");
+assert.equal(steps(JSON.stringify({ client_id: "page-a" })), true, "the line knows whose page it is, whatever a word says");
+assert.deepEqual(await a.take(), []);
+b.walk();
+await a.take();
 console.log("2. only a new place is told, and only the place: ok");
 
 assert.equal(walkAs(ben, { client_id: "page-a", x: 1, y: 1, pose: "look", view: { x: 0, y: 0, w: 9 } }).status, 409, "nobody moves somebody else");
 for (const wrong of [{ x: "1" }, { x: NaN }, { y: 1e9 }, { view: null }, { view: { x: 0, y: 0, w: 0 } }]) assert.equal(b.walk(wrong).status, 400, JSON.stringify(wrong));
 assert.deepEqual(await a.take(), []);
 console.log("3. one moves only oneself, to a place that is one: ok");
+
+// When it was is told by the clock here, whatever the clock of a page says.
+const times = [];
+for (const [x, t] of [[101, 5000], [102, 5100], [103, 5200], [104, 9e9], [105, 9e9 + 100], [106, "soon"], [107, undefined], [108, 100]]) { b.walk({ x, t }); times.push((await a.take())[0].t); }
+const here_ = performance.now();
+assert.ok(times.every((t) => t > here_ - 1000 && t <= here_ + 1), `${times} at ${here_}`);
+assert.ok(times[1] - times[0] <= 100 && times[4] >= times[3], "and in their order");
+// A step on the line that does not say when is from now, not from the time of the one before.
+const timed = walkLine(ben, "page-b");
+assert.equal(timed(JSON.stringify({ ...whole, x: 200, t: 500 })), true);
+const began = (await a.take())[0].t;
+await Bun.sleep(60);
+assert.equal(timed('{"x":201}'), true);
+assert.ok((await a.take())[0].t - began >= 55);
+assert.equal(timed('{"x":202,"t":540}'), true);
+assert.ok(Math.abs((await a.take())[0].t - began - 40) <= 1);
+b.walk();
+await a.take();
 
 const b2 = open(ben, "page-b2");
 assert.deepEqual(await a.take(), [], "a second page of somebody is not a second person");

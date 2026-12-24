@@ -212,9 +212,10 @@ setInterval(dropQuietPages, 10_000).unref();
 /**
  * One of a person's pages says where they are: what they point at, or the middle of what they look at. `view` is that
  * middle and how much of the canvas is around it, for who follows them. `away`: nobody looks at this page now. `writes`:
- * they write in the Void chat, and nothing of what.
+ * they write in the Void chat, and nothing of what. `t`: when that was, by the clock of their page. The others hear it by the clock here, so
+ * that they can draw an even way, however unevenly the news came.
  */
-export function walkAs(human, { client_id, x, y, pose, view, away = false, writes = false } = {}) {
+export function walkAs(human, { client_id, x, y, pose, view, t, away = false, writes = false } = {}) {
   const id = canonicalActorId(human.id), page = [...pages.values()].find((p) => p.client_id === client_id && p.who === id);
   if (!page) return { ok: false, status: 409, error: "no_such_page" };
   if (away) {
@@ -233,10 +234,36 @@ export function walkAs(human, { client_id, x, y, pose, view, away = false, write
   page.heard_at = Date.now();
   changePages(id, () => { page.away = false; });
   if (!moved) return { ok: true };
-  const now = { x, y, pose: pose === "point" ? "point" : "look", view: { x: view.x, y: view.y, w: view.w } };
-  Object.assign(actors.get(id), now, { target_x: x, target_y: y });
-  tellOthers(id, { type: "walk", id, ...now });
+  const now = { x, y, pose: pose === "point" ? "point" : "look", view: { x: view.x, y: view.y, w: view.w } }, actor = actors.get(id), was = actor.view && { x: actor.x, y: actor.y, pose: actor.pose, view: actor.view };
+  Object.assign(actor, now, { target_x: x, target_y: y });
+  tellOthers(id, { type: "walk", id, t: byOurs(page, t), ...changed(was, now) }); // whoever came since has the rest from their first news
   return { ok: true };
+}
+/** When it was by the clock here. The news that came fastest says how far that is from the page's; a clock wanders, so what it says counts a little less each second. */
+function byOurs(page, t) {
+  const now = performance.now();
+  if (!Number.isFinite(t)) return Math.round(now);
+  const apart = now - t, was = page.clock && page.clock.apart + (now - page.clock.at) / 1000;
+  page.clock = { at: now, apart: page.clock && Math.abs(apart - was) < 2000 ? Math.min(apart, was) : apart };
+  return Math.round(t + page.clock.apart);
+}
+/** Of `now` only what is not as it `was`. Without a `was`, all of it. */
+function changed(was, now) {
+  if (!was) return now;
+  const view = Object.fromEntries(Object.entries(now.view).filter(([k, v]) => was.view[k] !== v));
+  return { ...Object.fromEntries(["x", "y", "pose"].filter((k) => was[k] !== now[k]).map((k) => [k, now[k]])), ...(Object.keys(view).length && { view }) };
+}
+/** The same on a line that stays open: the first word is all of it, the next ones only what changed. False: say all of it again. */
+export function walkLine(human, client_id) {
+  let last = null;
+  return (text) => {
+    let word;
+    try { word = JSON.parse(text); } catch { return false; }
+    if (!word || typeof word !== "object") return false;
+    const now = word.away ? { away: true } : last && !last.away ? { ...last, t: undefined, ...word, view: { ...last.view, ...word.view } } : word;
+    last = walkAs(human, { ...now, client_id }).ok ? now : null;
+    return last !== null;
+  };
 }
 function tellOthers(id, evt) {
   const line = `data: ${JSON.stringify(evt)}\n\n`;

@@ -96,6 +96,17 @@ for (const [x, y] of [[300, 250], [900, 350], [420, 420], [800, 200], [350, 330]
 console.log(`     a move is seen after ${took.join(", ")} ms`);
 await check("a move is seen within half a second", took.every((ms) => ms > 0 && ms < 500), took);
 
+// ---- An even way, seen as one ----
+await later(400);
+await ada.js(`(() => { window.way = { news: [], seen: [] }; const from = performance.now();
+  addEventListener("void-sse-event", (e) => { if (e.detail?.type === "walk") way.news.push(e.detail.t); });
+  const look = () => { way.seen.push([performance.now(), document.querySelector(".tg")?.style.transform]); if (performance.now() - from < 4000) requestAnimationFrame(look); }; look(); })()`);
+for (const end = Date.now() + 2000, from = Date.now(); Date.now() < end; await later(12)) await ben.mouse("mouseMoved", 300 + (Date.now() - from) / 5, 300);
+await later(700);
+const { news: told, seen: way } = await ada.js("window.way"), steps = way.filter(([, at], i) => i && at !== way[i - 1][1]).map(([t]) => t), rests = Math.max(...steps.slice(1).map((t, i) => t - steps[i]));
+await check("each step says when it was", told.length > 10 && told.slice(1).every((t, i) => t > told[i]) && Math.abs(told.at(-1) - told[0] - 2000) < 400, told);
+await check("and who goes evenly is never seen to stand on the way", steps.at(-1) - steps[0] > 1500 && rests < 400, [steps.at(-1) - steps[0], rests]);
+
 // ---- Little traffic ----
 await later(400);
 const before = await ben.js("VoidTogether.sent"), t0 = Date.now();

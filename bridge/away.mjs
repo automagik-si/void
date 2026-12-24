@@ -50,7 +50,7 @@ const LOOPBACK = ["127.0.0.1", "localhost", "::1", "[::1]"];
 /** Where a link from somewhere else may lead. */
 const PAGES = ["/", "/matrix", "/matrix/", ADD, ...BEFORE];
 /** What a page sends by itself all the time: nobody did it. */
-const BY_ITSELF = /^\/api\/(canvas\/(view|measure)|things\/said|matrix\/(ui\/ack|walk)|copilot\/preflight)$/;
+const BY_ITSELF = /^(\/ws\/walk|\/api\/(canvas\/(view|measure)|things\/said|matrix\/(ui\/ack|walk)|copilot\/preflight))$/;
 /** The frame of every face: a file without anything of the owner's. Inside another face it is asked for by nobody's page, so without a sign-in. */
 const FACE = "/matrix/dist/face.html";
 /** Void's icon. A phone that installs the app asks for it without its cookies, so a device that may come in gets it before it signed in. */

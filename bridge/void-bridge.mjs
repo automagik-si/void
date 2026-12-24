@@ -53,6 +53,7 @@ import {
 import {
   canonicalActorId,
   walkAs,
+  walkLine,
   browserAttribution,
   isHumanAddress,
   refreshHumanPresence,
@@ -1995,6 +1996,12 @@ if (process.argv.includes("--stdio")) {
         return new Response("WebSocket upgrade required", { status: 426 });
       }
 
+      // Where somebody's ship is, ten times a second while it moves (web/matrix/together.js).
+      if (url.pathname === "/ws/walk") {
+        if (srv.upgrade(req, { data: { kind: "walk", walk: walkLine(human, url.searchParams.get("client_id")), signedOut: human.disconnect?.signal } })) return;
+        return new Response("WebSocket upgrade required", { status: 426 });
+      }
+
       // A page on the canvas is a browser on this computer: only who manages this Void may look or type in it.
       if (url.pathname === "/ws/tab") {
         if (!isManager) return ownerOnly();
@@ -2764,6 +2771,11 @@ if (process.argv.includes("--stdio")) {
         };
         return;
       }
+      if (ws.data?.kind === "walk") {
+        if (ws.data.signedOut?.aborted) ws.close();
+        else ws.data.signedOut?.addEventListener("abort", () => ws.close(), { once: true });
+        return;
+      }
       if (ws.data?.kind === "tab") return tabs.socket.open(ws);
       if (ws.data?.kind === "preview") return previews.socket.open(ws);
       return ptyWebsocketHandlers.open?.(ws);
@@ -2776,6 +2788,11 @@ if (process.argv.includes("--stdio")) {
         else if (upstream.readyState === WebSocket.CONNECTING) ws.data._queue.push(msg);
         return;
       }
+      if (ws.data?.kind === "walk") {
+        if (msg.length > 1024) return ws.close(1009, "too_long"); // a step is far smaller
+        if (!ws.data.walk(String(msg))) ws.send("again");
+        return;
+      }
       if (ws.data?.kind === "tab") return tabs.socket.message(ws, msg);
       if (ws.data?.kind === "preview") return previews.socket.message(ws, msg);
       return ptyWebsocketHandlers.message?.(ws, msg);
@@ -2786,6 +2803,7 @@ if (process.argv.includes("--stdio")) {
         ws.data._upstream = null;
         return;
       }
+      if (ws.data?.kind === "walk") return;
       if (ws.data?.kind === "tab") return tabs.socket.close(ws);
       if (ws.data?.kind === "preview") return previews.socket.close(ws, code, reason);
       return ptyWebsocketHandlers.close?.(ws, code, reason);
