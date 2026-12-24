@@ -145,6 +145,7 @@ export function createCopilotManager({
   onEvent = () => {},
   onSay = () => {}, // every finished reply, with what it draws on the canvas
   onHook = () => {},
+  onHeld = () => {}, // ({ came, arrived, lost }): which messages began to wait while its program asks something, and which do no longer
   streamFactory = createCopilotStream,
   preflightOverride = null,
 }) {
@@ -152,8 +153,28 @@ export function createCopilotManager({
   const stats = createCopilotStats({ stateDir });
   const historyFile = path.join(stateDir, "copilot-history.json");
 
+  // Words that wait while the program asks something, so that a restart of the bridge does not lose them.
+  const heldFile = path.join(stateDir, "copilot-held.json");
+  let held = [];
+  function onHeldNow(list, over = false) {
+    const before = held.flatMap((h) => h.ids), ids = new Set(list.flatMap((h) => h.ids)), gone = before.filter((id) => !ids.has(id));
+    held = list;
+    const keep = list.filter((h) => h.keep).map(({ turn, ids, mine }) => ({ turn, ids, mine, keep: true }));
+    if (keep.length) { fs.writeFileSync(`${heldFile}.half`, JSON.stringify({ conversation_id: stream.getConversationId(), words: keep }), { mode: 0o600 }); fs.renameSync(`${heldFile}.half`, heldFile); } else fs.rmSync(heldFile, { force: true });
+    // The person sees it at their own words.
+    const cur = readState();
+    let changed = null;
+    for (const m of cur?.messages ?? []) if (m.from === "human" && Boolean(m.waits) !== ids.has(m.id)) { if (ids.has(m.id)) m.waits = true; else delete m.waits; changed = m; }
+    if (changed) { writeState(cur); onEvent({ type: "copilot_message", message: changed, session: cur }); }
+    onHeld({ came: [...ids].filter((id) => !before.includes(id)), arrived: over ? [] : gone, lost: over ? gone : [] });
+  }
+  function heldBefore(conversationId) {
+    try { const was = JSON.parse(fs.readFileSync(heldFile, "utf8")); return conversationId && was.conversation_id === conversationId ? was.words : []; } catch { return []; }
+  }
+
   const stream = streamFactory({
     onHook,
+    onHeld: onHeldNow,
     onActivity(activity) {
       onEvent({ type: "copilot_activity", activity });
     },
@@ -271,7 +292,9 @@ export function createCopilotManager({
     if (!cur?.conversation_id) return false;
     useTerminal(cur);
     writeState(cur);
-    stream.start(streamConfig(cur));
+    const waiting = heldBefore(cur.conversation_id);
+    stream.start({ ...streamConfig(cur), held: waiting });
+    held = waiting;
     return true;
   }
 
@@ -714,8 +737,8 @@ export function createCopilotManager({
     return { ok: true, message: msg, session: cur };
   }
 
-  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `card` is what they are about. `sent` hears whether its terminal took them. */
-  function sendHumanMessage(text, { ownerName = "Captain", authorId = null, agent = null, card = null, sent = () => {} } = {}) {
+  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `card` is what they are about. `sent` hears whether its terminal took them. `room` is the same message in Void's own chat. */
+  function sendHumanMessage(text, { ownerName = "Captain", authorId = null, agent = null, card = null, room = null, sent = () => {} } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
@@ -730,17 +753,17 @@ export function createCopilotManager({
     const named = ({ id, title }) => `${title.replace(/[[\]()\s]+/g, " ").trim()} (${id})`;
     const who = agent ? `${ownerName} → agent ${named(agent)}` : card ? `${ownerName} · about the card ${named(card)}` : ownerName;
     // The config lets a restarted bridge attach to, or resume, this conversation.
-    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur));
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur), { ids: [id, room].filter(Boolean), mine: true });
     void r.sent?.then((t) => sent(Boolean(t.ok)));
-    return { ok: true, message: msg, delivered: Boolean(r.ok), session: cur, activity: stream.getActivity() };
+    return { ok: true, message: msg, delivered: Boolean(r.ok), session: readState(), activity: stream.getActivity() };
   }
 
   /** A turn with a header of its own. It starts work like a message does, but the chat does not show it as the person's. */
-  function put(turn) {
+  function put(turn, more) {
     const cur = readState();
     if (!cur?.conversation_id) return null;
     if (cur.transport !== "terminal") useTerminal(cur);
-    return stream.sendTurn(turn, streamConfig(cur));
+    return stream.sendTurn(turn, streamConfig(cur), more);
   }
   /** News from Void itself. */
   const tell = (from, text) => Boolean(put(`[Void · ${from}]: ${text}`)?.ok);
@@ -748,14 +771,14 @@ export function createCopilotManager({
    * Somebody else than the owner says something: `about`, to be answered in a talk of their own, or as an answer on a card. The owner's
    * conversation does not keep it. Nothing in it reads as a header, and each further line says that the same person goes on.
    */
-  function hear(text, { name, about = "", sent = () => {} }) {
+  function hear(text, { name, about = "", room = null, sent = () => {} }) {
     const words = String(text).trim().replace(/\[(\s*(?:Void|WhatsApp)\b)/gi, "($1").replace(/\r?\n|\r|\u2028|\u2029/g, "\n> ");
-    const r = put(`[Void · ${name.replace(/[[\]·\s]+/g, " ").trim()}, not the owner${about}]: ${words}`);
+    const r = put(`[Void · ${name.replace(/[[\]·\s]+/g, " ").trim()}, not the owner${about}]: ${words}`, { ids: [room].filter(Boolean) });
     void r?.sent?.then((t) => sent(Boolean(t.ok)));
     return { ok: Boolean(r?.ok), delivered: Boolean(r?.ok) };
   }
   /** Words from outside Void, as from WhatsApp. Answers whether the copilot's terminal took them. */
-  const pass = async (turn) => Boolean((await put(turn)?.sent)?.ok);
+  const pass = async (turn, { mine = false } = {}) => Boolean((await put(turn, { mine, keep: false })?.sent)?.ok);
 
   function eject({ actorId = null, reason = "user_requested_switch", handoffNote = null, deferStopMs = 1200 } = {}) {
     const cur = readState();
@@ -815,6 +838,7 @@ export function createCopilotManager({
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    held: () => held,
     getHistory,
     sessions,
     getLatestPredecessor,

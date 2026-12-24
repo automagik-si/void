@@ -13,6 +13,8 @@ import { createCopilotTerminal } from "./copilot-terminal.mjs";
 const MAX_STEPS = 40;
 const DELTA_THROTTLE_MS = 90;
 const NO_STOP_MS = 700; // an interrupted turn, and any turn of Antigravity, ends without a record
+const RETRY_MS = 30_000; // between two tries with words that wait, should the news that the question is over not come
+const ASKS = "Waiting for an answer";
 const PICKUP_MS = 20_000; // how long a sent message may wait before the program starts on it
 
 function truncate(s, max = 44) {
@@ -75,6 +77,8 @@ export function createCopilotStream({
   onHumanPrompt = () => {},
   onLogOffset = () => {},
   onHook = () => {}, // every record of Claude Code's hooks with its terminal, subagents' too; null: the program is gone
+  onHeld = () => {}, // the words that wait now, oldest first: [{ turn, ids, mine, keep }]; a second `true`: what left the list did not arrive
+  retryMs = RETRY_MS,
   terminalFactory = createCopilotTerminal,
 } = {}) {
   let active = null; // the launch config plus { conversationId, terminal, saidViaMcp, deltaTimer }
@@ -324,6 +328,8 @@ export function createCopilotStream({
     let prompted = false; // the current turn's prompt was handled
     let lastStatus = null;
     let pickup = null; // set while a sent message waits for the program to start on it
+    session.held = (session.held ?? []).map((h) => ({ ...h, done() {} })); // words that wait until the program's question is answered
+    session.isAsked = () => lastStatus === "blocked";
     session.sent = []; // prompts Void typed, so they are not mistaken for a person's
 
     const working = () => activity?.state === "working";
@@ -414,10 +420,11 @@ export function createCopilotStream({
     function onStatus(status, { snapshot = false } = {}) {
       if (active !== session) return;
       lastStatus = status;
+      if (status !== "blocked") void release(session);
       if (status === "blocked") {
         if (!working()) begin();
         activity.phase = "blocked";
-        activity.label = "Waiting for you in the terminal";
+        activity.label = ASKS;
         emitNow();
       } else if (status === "working") {
         pickedUp();
@@ -437,6 +444,7 @@ export function createCopilotStream({
       onOpen: ({ hc_id }) => { if (active === session) onTerminal({ copilot_id: session.copilotId, hc_id }); },
       onGone: () => {
         if (active !== session) return;
+        lastStatus = null;
         onHook(null);
         pickedUp();
         if (working()) finish({ kind: "result", status: "error", response: "", error: "The terminal was closed" });
@@ -445,31 +453,74 @@ export function createCopilotStream({
     });
   }
 
-  function sendToTerminal(text) {
+  // ---- Words that come while the program asks something ----
+  // hc types nothing over a question, because it could be the answer. They wait here in order, and go in when it is over.
+  const news = (session, over = false) => onHeld(session.held.map(({ turn, ids, mine, keep }) => ({ turn, ids, mine, keep })), over);
+  function hold(session, item) {
+    session.held.push(item);
+    again(session);
+    if (activity.state !== "working") beginTurn(session.copilotId); // its question is open, so its turn is
+    activity.phase = "blocked";
+    activity.label = ASKS;
+    emitNow();
+    news(session);
+  }
+  function again(session) {
+    session.retry ??= setInterval(() => void release(session), retryMs);
+    session.retry.unref?.();
+  }
+  async function release(session) {
+    if (session.releasing || !session.held.length) return;
+    session.releasing = true;
+    try {
+      // Tried by the clock, too: hc refuses by itself while the question stands.
+      while (active === session && session.held.length) {
+        const item = session.held[0], out = await type(session, item.turn);
+        if (active !== session || isDialog(out)) return;
+        session.held.shift();
+        news(session, !out.ok);
+        if (!out.ok) broke(out);
+        item.done(out);
+        if (session.isAsked()) return;
+      }
+    } finally {
+      session.releasing = false;
+      if (!session.held.length) { clearInterval(session.retry); session.retry = null; }
+    }
+  }
+  const isDialog = (out) => !out.ok && /dialog/.test(out.error || "");
+  function broke(out) {
+    activity.state = "error";
+    activity.phase = "error";
+    activity.label = truncate(out.error || "The terminal did not take the message", 48);
+    activity.last_error = out.error || activity.label;
+    emitNow();
+  }
+  /** Into the terminal, once. What it did not take was not said by Void either. */
+  async function type(session, text) {
+    const clean = text.replace(/\s+/g, " ").trim(), fresh = !session.conversationId && !session.opened;
+    session.sent.push(clean);
+    if (session.sent.length > 20) session.sent.shift();
+    session.opened = true;
+    const out = await session.terminal.send(text, session.conversationId, fresh);
+    if (isDialog(out)) { const i = session.sent.lastIndexOf(clean); if (i >= 0) session.sent.splice(i, 1); }
+    return out;
+  }
+
+  /** For words that have to wait: `ids` are the messages they stand in, `mine` says that they are the owner's own, `keep` that Void has to remember them. */
+  function sendToTerminal(text, { mine = false, keep = true, ids = [] } = {}) {
     const session = active;
+    const item = { turn: text, ids, mine, keep }, later = new Promise((r) => { item.done = r; });
+    if (session.isAsked() || session.held.length) { hold(session, item); return { ok: true, sent: later }; }
     // Slash commands such as /model answer in the terminal and may not start a turn.
     const waits = activity.state !== "working" && !text.startsWith("/");
     if (waits) beginTurn(session.copilotId);
-    session.sent.push(text.replace(/\s+/g, " ").trim());
-    if (session.sent.length > 20) session.sent.shift();
-    const fresh = !session.conversationId && !session.opened;
-    session.opened = true;
     if (waits) session.awaitPickup();
-    const sent = session.terminal.send(text, session.conversationId, fresh);
-    void sent.then((r) => {
-      if (r.ok || active !== session) return;
-      if (/dialog/.test(r.error || "")) {
-        // The program is asking something, so hc did not type over it. The turn is still open.
-        activity.phase = "blocked";
-        activity.label = "Not sent: answer the terminal first";
-        emitNow();
-        return;
-      }
-      activity.state = "error";
-      activity.phase = "error";
-      activity.label = truncate(r.error || "The terminal did not take the message", 48);
-      activity.last_error = r.error || activity.label;
-      emitNow();
+    const sent = type(session, text).then((out) => {
+      if (out.ok || active !== session) return out;
+      if (isDialog(out)) { hold(session, item); return later; } // the question came a moment before the words
+      broke(out);
+      return out;
     });
     return { ok: true, sent };
   }
@@ -481,16 +532,17 @@ export function createCopilotStream({
     activity = makeIdleActivity(cfg.copilotId, cfg.conversationId || null);
     // A known conversation is attached to, or resumed. A new one starts with its first message,
     // and so does one whose program was closed and cannot resume.
+    if (active.held.length) again(active);
     if (cfg.conversationId) {
       active.terminal.open({ sessionId: cfg.conversationId, attachOnly: !COPILOT_PROGRAMS[cfg.copilotId].resumes });
     }
     return snapshot();
   }
 
-  function sendTurn(text, cfgFallback = null) {
+  function sendTurn(text, cfgFallback = null, more = {}) {
     if (!active && cfgFallback) start(cfgFallback);
     if (!active) return { ok: false, error: "stream_not_started" };
-    return sendToTerminal(text);
+    return sendToTerminal(text, more);
   }
 
   function markMcpSay() {
@@ -533,7 +585,13 @@ export function createCopilotStream({
 
   function detach(deferMs = 1200) {
     if (active?.deltaTimer) clearTimeout(active.deltaTimer);
-    const terminal = active?.terminal;
+    const session = active, terminal = session?.terminal;
+    if (session) {
+      clearInterval(session.retry);
+      const gone = session.held.splice(0);
+      if (gone.length) news(session, true);
+      for (const item of gone) item.done({ ok: false, error: "closed" });
+    }
     active = null;
     activity = null;
     if (!terminal) return;

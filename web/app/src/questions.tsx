@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pictureOf } from "./card-ship";
-import { asks, inSight, meaning, plainly, says, STANDS, type Question } from "./question";
+import { asks, inSight, meaning, plainly, says, stoodStill, STANDS, type Question } from "./question";
 import { small } from "./small";
 
 type News = { question: Question | null; more: number };
@@ -138,6 +138,7 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
         {command && <pre ref={text} tabIndex={open ? 0 : undefined} data-open={open || undefined}>{hidden ? begin : command}{hidden && <span> …</span>}</pre>}
         {rest && <button type="button" className="qn-fold" aria-expanded={open} onClick={() => show(!open)}>{open ? `All ${rest} are here${over ? ", scroll to read on" : ""}. Show\u00a0less` : `Show all ${rest}`}</button>}
         {q.why && <p className="qn-why">{plainly(q.why)}</p>}
+        {q.stood && <p className="qn-why">{stoodStill(q.stood)}</p>}
         {q.for_good && <p className="qn-good">This may delete something for good.</p>}
         {words && <p className="qn-trouble" role="status">{words}</p>}
         {unread && !words && <p className="qn-trouble" role="status">{q.kind === "permission" ? "Void cannot see all of this question in the terminal, so answer it there." : "Answer this one in its terminal."}</p>}

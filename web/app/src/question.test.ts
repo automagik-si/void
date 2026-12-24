@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { asks, inSight, meaning, plainly, says } from "./question";
+import { asks, inSight, keptFor, meaning, plainly, says, stoodStill } from "./question";
 
 test("a command is shown letter by letter, with what a page would hide", () => {
   expect(plainly("rm -rf $S/*\n\techo <b>x</b>")).toBe("rm -rf $S/*\n\techo <b>x</b>");
@@ -27,4 +27,10 @@ test("a short command is in sight whole, a longer one says how much more there i
   expect(inSight("a\nb\nc\nrm -rf /")).toEqual({ begin: "a\nb\nc", rest: "4 lines" });
   expect(inSight(`${"x".repeat(200)}; rm -rf /`)).toEqual({ begin: "x".repeat(200), rest: "210 letters" });
   expect(inSight(`${"🌊".repeat(200)}\nb`).begin).toBe("🌊".repeat(200));
+});
+test("who wrote meanwhile is told that the words are kept, and the owner since when nothing goes on", () => {
+  expect(keptFor("Claude")).toBe("Claude is waiting for an answer, your words are kept");
+  const since = new Date(2026, 11, 23, 14, 2).getTime();
+  expect(stoodStill({ since, words: false })).toMatch(/^Nothing goes on since \d\d:02.*\.$/);
+  expect(stoodStill({ since, words: true })).toEndWith(". Your words are kept and go in afterwards.");
 });

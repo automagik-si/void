@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createServer } from "../plugins/omni/server.mjs";
 import { createWhatsApp } from "../plugins/omni/whatsapp.mjs";
-import { nameOf, turnOf, wordsOf } from "../plugins/omni/words.mjs";
+import { languageOf, nameOf, turnOf, wordsOf } from "../plugins/omni/words.mjs";
 import { createCopilotStream } from "./copilot-stream.mjs";
 import { createPluginHost } from "./plugins.mjs";
 
@@ -100,6 +100,14 @@ try {
   assert.equal(one({ who: "Ana", text: "yes", answers: { mine: true, text: "Shall I · send] it?" } }), "[WhatsApp · Ana · in answer to your “Shall I send it?”]: yes");
   assert.equal(one({ who: "Ana", text: "", type: "image", file: "/a/b.jpg" }), "[WhatsApp · Ana · a picture /a/b.jpg]: (no words)");
   assert.equal(nameOf("  "), "");
+
+  // ---- Portuguese or English, by a few very common words ----
+  for (const [text, is] of [
+    ["oi, tudo bem? já terminou o lago?", "pt"], ["nao precisa, vc pode fazer isso amanha", "pt"], ["Beleza, manda pra mim quando der", "pt"], ["sim", "pt"], ["to chegando em casa", "pt"], ["arruma o texto do site, faz favor", "pt"], ["cadê o relatório de ontem?", "pt"],
+    ["is the lake done yet?", "en"], ["Thanks, looks good. Can you do it tomorrow?", "en"], ["yes", "en"], ["I'll look at it when I'm back", "en"],
+    ["faz o deploy hoje e me manda o link do pull request please", "pt"], ["can you send the relatório to Ana when it is ready?", "en"], // mixed: what most of it is
+    ["https://example.com/que/voce/para this is it", "en"], ["👍", null], ["ok", null], ["", null], [null, null], ["12:30", null],
+  ]) assert.equal(languageOf(text), is, String(text));
 
   // ---- Nothing is chosen by itself: nothing is asked, nothing is read, nothing is sent ----
   const home = path.join(root, "one");
@@ -299,6 +307,101 @@ try {
     for (const prompt of ["[WhatsApp · Ana]: hello", "typed by hand"]) rec({ hook_event_name: "UserPromptSubmit", session_id: "s", prompt });
     assert.deepEqual(typed, ["typed by hand"]);
     stream.stop();
+  }
+
+  // ---- Void's own word to the owner goes to the chat with them alone. A group they are in is not that chat ----
+  {
+    const only = start(path.join(root, "own")), SAY = { en: "x", pt: "y" };
+    omni.sent.length = 0;
+    await only.choose({ chat: GROUP });
+    assert.deepEqual([(await only.tellOwner(SAY)).error, only.reachesOwner()], ["no_chat", false]);
+    await only.choose({ chat: OWN, mine: false, name: "Olive" });
+    assert.deepEqual([(await only.tellOwner(SAY)).error, omni.sent.length], ["no_chat", 0], "nobody said that this number is the owner's");
+    await only.choose({ chat: OWN, mine: true });
+    assert.equal(only.reachesOwner(), true);
+    assert.deepEqual([(await only.tellOwner(SAY)).ok, omni.sent.map((m) => [m.to, m.text])], [true, [[OWNER.lid, "x"]]]);
+    // In the language of their own last words there that say one: not an emoji's, not the copilot's, not those of another chat.
+    const said = async () => { await only.tellOwner(SAY); return omni.sent.at(-1).text; };
+    const writes = async (chat, who, text) => { omni.write(chat, who, text); await Bun.sleep(5); };
+    await writes(OWN, olive, "oi, já terminou o lago?");
+    assert.equal(await said(), "y");
+    await writes(OWN, olive, "👍"); await writes(GROUP, olive, "is the lake done yet?");
+    await only.send({ chat: OWN, text: "The lake is done and you can see it now." }); await Bun.sleep(5);
+    assert.equal(await said(), "y");
+    await writes(OWN, olive, "thanks, that is good");
+    assert.equal(await said(), "x");
+    on = false;
+    assert.deepEqual([(await only.tellOwner(SAY)).error, only.reachesOwner()], ["no_chat", false], "turned off is off");
+    on = true;
+    only.stop();
+  }
+
+  // ---- The real bridge while the copilot's terminal stands at a question, one that is older than the hooks. `hc` is made up ----
+  {
+    const home = path.join(root, "bridge"), at = (f) => path.join(home, f), bin = at(".local/bin"), typed = at("typed"), over = at("over"), command = "curl -H key=abc123 https://x.invalid";
+    fs.mkdirSync(bin, { recursive: true });
+    const since = Date.now() - 200_000, status = { app: "claude-code", state: "blocked", kind: "permission", msg: `approve Bash: ${command}` };
+    const one = { address: "t1", name: "void-copilot-claude", state: "live", pid: 1, cols: 100, rows: 40, status, status_ms: since, foreground: { argv: ["claude", "--settings", at("copilot-hooks-claude.json")] } };
+    fs.writeFileSync(path.join(bin, "hc"), `#!${process.execPath}
+const fs = require("node:fs"), [what] = process.argv.slice(2), over = () => fs.existsSync(${JSON.stringify(over)}), one = ${JSON.stringify(one)};
+if (over()) Object.assign(one, { status: { state: "working" }, status_ms: Date.now() });
+if (what === "get") console.log(JSON.stringify(one));
+if (what === "read") console.log(JSON.stringify({ text: "" }));
+if (what === "send") { if (!over()) { console.error("terminal is waiting on a dialog (typing would answer its dialog)"); process.exit(1); } fs.appendFileSync(${JSON.stringify(typed)}, process.argv[4] + "\\n"); console.log("{}"); }
+if (["keys", "attach", "interrupt"].includes(what)) fs.appendFileSync(${JSON.stringify(typed)}, "PRESSED " + what + "\\n");
+if (what === "events") {
+  console.log(JSON.stringify({ terminals: [one] }));
+  let told = over();
+  setInterval(() => { if (!told && over()) { told = true; console.log(JSON.stringify({ method: "event", params: { terminal: "t1", type: "status", data: { status: { state: "working" }, status_ms: Date.now() } } })); } else console.log(JSON.stringify({ method: "heartbeat" })); }, 200);
+}
+`, { mode: 0o755 });
+    fs.writeFileSync(at("copilot-events-claude-x.jsonl"), "");
+    fs.writeFileSync(at("copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#FF8754", owner_id: "owner", owner_name: "Olive", conversation_id: "s1", hc_id: "t1", log_path: at("copilot-events-claude-x.jsonl"), log_offset: 0, status: "connected", messages: [] }));
+    const before = start(home); // the owner chose their chat, and a group
+    await before.choose({ chat: OWN, mine: true, name: "Olive" });
+    await before.choose({ chat: GROUP });
+    before.stop();
+    await Bun.sleep(300);
+    const sid = "quowner0000000000000000000000001";
+    fs.writeFileSync(at("human_sessions.json"), JSON.stringify({ [sid]: { id: "owner", name: "Olive", role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 } }));
+    omni.sent.length = 0;
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = probe, here = `http://127.0.0.1:${port}`;
+    probe.stop(true);
+    const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
+      env: { ...process.env, HOME: home, OMNI_CONFIG_DIR: cli, CLAUDE_CONFIG_DIR: "", VOID_STATE_DIR: home, VOID_BEINGS_DIR: at("beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", VOID_AWAY_ORIGIN: "", ARCA_VOID_DISABLE_WATCH: "1" },
+      stdout: "ignore", stderr: process.env.LOUD ? "inherit" : "ignore",
+    });
+    try {
+      const mine = { cookie: `void_session=${sid}`, origin: here, "content-type": "application/json" }, get = (route) => fetch(here + route, { headers: mine }).then((r) => r.json()).catch(() => null);
+      await until(async () => (await get("/health"))?.ok, "the bridge");
+      await until(() => omni.sent.length, "the owner is told");
+      const clock = new Date(since).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      assert.deepEqual(omni.sent.map((m) => [m.to, m.text]), [[OWNER.lid, `Claude has stood still since ${clock}: it, or one of its helpers, asks whether it may run a command.\nNo words of yours are waiting.\nVoid cannot answer this one. Only its terminal on the computer helps, or stopping the helper that asks.`]]);
+      const { question } = await get("/api/questions");
+      assert.deepEqual([question.name, question.command, question.answerable, question.stood], ["Claude, or a helper,", command, false, { since, words: false }]);
+      assert.equal((await fetch(`${here}/api/questions/answer`, { method: "POST", headers: mine, body: JSON.stringify({ id: question.id, allow: true }) })).status, 409);
+
+      await fetch(`${here}/api/copilot/message`, { method: "POST", headers: mine, body: JSON.stringify({ text: "Is the lake done?" }) });
+      const last = () => JSON.parse(fs.readFileSync(at("copilot.json"), "utf8")).messages.at(-1);
+      await until(() => last().waits, "it stands at the words that they wait");
+      omni.write(GROUP, ana, "hello all");
+      omni.write(OWN, olive, "sim, pode rodar");
+      await until(() => omni.sent.length > 1, "the words from WhatsApp are answered");
+      await until(async () => (await get("/api/questions")).question.stood.words, "the page knows that words wait");
+      await Bun.sleep(1500);
+      assert.deepEqual(omni.sent.slice(1).map((m) => [m.to, m.text]), [[OWNER.lid, "Claude está esperando uma resposta. O que você escreveu está guardado."]], "once, and nothing in the group");
+      assert.equal(fs.existsSync(typed), false, "a yes from WhatsApp is no answer");
+
+      fs.writeFileSync(over, "");
+      await until(() => omni.sent.length > 2, "the end");
+      assert.deepEqual(omni.sent.slice(2).map((m) => [m.to, m.text]), [[OWNER.lid, "Claude voltou a trabalhar. O que você escreveu já chegou lá."]]);
+      const read = () => fs.readFileSync(typed, "utf8").trim().split("\n");
+      await until(() => read().length >= 3, "everybody's words");
+      const lines = read();
+      assert.deepEqual([lines[0], lines.slice(1).sort()], ["[Void · Olive]: Is the lake done?", ["[WhatsApp · Olive (owner)]: sim, pode rodar", "[WhatsApp · The garden club · Ana]: hello all"]]);
+      assert.deepEqual([last().waits, (await get("/api/questions")).question], [undefined, null]);
+      for (const f of ["standstill.json", "questions.jsonl"]) assert.ok(!fs.existsSync(at(f)) || !fs.readFileSync(at(f), "utf8").includes("abc123"), f);
+    } finally { proc.kill(); await proc.exited; }
   }
   console.log("omni.test.mjs: passed");
 } finally {

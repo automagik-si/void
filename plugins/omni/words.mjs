@@ -35,3 +35,15 @@ export function turnOf(chat, messages) {
   }
   return lines.join("\n");
 }
+
+// Words that are common in the one language and none in the other.
+const COMMON = {
+  pt: new Set("que não nao você voce vc está tá ta pra para com uma um de da em é eu isso esse essa já mais mas foi sim oi olá ola bom boa tudo obrigado obrigada valeu beleza blz quero pode fazer faz manda agora hoje ontem amanhã amanha como quando onde porque meu minha mim aqui ele ela tem qual quem também tambem cadê cade vamos".split(" ")),
+  en: new Set("the and is are was you your what it it's this that of in on i i'm i'll my we they have has can could will would should please yes thanks thank how when where why not with don't hello hi good does did be been done get got".split(" ")),
+};
+/** "pt" or "en", by which common words there are more of; null when nothing tells, as an emoji. */
+export function languageOf(text) {
+  const words = String(text ?? "").normalize("NFC").toLowerCase().replace(/https?:\S+/g, " ").replace(/’/g, "'").match(/[\p{L}']+/gu) ?? [];
+  const pt = words.filter((w) => COMMON.pt.has(w) || /[ãõç]/.test(w)).length, en = words.filter((w) => COMMON.en.has(w)).length;
+  return pt === en ? null : pt > en ? "pt" : "en";
+}

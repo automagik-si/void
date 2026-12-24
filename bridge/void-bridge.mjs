@@ -105,6 +105,7 @@ import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
 import { askedFor } from "./asked.mjs";
 import { createAttention, machineSays } from "./attention.mjs";
+import { createStandstill } from "./standstill.mjs";
 import { createHcLive, pressIn, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
 import { createComputers } from "./computers.mjs";
@@ -173,6 +174,11 @@ const copilotManager = createCopilotManager({
     if (own) void answers.troubles(text).then((lines) => { if (lines.length) answerTrouble(lines.join("\n")); });
     canvas.apply(text, { id: session.id, name: session.name, color: session.color });
   },
+  // The same words in Void's own chat carry a receipt.
+  onHeld({ came, arrived, lost }) {
+    for (const [ids, is] of [[came, "held"], [arrived, "delivered"], [lost, "failed"]]) for (const id of ids) setDelivery(id, is);
+    void standstill?.look();
+  },
   onHook: (rec, terminal) => (rec ? questions.heard(rec, terminal) : questions.clear()),
 });
 const answerTrouble = (line) => copilotManager.tell("your answer", line);
@@ -225,7 +231,7 @@ const approvals = createApprovals({
 const questions = createQuestions({
   file: PRACTICE ? null : path.join(STATE_DIR, "questions.jsonl"),
   onEvent: (evt) => broadcastMatrixEvent(evt),
-  onLate: () => {}, // nobody answered for a minute: telling the owner outside of Void (WhatsApp, a push to the phone) belongs here
+  stood: () => standstill?.stood() ?? null,
   whoIs: async (agent, terminal) => {
     if (terminal) return whoseTerminal(terminal);
     if (!agent) { const s = copilotManager.getState(); return s && { name: s.name, color: s.color }; }
@@ -343,11 +349,12 @@ const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : crea
   onChange: (t, before, how) => {
     const { address } = t ?? before;
     attention?.change(t, before, how);
+    if (address === copilotManager.getState()?.hc_id) void standstill?.look();
     if (t?.status?.state !== before?.status?.state) overseers.look();
     questions.waits(address, t && isOthers(t) ? t : null, { screen: () => screenOf(address, HC_ENV), press: (key, may) => pressIn(address, key, may, { env: HC_ENV }),
       ...(!address.includes("/") && t?.labels?.["revive.session"] && { record: () => askedFor(CLAUDE_DIR, t.labels["revive.session"]) }) });
   },
-  onBeat: () => { void questions.beat(); attention?.look(); },
+  onBeat: () => { void questions.beat(); attention?.look(); void standstill?.look(); },
   onAway: () => questions.away(),
 });
 /** What the copilot sees of them all, and what wakes it. */
@@ -356,6 +363,19 @@ const attention = hcLive && createAttention({
   leads: () => overseers.leads(), cards: () => things.list("task"), mayWake: overseers.mayWake,
   machine: () => machineSays(path.join(STATE_DIR, "machine")),
   tell: (text) => copilotManager.tell("agents", text),
+});
+/** While the copilot stands at a question it can say nothing: then its owner hears of it. */
+const standstill = hcLive && createStandstill({
+  file: path.join(STATE_DIR, "standstill.json"),
+  stands() {
+    const address = copilotManager.getState()?.hc_id, t = address && hcLive.get(address);
+    if (address && !hcLive.all()) return null;
+    return t?.status?.state === "blocked" && { since: t.status_ms, kind: t.status.kind, msg: t.status.msg };
+  },
+  asked: questions.mine, show: questions.note, held: copilotManager.held,
+  name: () => copilotManager.getState()?.name ?? "Your copilot", link: () => process.env.VOID_AWAY_ORIGIN ?? "", minutes: () => things.setting("question_after_minutes"),
+  reaches: () => Boolean(pluginHost?.isEnabled("omni") && pluginHost.get("omni").reachesOwner()),
+  send: async (said) => (pluginHost?.isEnabled("omni") ? pluginHost.get("omni").tellOwner(said) : { ok: false, error: "no_chat" }),
 });
 /** What the stream knows, as `readHcNow` gives it. A computer answers while a terminal of it is there. */
 function terminalsNow() {
@@ -397,7 +417,7 @@ if (!practice) void pluginHost.bring({ things, crew, previews, terminals: async 
 
 if (!practice) pluginHost.connect({
   ready: () => Boolean(copilotManager.getState()?.conversation_id),
-  hand: (turn) => copilotManager.pass(turn),
+  hand: (turn, about) => copilotManager.pass(turn, about),
   tell: (text, from) => copilotManager.tell(from, text),
   broadcast: (evt) => broadcastMatrixEvent(evt, null),
   ownerName: () => copilotManager.getState()?.owner_name || OWNER_NAME,
@@ -2191,7 +2211,7 @@ if (process.argv.includes("--stdio")) {
         if (out.ok && ship && out.message.thread === askingThread(human.id)) {
           const { id, text } = out.message;
           setDelivery(id, "pending");
-          const { ok } = copilotManager.hear(text, { name: human.name, about: ` · asks, answer with void_talk({ action: "say", to: "${canonicalActorId(human.id)}", text })`, sent: (there) => setDelivery(id, there ? "delivered" : "failed") });
+          const { ok } = copilotManager.hear(text, { name: human.name, about: ` · asks, answer with void_talk({ action: "say", to: "${canonicalActorId(human.id)}", text })`, room: id, sent: (there) => setDelivery(id, there ? "delivered" : "failed") });
           if (!ok) setDelivery(id, "failed");
         }
         // The owner's own words to an overseer: into the record, where they wait for it.
@@ -2205,7 +2225,7 @@ if (process.argv.includes("--stdio")) {
           const called = new Set(callsIn(text, crewed).flatMap((c) => c.who.map((w) => w.agent)).filter((a) => !a.leads && !a.ended_at));
           for (const agent of called) {
             const receipt = (is) => { if (out.message.delivery !== "waiting") setDelivery(id, is); };
-            const passed = copilotManager.sendHumanMessage(text, { ownerName: human.name || OWNER_NAME, authorId: human.id, mcpOrigin: `http://127.0.0.1:${PORT}`, agent, sent: (ok) => receipt(ok ? "delivered" : "failed") });
+            const passed = copilotManager.sendHumanMessage(text, { ownerName: human.name || OWNER_NAME, authorId: human.id, mcpOrigin: `http://127.0.0.1:${PORT}`, agent, room: out.message.delivery === "waiting" ? null : id, sent: (ok) => receipt(ok ? "delivered" : "failed") });
             if (!passed.ok) receipt("failed");
           }
           if (called.size) await crew.list(); // the panels hear that the words are on their way

@@ -35,7 +35,7 @@ import { Unit, useOpenTab } from "./unit";
 import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
 
-type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string } };
+type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string }; waits?: boolean };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below. While it
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot; an
  * admin asks it something in a `talk` of their own. */

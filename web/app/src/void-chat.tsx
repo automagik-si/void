@@ -6,6 +6,7 @@ import { callsIn } from "./called";
 import { CALLED, type Here } from "./here";
 import { PlainMarkdown, type Marks } from "./markdown";
 import { Picker } from "./picker";
+import { keptFor } from "./question";
 import { newSince, ROOM_THREAD, say, tellWriting, useRooms, type Words } from "./rooms";
 import { useSmall } from "./small";
 import { showRoom } from "./unit";
@@ -28,7 +29,7 @@ const waitsFor = (m: Words, known: Here[]) => {
   return [...new Set(called.filter((w) => !w.here && (w.aim?.to === "person" ? m.away?.includes(w.aim.id) : w.leads ? m.delivery === "waiting" : w.aim?.to === "claude" && !m.delivery)).map((w) => w.name))];
 };
 const callsMe = (m: Words, known: Here[]) => { const me = window.VoidViewer?.()?.id; return callsIn(m.text, known).some((c) => c.who.some((w) => w.key === me)); };
-const receipt = (m: Words, known: Here[]) => { const names = waitsFor(m, known); return names.length ? `${new Intl.ListFormat("en").format(names)} ${names.length > 1 ? "read" : "reads"} it when back` : SENT[m.delivery ?? ""]; };
+const receipt = (m: Words, known: Here[]) => { const names = waitsFor(m, known); return names.length ? `${new Intl.ListFormat("en").format(names)} ${names.length > 1 ? "read" : "reads"} it when back` : m.delivery === "held" ? keptFor(known.find((k) => k.key === "claude")?.name) : SENT[m.delivery ?? ""]; };
 
 const PAUSE = 10 * 60_000;
 /** Somebody else goes on, or the same one after a while. */

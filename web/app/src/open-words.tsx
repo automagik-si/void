@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { fold, unfold } from "./fold";
 import { hits, nook, room, type Rect, type Scene, type Spot } from "./free";
 import { Parts } from "./parts";
+import { keptFor } from "./question";
 import { blocksOf, idOf, read, spoken } from "./said";
 import { small as phone, useSmall } from "./small";
 import { startOf } from "./start-of";
@@ -129,7 +130,7 @@ function goesBack(gone: HTMLElement, from: HTMLElement) {
 }
 
 // ---- Claude ----
-type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string } };
+type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string }; waits?: boolean };
 type Chat = { name: string; messages: Message[]; streaming: string; breaks?: number[]; doing: string; stuck: string; since?: number | string | null };
 type Exchange = { id: string; asked?: Message; said: Message[]; other?: string };
 
@@ -200,6 +201,7 @@ export function ClaudeWords({ chat, card, hidden, onAway }: { chat: Chat; card?:
   if (as?.card && !narrow && !streaming && !busy) return <div role="status" className="ow-sr">It is a card now.</div>;
   const show = (e: Exchange, live = false, before?: Exchange) => <article key={e.id} className="ow-turn">
     {e.asked && <p className="ow-asked">{e.other && (before?.other !== e.other || before.said.length > 0) && <b className="vc-who">{e.other}</b>}{e.asked.to && <span className="vc-to">To {e.asked.to.title}</span>}{e.asked.text}</p>}
+    {e.asked?.waits && <p className="ow-work" role="status">{keptFor(chat.name)}</p>}
     {e.said.map((m) => <Said key={m.id} text={m.text} breaks={m.breaks} />)}
     {live && streaming && <Said text={streaming} breaks={chat.breaks} writing />}
   </article>;

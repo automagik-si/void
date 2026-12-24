@@ -199,18 +199,33 @@ try {
     q.close();
   }
 
-  // 10. Time answers nothing. After a while the bridge says once that somebody waits, without the command
+  // 10. Time answers nothing. The owner may be told of it elsewhere: of what kind it is and whose, without the command
   {
-    let clock = Date.now();
-    const late = [], q = make({ now: () => clock, onLate: (...a) => late.push(a) }), t = stage(drawn({ command: "rm -rf $A/*" }));
+    let clock = Date.now(), stood = null;
+    const q = make({ now: () => clock, stood: () => stood }), t = stage(drawn({ command: "rm -rf $A/*" }));
+    assert.equal(q.mine(), null);
     q.heard(asks("rm -rf $A/*"), t);
     await shown(q);
-    clock += 61_000;
-    await until(() => late.length, "that nobody answered");
     clock += 3_600_000;
     await wait(80);
-    assert.deepEqual([late.length, late[0][1], Object.keys(late[0][0]).sort()], [1, 61, ["agent", "at", "id"]]);
-    assert.ok((await q.list()).question && !t.pressed.length, "it still waits");
+    assert.deepEqual(q.mine(), { tool: "Bash", by: "itself", here: true });
+    stood = { since: 5, words: true };
+    assert.deepEqual((await q.list()).question.stood, stood);
+    assert.ok(!t.pressed.length, "it still waits");
+    q.close();
+  }
+
+  // 10b. A question of the copilot's that only `hc` knows of is shown, to be answered in its terminal: no press on the page counts
+  {
+    const news = [], q = make({ onEvent: (e) => news.push(e) }), s = { since: 7, kind: "permission", msg: "approve Bash: rm -rf $A/*" };
+    q.note(s); q.note(s);
+    const { question, more } = await q.list();
+    assert.deepEqual([question.name, question.where, question.tool, question.command, question.answerable, question.trouble, more, news.length], ["Claude, or a helper,", null, "Bash", "rm -rf $A/*", false, "Void cannot answer this one. Answer it in the terminal, or stop the helper that asks.", 0, 1]);
+    assert.deepEqual([(await q.answer(question.id, true, {})).error, q.mine()], ["not_here", null]);
+    q.note({ ...s, since: 8 });
+    assert.notEqual((await q.list()).question.id, question.id, "another question");
+    q.note(null);
+    assert.equal((await q.list()).question, null);
     q.close();
   }
 

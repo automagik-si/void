@@ -26,6 +26,7 @@ export const CHOICES = {
   })),
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
+  question_after_minutes: choice(2, 1, 60, "After how many minutes that your copilot stands still at a question you hear of it, in Void and in your own WhatsApp chat."),
   projects: { type: "object", default: {}, description: "Projects that no card names, and folders that belong to a project under another name: { project: [folder names] }. Work in any other folder counts as Other." },
   worthit: { type: "object", default: {}, description: "worthit reads the other AI tools on this computer and what each plan is worth. Only the owner decides that: { on: true } fetches the public commit Void was tested with (plugins/history/worthit.json), once, by git, and runs it. With { on: true, folder } or { on: true, repository, commit } it is another one. Nothing said: only Claude Code is counted." },
 };

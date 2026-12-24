@@ -264,7 +264,7 @@ export async function createPluginHost({
       const known = previews && (await things.load()).ok; // of a world that does not answer nobody knows which tasks are gone
       for (const plugin of live.filter((p) => p.live)) {
         const before = given.get(plugin.id) ?? new Set(), after = new Set();
-        const out = on.includes(plugin) ? (await plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows, previews: known && previews })) ?? {} : {};
+        const out = on.includes(plugin) ? (await plugin.live({ things: (kind) => things.list(kind), agents, terminals: rows, previews: known ? previews : null })) ?? {} : {};
         for (const [id, now] of Object.entries(out)) {
           // What agents and terminals do is the owner's alone, so only a private thing may carry it.
           const t = things.get(id);

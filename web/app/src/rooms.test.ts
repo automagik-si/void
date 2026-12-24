@@ -11,6 +11,8 @@ test("words that come twice stay once, as they are now, in the order they were s
 test("a receipt never goes back, whichever way the news comes", () => {
   const had = [words("a", 1, { delivery: "delivered" })];
   expect(merge(had, [words("a", 1, { delivery: "pending" })])[0]!.delivery).toBe("delivered");
+  const held = [words("a", 1, { delivery: "held" })];
+  expect([merge(held, [words("a", 1, { delivery: "pending" })])[0]!.delivery, merge(held, had)[0]!.delivery]).toEqual(["held", "delivered"]);
   expect(merge(had, [words("a", 1, { delivery: "replied" })])[0]!.delivery).toBe("replied");
   expect(merge(had, [words("a", 1)])[0]!.delivery).toBe("delivered");
 });

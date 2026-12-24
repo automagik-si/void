@@ -170,6 +170,9 @@ try {
       const past = useHistory({ kind: "point", since: Date.now() - 600_000, fields: ["v"] }), own = useHistory({ id: me.id, fields: ["title"] });
       return <p>{past.loading ? "loading" : "points"} {past.points.map((p) => p.id + JSON.stringify(p.data)).join(" ")} {past.error} own {own.points.map((p) => p.data.title).join()} {past.from === past.points[0]?.at ? "true start" : ""} drawn {n}</p>;`) });
     await put(null, { id: "chart", kind: "chart", shows: ["point"] });
+    // Its window counts in whole minutes, rounded: over the half of one it rightly asks again. So not within ten seconds of it.
+    const half = 60_000 - ((Date.now() + 30_000) % 60_000);
+    if (half < 10_000) await later(half + 100);
     await open("chart");
     t = await says(/points p1\{"v":1\} p1\{"v":2\}[^]*own chart/); // two questions, two answers
     await check("a face sees what the things it shows were", t.includes('points p1{"v":1} p1{"v":2}') && t.includes("own chart") && t.includes("true start"), t);

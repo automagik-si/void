@@ -23,9 +23,11 @@ function asking(tell) {
     async press(key, may) { await Bun.sleep(150); if (t.person) { t.person(); t.person = null; } if (!may(await t.screen())) return false; t.pressed.push({ "\r": "yes", "\x1b": "no" }[key]); waits.shift(); return true; },
     ask(w) { const one = { why: "", what: "Clear the old pictures", agent: null, ...w }; waits.push(one); q.heard({ hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: one.command, description: one.what }, ...(one.agent && { agent_id: one.agent, agent_type: "general-purpose" }) }, t); },
   };
-  const q = createQuestions({ onEvent: (e) => tell(e), whoIs: async (a, where) => (where ? { name: where.includes("/") ? "Akasha on ryzen" : "Akasha", color: "#E9C62F" } : a ? PEOPLE[a] : { name: "Claude", color: "#FF8754" }) });
+  const q = createQuestions({ stood: () => t.stood ?? null, onEvent: (e) => tell(e), whoIs: async (a, where) => (where ? { name: where.includes("/") ? "Akasha on ryzen" : "Akasha", color: "#E9C62F" } : a ? PEOPLE[a] : { name: "Claude", color: "#FF8754" }) });
   /** Another terminal that waits, as `hc` tells it, with what stands on its screen. Null: it goes on working. */
   t.other = (address, status, screen = "") => q.waits(address, { address, cols: 200, status_ms: 1, status: status ? { state: "blocked", ...status } : { state: "working" } }, { screen: async () => screen, press: async (key, may) => { if (!may(screen)) return false; t.pressed.push(`${address} ${{ "\r": "yes", "\x1b": "no" }[key]}`); screen = "❯ "; return true; } });
+  /** One of the copilot's that only `hc` knows of, and since when it stands still. */
+  t.note = (s, words = false) => { t.stood = s && { since: s.since, words }; q.note(s); };
   t.answer = async (url, req) => (url.pathname === "/matrix/portrait.js" && CHECKS ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : q.handleHttp(req, url, { human: t.me }));
   return t;
 }
@@ -189,6 +191,22 @@ if (!CHECKS) {
       await check("when the terminal is closed again it still waits", Boolean(await there("Which colour")));
       t.other("ryzen/t52q", null);
       await check("and it leaves when that terminal goes on", (await gone()) === null);
+
+      // ---- The copilot stands still, and somebody wrote meanwhile ----
+      const since = new Date(2026, 11, 23, 14, 2).getTime();
+      t.note({ since, kind: "permission", msg: "approve Bash: docker compose down" }, true);
+      const old = await there("docker compose down");
+      await check("one that only its terminal answers: it says so, since when, and that the words are kept", old?.buttons.map((b) => b.says).join() === "Open the terminal" && /Nothing goes on since .*02.*Your words are kept and go in afterwards\./.test(old.text)
+        && old.text.includes("Claude, or a helper, wants to:") && old.text.includes("Void cannot answer this one. Answer it in the terminal, or stop the helper that asks."), old);
+      await still(); await shot("stands-still");
+      t.note(null); await gone();
+      page.say("human", "Is the lake done?", { waits: true });
+      const line = () => js(`[...document.querySelectorAll(".ow-turn")].map((e) => e.innerText).find((x) => x.includes("Is the lake done?")) ?? null`);
+      const waits = await soon(line);
+      await check("at the words that wait it says that they are kept", /Is the lake done\?\s+Claude is waiting for an answer, your words are kept$/.test(waits ?? ""), waits);
+      await Bun.sleep(600); await shot("words-kept");
+      page.session.messages = page.session.messages.map(({ waits: _, ...m }) => m); page.push({ type: "copilot_message", session: page.session });
+      await check("when they are in, that line is gone", !/kept/.test((await soon(line, (x) => x && !/kept/.test(x))) ?? "kept"));
 
       if (!phone) {
         await run(`document.documentElement.dataset.theme = "night"`); t.ask(SWEEP); await there("Clear the old pictures"); await Bun.sleep(500); await shot("night"); t.waits.length = 0; await gone(); await run(`document.documentElement.dataset.theme = "day"`);

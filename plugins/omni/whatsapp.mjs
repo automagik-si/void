@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createServer, OmniError } from "./server.mjs";
-import { kindOf, nameOf, turnOf, wordsOf } from "./words.mjs";
+import { kindOf, languageOf, nameOf, turnOf, wordsOf } from "./words.mjs";
 
 const MB = 1024 * 1024, DAY = 86_400_000;
 const KEEP_FILES = 30 * DAY, LARGEST = 40 * MB, SEEN = 300;
@@ -31,7 +31,7 @@ export function writerOf(raw) {
 }
 
 /**
- * `hand(turn)` answers whether the copilot's terminal took it, `ready()` whether there is a copilot, `tell(text)` is a note of
+ * `hand(turn, { mine })` answers whether the copilot's terminal took it, which can be long after when that asks something; `mine`: the owner wrote in it. `ready()` whether there is a copilot, `tell(text)` is a note of
  * Void's own, `ownerName()` what the owner is called, `transcribe(bytes, type)` gives the words of a voice message or null.
  */
 export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, server = createServer(),
@@ -156,7 +156,7 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       if (!chosen(chat)) return false;
       chat.giving = rows.map((row) => row.externalId);
       save();
-      const taken = await hand(turnOf(chat, rows.map((row) => made.get(row.externalId))));
+      const given = rows.map((row) => made.get(row.externalId)), taken = await hand(turnOf(chat, given), { mine: given.some((m) => m.owner) });
       if (taken) { chat.seen = [...chat.seen, ...chat.giving].slice(-SEEN); chat.last = rows.at(-1).receivedAt; }
       delete chat.giving;
       save();
@@ -218,7 +218,7 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
     }
   }
 
-  async function send({ chat: said, text, answer, react, file: at, voice: spoken }) {
+  async function send({ chat: said, text, answer, react, file: at, voice: spoken }, own = false) {
     const chat = find(said);
     if (!chat) return notChosen();
     const words = typeof text === "string" ? text.trim() : "";
@@ -253,8 +253,21 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
     let m = null;
     for (const until = now() + sure; now() < until && !["delivered", "read", "failed"].includes(m?.deliveryStatus);) { await Bun.sleep(Math.min(500, sure)); m = await record(chat, id).catch(() => null); }
     if (m?.deliveryStatus === "failed") return no("not_sent", "WhatsApp did not deliver it.");
-    if (!["delivered", "read"].includes(m?.deliveryStatus)) void watch(chat, id);
+    if (!["delivered", "read"].includes(m?.deliveryStatus) && !own) void watch(chat, id);
     return { ok: true, state: stateOf(m) ?? "sent" };
+  }
+
+  /** The language of the last words the owner wrote there that say one. Void's page is in English, so that is what holds otherwise. */
+  async function languageIn(chat) {
+    const theirs = (await recent(chat).catch(() => [])).filter((m) => !m.isFromMe);
+    for (const m of theirs.reverse()) { const is = languageOf(m.textContent || m.transcription); if (is) return is; }
+    return "en";
+  }
+  const ownersChat = () => (on() && chats().find(isMine)) || null;
+  /** Void's own word to the owner, not the copilot's: into the chat with the owner alone, and nowhere else. `said`: { en, pt }. */
+  async function tellOwner(said) {
+    const chat = ownersChat();
+    return chat ? send({ chat: chat.id, text: said[await languageIn(chat)] }, true) : no("no_chat", "The owner has no WhatsApp chat of their own here.");
   }
 
   // --- What the owner chose
@@ -312,5 +325,5 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
   const timers = [setInterval(() => void check(), look), setInterval(forget, DAY)];
   for (const t of timers) t.unref?.();
   for (const chat of chats()) void follow(chat);
-  return { send, choose, read, trouble, check, stop() { stopped = true; timers.forEach(clearInterval); } };
+  return { send, tellOwner, reachesOwner: () => ownersChat() !== null, choose, read, trouble, check, stop() { stopped = true; timers.forEach(clearInterval); } };
 }

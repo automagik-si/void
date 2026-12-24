@@ -1,7 +1,7 @@
 /** The words of a question of the copilot's program, apart from the page (bridge/questions.mjs asks it, questions.tsx draws it). */
 export type Question = {
   id: string; agent: string | null; where: string | null; kind: string; name: string; color: string | null; tool: string; what: string; why: string; command: string;
-  for_good: boolean; until: number | null; answerable: boolean; pressing: boolean; trouble: string;
+  for_good: boolean; until: number | null; answerable: boolean; pressing: boolean; trouble: string; stood?: { since: number; words: boolean } | null;
 };
 
 /** No press counts before the notice has stood this long in sight: what one was about to do was meant for something else. */
@@ -13,6 +13,11 @@ export const plainly = (text: string) => text.replace(HIDDEN, (c) => `⟨${c.cod
 
 /** Whose words come next. Only a permission is answered here; the rest is said in its terminal. */
 export const says = (kind: string) => (({ permission: "wants to:", question: "asks you:", auth: "needs you to sign in:" }) as Record<string, string>)[kind] ?? "waits for you:";
+
+/** At the words of whoever wrote while the copilot's program asks something. */
+export const keptFor = (name = "Your copilot") => `${name} is waiting for an answer, your words are kept`;
+/** Since when it stands still, for the owner. */
+export const stoodStill = ({ since, words }: { since: number; words: boolean }) => `Nothing goes on since ${new Date(since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.${words ? " Your words are kept and go in afterwards." : ""}`;
 
 /** What for, in one sentence. */
 export function asks({ what, tool, kind }: Pick<Question, "what" | "tool"> & { kind?: string }) {

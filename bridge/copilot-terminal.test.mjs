@@ -195,7 +195,7 @@ try {
     assert.equal(t.turns[0].response, "Hello.");
   }
 
-  // 12. A message sent while the program is asking something is reported, and the turn stays open
+  // 12. A message sent while the program is asking something is kept and said to be, and the turn stays open (words-wait.test.mjs)
   {
     const t = setup({ conversationId: "s1" });
     t.on.onStatus("blocked");
@@ -203,7 +203,7 @@ try {
     t.stream.sendTurn("hi");
     await wait(5);
     const a = t.stream.getActivity();
-    assert.deepEqual([a.state, a.phase, a.label], ["working", "blocked", "Not sent: answer the terminal first"]);
+    assert.deepEqual([a.state, a.phase, a.label], ["working", "blocked", "Waiting for an answer"]);
   }
 
   // 13. How each program is started: resuming, its first message, and only Void's tools pre-approved in Codex
