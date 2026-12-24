@@ -24,9 +24,10 @@ const open = () => start(process.execPath, [path.join(root, "world/world.mjs")],
 async function invite(...who) { const c = spawn(process.execPath, [path.join(root, "world/world.mjs"), "invite", ...who], { env, stdio: ["ignore", "pipe", "ignore"] }); let out = ""; for await (const d of c.stdout) out += d; return out.trim(); }
 
 // ---- The relay. What was open when the world went stays open, and nothing comes through it any more ----
-let up = true, life = 0, said = 0;
+let up = true, life = 0, said = 0, starting = false;
 const relay = net.createServer((a) => {
   a.on("error", () => {});
+  if (starting) return void a.once("data", () => a.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")); // as Tailscale answers while the world behind it is only starting
   if (!up) return;
   const mine = life, b = net.connect(worldPort, "127.0.0.1"), over = () => { if (mine === life) a.destroy(); };
   b.on("error", over); b.on("close", over); a.on("close", () => b.destroy());
@@ -85,6 +86,12 @@ try {
   console.log(`2. a cut line is noticed, here after ${((Date.now() - cut) / 1000).toFixed(1)} s, and somebody who presses reads why: ok`);
   const early = await knock(ada, stray);
   assert.deepEqual([early.ok, early.error], [false, "world_away"], "nor does she say that it is not shared any more");
+  starting = true;
+  const soon = await ben.ask("GET", `/visit/${second.share}`);
+  assert.deepEqual([wordsOf(soon), soon.later, (await ben.status()).behind], [wordsOf(pressed), true, null], "a world that is only starting is not called too old");
+  await Bun.sleep(6000);
+  assert.deepEqual([(await ben.status()).behind, (await ada.status()).behind], [null, null], "nor by the line");
+  starting = false;
   await comes();
   const back = Date.now(), later = await until("he goes in without another press", async () => { const p = await ben.ask("GET", `/visit/${second.share}`); return !p.later && p; });
   assert.equal((await waitAt(ada, passOf(later))).ok, true, "and in at hers");
@@ -92,9 +99,18 @@ try {
   assert.equal((await knock(ada, stray)).error, "pass_over", "and not twice");
   console.log(`3. and goes in by itself, ${((Date.now() - back) / 1000).toFixed(1)} s after the world is back: ok`);
 
+  // She shares anew while he is on his way with a pass of before: it opens nothing, and his page is told to come again with the new one.
+  const before = passOf(await ben.ask("GET", `/visit/${second.share}`)), third = await share("see"), met = await waitAt(ada, before);
+  assert.deepEqual([met.ok, met.error, met.again], [false, "not_shared", true]);
+  assert.equal((await waitAt(ada, passOf(await ben.ask("GET", `/visit/${second.share}`)))).ok, true, "by the door he pressed");
+  console.log("   and also when it was shared anew while he was on his way: ok");
+
   // A door that is gone says so with the way home beside it, never on an empty page.
-  assert.equal((await ada.ask("POST", "/api/doors/take_back", { share: second.share })).ok, true);
-  const over = await ben.ask("GET", `/visit/${second.share}`);
+  const last = passOf(await ben.ask("GET", `/visit/${third.share}`));
+  assert.equal((await ada.ask("POST", "/api/doors/take_back", { share: third.share })).ok, true);
+  const no = await waitAt(ada, last);
+  assert.deepEqual([no.error, no.again], ["not_shared", undefined], "nobody is told to come again to what is not shared any more");
+  const over = await ben.ask("GET", `/visit/${third.share}`);
   assert.deepEqual([over.status, over.later, wordsOf(over), /<button type="button">Home<\/button>/.test(over.text)], [404, false, "This door is not here any more.", true]);
   console.log("4. a door that is gone: ok");
 

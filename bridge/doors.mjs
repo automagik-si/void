@@ -64,6 +64,8 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
     me = next;
   }
 
+  /** What stands before a world answers for it while it is only starting. That says nothing about how old the world is. */
+  const noWorld = (r) => [502, 503, 504].includes(r.status) && !r.headers.has("void-contract");
   /** Whether the world speaks as this space does; if not, `behind` says which of the two has to become new. */
   function alike(r) {
     const n = contractOf(r.headers), was = behind;
@@ -75,6 +77,7 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
     const text = body && JSON.stringify(body);
     try {
       const r = await fetch(as.world + route, { method, headers: signRequest({ secret: as.secret, space: as.space ?? "new", world: as.world, method, path: route, body: text }), body: text, redirect: "error", keepalive: false, signal: AbortSignal.timeout(ms) }); // a connection from before may be cut, and nobody said so
+      if (noWorld(r)) return fail(503, "world_away", "The world does not answer. Your own space goes on without it.");
       const other = alike(r);
       if (other) return other;
       const d = await r.json();
@@ -145,6 +148,7 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
       let silent = setTimeout(lost, ANSWER);
       try {
         const r = await fetch(`${me.world}/wait`, { headers: signRequest({ secret: me.secret, space: me.space, world: me.world, method: "GET", path: "/wait" }), redirect: "error", keepalive: false, signal: line.signal });
+        if (noWorld(r)) throw new Error("it is starting");
         const other = alike(r);
         if (other) throw new Error(other.message);
         if (!r.ok) { await inTurn(async () => hear({ ...(await r.json().catch(() => ({}))), ok: false })); throw new Error(`the world says ${r.status}`); }
@@ -257,7 +261,7 @@ setTimeout(again, 1000);`;
       const r = await fetch("/front", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pass }) });
       if (r.ok) return location.replace("/matrix");
       const d = await r.json();
-      if (d.error !== "world_away") { why = d.message; if (waited && d.error === "pass_over") parent.postMessage({ t: "void-again" }, "*"); break; }
+      if (d.error !== "world_away") { why = d.message; if (d.again || (waited && d.error === "pass_over")) parent.postMessage({ t: "void-again" }, "*"); break; }
       waited = true;
       words.textContent = d.message;
       here();
@@ -316,6 +320,8 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
       if (isAway(now)) { used.delete(p.nonce); wake(); return say(fail(503, "world_away", AWAY)); }
       if (!now.ok) return say(fail(403, "not_shared", now.message));
     }
+    // Shared with them anew while they were on their way: this pass opens nothing any more, and their own space gets the one that does.
+    if (!me.shares.some((s) => s.id === p.share) && me.shares.some((s) => s.person === p.person)) return say({ ...fail(403, "not_shared", "This was shared with you anew a moment ago. The door opens again by itself."), again: true });
     const share = holds(p.share);
     if (!share || share.person !== p.person) return say(fail(403, "not_shared", "This space is not shared with you any more."));
     const came = visits.start({ person: p.person, name: nameOf(p.name), share: share.id, may: share.may, from: p.from, guest });

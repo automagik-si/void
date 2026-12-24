@@ -1,5 +1,6 @@
 /* A door on the canvas, and the visit that fills the window when it is pressed (visit.js, web/app/src/door.tsx). */
 .vd { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 22px; width: 100%; padding: 20px 26px 20px 20px; border: 0; border-radius: 22px; background: var(--vc-panel, #fff); box-shadow: 0 0 0 1px var(--vc-line, #ddd), var(--lift, 0 8px 30px rgba(20, 16, 30, .12)); color: var(--space-ink, #1b1a22); font: 400 15px/1.45 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer; }
+.far .vd { pointer-events: auto; } /* from far away it is still the way in */
 .vd-way { position: relative; height: 148px; border-radius: 52px 52px 8px 8px; overflow: hidden; background: color-mix(in srgb, var(--door) 26%, var(--vc-panel, #fff)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--door) 70%, transparent); }
 .vd-way i { position: absolute; inset: 0; background: radial-gradient(80% 60% at 50% 100%, var(--door), transparent 74%); opacity: .75; transition: opacity .35s ease, transform .35s ease; transform-origin: 50% 100%; }
 .vd:hover .vd-way i, .vd:focus-visible .vd-way i { opacity: 1; transform: scale(1.35); }

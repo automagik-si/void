@@ -92,6 +92,17 @@ try {
   await chrome.key("Escape");
   check("and so does Escape", (await until(() => js(`!document.querySelector("#visit")`))) === true);
 
+  // ---- From far away the door is still the way in ----
+  const at0 = await until(door);
+  for (let i = 0; i < 12 && !(await js(`Boolean(document.querySelector(".far .vd"))`)); i++) { await chrome.mouse("mouseWheel", at0.x, at0.y, { deltaX: 0, deltaY: 200, modifiers: 2 }); await Bun.sleep(150); }
+  await Bun.sleep(700);
+  const small = await js(`(() => { const r = document.querySelector(".far .vd")?.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; })()`);
+  await shot("ada-far");
+  if (small) await chrome.click(small.x, small.y);
+  check("a press on the door goes in from far away, too", Boolean(small) && (await until(edge, (e) => e?.here, 8000))?.here === true, small);
+  await chrome.key("Escape");
+  await until(() => js(`!document.querySelector("#visit")`));
+
   // ---- The world stands still, and nobody is told: what is open stays open, and no answer comes ----
   const worldPid = Number(spawnSync("pgrep", ["-P", String(both.pid), "-f", "world/world.mjs"], { encoding: "utf8" }).stdout.trim());
   const reads = () => js(`(() => { const d = document.querySelector("#visit")?.contentDocument; return d?.querySelector("button") ? { words: d.querySelector("p").innerText, focus: d.activeElement?.innerText, frame: Boolean(d.querySelector("iframe")) } : null; })()`);
@@ -126,6 +137,11 @@ try {
   check("Ben is still signed in, and his door is there", Boolean(await until(door)));
   const sid = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "ada/state/human_sessions.json"), "utf8")))[0];
   const adas = (route, body) => fetch(`http://127.0.0.1:${new URL(ada.at).port}/api/${route}`, { method: body ? "POST" : "GET", headers: { cookie: `void_session=${sid}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) }).then((r) => r.json());
+
+  // ---- She shares with him anew while he is on his way: he comes again by himself ----
+  await js(`fetch("/visit/" + document.querySelector(".vd").closest(".va").dataset.id.slice(5)).then((r) => r.text()).then((t) => { window.early = /\\/front#([\\w-]+)/.exec(t)[1]; })`);
+  await adas("doors/share", { handle: "ben@example.org", may: "edit" });
+  check("an old pass brings his page the word to come again", (await js(`new Promise((done) => { addEventListener("message", (e) => { if (e.data?.t === "void-again") done(true); }); const f = document.createElement("iframe"); f.src = ${JSON.stringify(ada.at)} + "/front#" + window.early; document.body.append(f); setTimeout(done, 6000, false); }).then((ok) => { document.querySelector('iframe[src*="/front#"]').remove(); return ok; })`)) === true);
 
   // ---- He writes in her space ----
   there = ada;

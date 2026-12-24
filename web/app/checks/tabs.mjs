@@ -200,6 +200,7 @@ try {
     if ((await run(`document.documentElement.dataset.theme || "night"`)) !== theme) await run(`document.querySelector("#btn-theme").click()`);
     agents[1].color = color; push({ type: "crew" });
     await card("colours");
+    await until(() => run(`Boolean(document.querySelector("#copilot-strip .cs-send-btn") && document.querySelector("#copilot-strip [role=tab][aria-selected=false]"))`), "the chat with a tab beside the open one");
     const seen = await run(`(() => { const box = document.querySelector("#copilot-strip"), c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), page = getComputedStyle(document.documentElement).getPropertyValue("--vc-page");
       const over = (...all) => { c.clearRect(0, 0, 1, 1); for (const x of all) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
       const light = (p) => { const [r, g, b] = p.map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
