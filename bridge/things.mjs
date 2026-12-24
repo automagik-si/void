@@ -44,6 +44,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const troubles = new Map(); // thing id -> { face, why }: what a page said of the face it drew
   const actors = new Map(); // kind, or "kind action" -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
   const forVisitors = new Set(); // the kinds visitors may act on too
+  let wrote = () => {}; // (visitor, thing)
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
   const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
@@ -247,6 +248,11 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (maker && actors.has(`${thing.kind} ${name}`)) return fail(403, "not_for_a_face", "Only a button of the page does that.");
     const given = args && typeof args === "object" && !Array.isArray(args) ? args : {};
     const run = actors.get(`${thing.kind} ${name}`) ?? actors.get(thing.kind) ?? (name === "answer" ? onAnswer : null);
+    if (run && isVisitor(human)) {
+      const done = await run(name, given, thing, human, maker === null);
+      if (done?.ok && things.get(id)) await wrote(human, things.get(id));
+      return done;
+    }
     return run ? run(name, given, thing, human, maker === null) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
@@ -539,8 +545,15 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return d.events.findLast((e) => e.payload?.object)?.payload.object.data;
   }
 
+  /** The newest events of one thing, the oldest first. */
+  async function past(id, last) {
+    const d = await kernel(`/events?object=${encodeURIComponent(id)}&last=${last}`);
+    if (!d.ok) throw new Error(d.message);
+    return d.events;
+  }
+
   return {
-    cards, load, last, put, patch, notToSay, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
+    cards, load, last, past, put, patch, notToSay, remove: (id) => drop(id, "owner", "self"), define, setLive, setAnswer, act, code, sync, hidden, redact, isPrivate,
     /** Changes some of a thing's data, in turn with the copilot's writes; a key that is null goes away. */
     change: async (id, data) => { const { ok, status, error, message } = await inTurn(() => write({ id, data }, "owner")); return ok ? { ok } : { ok, status, error, message }; },
     setting, forget,
@@ -559,6 +572,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     get: (id) => things.get(id) ?? null,
     kind: (name) => kinds.get(name) ?? null,
     trouble: (id) => troubles.get(id) ?? null,
+    /** `run` hears of every change a visitor made. */
+    onWrote: (run) => { wrote = run; },
     onAct: (kind, run, name, { visitors = false } = {}) => { actors.set(name ? `${kind} ${name}` : kind, run); if (visitors) forVisitors.add(kind); },
     /** Words of the owner to whoever works on a thing, as when they answer on its card. */
     tell: async (thing, text, human) => onAnswer?.("answer", { text }, thing, human),

@@ -11,9 +11,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { addressOf, colorOf, FRESH_MS, MAYS, nameOf, newKey, readPass, signRequest, signShare } from "../world/signed.mjs";
+import { addressOf, BEHIND, colorOf, CONTRACT, contractOf, passContract, FRESH_MS, isLoopback, MAYS, nameOf, newKey, readPass, signRequest, signShare } from "../world/signed.mjs";
+import { createRecord } from "./record.mjs";
 import { isOwner } from "./roles.mjs";
-import { createVisits, isPage } from "./visits.mjs";
+import { createVisits, isPage, sameGuest } from "./visits.mjs";
 
 export const SAYS = { see: "You can look", comment: "You can comment", edit: "You can edit" };
 const QUIET = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
@@ -22,12 +23,27 @@ const shaOf = (script) => `'sha256-${crypto.createHash("sha256").update(script).
 const newId = () => crypto.randomBytes(12).toString("hex");
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 
-/** `look`: () => the tokens of the look this space has now. `address`: where this space is, for others. `silence`: how long visits outlast the world. */
-export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, log = console.error, wait = 1000, silence = 60_000, goodbye = 120_000 }) {
+/** `news` hears when the owner's page should ask again who was here. `look`: () => the tokens of the look this space has now. `address`: where this space is, for others. `keeps`: () => how many days this space remembers, or null for ever: the world remembers its visits no longer. `silence`: how long visits outlast the world. `privately`: this address is a private one, and `guestOf(req)` is with which invitation somebody came through its door, { login, invited }. */
+export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, news = () => {}, keeps = () => null, privately = false, guestOf = () => null, log = console.error, wait = 1000, silence = 60_000, goodbye = 120_000 }) {
   const file = path.join(stateDir, "world.json");
-  let me = null, heard = { doors: [], guests: [], holds: [] }, near = false, heardAt = 0, line = null, over = false;
-  const visits = createVisits({ taken, changed }), started = Date.now(), used = new Map(); // passes that were used, until they are old
+  const NOTHING = { doors: [], guests: [], holds: [] };
+  let me = null, heard = NOTHING, out = false, near = false, behind = null, tidied = false, heardAt = 0, line = null, over = false;
+  const unsaid = new Map(); // visit -> what the world has not heard of it yet
+  const record = createRecord({ things, log, changed: news, report: (visit, more) => { unsaid.set(visit, { ...unsaid.get(visit), ...more }); void inTurn(report); } });
+  async function report() {
+    for (const [visit, more] of [...unsaid]) {
+      const d = await ask("POST", "/visit", { visit, ...more });
+      if (!d.ok && d.status >= 500) return; // it is told when the world is there again
+      if (unsaid.get(visit) === more) unsaid.delete(visit);
+    }
+  }
+  const visits = createVisits({ taken, changed, guestOf, gone: (id) => void record.end(id) }), started = Date.now(), used = new Map(); // passes that were used, until they are old
   const left = new Map(); // home of a guest that is none any more -> when: there it still says that the visit is over
+  /** What the world says now. Whose homes are not in it any more have just left. */
+  function hold(next) {
+    for (const a of heard.guests) if (!next.guests.includes(a)) left.set(a, Date.now());
+    heard = next;
+  }
   try { me = JSON.parse(fs.readFileSync(file, "utf8")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${file} cannot be read: ${err.message}`); }
   function save(next) {
     const now = `${file}.next`;
@@ -37,29 +53,47 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
     me = next;
   }
 
+  /** Whether the world speaks as this space does; if not, `behind` says which of the two has to become new. */
+  function alike(r) {
+    const n = contractOf(r.headers), was = behind;
+    behind = n === CONTRACT ? null : n < CONTRACT ? "world" : "space";
+    if (behind !== was) { if (behind) log(`[doors] ${BEHIND[behind === "world" ? "world" : "own"]}`); news(); }
+    return behind ? fail(426, "other_contract", BEHIND[behind === "world" ? "world" : "own"]) : null;
+  }
   async function ask(method, route, body, as = me) {
     const text = body && JSON.stringify(body);
     try {
       const r = await fetch(as.world + route, { method, headers: signRequest({ secret: as.secret, space: as.space ?? "new", world: as.world, method, path: route, body: text }), body: text, redirect: "error", signal: AbortSignal.timeout(10_000) });
+      const other = alike(r);
+      if (other) return other;
       const d = await r.json();
       return d.ok ? d : fail(r.status, d.error, d.message);
     } catch { return fail(503, "world_away", "The world does not answer. Your own space goes on without it."); }
   }
   /** What the world said, on the canvas: a new door gets a card, one that is over goes. A card the person took away stays away. */
   async function hear(d) {
+    if (d.error === "not_in_it" && !out) { // somebody took this space out of the world
+      out = true;
+      hold(NOTHING);
+      endOver();
+      if ((await things.load()).ok) for (const t of things.list("door")) await things.remove(t.id);
+      news();
+    }
     if (!d.ok) return d;
+    out = false;
     if (me.world_key && d.key !== me.world_key) { log("[doors] The world has another key than on the day this space joined it, so nothing it says is taken."); return fail(502, "other_world", "The world is not the one this space joined."); }
     if (!me.world_key) save({ ...me, world_key: d.key });
     const local = me.world.startsWith("http:");
-    const guests = d.guests.filter((a) => addressOf(a, local));
-    for (const a of heard.guests) if (!guests.includes(a)) left.set(a, Date.now());
-    heard = { doors: d.doors.filter((x) => /^[a-z0-9]+$/.test(x.share) && MAYS.includes(x.may) && addressOf(x.address, local) && x.address !== me.address), guests, holds: d.holds ?? [] };
+    hold({ doors: d.doors.filter((x) => /^[a-z0-9]+$/.test(x.share) && MAYS.includes(x.may) && addressOf(x.address, local) && x.address !== me.address), guests: d.guests.filter((a) => addressOf(a, local)), holds: d.holds ?? [] });
     endOver();
-    if (d.person.name !== me.person?.name) save({ ...me, person: d.person });
+    const { name, keeper = false } = d.person, dropped = me.shares.filter((s) => d.ended?.includes(s.id));
+    if (name !== me.person?.name || keeper !== Boolean(me.person?.keeper)) save({ ...me, person: d.person });
+    if (dropped.length) { save({ ...me, shares: me.shares.filter((s) => !dropped.includes(s)), ended: [...(me.ended ?? []), ...dropped.map((s) => ({ id: s.id, name: s.name, at: Date.now() }))] }); news(); }
     if (!(await things.load()).ok || !things.kind("door")) { // Void is still starting
       if (!over) setTimeout(() => void inTurn(async () => hear(await ask("GET", "/me"))), 1000).unref?.();
       return d;
     }
+    if (!tidied) { tidied = true; void record.tidy(); }
     const wanted = new Map(heard.doors.map((x) => [`door-${x.share}`, x]));
     for (const t of things.list("door")) if (!wanted.has(t.id)) await things.remove(t.id);
     for (const [id, x] of wanted) {
@@ -72,13 +106,14 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
   /** A share holds while this space and the world both have it. */
   const holds = (id) => heard.holds.includes(id) && me.shares.find((s) => s.id === id);
   const endOver = () => visits.end((v) => !holds(v.share));
-  const quiet = setInterval(() => { if (Date.now() - heardAt > silence && visits.end(() => true)) log("[doors] The world is not heard any more, so all visits are over."); }, Math.min(5000, silence / 4));
+  const quiet = setInterval(() => { if (Date.now() - heardAt > silence && visits.end(() => true)) log("[doors] The world is not heard any more, so all visits are over."); if (near && keeps() !== told) void tell(); }, Math.min(5000, silence / 4));
   quiet.unref?.();
   let turn = Promise.resolve();
   const inTurn = (run) => { const done = turn.then(run); turn = done.catch((err) => log(`[doors] ${err.message}`)); return done; };
   const colorNow = () => colorOf(look()["--space-accent"]);
+  let told; // how long the world was told to remember
   /** Tells the world how this space is, all of it, so that nothing said while the world was away is lost. */
-  const tell = () => inTurn(async () => hear(await ask("PUT", "/me", { name: me.name, address: me.address, color: colorNow(), shares: me.shares })));
+  const tell = () => inTurn(async () => hear(await ask("PUT", "/me", { name: me.name, address: me.address, color: colorNow(), keeps: (told = keeps()), shares: me.shares })));
 
   /** Holds a line to the world, for as long as this runs. */
   async function listen() {
@@ -88,10 +123,13 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
       let silent = setTimeout(lost, 45_000); // the world says something every 15 s
       try {
         const r = await fetch(`${me.world}/wait`, { headers: signRequest({ secret: me.secret, space: me.space, world: me.world, method: "GET", path: "/wait" }), redirect: "error", signal: line.signal });
-        if (!r.ok) throw new Error(`the world says ${r.status}`);
+        const other = alike(r);
+        if (other) throw new Error(other.message);
+        if (!r.ok) { await inTurn(async () => hear({ ...(await r.json().catch(() => ({}))), ok: false })); throw new Error(`the world says ${r.status}`); }
         near = true;
         heardAt = Date.now();
         await tell();
+        void inTurn(report);
         for await (const words of r.body.pipeThrough(new TextDecoderStream())) {
           pause = wait;
           heardAt = Date.now();
@@ -107,10 +145,11 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
   }
 
   const OPS = {
-    async join({ world, code, name, address: at = address }) {
-      if (me) return fail(409, "has_a_world", "This space is in a world already.");
+    /** `invitation`: the address of the world with the code behind it, as its keeper sends it. */
+    async join({ invitation, world = String(invitation ?? "").trim().split("#")[0], code = String(invitation ?? "").trim().split("#")[1], name, address: at = address }) {
+      if (me && !out) return fail(409, "has_a_world", "This space is in a world already.");
       let origin;
-      try { origin = new URL(world).origin; } catch { return fail(400, "bad_world", "Give the address of the world."); }
+      try { origin = new URL(world).origin; } catch { return fail(400, "bad_world", "That is no invitation: it begins with the address of a world."); }
       const local = ["127.0.0.1", "localhost"].includes(new URL(origin).hostname);
       if (!origin.startsWith("https:") && !local) return fail(400, "bad_world", "The world must be at an https address.");
       const next = { ...newKey(), world: origin, name: nameOf(name), address: addressOf(at, local), shares: [] };
@@ -118,7 +157,10 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
       const d = await ask("POST", "/join", { code, key: next.key, name: next.name, address: next.address, color: colorNow() }, next);
       if (!d.ok) return d;
       save({ ...next, space: d.space, person: d.person, world_key: d.key });
-      void listen();
+      const again = out;
+      out = false;
+      if (!again) void listen(); // else the line of before is still trying, and goes on as the new one
+      else line?.abort();
       return { ok: true, space: d.space, person: d.person };
     },
     async share({ handle, may }) {
@@ -139,8 +181,18 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
       const told = await tell();
       return { ok: true, ...(!told.ok && { note: "The world does not answer now. It hears of it when it is back." }) };
     },
+    /** What a visitor wrote: read, or undone. */
+    seen: ({ id }) => record.seen(String(id)),
+    undo: ({ id }) => record.undo(String(id)),
+    /** That the world ended a share: read. */
+    async noted({ share }) { save({ ...me, ended: (me.ended ?? []).filter((s) => s.id !== share) }); return { ok: true }; },
+    // As the keeper of the world: it decides whether this person is one.
+    people: () => ask("GET", "/people"),
+    invite: ({ name, handle }) => ask("POST", "/people/invite", { name, handle }),
+    remove: ({ person }) => ask("POST", "/people/remove", { person }),
+    end: ({ share }) => ask("POST", "/shares/end", { share }),
   };
-  const status = () => (me ? { ok: true, world: me.world, space: me.space, name: me.name, address: me.address, person: me.person, near, shares: me.shares.map(({ id, name, what, may, at }) => ({ id, name, what, may, at })), doors: heard.doors, visitors: visits.list() } : { ok: true, world: null });
+  const status = () => (me ? { ok: true, world: me.world, space: me.space, name: me.name, address: me.address, person: me.person, closed: privately, near, behind, out, may_join: out, ended: me.ended ?? [], wrote: Object.fromEntries(Object.entries(record.lines()).map(([id, w]) => [id, { ...w, holds: me.shares.some((s) => s.id === w.share) }])), remembers: keeps(), visits: things.list("visit").map(({ data: { name, may, from, until } }) => ({ name, may, from, until })).sort((a, b) => b.from - a.from).slice(0, 20), shares: me.shares.map(({ id, name, what, may, at }) => ({ id, name, what, may, at })), doors: heard.doors, visitors: visits.list() } : { ok: true, world: null, closed: privately, may_join: Boolean(addressOf(address, true)) }); // without an address of its own nobody would find it
 
   // ---- The pages ----
   const FONT = `@font-face{font-family:"DM Sans";font-weight:100 1000;font-display:swap;src:url(/matrix/dist/files/dm-sans-latin-wght-normal.woff2) format("woff2-variations")}`; // the one the space itself is written in
@@ -156,7 +208,7 @@ const late = setTimeout(() => { words.textContent = "This space does not answer 
 addEventListener("message", (e) => { if (e.source !== frame.contentWindow || e.data?.t !== "void-here") return; clearTimeout(late); words.hidden = true; frame.classList.add("here"); });`;
   const COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d., %]+\))$/i;
   const toned = (name, or, now) => { const v = String(now[name] ?? ""); return COLOR.test(v) ? v : or; };
-  const entered = (door) => ask("POST", "/pass", { share: door.share });
+  const entered = (door, at) => ask("POST", "/pass", { share: door.share, ...(at !== me.address && isLoopback(at) && { from: at }) });
   const COME_IN = `(async () => {
   const words = document.querySelector("p"), here = () => parent.postMessage({ t: "void-here" }, "*"), pass = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
@@ -186,31 +238,36 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
   const closed = (door, why) => { const at = edge(door, `<p role="status">${html(why)}</p>`); return page(nameOf(door.name), at.style, at.body, LEAVE, "frame-ancestors 'self'"); };
   function front() {
     for (const [a, at] of left) if (Date.now() - at > goodbye || heard.guests.includes(a)) left.delete(a);
-    const said = [...left.keys()];
+    const homes = [...heard.guests, ...left.keys()];
     const now = look(), ground = toned("--ground", "#fffdfb", now), ink = toned("--space-ink", "#372d49", now);
     return page("A space", `body{margin:0;min-height:100dvh;display:grid;place-items:center;text-align:center;color:${ink};background:radial-gradient(64% 58% at 22% 24%,${toned("--sky-glow-a", "transparent", now)},transparent 72%),radial-gradient(56% 52% at 82% 76%,${toned("--sky-glow-b", "transparent", now)},transparent 70%),${ground};font:18px/1.5 "DM Sans",system-ui,sans-serif}main{padding:24px;max-width:420px}p{margin:0}`,
-      '<main><p role="status">One moment…</p></main>', COME_IN, `connect-src 'self'; ${framedBy(true, said)}`);
+      '<main><p role="status">One moment…</p></main>', COME_IN, `connect-src 'self'; ${framedBy([...homes, ...(homes.length ? OWN_COMPUTER : [])])}`);
   }
-  /** Where a page of this space may stand: a visitor's in the homes of its guests, any other only in its own. The door, which says nothing, also where one has just left (`more`). */
-  const framedBy = (visitor, more = []) => `frame-ancestors ${visitor ? [...heard.guests, ...more].join(" ") || "'none'" : "'self'"}`;
+  /** Where a page of this space may stand. The empty one at the door, which says nothing, also where a guest has just left and in what runs on a guest's own computer, a visitor's in no more than the page there that their pass names. */
+  const OWN_COMPUTER = ["http", "https"].flatMap((p) => ["127.0.0.1", "localhost", "*.localhost"].map((h) => `${p}://${h}:*`)), framedBy = (homes) => `frame-ancestors ${homes.join(" ") || "'none'"}`;
   /** Somebody at the door with a pass: a cookie for their visit, or why not. */
   async function comeIn(req) {
     const say = (d, more) => Response.json(d, { status: d.ok ? 200 : d.status, headers: { ...QUIET, ...more } });
     if (req.headers.get("origin") !== me.address) return say(fail(403, "foreign_origin", "Only the door itself lets somebody in."));
     if (Number(req.headers.get("content-length") ?? Infinity) > 4096) return say(fail(413, "too_long", "That is no pass."));
-    const p = readPass(me.world_key, (await req.json().catch(() => null))?.pass), now = Date.now();
+    const pass = (await req.json().catch(() => null))?.pass, p = readPass(me.world_key, pass), under = p ? CONTRACT : passContract(pass), now = Date.now(), guest = guestOf(req);
     for (const [nonce, at] of used) if (now - at > 2 * FRESH_MS) used.delete(nonce);
-    // One from before this start may have been used then: nothing remembers it.
-    if (!p || p.space !== me.space || Math.abs(now - p.at) > FRESH_MS || p.at < started || used.has(p.nonce)) return say(fail(403, "pass_over", "This visit is over. Press Home, then the door again."));
-    used.set(p.nonce, now);
+    if (under !== null && under !== CONTRACT) return say(fail(426, "other_contract", BEHIND[under < CONTRACT ? "world" : "here"]));
+    // A pass from before their invitation was made is of one that ended. One from before this start may have been used then: nothing remembers it.
+    if (!p || p.space !== me.space || Math.abs(now - p.at) > FRESH_MS || p.at < started || (guest && p.at <= guest.invited) || used.has(p.nonce)) return say(fail(403, "pass_over", "This visit is over. Press Home, then the door again."));
+    used.set(p.nonce, now); // also when it is in the wrong hands: then nobody uses it any more
+    // Tailscale says who is at the door, the world whose pass it is. Else one guest would come in, and be written down, as another.
+    if (guest && guest.login !== p.login) return say(fail(403, "other_login", "Your world knows you by another address than the Tailscale login you come with. Whoever keeps your world can invite you again with that login."));
     const share = near && holds(p.share);
     if (!share || share.person !== p.person) return say(fail(403, "not_shared", "This space is not shared with you any more."));
-    return say({ ok: true }, { "Set-Cookie": visits.start({ person: p.person, name: nameOf(p.name), share: share.id, may: share.may }) });
+    const came = visits.start({ person: p.person, name: nameOf(p.name), share: share.id, may: share.may, from: p.from, guest });
+    void record.begin(came.who, share, p.nonce);
+    return say({ ok: true }, { "Set-Cookie": came.cookie });
   }
 
   if (me) void listen();
   return {
-    status,
+    status, wrote: record.wrote,
     stop: () => { over = true; clearInterval(quiet); line?.abort(); visits.end(() => true); },
     /** The door as others see it, and the way in. It asks for no sign-in, so it says nothing. */
     front: (req, url) => (!me || url.pathname !== "/front" ? null : req.method === "GET" ? front() : req.method === "POST" ? comeIn(req) : null),
@@ -219,10 +276,12 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
       const person = me && visits.who(req);
       return person ? { person, refusal: visits.refusal(person, req, url.pathname) } : null;
     },
+    /** Ends the visits of who came through the private door by an invitation that is over. `guest`: (login) => its invitation now. */
+    ends: (guest) => visits.end((v) => v.guest && !sameGuest(v.guest, guest(v.guest.login))),
     /** The page of a visit that is over, inside somebody's home, goes back to the door. */
     outside: (req, url) => Boolean(me && isPage(url.pathname) && req.headers.get("sec-fetch-dest") === "iframe"),
     /** What says where a page of this space may stand, or null while it is in no world. */
-    framedBy: (human) => (me ? framedBy(human?.role === "visitor") : null),
+    framedBy: (human) => (me ? framedBy(human?.role === "visitor" ? [...heard.guests, ...(human.from ? [human.from] : [])] : ["'self'"]) : null),
     async handleHttp(req, url, { human, headers = {} }) {
       const asked = /^\/visit\/([a-z0-9]+)$/.exec(url.pathname)?.[1];
       if (!asked && !/^\/api\/doors(\/|$)/.test(url.pathname)) return null;
@@ -230,7 +289,7 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
       if (!isOwner(human)) return say(fail(403, "owner_only", "Only the owner goes in and out, and shares.")); // a visit is made as them
       if (asked) {
         const door = req.method === "GET" && heard.doors.find((d) => d.share === asked);
-        const d = door && (await entered(door));
+        const d = door && (await entered(door, url.origin));
         return d?.ok ? visit(door, d.pass) : d && d.status !== 404 ? closed(door, d.message) : new Response("This door is not here any more.\n", { status: 404, headers: { ...QUIET, "Content-Type": "text/plain; charset=utf-8" } });
       }
       const op = url.pathname.slice("/api/doors/".length);

@@ -174,8 +174,10 @@ try {
   await forget(v);
   assert.equal(await kept(), 1, "all of it was written in the last three days");
   clock += 3 * DAY + 1;
+  for (const [id, until] of [["visit-old", clock - 3 * DAY - 1], ["visit-late", clock - DAY], ["visit-now", undefined]]) await v.things.put({ id, kind: "visit", data: { name: "Ben", person: "world-ben", share: "x", may: "see", from: 1, ...(until && { until }) } });
   await v.things.put({ id: "late", kind: "task", data: { title: "Late", state: "now" } });
   await forget(v);
+  assert.deepEqual(v.things.list("visit").map((t) => t.id).sort(), ["visit-late", "visit-now"], "who was here goes, too");
   assert.deepEqual([await kept(), v.things.list("run").length], [before + 2, allOf], "what is older is gone, and the world stays as it is");
   clock += 3 * DAY + 1;
   await v.things.put({ id: "settings", kind: "settings", data: {} });

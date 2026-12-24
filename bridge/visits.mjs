@@ -22,22 +22,26 @@ const MOST = 64 * 1024;
 const no = (status, error, message) => Response.json({ ok: false, error, message }, { status, headers: { "Cache-Control": "no-store" } });
 const plain = (name) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+/** Whether two came through the private door by the same invitation; both by none counts. */
+export const sameGuest = (a, b) => a?.login === b?.login && a?.invited === b?.invited;
 export const isPage = (path) => OPEN[0][1].test(path);
 
-/** `taken`: () => names a visitor cannot go by. `changed` hears when somebody comes or goes. */
-export function createVisits({ taken = () => [], changed = () => {} } = {}) {
+/** `taken`: () => names a visitor cannot go by. `changed` hears when somebody comes or goes, `gone` who went. `guestOf(req)`: the invitation somebody came through the private door with, { login, invited }, or null: a visit goes on only with the one it began with. */
+export function createVisits({ taken = () => [], changed = () => {}, gone = () => {}, guestOf = () => null } = {}) {
+  /** At once, with all they have open. */
+  const end = (which) => { const them = visitors().filter(which), n = endVisits(which); for (const v of them) gone(v.id); if (n) changed(); return n; };
   const sidOf = (req) => new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)(?:;|$)`).exec(req.headers.get("cookie") || "")?.[1];
   return {
-    /** The cookie of a new visit. A browser gives it back only inside the page of the same home (Partitioned). */
-    start({ person, name, share, may }) {
+    /** The cookie of a new visit, and who came. A browser gives it back only inside the page of the same home (Partitioned). */
+    start({ person, name, share, may, from = "", guest = null }) {
       const id = visitorId(person), called = name.slice(0, 39) || "Somebody";
-      endVisits((v) => v.person === person); // one visit at a time: whoever comes in again leaves nothing open behind them
-      const sid = startVisit({ id, name: taken().some((n) => plain(String(n)) === plain(called)) ? `${called} (visitor)` : called, color: personColor(id), person, share, may });
+      end((v) => v.person === person); // one visit at a time: whoever comes in again leaves nothing open behind them
+      const as = taken().some((n) => plain(String(n)) === plain(called)) ? `${called} (visitor)` : called, sid = startVisit({ id, name: as, color: personColor(id), person, share, may, from, guest });
       changed();
-      return `${COOKIE}=${sid}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned`;
+      return { who: { id, name: as }, cookie: `${COOKIE}=${sid}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned` };
     },
     /** Who asks, when it is a visitor. */
-    who: (req) => { const sid = sidOf(req); return sid ? visitOf(sid) : null; },
+    who: (req) => { const sid = sidOf(req), one = sid ? visitOf(sid) : null; return one && sameGuest(one.guest, guestOf(req)) ? one : null; },
     /** Why not, or null when they may ask for it. */
     refusal(person, req, path) {
       const open = OPEN.find(([method, way]) => method === req.method && way.test(path));
@@ -47,8 +51,7 @@ export function createVisits({ taken = () => [], changed = () => {} } = {}) {
       if (req.method === "POST" && !(size !== null && Number(size) <= MOST)) return no(413, "too_long", "That is too long.");
       return null;
     },
-    /** At once, with all they have open. */
-    end(which) { const n = endVisits(which); if (n) changed(); return n; },
+    end,
     list: () => visitors().map(({ id, name, share, may, joinedAt }) => ({ id, name, share, may, since: joinedAt })),
   };
 }

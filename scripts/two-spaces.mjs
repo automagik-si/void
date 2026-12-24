@@ -3,7 +3,8 @@
  * Two blank spaces and one world on this computer, to try visits: `bun scripts/two-spaces.mjs --dir DIR`. Each has a state
  * folder, ports, a name of its own under .localhost and a look of its own, and nobody real in it. Runs until SIGTERM or
  * SIGINT; the same folder goes on where it was. It prints one line of JSON, with a link for each person that signs them in
- * once in this browser. This is a rehearsal, not a fence: programs of one account can read each other's files.
+ * once in this browser. With --by-hand Ben is not in the world yet: his invitation is in the line, too. With --private
+ * Ada's space is as one on its owner's own computer: others know only the address of its private door (bridge/away.mjs). This is a rehearsal, not a fence: programs of one account can read each other's files.
  */
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -12,7 +13,7 @@ import net from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-const { values: opt } = parseArgs({ options: { dir: { type: "string" } } });
+const { values: opt } = parseArgs({ options: { dir: { type: "string" }, "by-hand": { type: "boolean" }, private: { type: "boolean" } } });
 if (!opt.dir) { console.error("Say where: --dir DIR"); process.exit(2); }
 const root = path.resolve(import.meta.dirname, ".."), dir = path.resolve(opt.dir), kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel");
 if (!fs.existsSync(kernelBin)) { console.error("Build the kernel first: npm run kernel:build"); process.exit(1); }
@@ -59,7 +60,7 @@ await up(worldEnv.WORLD_KERNEL_URL);
 const tickets = new Map();
 for (const p of PEOPLE) {
   const home = path.join(dir, p.id), state = path.join(home, "state");
-  Object.assign(p, { port: ports[p.id], at: `http://${p.id}.localhost:${ports[p.id]}`, sid: crypto.randomBytes(24).toString("hex"), born: !fs.existsSync(path.join(state, "world.json")) });
+  Object.assign(p, { port: ports[p.id], near: opt.private && p.id === "ada" ? `http://127.0.0.1:${ports.ada}` : `http://${p.id}.localhost:${ports[p.id]}`, at: opt.private && p.id === "ada" ? "https://ada.example.test:7443" : `http://${p.id}.localhost:${ports[p.id]}`, sid: crypto.randomBytes(24).toString("hex"), born: !fs.existsSync(path.join(state, "world.json")) });
   write(path.join(state, "human_sessions.json"), JSON.stringify({ [p.sid]: { id: "owner", name: p.name, role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 30 * 86_400_000 } }));
   write(path.join(home, "spaces/home/space.json"), JSON.stringify({ slug: "home", name: p.space, vibe: "clean", lens: "sky", theme_name: p.id, tokens: p.look, created_at: new Date().toISOString() }));
   write(path.join(state, "active_space.json"), JSON.stringify({ slug: "home" }));
@@ -71,18 +72,19 @@ for (const p of PEOPLE) {
   await up(`http://127.0.0.1:${ports[`${p.id}Kernel`]}`);
   p.env = {
     HOME: home, PATH: `${path.join(home, "bin")}:/usr/local/bin:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: path.join(home, ".claude"), HC_TERMINAL_SOCKET: path.join(home, "no.sock"), VOID_STATE_DIR: state, VOID_SPACES_DIR: path.join(home, "spaces"), VOID_BEINGS_DIR: path.join(home, "beings"),
-    VOID_PORT: String(p.port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_PUBLIC_ORIGIN: p.at, VOID_KERNEL_URL: `http://127.0.0.1:${ports[`${p.id}Kernel`]}`, VOID_EMPTY: "1", VOID_OWNER_NAME: p.name, ARCA_VOID_DISABLE_WATCH: "1",
+    VOID_PORT: String(p.port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_PUBLIC_ORIGIN: p.near, ...(p.near !== p.at && { VOID_AWAY_ORIGIN: p.at, VOID_AWAY_LOGIN: `${p.id}@example.org` }), VOID_KERNEL_URL: `http://127.0.0.1:${ports[`${p.id}Kernel`]}`, VOID_EMPTY: "1", VOID_OWNER_NAME: p.name, ARCA_VOID_DISABLE_WATCH: "1",
   };
   tickets.set(crypto.randomBytes(16).toString("hex"), p);
 }
 // A code is written into the world by its own keeper, before it opens its door to the spaces.
-async function invite(p) {
-  const child = spawn(process.execPath, [path.join(root, "world/world.mjs"), "invite", p.name, `${p.id}@example.org`], { env: { ...clean, ...worldEnv }, stdio: ["ignore", "pipe", "inherit"] });
+async function keeper(...command) {
+  const child = spawn(process.execPath, [path.join(root, "world/world.mjs"), ...command], { env: { ...clean, ...worldEnv }, stdio: ["ignore", "pipe", "inherit"] });
   let out = "";
   for await (const d of child.stdout) out += d;
   return out.trim();
 }
-for (const p of PEOPLE) if (p.born) p.code = await invite(p);
+for (const p of PEOPLE) if (p.born) p.code = await keeper("invite", p.name, `${p.id}@example.org`);
+await keeper("keeper", "ada@example.org"); // the world is Ada's to keep
 run("world", process.execPath, [path.join(root, "world/world.mjs")], worldEnv);
 await up(world);
 for (const p of PEOPLE) { run(p.id, process.execPath, [path.join(root, "bridge/void-bridge.mjs")], p.env); await up(`http://127.0.0.1:${p.port}`); }
@@ -92,15 +94,15 @@ const as = async (p, op, body) => {
   return d;
 };
 const [ada, ben] = PEOPLE;
-for (const p of PEOPLE) if (p.born) await as(p, "join", { world, code: p.code, name: p.space, address: p.at });
+for (const p of PEOPLE) if (p.born && !(p === ben && opt["by-hand"])) await as(p, "join", { world, code: p.code, name: p.space });
 if (ada.born) await as(ada, "share", { handle: "ben@example.org", may: "edit" });
-if (ben.born) await as(ben, "share", { handle: "ada@example.org", may: "see" });
+if (ben.born && !opt["by-hand"]) await as(ben, "share", { handle: "ada@example.org", may: "see" });
 
 // The browser gives a cookie to every port of a name, so one small server can sign in both.
 Bun.serve({ hostname: "127.0.0.1", port: ports.enter, fetch(req) {
   const ticket = new URL(req.url).pathname.slice(1), p = tickets.get(ticket);
   if (!p) return new Response("This link was used. Start the two spaces again for a new one.\n", { status: 404 });
   tickets.delete(ticket);
-  return new Response(null, { status: 302, headers: { Location: `${p.at}/matrix`, "Set-Cookie": `void_session=${p.sid}; Path=/; HttpOnly; SameSite=Lax`, "Cache-Control": "no-store" } });
+  return new Response(null, { status: 302, headers: { Location: `${p.near}/matrix`, "Set-Cookie": `void_session=${p.sid}; Path=/; HttpOnly; SameSite=Lax`, "Cache-Control": "no-store" } });
 } });
-console.log(JSON.stringify({ ready: true, dir, world, spaces: Object.fromEntries([...tickets].map(([ticket, p]) => [p.id, { at: p.at, enter: `http://${p.id}.localhost:${ports.enter}/${ticket}` }])) }));
+console.log(JSON.stringify({ ready: true, dir, world, ...(opt["by-hand"] && ben.born && { invitation: `${world}/#${ben.code}` }), spaces: Object.fromEntries([...tickets].map(([ticket, p]) => [p.id, { at: p.at, near: p.near, enter: `http://${new URL(p.near).hostname}:${ports.enter}/${ticket}` }])) }));

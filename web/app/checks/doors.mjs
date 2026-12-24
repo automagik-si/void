@@ -1,7 +1,8 @@
 /**
  * Two blank spaces and one world in a real browser (scripts/two-spaces.mjs): each has its own look and a door to the other,
  * a press goes in and Home comes back, and the space behind the door can do nothing with the one it is seen from.
- * One writes in the other's space by hand, and what is taken back ends in front of their eyes.
+ * Ben joins the world by hand, with his invitation. One writes in the other's space by hand, and the other reads who did, takes back and undoes under
+ * the card: the visit ends in front of the visitor's eyes.
  * SHOTS=<folder> keeps pictures.
  */
 import { spawn } from "node:child_process";
@@ -13,32 +14,54 @@ import { openChrome } from "./chrome.mjs";
 const root = path.resolve(import.meta.dir, "../../..");
 if (!fs.existsSync(path.join(root, "web/matrix/dist/chat.js"))) { console.log("run bun run build in web/app first"); process.exit(1); }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-doors-page-"));
-let failed = 0, chrome;
+let failed = 0, chrome, adaChrome;
 const check = (what, ok, seen) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: ${JSON.stringify(seen)}`}`); if (!ok) failed++; };
 async function until(get, fine = Boolean, ms = 15_000) { let v; for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(80)) { v = await Promise.resolve().then(get).catch(() => undefined); if (fine(v)) return v; } return v; }
-const both = spawn(process.execPath, [path.join(root, "scripts/two-spaces.mjs"), "--dir", dir], { stdio: ["ignore", "pipe", "inherit"] });
+const both = spawn(process.execPath, [path.join(root, "scripts/two-spaces.mjs"), "--by-hand", "--dir", dir], { stdio: ["ignore", "pipe", "inherit"] });
 const over = new Promise((r) => both.on("exit", r));
 try {
   const line = await Promise.race([new Promise((r) => both.stdout.once("data", (d) => r(String(d)))), over.then(() => null)]);
   if (!line) throw new Error("the two spaces did not start");
-  const { spaces: { ada, ben } } = JSON.parse(line);
+  const { invitation, spaces: { ada, ben } } = JSON.parse(line);
   chrome = await openChrome({ width: 1280, height: 820, args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"] });
   const js = (code) => chrome.run(code, undefined, undefined, 8000), shot = async (name) => process.env.SHOTS && (await Bun.sleep(2500), chrome.shot(path.join(process.env.SHOTS, `${name}.png`)));
   /** The door, once it can be pressed: a page that has just loaded takes no press while it fades in. */
   const door = () => js(`(() => { const b = document.querySelector(".vd"), r = b?.getBoundingClientRect(); return r && r.width && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) ? { words: [...b.querySelectorAll("b, .vd-words span, em")].map((n) => n.textContent).join(" "), x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
-  const enter = async (one) => { await chrome.go(one.enter); await until(() => js(`location.origin === ${JSON.stringify(one.at)} && Boolean(window.VoidField && window.VoidVisit)`)); return until(door); };
+  const open = async (one) => { await chrome.go(one.enter); await until(() => js(`location.origin === ${JSON.stringify(one.at)} && Boolean(window.VoidField && window.VoidVisit)`)); };
+  const enter = async (one) => { await open(one); return until(door); };
   const looks = () => js(`getComputedStyle(document.documentElement).getPropertyValue("--ground").trim()`);
   let there = ben; // whose space is visited
   /** The page that stands in the visit: what it has to say from its own side. */
   const inside = (code) => chrome.frames(`location.origin === ${JSON.stringify(there.at)} && /^\\/(front|matrix)/.test(location.pathname) ? (async () => ({ v: await (${code}) }))() : undefined`).then((all) => all.find((v) => v && "v" in v)?.v);
 
+  // ---- Ben joins, with the invitation he was sent ----
+  await open(ben);
+  const form = () => js(`(() => { const f = document.querySelector("#world form"), at = (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }; return f?.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true }) && f.closest("details").open ? { title: document.querySelector("#world summary").textContent, link: at(f.querySelector("input")), join: at(f.querySelector("button")), name: f.querySelectorAll("input")[1].value } : null; })()`);
+  await until(() => js(`VoidAdd.show("person")`));
+  await until(() => js(`document.querySelector("#world summary")?.checkVisibility()`));
+  check("joining is one closed line under inviting somebody", !(await form()));
+  await shot("ben-person");
+  await js(`document.querySelector("#world summary").click()`);
+  const asks = await until(form);
+  await Bun.sleep(500);
+  const ready = await form();
+  check("a space in no world can join one, and nothing is shared yet", asks?.title === "Join a world" && asks.name === "Ben’s space" && !(await js(`document.querySelector("#share").checkVisibility()`)), asks);
+  await shot("ben-join");
+  await chrome.click(ready.link.x, ready.link.y);
+  await chrome.type(invitation);
+  await chrome.click(ready.join.x, ready.join.y);
+  check("he brings his invitation, and is in", await until(() => js(`document.querySelector("#share").checkVisibility() && !document.querySelector("#world summary").checkVisibility()`)), await js(`document.querySelector("#add-panel").innerText`));
+  await shot("ben-joined");
+  await js(`fetch("/api/doors/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ handle: "ada@example.org", may: "see" }) }).then((r) => r.json())`);
+  await js(`document.querySelector("#add-panel").hidePopover()`);
+
   // ---- Two spaces ----
-  const his = await enter(ben), dark = await looks();
+  const his = await until(door), dark = await looks();
   await shot("ben-home");
   check("Ben has a door to Ada's space, and what he may do is on it", /Ada's space Ada shares it with you\. You can edit\./.test(his?.words), his);
   const hers = await enter(ada), bright = await looks();
   await shot("ada-home");
-  check("Ada has one to his", /Ben's space Ben shares it with you\. You can look\./.test(hers?.words), hers);
+  check("Ada has one to his", /Ben[’']s space Ben shares it with you\. You can look\./.test(hers?.words), hers);
   check("each space has its own look", dark === "#071a22" && bright === "#fff6ea", [dark, bright]);
 
   // ---- In, and home again ----
@@ -48,7 +71,7 @@ try {
   const seen = await until(edge, (e) => e?.here);
   await Bun.sleep(700);
   await shot("visit");
-  check("a press goes in: Ada's own edge says whose space it is", seen?.here && /Ben's space Ben shares it with you\. You can look\. Home/.test(seen.words), seen);
+  check("a press goes in: Ada's own edge says whose space it is", seen?.here && /Ben[’']s space Ben shares it with you\. You can look\. Home/.test(seen.words), seen);
   check("in it stands Ben's space, in Ben's look", (await until(() => inside(`location.pathname === "/matrix" && getComputedStyle(document.documentElement).getPropertyValue("--ground").trim()`), (v) => v === "#071a22")) === "#071a22", await inside(`location.pathname`));
   check("who may look has nothing to write with", (await inside(`document.body.dataset.visitor + Boolean(document.querySelector("#new-note"))`)) === "seefalse", await inside(`document.body.dataset.visitor`));
   check("and meanwhile nothing behind it can be pressed", await js(`[...document.body.children].every((el) => el.id === "visit" || el.tagName === "SCRIPT" || el.inert)`));
@@ -111,14 +134,44 @@ try {
   check("his words stand in her space, with his name", kept?.data.text === "Hello from Ben" && kept.data.by.name === "Ben" && kept.data.by.visitor === true, kept?.data);
   await shot("visit-note");
 
-  const r = await adas("doors/take_back", { share });
-  check("Ada takes it back, and the door goes from his canvas by itself", r.ok && (await until(() => js(`!document.querySelector(".vd")`))) === true);
+  // ---- Ada, in a window of her own ----
+  adaChrome = await openChrome({ width: 1280, height: 820, args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"] });
+  const inHers = (code) => adaChrome.run(code, undefined, undefined, 8000), pic = async (name) => process.env.SHOTS && (await Bun.sleep(1500), adaChrome.shot(path.join(process.env.SHOTS, `${name}.png`)));
+  await adaChrome.send("Network.setCookie", { name: "void_session", value: sid, url: ada.at, httpOnly: true });
+  await adaChrome.go(`${ada.at}/matrix`);
+  const guest = () => inHers(`document.querySelector(".va-guest")?.innerText.replace(/\\s+/g, " ") ?? ""`);
+  const says = await until(guest);
+  check("under the card stands who wrote it, when, and by which invitation", /^Ben edited this at \d\d:\d\d, by your invitation of today\. Take back Undo Keep$/.test(says), says);
+  await inHers(`(VoidField.show({ card: document.querySelector(".va-guest").closest(".va").dataset.id }), 1)`);
+  await pic("ada-line");
+  /** Presses a button of the line with the mouse. */
+  const pressed = async (word) => {
+    const where = () => inHers(`(() => { const b = [...document.querySelectorAll(".va-guest button")].find((x) => x.textContent === ${JSON.stringify(word)}), r = b?.getBoundingClientRect(); return r && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
+    const p = await until(where);
+    if (p) await adaChrome.click(p.x, p.y);
+    return Boolean(p);
+  };
+  await until(() => inHers(`VoidAdd.show("person")`));
+  await until(() => inHers(`/is here now/.test(document.querySelector("#share").innerText)`));
+  await inHers(`document.querySelector("#world details:last-of-type").open = true`);
+  const folk = await until(() => inHers(`document.querySelector("#world details:last-of-type ul").innerText`), (t) => /Ben/.test(t));
+  check("under \"A person\" she reads who is here, and as the keeper she has the people of the world", /Ben is here now/.test(await inHers(`document.querySelector("#share").innerText`)) && /Ada, who keeps this world/.test(folk) && /Remove/.test(folk), folk);
+  await pic("ada-people");
+  await inHers(`document.querySelector("#add-panel").hidePopover()`);
+  await Bun.sleep(500);
+  const r = await pressed("Take back");
+  check("Ada takes it back, and the door goes from his canvas by itself", r && (await until(() => js(`!document.querySelector(".vd")`))) === true);
   await shot("ben-after");
   check("and his visit is over in front of his eyes", /This visit is over/.test(await until(() => inside(`document.querySelector("p")?.textContent`), (t) => /over/.test(t))), await inside(`location.pathname`));
-  const errors = chrome.errors.filter((e) => !/WebGL|jsdelivr/.test(e));
+  check("the line says so", /What you shared is taken back\. Undo Keep$/.test(await until(guest, (t) => /taken back/.test(t))), await guest());
+  await pressed("Undo");
+  check("Undo gives back what was there before: the note was his, so it goes", (await until(note, (n) => !n)) === undefined && (await until(() => inHers(`!document.querySelector(".va-guest")`))) === true, await note());
+  await pic("ada-after");
+  const errors = [...chrome.errors, ...adaChrome.errors].filter((e) => !/WebGL|jsdelivr/.test(e));
   check("the pages had no errors", !errors.length, errors);
 } finally {
   await chrome?.close();
+  await adaChrome?.close();
   both.kill("SIGTERM");
   await over;
   fs.rmSync(dir, { recursive: true, force: true });

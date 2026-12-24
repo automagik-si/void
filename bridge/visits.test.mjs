@@ -59,7 +59,7 @@ try {
   assert.equal((await browser(ada, first.head.get("set-cookie").split(";")[0]).ask("GET", "/api/things")).code, 401, "whoever comes in again leaves nothing open behind them");
   const page = await inside.ask("GET", "/matrix");
   assert.equal(page.code, 200);
-  assert.equal(page.head.get("content-security-policy"), `frame-ancestors ${ben.at}`);
+  assert.equal(page.head.get("content-security-policy"), `frame-ancestors ${ben.at} ${ben.near}`, "his space, at its address and where he opened the visit");
   for (const spelled of ["/", "/matrix", "/matrix/", "/matrix/index.html", "/matrix//index.html"]) assert.equal((await ada.ask("GET", spelled)).head.get("content-security-policy"), "frame-ancestors 'self'", `nobody frames the owner's own page: ${spelled}`);
   console.log("1. in with a pass, once: ok");
 
@@ -117,7 +117,7 @@ try {
   const source = fs.readdirSync(import.meta.dirname).filter((f) => f.endsWith(".mjs") && !f.includes(".test.")).map((f) => fs.readFileSync(path.join(import.meta.dirname, f), "utf8")).join("\n");
   const routes = new Set([...source.matchAll(/["'`](\/(?:api|auth|ws|v1|mcp|chat|people|invites|join|telemetry|health|messenger|signin|visit|front|\.well-known)(?:\/[\w./-]*)?)["'`]/g)].map((m) => m[1]));
   for (const more of ["canvas/remove", "canvas/measure", "canvas/view", "canvas/place", "things/said", "things/proof", "purposes/launch", "doors/share", "doors/join", "doors/take_back", "kernel/world", "kernel/objects", "kernel/node", "kernel/history", "crew", "crew/x/log", "approvals", "phone", "people", "servers", "copilot/message", "world/scripts", "plugins/toggle",
-    "answer/x", "answer/file/x.png", "answer/keep", "answer/bad", "questions", "questions/answer"]) routes.add(`/api/${more}`);
+    "answer/x", "answer/file/x.png", "answer/keep", "answer/bad", "questions", "questions/answer", "doors/undo", "doors/seen", "doors/people", "doors/remove", "doors/end", "doors/invite"]) routes.add(`/api/${more}`);
   for (const more of ["/ws/hc/t1", "/ws/tab", "/visit/0123456789abcdef", "/etc/passwd", "/api/matrix/ui"]) routes.add(more);
   assert.ok(routes.size > 70, `${routes.size} routes`);
   const open = [];
@@ -167,6 +167,35 @@ try {
   steps.ws.send('{"view":{"w":-1}}');
   await until("say it again", () => steps.said.includes("again"));
 
+  // ---- What he did, and the owner's way back ----
+  const doorsOf = () => ada.ask("GET", "/api/doors/"), says = async (id) => (await doorsOf()).wrote[id];
+  assert.equal(await says(made.id), undefined, "she wrote there after him");
+  assert.equal((await write(inside, "I know better")).ok, true);
+  const word = await until("the line on the card", () => says(made.id));
+  assert.deepEqual([word.name, word.holds, Math.abs(word.at - Date.now()) < 20_000, word.share], ["Ben", true, true, (await doorsOf()).shares[0].id]);
+  assert.ok(watching.events.some((e) => e.type === "visits") && !visiting.events.some((e) => e.type === "visits"));
+  const undone = await ada.ask("POST", "/api/doors/undo", { id: made.id });
+  assert.equal(undone.ok, true, undone.text);
+  assert.deepEqual([(await note()).data.text, (await note()).data.by.visitor, await says(made.id)], ["Hello Ben", undefined, undefined], "as she had left it");
+  assert.equal((await ada.ask("POST", "/api/doors/undo", { id: made.id })).error, "changed");
+  // Written over by her meanwhile: nothing of hers is undone.
+  assert.equal((await write(inside, "Once more")).ok, true);
+  await until("the line", () => says(made.id));
+  assert.equal((await write(ada, "Mine")).ok, true);
+  assert.equal((await ada.ask("POST", "/api/doors/undo", { id: made.id })).error, "changed");
+  assert.equal((await note()).data.text, "Mine");
+  assert.equal((await write(ada, "Hello Ben")).ok, true);
+  // What he brought goes, and with it its card. What she wants to keep stays, and the line goes.
+  const brought = (await inside.ask("POST", "/api/notes", { x: 0, y: 900 })).id, stays = (await inside.ask("POST", "/api/notes", { x: 900, y: 900 })).id;
+  await until("both lines", async () => (await says(brought)) && says(stays));
+  assert.equal((await ada.ask("POST", "/api/doors/undo", { id: brought })).gone, true);
+  assert.equal((await ada.ask("POST", "/api/doors/seen", { id: stays })).ok, true);
+  assert.deepEqual([(await ada.ask("GET", "/api/canvas")).cards.some((c) => c.id === brought), (await ada.ask("GET", "/api/things")).things.some((t) => t.id === stays), await says(stays)], [false, true, undefined]);
+  assert.equal((await write(inside, "The last word")).ok, true);
+  await until("the line", () => says(made.id));
+  for (const op of ["undo", "seen", "take_back"]) assert.equal((await inside.ask("POST", `/api/doors/${op}`, { id: made.id })).error, "not_for_visitors");
+  console.log("7. what he wrote is hers to undo, and only that: ok");
+
   // ---- Taken back: out at once, and no way in again ----
   const share = (await ada.ask("GET", "/api/doors/")).shares[0].id, held = await passOf(ben);
   assert.equal((await ada.ask("POST", "/api/doors/take_back", { share })).ok, true);
@@ -177,8 +206,17 @@ try {
   assert.deepEqual([back.code, back.head.get("location")], [302, "/front"], "his page goes to the door, not to a sign-in");
   assert.equal((await knock(ada, held)).error, "not_shared", "nor with a pass from before");
   await until("Ada sees him gone", () => !watching.events.findLast((e) => e.type === "presence").actors.some((a) => a.id === me.id));
-  assert.equal((await note()).data.text, "Hello Ben", "what was written stays");
-  console.log("7. taken back, and out: ok");
+  assert.equal((await note()).data.text, "The last word", "what was written stays");
+  const after = await until("the end of his visit", async () => { const d = await doorsOf(); return d.visits.every((v) => v.until) && d; });
+  assert.deepEqual([after.wrote[made.id].holds, after.visits[0].name], [false, "Ben"]);
+  assert.equal((await ada.ask("POST", "/api/doors/undo", { id: made.id })).ok, true);
+  assert.equal((await note()).data.text, "Hello Ben", "also when he is out");
+  // The world knows that he was there and what he touched, and not a word of it.
+  const worlds = () => fs.readFileSync(path.join(dir, "world/void-kernel-log.jsonl"), "utf8"), his = () => worlds().split("\n").filter(Boolean).map((l) => JSON.parse(l).event).findLast((e) => e?.payload?.object?.kind === "visit" && e.payload.object.data.edited)?.payload.object.data;
+  await until("the world's record", () => his()?.until);
+  assert.deepEqual([his().edited.includes(made.id), his().share, Object.keys(his()).sort()], [true, share, ["edited", "from", "person", "share", "space", "until"]]);
+  for (const word of ["Hello", "The last word", "Note"]) assert.ok(!worlds().includes(word), word);
+  console.log("8. taken back, and out: ok");
   console.log("visits: ok");
 } finally {
   for (const l of lines) l.close();

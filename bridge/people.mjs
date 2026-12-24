@@ -19,7 +19,7 @@ const fail = (error, message) => ({ ok: false, status: 400, error, message });
 const nameOf = (login) => login.split("@")[0].split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
 
 export function createPeople({ file = "", owner = "", taken = [], now = Date.now } = {}) {
-  let all = new Map(); // id -> { id, login, name, role, color, since, until, link: { hash, until, role, name, days } or null }
+  let all = new Map(); // id -> { id, login, name, role, color, made, since, until, link: { hash, until, role, name, days } or null }
   const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return []; } };
   if (file) all = new Map(read().filter((p) => p?.id && p.id === personId(p.login) && Object.hasOwn(ROLES, p.role)).map((p) => [p.id, p]));
   function save() {
@@ -35,6 +35,8 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
   return {
     /** Whether Void lets this login as far as its door. */
     knows: (login) => Boolean(known(login)),
+    /** This login as it is written here, and since when it is invited; a new link changes nothing of that, an end does. Null: it is not. */
+    guest(login) { const p = known(login); return p && { login: p.login, invited: p.made ?? 0 }; },
     invite({ login, name, role, days } = {}, names = []) {
       const who = canonicalLogin(login);
       if (!who) return fail("bad_login", "Write their Tailscale login, such as name@example.com.");
@@ -49,7 +51,7 @@ export function createPeople({ file = "", owner = "", taken = [], now = Date.now
       if (!had && [...all.values()].filter((p) => p.until > now()).length >= MOST) return fail("too_many", "Too many people are invited. End somebody first.");
       const code = crypto.randomBytes(24).toString("base64url"), link = { hash: hash(code), until: now() + LINK_MS, role, name: called, days };
       // Who is in stays as they are until the new link is used.
-      all.set(id, had ? { ...had, link, until: Math.max(had.until, link.until) } : { id, login: who, name: called, role, color: personColor(id), since: null, until: link.until, link });
+      all.set(id, had ? { ...had, link, until: Math.max(had.until, link.until) } : { id, login: who, name: called, role, color: personColor(id), made: now(), since: null, until: link.until, link });
       save();
       return { ok: true, code, id, login: who, until: link.until };
     },

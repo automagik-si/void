@@ -30,7 +30,9 @@ export function createForget({ now = Date.now } = {}) {
   return async function keep({ things }) {
     const days = things.setting("history_days");
     if (days === null || (days === applied && now() - at < DAY)) { if (days === null) applied = null; return; }
-    const out = await things.forget(now() - days * DAY);
+    const before = now() - days * DAY;
+    for (const t of things.list("visit")) if (t.data.until < before) { const d = await things.remove(t.id); if (!d.ok) throw new Error(`A visit from more than ${days} days ago could not be forgotten: ${d.message}`); } // who was here is a thing (record.mjs)
+    const out = await things.forget(before);
     if (!out.ok) throw new Error(`What is older than ${days} days could not be forgotten: ${out.message}`);
     applied = days;
     at = now();

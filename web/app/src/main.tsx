@@ -15,6 +15,7 @@ import { useWayBack } from "./back";
 import { Computers } from "./computers";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
+import { GuestLine } from "./guest-line";
 import { ClaudeWords } from "./open-words";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
@@ -255,6 +256,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
           <Stand value={stand}><Renderer spec={card.spec} registry={registry} loading={writing} /></Stand>
         </JSONUIProvider>
       </div>
+      {!small && <GuestLine id={thingIn(card)?.id ?? ""} />}
     </article>
   );
 });

@@ -133,7 +133,7 @@ It needs `hc`, `bwrap` and Claude Code or Codex on Linux, and `mksquashfs` and `
 bun scripts/two-spaces.mjs --dir /tmp/two-spaces    # needs the kernel built, and the page: npm run web:build
 ```
 
-Two blank spaces with a look of their own, and the small [world](./docs/WORLD.md) between them. It prints a link for each person; open either one and press the door on the canvas to visit the other. Ben may edit in Ada's space: **New note**, then **Write**. Ada may look in his. The owner shares and takes back in the profile. Stop it with SIGTERM or Ctrl+C.
+Two blank spaces with a look of their own, and the small [world](./docs/WORLD.md) between them. It prints a link for each person; open either one and press the door on the canvas to visit the other. Ben may edit in Ada's space: **New note**, then **Write**. Ada may look in his. Under it Ada reads who wrote, takes back what she shared, or undoes it. The owner shares, takes back and sees who was here in the profile; Ada keeps this world and has its people there, too. Stop it with SIGTERM or Ctrl+C.
 
 ## Start at Boot
 
@@ -188,6 +188,10 @@ To turn it off: `tailscale serve --https=7777 off`, take the lines out, run the 
 A Void on a machine of its own can have a public https address, set as `VOID_PUBLIC_ORIGIN`. Whoever signs in first owns it and its computer, so it opens to nobody until the person of `VOID_OWNER_LOGIN`, a Tailscale login, has signed in from a device of theirs. Only `tailscale serve` may stand in front of it, and `VOID_HOST` must stay 127.0.0.1. The agents' ways in stay on the computer.
 
 [`deploy/machine`](./deploy/machine/void-machine) makes such a machine: one image for a space or a world, with the kernel, the bridge, the page, `hc`, Claude Code (not signed in) and Chromium. Whoever signs the machine in to Tailscale is its owner. It makes its own secrets at the first start, opens at its Tailscale name, makes an encrypted copy of itself every night and brings new versions by itself; `void-machine` says the rest. `deploy/machine/make-block.sh` puts the checked-out commit into the image builder.
+
+## Visits
+
+Spaces of different people can visit each other through a world (`docs/WORLD.md`, `world/world.mjs`). Whoever keeps the world sends an invitation; you press your picture, **Add a device or a person**, **A person** and **Join a world**, and paste it there. In the same place you then share your space with others of that world. With the private address of *On Your Phone* alone you can visit others, but into your own space comes only who you invited there, too, with their own Tailscale login. Visits are written down, here and in the world, for as long as your space remembers its history.
 
 ## Configuration (Environment Variables)
 

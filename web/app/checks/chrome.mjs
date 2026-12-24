@@ -52,7 +52,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
     else if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
   };
   const { result: { targetInfos } } = await send("Target.getTargets");
-  const { result: { sessionId } } = await send("Target.attachToTarget", { targetId: targetInfos.find((t) => t.type === "page").targetId, flatten: true });
+  const { targetId } = targetInfos.find((t) => t.type === "page"), { result: { sessionId } } = await send("Target.attachToTarget", { targetId, flatten: true });
   await send("Page.enable", {}, sessionId);
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   const run = async (expression, session = sessionId, contextId, ms = 4000) => {
@@ -83,10 +83,10 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
       return { run: (expression) => run(expression, its), go: (url) => send("Page.navigate", { url }, its) };
     },
     go: async (url) => { await send("Page.navigate", { url }, sessionId); },
-    /** Runs in every frame that is not the page, and gives all answers. */
+    /** Runs in every frame that is not the page, also one of the same site, which the browser runs beside the page, and gives all answers. */
     frames: async (expression) => {
       const all = [];
-      for (const [session, s] of [...sessions]) if (session !== sessionId && s.type !== "worker") for (const c of [...s.contexts.values()]) if (c.auxData?.isDefault) all.push(run(expression, session, c.id, 1500).catch(() => undefined));
+      for (const [session, s] of [...sessions]) if (s.type !== "worker") for (const c of [...s.contexts.values()]) if (c.auxData?.isDefault && c.auxData.frameId !== targetId) all.push(run(expression, session, c.id, 1500).catch(() => undefined));
       return (await Promise.all(all)).filter((v) => v !== undefined);
     },
     mouse: (type, x, y, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "none", ...more }, sessionId),

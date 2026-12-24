@@ -5,7 +5,7 @@
  */
 import { isOwner, isVisitor, manages } from "./roles.mjs";
 
-const OWNERS = /^(copilot_|crew$|approvals?$|question$|activity$|server_join$|voice_(audio|missing)$|actor_left$)/;
+const OWNERS = /^(copilot_|crew$|approvals?$|question$|visits$|activity$|server_join$|voice_(audio|missing)$|actor_left$)/;
 const PERSON = ["id", "kind", "name", "role", "pet", "color", "picture", "room", "x", "y", "target_x", "target_y", "pose", "here", "view"];
 
 const isPerson = (actor) => actor?.kind === "human";
@@ -15,7 +15,7 @@ const isIn = (thread, id) => String(thread).startsWith("room:") || (/^dm:/.test(
 export const isAside = (m) => m.aside ?? /^copilot-/.test(m.sender_id || "");
 
 // Arca's cards, what the copilot's program asks, devices, who is invited, and all that is said between the owner and the copilot, aloud, too
-const THEIRS = /^(approvals?|question|phone|people|voice_(audio|missing)|copilot_.*)$/;
+const THEIRS = /^(approvals?|question|phone|people|visits|voice_(audio|missing)|copilot_.*)$/;
 
 /**
  * The copilot as an admin's page has it: whose it is and how it looks. Not a word of its conversation, nor what it does now

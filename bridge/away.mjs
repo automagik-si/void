@@ -19,6 +19,8 @@
  *   3. No other website sends it. The other computers of the network count as the same site to a browser, so cookies go
  *      along with what their pages ask for: Origin and Sec-Fetch-Site decide.
  *   4. The device signed in, with a code from the computer or an invitation's link. Each works once, and only for its own login.
+ * A visit from another space (doors.mjs) is the one other way past 4: only with an invited person's login, by a share and a
+ * pass of the world, which works once. Whoever comes so is a visitor, with no more than a visitor has, whatever they are else.
  * Who fails 1 or 2 always gets the same short refusal, for pages and files, too.
  *
  * One way is for programs: agents on the owner's other computers that lead a project (overseers.mjs). They sign in nowhere, so
@@ -110,7 +112,7 @@ const plainAddress = (text) => { try { return new URL(text.includes(":") ? `http
 /** An address Tailscale gives to a device, as it writes it: 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
 export const deviceAddress = (text) => { const a = plainAddress(text); return a === text.toLowerCase() && (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(a) || a.startsWith("fd7a:115c:a1e0:")) ? a : null; };
 
-export function createAway({ origin = "", login = "", devices = "", host = "", publicOrigin = "", people = null, diary = null, leads = async () => null, ownerAddsAway = OWNER_ADDS_AWAY, onEvent = () => {}, now = Date.now, log = console.error } = {}) {
+export function createAway({ origin = "", login = "", devices = "", host = "", publicOrigin = "", people = null, diary = null, leads = async () => null, visits = () => null, ownerAddsAway = OWNER_ADDS_AWAY, onEvent = () => {}, now = Date.now, log = console.error } = {}) {
   const wanted = origin.trim(), who = login.trim(), at = read(wanted), own = devices.split(",").map((d) => d.trim()).filter(Boolean).map(deviceAddress);
   // Bound to more than this computer, anybody could reach the bridge past Tailscale and write the header themselves.
   const wrong = !wanted ? "" : !at ? "VOID_AWAY_ORIGIN must be https://name:port and nothing after it" : !/^[\x21-\x7e]+$/.test(who) ? "VOID_AWAY_LOGIN must be the one Tailscale login that may come in"
@@ -121,7 +123,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   // Without a public address nothing stands in front of Void, so what was passed on comes from a `tailscale serve` that was
   // left on. It would look like a program of this computer, which needs no sign-in. A Void behind the owner's own proxy stays as it was.
   const alone = wanted || !publicOrigin || LOOPBACK.includes(new URL(publicOrigin).hostname);
-  const asking = new WeakMap(), noted = new Set();
+  const asking = new WeakMap(), came = new WeakMap(), noted = new Set();
   // The one code of each person that works: "" for the owner, else their login -> { code, short, of, until, tries }. `of`: the session it was made in.
   const codes = new Map();
   // An invitation's code to type, by the login it is for -> { short, code, until, tries }. A restart ends it, and the link holds.
@@ -229,10 +231,10 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   }
 
   /** What nobody around the page may do with it, whatever the bridge says at home. */
-  function closeUp(res, path) {
+  function closeUp(res, path, visitor = false) {
     for (const name of [...res.headers.keys()]) if (name.startsWith("access-control-")) res.headers.delete(name);
     res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
-    if (path !== FACE) res.headers.set("X-Frame-Options", "SAMEORIGIN");
+    if (path !== FACE && !(visitor && /frame-ancestors/.test(res.headers.get("content-security-policy") ?? ""))) res.headers.set("X-Frame-Options", "SAMEORIGIN");
     return res;
   }
 
@@ -245,11 +247,16 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       if (why) { note(why); return refusal(); }
       const path = url.pathname;
       if (path === FACE && req.method === "GET") return closeUp(await next(req, srv), path);
-      const lead = LEADS.includes(path) && invitedBy(req) === null && byProgram(req) ? await leads(req, path, req.headers.get("x-forwarded-for")) : null;
+      const invited = invitedBy(req), badge = invited ? BADGE : COOKIE, world = invited && visits();
+      const lead = LEADS.includes(path) && invited === null && byProgram(req) ? await leads(req, path, req.headers.get("x-forwarded-for")) : null;
       if (lead) return closeUp(lead, path);
+      if (world) came.set(req, people.guest(invited));
+      // The empty page at the door is opened from where the visitor is at home. All the rest its own page asks for.
+      if (world && path === "/front" && req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "iframe") { const res = world.front(req, url); return res ? closeUp(res, path, true) : refusal(); }
       if (foreign(req, url)) return refusal();
+      if (world && (path === "/front" ? req.method === "POST" : world.visitor(req, url))) { const res = await next(req, srv); return res && closeUp(res, path, true); }
+      if (world?.outside(req, url)) return new Response(null, { status: 302, headers: { ...quiet, Location: "/front" } });
       if (ICONS.test(path) && req.method === "GET") return closeUp(await next(req, srv), path);
-      const invited = invitedBy(req), badge = invited ? BADGE : COOKIE;
       if (req.method === "POST" && path === ADD) return invited ? comeIn(req, invited) : signIn(req);
       const sid = sidOf(req, badge);
       const person = !sid ? null : invited ? people.person(sid, invited) : phoneSession(sid);
@@ -274,6 +281,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     origin: on ? at.origin : "",
     /** Who asks, when it is a signed-in device. */
     person: (req) => asking.get(req) || null,
+    /** With which invitation it came through this door, { login, invited }, or null. */
+    guest: (req) => came.get(req) ?? null,
     /** Ends what is over. The bridge calls it now and then. */
     tick() { if (people?.tick()) onEvent({ type: "people" }); },
     /** /api/people, for the owner on any device of theirs: who is invited and who is in, a new link, and ending one person at once. */

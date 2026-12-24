@@ -10,7 +10,7 @@ const fail = (status, error, message) => ({ ok: false, status, error, message })
 const BOX = { w: 1000, h: 700 }; // around where somebody looks: the note finds its place in there
 const by = (human) => ({ id: human.id, name: human.name, ...(isVisitor(human) && { visitor: true }) });
 
-export function createNotes({ things, spot }) {
+export function createNotes({ things, spot, wrote = () => {} }) {
   const may = (human) => manages(human) || mayEdit(human);
   const who = (human) => (isOwner(human) ? "owner" : human.id);
   things.onAct(NOTE, async (_name, { text, version }, thing, human) => {
@@ -30,6 +30,7 @@ export function createNotes({ things, spot }) {
       const id = `note-${crypto.randomBytes(8).toString("hex")}`;
       const made = await things.put({ id, kind: NOTE, data: { title: "Note", text: "", by: by(human) } }, who(human));
       if (!made.ok) return say(made);
+      await wrote(human, made.thing);
       things.cards.stand(id, { title: "Note", at: spot(420, 180, { x: x - BOX.w / 2, y: y - BOX.h / 2, ...BOX }), w: 420, by: { id: human.id, name: human.name, color: human.color } });
       return say({ ok: true, id });
     },
