@@ -9,6 +9,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Adding } from "./adding";
+import { Forgetting } from "./forgetting";
 import { Approvals } from "./approvals";
 import { useAgents } from "./agent-log";
 import { useWayBack } from "./back";
@@ -398,6 +399,7 @@ function App() {
       <Approvals place={chat.asks} />
       <Computers place={chat.asks} />
       <Adding place={chat.asks} />
+      <Forgetting place={chat.asks} />
       <Questions />
     </>
   );

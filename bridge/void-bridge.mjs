@@ -112,7 +112,8 @@ import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
-import { settings } from "./settings.mjs";
+import { settingOf, settings } from "./settings.mjs";
+import { createAgreed } from "./agreed.mjs";
 import { createThings } from "./things.mjs";
 import { createOverseers, OVERSEER_TOOL } from "./overseers.mjs";
 import { createOwnerWords } from "./owner-words.mjs";
@@ -277,7 +278,16 @@ const cardAnswers = createCardAnswers({
   overseer: (human, thing, words) => overseers.answered(human, thing, words),
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
-const things = createThings({ proofs, first: settings.keep, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome });
+// What deletes for good waits for the owner's press. After it, it goes with the next beat of the settings, or now.
+const agreed = createAgreed({
+  file: path.join(STATE_DIR, "agreed.json"),
+  wish: (name) => settingOf(things.get("settings")?.data, name),
+  change: (data) => things.change("settings", data),
+  applies: (name) => name !== "world_history_days" || Boolean(doors?.keeper()),
+  tell: (text) => copilotManager.tell("settings", text),
+  changed: (yes) => { broadcastMatrixEvent({ type: "agreed" }, null); if (yes) void settings.keep({ things }).catch((err) => console.error(`[void-bridge] ${err.message}`)); },
+});
+const things = createThings({ proofs, agreed, first: settings.keep, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome });
 const notes = createNotes({ things, spot: (w, h, near) => canvas.spot(w, h, near), wrote: (human, thing) => doors?.wrote(human, thing) });
 // This space in the world, and the doors to others. On the owner's own computer others know it by its private address.
 const AWAY_ONLY = Boolean(away.origin) && !addressOf(PUBLIC_ORIGIN, true);
@@ -2323,6 +2333,8 @@ if (process.argv.includes("--stdio")) {
       if (thingResp) return thingResp;
       const noteResp = await notes.handleHttp(req, url, { human, headers: corsHeaders });
       if (noteResp) return noteResp;
+      const agreedResp = await agreed.handleHttp(req, url, { human, corsHeaders });
+      if (agreedResp) return agreedResp;
       const doorsResp = await doors?.handleHttp(req, url, { human, headers: corsHeaders });
       if (doorsResp) return doorsResp;
       const approvalResp = await approvals.handleHttp(req, url, { human, corsHeaders });

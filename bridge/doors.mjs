@@ -288,6 +288,8 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
       const who = canonicalLogin(login), s = who && privately && me && !out && me.shares.find((one) => one.visits === who);
       return s ? { login: who, invited: s.at } : null;
     },
+    /** Whether the owner of this space keeps the world it is in. */
+    keeper: () => Boolean(me?.person?.keeper && !out),
     /** Ends the visits of who came through the private door by an invitation that is over. `guest`: (login) => its invitation now. */
     ends: (guest) => visits.end((v) => v.guest && !sameGuest(v.guest, guest(v.guest.login))),
     /** The page of a visit that is over, inside somebody's home, goes back to the door. */

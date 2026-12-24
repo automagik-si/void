@@ -14,7 +14,7 @@ import { moneyless } from "./guest-view.mjs";
 import { isOwner, isVisitor, manages } from "./roles.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
-import { settingOf } from "./settings.mjs";
+import { CHOICES, settingOf } from "./settings.mjs";
 import { isDone, proofOf } from "../web/app/src/queue.ts";
 
 const fail = (status, error, message) => ({ ok: false, status, error, message });
@@ -37,7 +37,7 @@ export function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, first = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, first = null, agreed = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
@@ -82,6 +82,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     mark(answer);
     return clean(answer);
   }
+  let ready = false; // what stands here is all of the world
   let loaded = null, seq = 0; // seq: how far the world's record was read
 
   async function kernel(path, body) {
@@ -111,6 +112,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       seq = w.events_count ?? 0;
       for (const k of o.types) kinds.set(k.kind, k);
       for (const t of w.objects) things.set(t.id, t);
+      ready = true;
       // A Void that was off, or came back from a copy, may hold what it promised to forget. That goes before anybody can read it.
       if (first) {
         const run = first;
@@ -160,7 +162,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       if (!d.ok) return d;
       if (d.head_seq < seq || d.first_seq > seq + 1) { // a world that started again, or forgot what was not read yet: read all of it
         const had = [...things.keys()];
-        loaded = null; things.clear(); kinds.clear();
+        loaded = null; ready = false; things.clear(); kinds.clear();
         const again = await load();
         if (again.ok) emit({ type: "things", changed: [...things.values()].map(view), removed: had.filter((id) => !things.has(id)), kinds: [...kinds.values()].map(viewKind) }, had.filter((id) => hidden(id)));
         return again;
@@ -263,8 +265,13 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     return run ? run(name, given, thing, human, maker === null) : fail(501, "nobody_does_it", `Nothing in Void carries out "${name}" for a ${thing.kind} yet.`);
   }
 
-  /** What the person chose, or what holds when they said nothing (settings.mjs). */
-  const setting = (name) => settingOf(things.get("settings")?.data, name);
+  /** What the person chose, or what holds when they said nothing (settings.mjs). One that deletes for good counts as far as the owner agreed to it (agreed.mjs), and without anybody to ask not at all. */
+  function setting(name) {
+    const { deletes, default: standard } = CHOICES[name];
+    return !deletes ? settingOf(things.get("settings")?.data, name) : ready && agreed ? agreed.of(name, settingOf(things.get("settings")?.data, name)) : standard;
+  }
+  /** What the settings say that waits for the owner's press. */
+  const waitsOf = (t) => { const waits = t.kind === "settings" ? agreed?.waiting() : null; return waits && { waits }; };
   /** For good: what happened before `before` (ms). Things stay as they are. */
   async function forget(before) {
     const out = await kernel("/history/forget", { before: Math.floor(before), actor_id: "owner" });
@@ -423,6 +430,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (params.data?.proof) return fail(400, "proof_by_op", "Hand in a proof with op proof: { id, label, file or url }.");
     const { changes, t, ...rest } = await inTurn(() => write(params, by));
     if (!rest.ok || !changes) return rest;
+    const { waits } = waitsOf(t) ?? {};
+    if (waits) return { ...rest, note: waits };
     const out = { ...rest, ...(await unproven(t)) };
     // Inside another thing it is drawn by that one's face: only a face of its own is worth waiting for.
     if (out.card || (out.shown_by && params.face?.trim())) return answer(t, out);
@@ -437,7 +446,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         const t = things.get(id);
         if (!t || !sees(t.kind)) return fail(404, "not_found", "There is no such thing.");
         const { face = null, face_by, ...data } = t.data ?? {};
-        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...liveOf(id), ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
+        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...waitsOf(t), ...liveOf(id), ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
       }
       if (kind !== undefined) {
         const k = kinds.get(kind);

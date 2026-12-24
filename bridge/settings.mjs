@@ -6,9 +6,24 @@
 const DAY = 86_400_000;
 const choice = (standard, minimum, maximum, description) => ({ type: "integer", minimum, maximum, default: standard, description });
 
-const CHOICES = {
-  history_days: choice(null, 1, 36_500, "How many days Void remembers what happened. Nothing said: for ever. A smaller number deletes what is older, for good."),
-  world_history_days: choice(null, 1, 36_500, "Only for who keeps a world: how many days that world remembers who was invited and removed, and which shares were ended and by whom. Nothing said: for ever. A smaller number deletes what is older, for good and for everybody in it."),
+const last = (days) => (days === 1 ? "a day" : `${days} days`);
+/**
+ * One that deletes for good. `deletes` marks it, and says for a number of days what the owner reads before their press; the page puts the
+ * day in for {day}. Without the press such a number counts nowhere (agreed.mjs). Every setting that deletes is made with this.
+ */
+const deleting = (description, deletes) => ({ ...choice(null, 1, 36_500, `${description} Nothing said: for ever. A smaller number deletes what is older, for good, so it only asks: it counts after your human's own press.`), deletes });
+
+export const CHOICES = {
+  history_days: deleting("How many days Void remembers what happened.", (days) => ({
+    ask: `Forget what is older than ${last(days)}?`,
+    goes: "Everything Void remembers from before {day} goes for good: what changed, what agents did and cost, and who visited, here and in your world.",
+    stays: `What stands on your canvas now stays. From then on, what is older than ${last(days)} goes every day.`,
+  })),
+  world_history_days: deleting("Only for who keeps a world: how many days that world remembers who was invited and removed, and which shares were made and ended, and by whom. It is for everybody in it.", (days) => ({
+    ask: `Let your world forget what is older than ${last(days)}?`,
+    goes: "Everything your world remembers from before {day} goes for good, for everybody in it: who was invited and removed, and which shares were made and ended, and by whom.",
+    stays: `The people, spaces and shares that are there now stay. From then on, what is older than ${last(days)} goes every day.`,
+  })),
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
   projects: { type: "object", default: {}, description: "Projects that no card names, and folders that belong to a project under another name: { project: [folder names] }. Work in any other folder counts as Other." },
@@ -18,7 +33,7 @@ const CHOICES = {
 /** Chosen once and still written down somewhere: it does nothing, and nothing is refused because of it. */
 const NO_LONGER = { finished_card_minutes: { description: "No longer used." } };
 
-/** What holds now, from the data of the thing `settings`. */
+/** What the thing `settings` says, from its data. Of one that deletes, things.setting() says what counts. */
 export function settingOf(data, name) {
   const { type, minimum, maximum, default: standard } = CHOICES[name], value = data?.[name];
   if (type === "object") return value && typeof value === "object" ? value : standard;
@@ -43,7 +58,7 @@ export function createForget({ now = Date.now } = {}) {
 /** Brought to the world like what a plugin brings, but nobody can turn it off. */
 export const settings = {
   id: "settings",
-  kinds: { settings: { label: "Settings", private: true, schema: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, ...CHOICES, ...NO_LONGER } } } },
+  kinds: { settings: { label: "Settings", private: true, schema: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, ...Object.fromEntries(Object.entries(CHOICES).map(([name, { deletes, ...c }]) => [name, c])), ...NO_LONGER } } } },
   things: [{ id: "settings", kind: "settings", data: { title: "Settings" } }],
   keep: createForget(),
 };

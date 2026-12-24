@@ -12,6 +12,9 @@ import { createWorld } from "../web/app/checks/world.mjs";
 import { createCrew } from "./crew.mjs";
 import { createPluginHost } from "./plugins.mjs";
 import { createForget, settingOf } from "./settings.mjs";
+
+/** The owner said Yes to every number: how that comes about is in agreed.test.mjs. */
+const agreed = { of: (_, days) => days, waiting: () => null };
 import { createThings } from "./things.mjs";
 
 const freePort = () => new Promise((resolve) => {
@@ -51,7 +54,7 @@ const points = async (id) => (await events(id)).filter((e) => e.payload.object).
 
 /** Void as it starts: the same world and the same files on disk, everything else forgotten. */
 async function start() {
-  const things = createThings({ kernelUrl: "http://world", fetch: world, now: () => clock });
+  const things = createThings({ kernelUrl: "http://world", fetch: world, agreed, now: () => clock });
   const crew = createCrew({ session: () => sessions.at(-1).ended_at ? null : sessions.at(-1).id, sessions: () => sessions, claudeDir: home, setting: things.setting, now: () => clock });
   things.keepPrivate("run");
   await things.define({ kind: "run", ...plugin.kinds.run });
@@ -190,11 +193,11 @@ try {
   await then.put({ id: "settings", kind: "settings", data: { history_days: 1 } });
   const inIt = async () => (await (await copied("http://world/world")).json()).objects.filter((t) => t.kind === "visit").map((t) => t.id);
   assert.deepEqual(await inIt(), ["visit-old", "visit-young"], "the copy holds both");
-  const back = createThings({ kernelUrl: "http://world", fetch: copied, first: createForget({ now: () => clock }) });
+  const back = createThings({ kernelUrl: "http://world", fetch: copied, agreed, first: createForget({ now: () => clock }) });
   assert.ok((await back.load()).ok);
   assert.deepEqual([back.list("visit").map((t) => t.id), await inIt()], [["visit-young"], ["visit-young"]]);
   // Another Void that starts now takes nothing in that is older than what may be remembered.
-  const fresh = createWorld(() => clock), things = createThings({ kernelUrl: "http://world", fetch: fresh });
+  const fresh = createWorld(() => clock), things = createThings({ kernelUrl: "http://world", fetch: fresh, agreed });
   await things.define({ kind: "run", ...plugin.kinds.run });
   await things.define({ kind: "settings" });
   await things.put({ id: "settings", kind: "settings", data: { history_days: 1 } });
@@ -310,7 +313,7 @@ try {
   };
   let kernel = await wake();
   try {
-    const real = createThings({ kernelUrl, fetch: inside }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
+    const real = createThings({ kernelUrl, fetch: inside, agreed }), host = await createPluginHost({ pluginsDir: path.join(import.meta.dirname, "../plugins"), stateDir: home });
     await real.define({ kind: "task", schema: { type: "object" } });
     await real.put({ id: "t1", kind: "task", data: { title: "T", state: "now", agent: "d1", results: [{ text: "x", state: "open" }, { text: "y", state: "shown" }] } });
     const one = { id: "d1", title: "Zo\u00eb \u{1f6aa} \"quoted\"", type: null, state: "working", started_at: new Date(T - HOUR).toISOString(), last_at: new Date(T).toISOString(), ended_at: null, active_ms: 1234, tokens: 1, cost_usd: 8.3247, numbers: [{ label: "Rooms", value: "3 of 9" }, { label: "Doors", value: "2" }] };
