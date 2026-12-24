@@ -139,7 +139,7 @@ try {
   console.log("5. invitation, share and pass, all three or nothing: ok");
 
   // ---- A pass is of one person and of one invitation. Each is tried by itself, so that one failing hides no other ----
-  const wrong = [], holds = async (what, run) => { try { await run(); } catch (err) { wrong.push(`${what}: ${err.message.split("\n")[0]}`); } };
+  const wrong = [], holds = async (what, run) => { try { await run(); } catch (err) { wrong.push(`${what}: ${err.message.slice(0, 5000)}`); } };
   const people = async (method, body) => { const r = await home("ada", method, "/api/people", body); assert.equal(r.code, 200, r.text); return JSON.parse(r.text); };
   const ben_ = (await people("GET")).people.find((p) => p.login === "ben@example.org").id;
   await people("POST", { login: "cat@example.org", name: "Cat", role: "admin", days: 30 });
@@ -173,6 +173,71 @@ try {
   assert.deepEqual([[{ login: "a", invited: 1 }, { login: "a", invited: 1 }], [{ login: "a", invited: 1 }, { login: "a", invited: 2 }], [{ login: "a", invited: 1 }, { login: "b", invited: 1 }], [{ login: "a", invited: 1 }, null], [null, null]].map(([a, b]) => sameGuest(a, b)), [true, false, false, false, true]);
   assert.deepEqual(wrong, []);
   console.log("6. a pass is of one login and one invitation: ok");
+
+  // ---- Invited only to visit: with the share itself, so without a link, a code or a sign-in that could become more ----
+  for (const one of (await people("GET")).people) await people("DELETE", { id: one.id });
+  const doors = async (op, body) => { const r = await home("ada", "POST", `/api/doors/${op}`, body); return { code: r.code, ...JSON.parse(r.text) }; }, ONLY = "You can visit this space from your own: press its door there. Nothing else here is open to you.\n";
+  const seen = async (route, more = own, method = "GET", body) => { const r = await door(method, route, { ...BEN, ...more }, body); return [r.code, r.text]; }, top = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+  assert.equal((await doors("share", { handle: "ben@example.org", may: "see" })).ok, true);
+  assert.equal(await knock(await fresh()), "door", "a share that does not say so opens no private door");
+  for (const role of ["visit", "visitor", "see"]) assert.equal((await home("ada", "POST", "/api/people", { login: "ben@example.org", name: "Ben", role, days: 1 })).code, 400, "no link carries it");
+  assert.equal((await doors("share", { handle: "ben@example.org", may: "admin", visit: true })).code, 400, "and it carries no role");
+  const only = await doors("share", { handle: " Ben@Example.org ", may: "see", visit: true });
+  assert.equal(only.ok, true, only.message);
+  assert.deepEqual([(await people("GET")).people, (await shareNow()).visits], [[], true], "he is nobody's admin here, and the owner reads that he can only visit");
+  await holds("in, for what the share says", async () => {
+    const r = await door("POST", "/front", { ...BEN, ...own }, { pass: await fresh() });
+    assert.equal(r.code, 200, r.text);
+    const his = r.h["set-cookie"][0].split(";")[0];
+    assert.equal((await seen("/api/things", { ...own, cookie: his }))[0], 200);
+    assert.match((await seen("/api/notes", { ...own, cookie: his }, "POST", { x: 0, y: 0 }))[1], /"not_shared"/, "who may look only looks");
+    assert.equal((await door("GET", "/api/things", { ...CAT, ...own, cookie: his })).text, NO);
+  });
+  // All there is to ask, as it stands in the code: with no visit, with one, with another person's sign-in, and as a program.
+  const source = fs.readdirSync(import.meta.dirname).filter((f) => f.endsWith(".mjs") && !f.includes(".test.")).map((f) => fs.readFileSync(path.join(import.meta.dirname, f), "utf8")).join("\n");
+  const routes = [...new Set([...source.matchAll(/["'`](\/(?:api|auth|ws|v1|mcp|chat|people|invites|join|telemetry|health|messenger|signin|visit|front|add|\.well-known)(?:\/[\w./-]*)?)["'`]/g)].map((m) => m[1])),
+    "/ws/hc/t1", "/ws/tab", "/ws/pty", "/api/hc/terminals", "/api/questions", "/api/questions/answer", "/api/computers", "/api/people", "/api/phone", "/api/settings", "/api/doors/", "/api/doors/share", "/api/doors/people", "/api/copilot/message", "/api/crew", "/api/things/proof/x", "/api/answer/file/x.png", "/api/previews", "/api/approvals", "/matrix/matrix.js", "/matrix/app/icon-192.png", "/etc/passwd"].filter((r) => r !== "/front" && r !== "/api/matrix/events");
+  assert.ok(routes.length > 80, `${routes.length} routes`);
+  const cat = await people("POST", { login: "cat@example.org", name: "Cat", role: "admin", days: 1 }), code = cat.link.split("#person=")[1];
+  await holds("another one's invitation as an admin", async () => {
+    for (const said of [code, cat.short]) assert.deepEqual(await seen("/add", own, "POST", { code: said }), [403, NO]);
+    const r = await door("POST", "/add", { ...CAT, ...own }, { code });
+    assert.equal(r.code, 200, "is still there for her");
+    const hers = r.h["set-cookie"][0].split(";")[0];
+    assert.equal((await door("GET", "/api/crew", { ...CAT, ...own, cookie: hers })).code, 200);
+    for (const route of routes) assert.deepEqual(await seen(route, { ...own, cookie: hers }), [403, NO], route);
+  });
+  await holds("the admin routes, asked directly", async () => {
+    for (const route of routes) for (const method of ["GET", "POST", "PUT", "DELETE"]) assert.deepEqual(await seen(route, own, method, method === "GET" ? undefined : {}), [403, NO], `${method} ${route}`);
+    for (const route of ["/mcp", "/api/overseers/join", "/api/hc/terminals", "/ws/hc/t1"]) for (const method of ["GET", "POST"]) assert.deepEqual(await seen(route, {}, method, method === "GET" ? undefined : {}), [403, NO], `as a program: ${method} ${route}`);
+  });
+  await holds("the same from inside a visit", async () => {
+    const r = await door("POST", "/front", { ...BEN, ...own }, { pass: await fresh() }), cookie = r.h["set-cookie"][0].split(";")[0], open = [];
+    for (const route of routes.filter((r) => !r.startsWith("/matrix/"))) for (const method of ["GET", "POST", "PUT", "DELETE"]) { const [code, text] = await seen(route, { ...own, cookie }, method, method === "GET" ? undefined : {}); if (code < 400 || !/"not_for_visitors"|"not_shared"|"only_on_the_computer"/.test(text)) open.push(`${method} ${route}`); }
+    assert.deepEqual(open.sort(), ["GET /api/canvas", "GET /api/copilot", "GET /api/matrix/world", "GET /api/spaces", "GET /api/things", "GET /auth/session", "GET /ws/walk", "POST /api/matrix/walk"].filter((o) => routes.includes(o.split(" ")[1])).sort());
+  });
+  await holds("the address opened by hand", async () => {
+    for (const route of ["/", "/matrix", "/add", "/auth/invite"]) assert.deepEqual(await seen(route, top), [403, ONLY], route);
+    assert.equal((await door("GET", "/matrix", { ...as("dan@example.org"), ...top })).text, NO, "a stranger reads nothing of it");
+  });
+  await holds("an admin's invitation beside it", async () => {
+    const r = await door("POST", "/front", { ...BEN, ...own }, { pass: await fresh() }), cookie = r.h["set-cookie"][0].split(";")[0], still = async () => (await seen("/api/things", { ...own, cookie }))[0];
+    const id = await invite();
+    assert.equal(await still(), 200, "ends no visit");
+    const ended = await people("DELETE", { id });
+    assert.deepEqual([await still(), ended.visits, await knock(await fresh())], [200, true, "in"], "and when it ends he can visit as before, and the owner is told so");
+    assert.deepEqual(await seen("/api/hc/terminals"), [403, NO]);
+  });
+  await holds("taken back", async () => {
+    const r = await door("POST", "/front", { ...BEN, ...own }, { pass: await fresh() }), cookie = r.h["set-cookie"][0].split(";")[0], held = await fresh();
+    const live = await door("GET", "/api/matrix/events?client_id=page-ben", { ...BEN, ...own, cookie });
+    assert.ok(live.code === 200 && !live.over);
+    assert.equal((await doors("take_back", { share: only.share })).ok, true);
+    assert.deepEqual([await seen("/api/things", { ...own, cookie }), await knock(held), await seen("/matrix", top)], [[403, NO], "door", [403, NO]], "he is a stranger at once");
+    await until("his line is cut", () => live.over);
+  });
+  assert.deepEqual(wrong, []);
+  console.log("7. invited only to visit: nothing else, and out at once: ok");
 } finally {
   both.kill("SIGTERM");
   await over;

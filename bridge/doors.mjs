@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { addressOf, BEHIND, colorOf, CONTRACT, contractOf, passContract, FRESH_MS, isLoopback, MAYS, nameOf, newKey, readPass, signRequest, signShare } from "../world/signed.mjs";
+import { canonicalLogin } from "./auth.mjs";
 import { createRecord } from "./record.mjs";
 import { isOwner } from "./roles.mjs";
 import { createVisits, isPage, sameGuest } from "./visits.mjs";
@@ -23,8 +24,8 @@ const shaOf = (script) => `'sha256-${crypto.createHash("sha256").update(script).
 const newId = () => crypto.randomBytes(12).toString("hex");
 const fail = (status, error, message) => ({ ok: false, status, error, message });
 
-/** `news` hears when the owner's page should ask again who was here. `look`: () => the tokens of the look this space has now. `address`: where this space is, for others. `keeps`: () => how many days this space remembers, or null for ever: the world remembers its visits no longer. `silence`: how long visits outlast the world. `privately`: this address is a private one, and `guestOf(req)` is with which invitation somebody came through its door, { login, invited }. */
-export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, news = () => {}, keeps = () => null, privately = false, guestOf = () => null, log = console.error, wait = 1000, silence = 60_000, goodbye = 120_000 }) {
+/** `news` hears when the owner's page should ask again who was here. `look`: () => the tokens of the look this space has now. `address`: where this space is, for others. `keeps`: () => how many days this space remembers, or null for ever: the world remembers its visits no longer. `logKeeps`: () => how many days the log of the world should last, which counts from its keeper alone. `silence`: how long visits outlast the world. `privately`: this address is a private one, and `guestOf(req)` is with which invitation somebody came through its door, { login, invited }. */
+export function createDoors({ stateDir, things, address = "", look = () => ({}), taken, changed, news = () => {}, keeps = () => null, logKeeps = () => null, privately = false, guestOf = () => null, log = console.error, wait = 1000, silence = 60_000, goodbye = 120_000 }) {
   const file = path.join(stateDir, "world.json");
   const NOTHING = { doors: [], guests: [], holds: [] };
   let me = null, heard = NOTHING, out = false, near = false, behind = null, tidied = false, heardAt = 0, line = null, over = false;
@@ -106,14 +107,19 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
   /** A share holds while this space and the world both have it. */
   const holds = (id) => heard.holds.includes(id) && me.shares.find((s) => s.id === id);
   const endOver = () => visits.end((v) => !holds(v.share));
-  const quiet = setInterval(() => { if (Date.now() - heardAt > silence && visits.end(() => true)) log("[doors] The world is not heard any more, so all visits are over."); if (near && keeps() !== told) void tell(); }, Math.min(5000, silence / 4));
+  const lasting = () => [keeps(), logKeeps()];
+  const quiet = setInterval(() => { if (Date.now() - heardAt > silence && visits.end(() => true)) log("[doors] The world is not heard any more, so all visits are over."); if (near && `${lasting()}` !== told) void tell(); }, Math.min(5000, silence / 4));
   quiet.unref?.();
   let turn = Promise.resolve();
   const inTurn = (run) => { const done = turn.then(run); turn = done.catch((err) => log(`[doors] ${err.message}`)); return done; };
   const colorNow = () => colorOf(look()["--space-accent"]);
-  let told; // how long the world was told to remember
+  let told; // how long the world was told to remember, and its log
   /** Tells the world how this space is, all of it, so that nothing said while the world was away is lost. */
-  const tell = () => inTurn(async () => hear(await ask("PUT", "/me", { name: me.name, address: me.address, color: colorNow(), keeps: (told = keeps()), shares: me.shares })));
+  const tell = () => inTurn(async () => {
+    const [days, log_keeps] = lasting();
+    told = `${[days, log_keeps]}`;
+    return hear(await ask("PUT", "/me", { name: me.name, address: me.address, color: colorNow(), keeps: days, log_keeps, shares: me.shares }));
+  });
 
   /** Holds a line to the world, for as long as this runs. */
   async function listen() {
@@ -163,13 +169,14 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
       else line?.abort();
       return { ok: true, space: d.space, person: d.person };
     },
-    async share({ handle, may }) {
+    /** `visit`: this space has only a private address, and its owner lets this login in there, too, to visit and for nothing else. */
+    async share({ handle, may, visit = false }) {
       if (!MAYS.includes(may)) return fail(400, "bad_share", "Say what they may do: see, comment or edit.");
       const d = await ask("POST", "/people/find", { handle });
       if (!d.ok) return d;
       if (d.person.id === me.person.id) return fail(400, "bad_share", "That is you.");
       const share = signShare(me.secret, { id: newId(), space: me.space, person: d.person.id, what: "space", may, at: Date.now() });
-      save({ ...me, shares: [...me.shares.filter((s) => s.person !== d.person.id), { ...share, name: d.person.name }] });
+      save({ ...me, shares: [...me.shares.filter((s) => s.person !== d.person.id), { ...share, name: d.person.name, ...(visit === true && privately && { visits: canonicalLogin(handle) }) }] });
       endOver(); // what they had before is over: they come in again with the new one
       const told = await tell();
       return { ok: true, share: share.id, name: d.person.name, ...(!told.ok && { note: "The world does not answer now. They get the door when it is back." }) };
@@ -192,7 +199,7 @@ export function createDoors({ stateDir, things, address = "", look = () => ({}),
     remove: ({ person }) => ask("POST", "/people/remove", { person }),
     end: ({ share }) => ask("POST", "/shares/end", { share }),
   };
-  const status = () => (me ? { ok: true, world: me.world, space: me.space, name: me.name, address: me.address, person: me.person, closed: privately, near, behind, out, may_join: out, ended: me.ended ?? [], wrote: Object.fromEntries(Object.entries(record.lines()).map(([id, w]) => [id, { ...w, holds: me.shares.some((s) => s.id === w.share) }])), remembers: keeps(), visits: things.list("visit").map(({ data: { name, may, from, until } }) => ({ name, may, from, until })).sort((a, b) => b.from - a.from).slice(0, 20), shares: me.shares.map(({ id, name, what, may, at }) => ({ id, name, what, may, at })), doors: heard.doors, visitors: visits.list() } : { ok: true, world: null, closed: privately, may_join: Boolean(addressOf(address, true)) }); // without an address of its own nobody would find it
+  const status = () => (me ? { ok: true, world: me.world, space: me.space, name: me.name, address: me.address, person: me.person, closed: privately, near, behind, out, may_join: out, ended: me.ended ?? [], wrote: Object.fromEntries(Object.entries(record.lines()).map(([id, w]) => [id, { ...w, holds: me.shares.some((s) => s.id === w.share) }])), remembers: keeps(), visits: things.list("visit").map(({ data: { name, may, from, until } }) => ({ name, may, from, until })).sort((a, b) => b.from - a.from).slice(0, 20), shares: me.shares.map(({ id, name, what, may, at, visits: only }) => ({ id, name, what, may, at, ...(only && { visits: true }) })), doors: heard.doors, visitors: visits.list() } : { ok: true, world: null, closed: privately, may_join: Boolean(addressOf(address, true)) }); // without an address of its own nobody would find it
 
   // ---- The pages ----
   const FONT = `@font-face{font-family:"DM Sans";font-weight:100 1000;font-display:swap;src:url(/matrix/dist/files/dm-sans-latin-wght-normal.woff2) format("woff2-variations")}`; // the one the space itself is written in
@@ -275,6 +282,11 @@ main{position:relative;min-height:0;border-radius:14px;overflow:hidden;box-shado
     visitor(req, url) {
       const person = me && visits.who(req);
       return person ? { person, refusal: visits.refusal(person, req, url.pathname) } : null;
+    },
+    /** Who is invited to the private address only to visit, by the share that says so: { login, invited }, or null. It ends with the share. */
+    invites(login) {
+      const who = canonicalLogin(login), s = who && privately && me && !out && me.shares.find((one) => one.visits === who);
+      return s ? { login: who, invited: s.at } : null;
     },
     /** Ends the visits of who came through the private door by an invitation that is over. `guest`: (login) => its invitation now. */
     ends: (guest) => visits.end((v) => v.guest && !sameGuest(v.guest, guest(v.guest.login))),

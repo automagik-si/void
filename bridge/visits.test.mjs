@@ -212,10 +212,10 @@ try {
   assert.equal((await ada.ask("POST", "/api/doors/undo", { id: made.id })).ok, true);
   assert.equal((await note()).data.text, "Hello Ben", "also when he is out");
   // The world knows that he was there and what he touched, and not a word of it.
-  const worlds = () => fs.readFileSync(path.join(dir, "world/void-kernel-log.jsonl"), "utf8"), his = () => worlds().split("\n").filter(Boolean).map((l) => JSON.parse(l).event).findLast((e) => e?.payload?.object?.kind === "visit" && e.payload.object.data.edited)?.payload.object.data;
+  const worlds = () => fs.readFileSync(path.join(dir, "world/void-kernel-log.jsonl"), "utf8"), his = () => fs.readdirSync(path.join(dir, "world/visits")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, "world/visits", f), "utf8"))).filter((v) => v.edited).sort((a, b) => a.from - b.from).at(-1);
   await until("the world's record", () => his()?.until);
   assert.deepEqual([his().edited.includes(made.id), his().share, Object.keys(his()).sort()], [true, share, ["edited", "from", "person", "share", "space", "until"]]);
-  for (const word of ["Hello", "The last word", "Note"]) assert.ok(!worlds().includes(word), word);
+  for (const word of ["Hello", "The last word", "Note"]) assert.ok(!worlds().includes(word) && !JSON.stringify(his()).includes(word), word);
   console.log("8. taken back, and out: ok");
   console.log("visits: ok");
 } finally {

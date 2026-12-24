@@ -19,10 +19,10 @@
   const called = el("input", "", { name: "name", maxLength: 39, autocomplete: "off" }), name = field("What they are called here", called);
   const days = el("select", "", { name: "days" });
   for (const [n, text] of [[1, "1 day"], [7, "7 days"], [30, "30 days"]]) days.append(new Option(text, n, n === 7, n === 7));
-  const roles = el("fieldset"), known = el("ul", "", { className: "add-known" });
+  const roles = el("fieldset"), means = el("p"), known = el("ul", "", { className: "add-known" });
   window.VoidAdd.suggest(login, known, "people", { take: (p) => { login.value = p.login; days.focus(); } });
   form.append(field("Who?", login), known, name, field("For how long?", days), roles, el("button", "Make the link", { className: "add-yes" }));
-  box.append(admin, guest, form, made, note, list);
+  box.append(admin, means, guest, form, made, note, list);
 
   function drawRoles() {
     if (roles.childElementCount) return;
@@ -38,6 +38,8 @@
     shared.classList.toggle("off", wantsAdmin); // one form at a time
     form.hidden = given || !now?.on || first;
     admin.hidden = given || !now?.on || !first;
+    means.textContent = now?.roles?.admin ?? ""; // beside the way of who only visits, one reads the difference before a press
+    means.hidden = admin.hidden;
     guest.hidden = given || !now || now.on || first;
   }
   /** As it stands when one comes here. */
@@ -72,7 +74,7 @@
       end.setAttribute("aria-label", `End ${p.name}`);
       end.onclick = async () => {
         if (end.textContent === "End") { end.textContent = "End now?"; setTimeout(() => { end.textContent = "End"; }, 5000); return; }
-        try { const d = await ask("DELETE", { id: p.id }); note.textContent = d.ok ? `${p.name} is out.` : d.message; made.replaceChildren(); await look(); } catch { note.textContent = "Void does not answer. Try again."; }
+        try { const d = await ask("DELETE", { id: p.id }); note.textContent = !d.ok ? d.message : d.visits ? `${p.name} is no admin any more, and can still visit. You end that above, with Take back.` : `${p.name} is out.`; made.replaceChildren(); await look(); } catch { note.textContent = "Void does not answer. Try again."; }
       };
       row.append(el("span", `${p.name} · ${p.role} · ${how}`, { title: p.login }), end);
       return row;

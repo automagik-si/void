@@ -8,6 +8,7 @@ const choice = (standard, minimum, maximum, description) => ({ type: "integer", 
 
 const CHOICES = {
   history_days: choice(null, 1, 36_500, "How many days Void remembers what happened. Nothing said: for ever. A smaller number deletes what is older, for good."),
+  world_history_days: choice(null, 1, 36_500, "Only for who keeps a world: how many days that world remembers who was invited and removed, and which shares were ended and by whom. Nothing said: for ever. A smaller number deletes what is older, for good and for everybody in it."),
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
   projects: { type: "object", default: {}, description: "Projects that no card names, and folders that belong to a project under another name: { project: [folder names] }. Work in any other folder counts as Other." },

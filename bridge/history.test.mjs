@@ -183,6 +183,16 @@ try {
   await v.things.put({ id: "settings", kind: "settings", data: {} });
   await forget(v);
   assert.equal(await kept(), before + 2, "for ever again");
+  // A Void that comes back from a copy: what is over its time is gone before the first answer, also from the world itself, and the younger stays.
+  const copied = createWorld(() => clock), then = createThings({ kernelUrl: "http://world", fetch: copied });
+  await then.define({ kind: "visit" }); await then.define({ kind: "settings" });
+  for (const [id, until] of [["visit-old", clock - 2 * DAY], ["visit-young", clock - DAY / 2]]) await then.put({ id, kind: "visit", data: { name: "Ben", person: "world-ben", share: "x", may: "see", from: until - 1000, until } });
+  await then.put({ id: "settings", kind: "settings", data: { history_days: 1 } });
+  const inIt = async () => (await (await copied("http://world/world")).json()).objects.filter((t) => t.kind === "visit").map((t) => t.id);
+  assert.deepEqual(await inIt(), ["visit-old", "visit-young"], "the copy holds both");
+  const back = createThings({ kernelUrl: "http://world", fetch: copied, first: createForget({ now: () => clock }) });
+  assert.ok((await back.load()).ok);
+  assert.deepEqual([back.list("visit").map((t) => t.id), await inIt()], [["visit-young"], ["visit-young"]]);
   // Another Void that starts now takes nothing in that is older than what may be remembered.
   const fresh = createWorld(() => clock), things = createThings({ kernelUrl: "http://world", fetch: fresh });
   await things.define({ kind: "run", ...plugin.kinds.run });

@@ -21,6 +21,7 @@
  *   4. The device signed in, with a code from the computer or an invitation's link. Each works once, and only for its own login.
  * A visit from another space (doors.mjs) is the one other way past 4: only with an invited person's login, by a share and a
  * pass of the world, which works once. Whoever comes so is a visitor, with no more than a visitor has, whatever they are else.
+ * Somebody can be invited only to visit: by the share itself, with no link, code or sign-in. Nothing below the visits hears them.
  * Who fails 1 or 2 always gets the same short refusal, for pages and files, too.
  *
  * One way is for programs: agents on the owner's other computers that lead a project (overseers.mjs). They sign in nowhere, so
@@ -99,6 +100,7 @@ const ENTRY = pageOf('<button id="come" hidden>Come in</button><form hidden><inp
 const entry = () => new Response(ENTRY, { headers: { ...quiet, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": cspOf(SCRIPT) } });
 
 const quiet = { "Cache-Control": "no-store" };
+const ONLY_VISITS = () => new Response("You can visit this space from your own: press its door there. Nothing else here is open to you.\n", { status: 403, headers: { ...quiet, "Content-Type": "text/plain; charset=utf-8" } });
 const refusal = () => new Response("This is not open to you.\n", { status: 403, headers: { ...quiet, "Content-Type": "text/plain; charset=utf-8" } });
 const json = (body, status, more) => Response.json(body, { status, headers: { ...quiet, ...more } });
 const cookieOf = (sid, age, name = COOKIE) => ({ "Set-Cookie": `${name}=${sid}; Max-Age=${age}; Path=/; HttpOnly; Secure; SameSite=Lax` });
@@ -166,7 +168,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     if (h.has("tailscale-funnel-request")) return "it came from the open internet";
     if (url?.host !== at.host || h.get("x-forwarded-proto") !== "https") return "it was for another address";
     if (!h.has("tailscale-user-login")) return own.includes(h.get("x-forwarded-for")) ? "" : "Tailscale did not say whose device it is, and its address is not in VOID_AWAY_DEVICES";
-    return h.get("tailscale-user-login") === who || people?.knows(h.get("tailscale-user-login")) ? "" : "it was somebody else's device";
+    return h.get("tailscale-user-login") === who || invitation(h.get("tailscale-user-login")) ? "" : "it was somebody else's device";
   }
 
   /** A page of another website, or of another computer in the network, sends this from the owner's browser. */
@@ -182,6 +184,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   const byProgram = (req) => ![...req.headers.keys()].some((k) => k === "origin" || k === "cookie" || k.startsWith("sec-"));
   /** The login of an invited person's device, or null when it is the owner's. */
   const invitedBy = (req) => { const login = req.headers.get("tailscale-user-login"); return login === null || login === who ? null : login; };
+  /** With which invitation this login comes, { login, invited }, or null: only to visit, or to sign in. A visit is of the first one, so the other can come and go beside it. */
+  const invitation = (login) => visits()?.invites(login) ?? people?.guest(login) ?? null;
   /** What an invited person did, in their own name. Only that they did it: what they wrote is where they wrote it. */
   function noteDown(person, req, url) {
     if (!diary || (["GET", "HEAD"].includes(req.method) && !url.pathname.startsWith("/ws/")) || BY_ITSELF.test(url.pathname)) return;
@@ -250,12 +254,13 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       const invited = invitedBy(req), badge = invited ? BADGE : COOKIE, world = invited && visits();
       const lead = LEADS.includes(path) && invited === null && byProgram(req) ? await leads(req, path, req.headers.get("x-forwarded-for")) : null;
       if (lead) return closeUp(lead, path);
-      if (world) came.set(req, people.guest(invited));
+      if (world) came.set(req, invitation(invited));
       // The empty page at the door is opened from where the visitor is at home. All the rest its own page asks for.
       if (world && path === "/front" && req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "iframe") { const res = world.front(req, url); return res ? closeUp(res, path, true) : refusal(); }
       if (foreign(req, url)) return refusal();
       if (world && (path === "/front" ? req.method === "POST" : world.visitor(req, url))) { const res = await next(req, srv); return res && closeUp(res, path, true); }
       if (world?.outside(req, url)) return new Response(null, { status: 302, headers: { ...quiet, Location: "/front" } });
+      if (invited && !people?.knows(invited)) return req.method === "GET" && PAGES.includes(path) && req.headers.get("sec-fetch-dest") === "document" ? ONLY_VISITS() : refusal();
       if (ICONS.test(path) && req.method === "GET") return closeUp(await next(req, srv), path);
       if (req.method === "POST" && path === ADD) return invited ? comeIn(req, invited) : signIn(req);
       const sid = sidOf(req, badge);
@@ -283,6 +288,8 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     person: (req) => asking.get(req) || null,
     /** With which invitation it came through this door, { login, invited }, or null. */
     guest: (req) => came.get(req) ?? null,
+    /** The invitation this login has now, as above. */
+    invitation,
     /** Ends what is over. The bridge calls it now and then. */
     tick() { if (people?.tick()) onEvent({ type: "people" }); },
     /** /api/people, for the owner on any device of theirs: who is invited and who is in, a new link, and ending one person at once. */
@@ -295,9 +302,9 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       const body = await req.json().catch(() => null) || {};
       try {
         if (req.method === "DELETE") {
-          const ended = people.end(body.id);
+          const its = people.list().find((p) => p.id === body.id)?.login, ended = people.end(body.id);
           if (ended) onEvent({ type: "people" });
-          return json(ended ? stand() : { ok: false, error: "not_found", message: "This person is not in the list any more." }, ended ? 200 : 404, corsHeaders);
+          return json(ended ? { ...stand(), visits: Boolean(visits()?.invites(its)) } : { ok: false, error: "not_found", message: "This person is not in the list any more." }, ended ? 200 : 404, corsHeaders);
         }
         if (req.method !== "POST") return json({ ok: false, error: "method" }, 405, corsHeaders);
         const { code, status = 200, ...made } = people.invite(body, [human.name]);

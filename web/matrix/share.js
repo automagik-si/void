@@ -9,13 +9,14 @@
   const field = (label, input) => { const l = el("label", label); l.append(input); return l; };
   const who = el("input", "", { type: "email", required: true, placeholder: "name@example.com", autocomplete: "off", spellcheck: false }), may = el("select"), form = el("form"), list = el("ul"), note = el("p", "", { role: "status" });
   for (const [value, text] of Object.entries(MAY)) may.append(new Option(text, value));
-  form.append(field("The address they sign in with", who), field("What they may do", may), el("button", "Share", { className: "pill-mini gold" }));
+  const head = el("h3"), send = el("button", "", { className: "pill-mini gold" }), login = field("The address they sign in with", who);
+  form.append(login, field("What they may do", may), send);
   const link = el("input", "", { type: "text", required: true, placeholder: "https://…/#…", autocomplete: "off", spellcheck: false }), called = el("input", "", { type: "text", required: true, autocomplete: "off" }), join = el("form"), joining = el("details");
   join.append(field("Your invitation to it. It works once", link), field("What others call your space", called), el("button", "Join", { className: "add-yes" }));
-  const CLOSED = "Your space has only a private address. You can go into the spaces of others. Into yours comes only who you invited to it, with their own Tailscale login: the same address their world knows them by. Others cannot, also when you share it with them.";
+  const CLOSED = "They see your canvas and the Void chat, without what is private, and do there what you choose here, nothing else. Your terminals, files, computers and Claude stay closed to them. They come with their own Tailscale login, and are out the moment you take it back.";
   const only = el("p", CLOSED, { className: "only" });
   joining.append(el("summary", "Join a world"), join);
-  box.append(el("h3", "Share this space"), form, list);
+  box.append(head, form, list);
 
   const here = el("ul"), keeps = el("details"), folk = el("ul"), more = el("form"), name = el("input", "", { type: "text", required: true, autocomplete: "off" }), mail = el("input", "", { type: "email", required: true, placeholder: "name@example.com", autocomplete: "off", spellcheck: false }), told = el("p", "", { className: "share-link", role: "status" });
   more.append(field("What they are called", name), field("The address they sign in with", mail), el("button", "Make an invitation"));
@@ -63,7 +64,10 @@
     joining.hidden = !joins;
     keeps.hidden = joins || !d.person?.keeper;
     only.hidden = !d.closed;
-    (joins ? join : form).before(only);
+    head.textContent = d.closed ? "Invite somebody only to visit" : "Share this space";
+    send.textContent = d.closed ? "Invite to visit" : "Share";
+    login.firstChild.data = d.closed ? "Their Tailscale login. Their world has to know them by the same" : "The address they sign in with";
+    form.before(only);
     (joins ? joining : form).after(note);
     if (joins) {
       if (d.out) note.textContent = "Your space is not in its world any more.";
@@ -74,9 +78,9 @@
     if (!d.near) { note.textContent = away; silent = away; }
     else if (note.textContent === silent) note.textContent = "";
     list.replaceChildren(
-      ...d.shares.map((s) => row(`${s.name} · ${MAY[s.may]}`, "Take back", `Take back what you share with ${s.name}`, () => run(() => ask("take_back", { share: s.id }), `${s.name} is out.`))),
+      ...d.shares.map((s) => row(`${s.name} · ${MAY[s.may]}${s.visits ? ", only visits" : d.closed ? ", not invited to visit" : ""}`, "Take back", `Take back what you share with ${s.name}`, () => run(() => ask("take_back", { share: s.id }), `${s.name} is out.`))),
       ...d.ended.map((s) => row(`The world ended what you shared with ${s.name}`, "Fine", "I have read it", () => run(() => ask("noted", { share: s.id }), ""))));
-    kept.textContent = `Who visits your space is written down, here and in your world: when they came, and here also what they changed. It is kept ${d.remembers ? (d.remembers === 1 ? "for a day" : `for ${d.remembers} days`) : "for ever"}, like all of your space’s history. Ask your copilot to change that.`;
+    kept.textContent = `Who visits your space is written down, here and in your world: when they came, and here also what they changed. It is kept ${d.remembers ? (d.remembers === 1 ? "for a day" : `for ${d.remembers} days`) : "for ever"}, like all of your space’s history.${d.remembers ? " Copies you made of your space still have it until you delete them." : ""} Ask your copilot to change that.`;
     here.replaceChildren(...d.visits.map((v) => el("li", v.until ? `${v.name} was here ${day(v.from)}, ${clock(v.from)} to ${clock(v.until)}` : `${v.name} is here now`)));
   }
   async function look() { draw(window.VoidViewer?.()?.role === "owner" ? await ask() : null); }
@@ -84,7 +88,7 @@
     note.textContent = "";
     try { const d = await what(); note.textContent = d.ok ? [done, d.note].filter(Boolean).join(" ") : d.message; await look(); return d.ok; } catch { note.textContent = "Void does not answer. Try again."; }
   }
-  form.onsubmit = async (e) => { e.preventDefault(); if (await run(() => ask("share", { handle: who.value, may: may.value }), "They have a door to your space now.")) form.reset(); };
+  form.onsubmit = async (e) => { e.preventDefault(); if (await run(() => ask("share", { handle: who.value, may: may.value, visit: !only.hidden }), only.hidden || window.VoidAdd.knows(who.value) !== false ? "They have a door to your space now." : "They have a door to your space now. It opens once they are in your Tailscale network, and they are not in it yet.")) form.reset(); };
   join.onsubmit = async (e) => { e.preventDefault(); if (await run(() => ask("join", { invitation: link.value, name: called.value }), "Your space is in the world now.")) join.reset(); };
   const quietly = () => void look().catch(() => {});
   addEventListener("matrix-viewer-ready", quietly);

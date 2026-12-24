@@ -112,6 +112,7 @@ import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { settings } from "./settings.mjs";
 import { createThings } from "./things.mjs";
 import { createOverseers, OVERSEER_TOOL } from "./overseers.mjs";
 import { createOwnerWords } from "./owner-words.mjs";
@@ -237,7 +238,7 @@ const away = createAway({
   people, diary: path.join(STATE_DIR, "people-log.jsonl"),
   origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   visits: () => doors,
-  onEvent: (evt) => { broadcastMatrixEvent(evt, null); if (evt.type === "people") doors?.ends(people.guest); refreshHumanPresence(); },
+  onEvent: (evt) => { broadcastMatrixEvent(evt, null); if (evt.type === "people") doors?.ends(away.invitation); refreshHumanPresence(); },
   leads: async (req, path, address) => (PRACTICE ? null : overseers.fromAway(req, path, await computers.at(address))),
 });
 const computers = createComputers();
@@ -276,11 +277,11 @@ const cardAnswers = createCardAnswers({
   overseer: (human, thing, words) => overseers.answered(human, thing, words),
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
-const things = createThings({ proofs, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome });
+const things = createThings({ proofs, first: settings.keep, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome });
 const notes = createNotes({ things, spot: (w, h, near) => canvas.spot(w, h, near), wrote: (human, thing) => doors?.wrote(human, thing) });
 // This space in the world, and the doors to others. On the owner's own computer others know it by its private address.
 const AWAY_ONLY = Boolean(away.origin) && !addressOf(PUBLIC_ORIGIN, true);
-const doors = practice ? null : createDoors({ stateDir: STATE_DIR, things, address: AWAY_ONLY ? away.origin : PUBLIC_ORIGIN, keeps: () => things.setting("history_days"), privately: AWAY_ONLY, guestOf: away.guest, look: () => spaceManager.getActiveSpace()?.tokens ?? {}, changed: refreshHumanPresence, news: () => broadcastMatrixEvent({ type: "visits" }, null),
+const doors = practice ? null : createDoors({ stateDir: STATE_DIR, things, address: AWAY_ONLY ? away.origin : PUBLIC_ORIGIN, keeps: () => things.setting("history_days"), logKeeps: () => things.setting("world_history_days"), privately: AWAY_ONLY, guestOf: away.guest, look: () => spaceManager.getActiveSpace()?.tokens ?? {}, changed: refreshHumanPresence, news: () => broadcastMatrixEvent({ type: "visits" }, null),
   taken: () => [OWNER_NAME, ...listAuthenticatedHumans().filter((h) => !isVisitor(h)).map((h) => h.name), ...copilotManager.catalog.flatMap((c) => [c.id, c.name]), ...listActors().filter((a) => a.kind === "agent").flatMap((a) => [a.id, a.name]), ...people.list().map((p) => p.name)],
 });
 things.onWrote((human, thing) => doors?.wrote(human, thing));

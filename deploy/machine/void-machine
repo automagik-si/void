@@ -6,6 +6,7 @@
 #   void-machine backup        makes an encrypted copy now; one is made every day
 #   void-machine key           shows the key that opens the copies. Keep it outside this machine: without it no copy opens
 #   void-machine restore FILE  puts a copy back; asks for its key
+#   void-machine name          after a restore: takes the name of the machine it was on, once that one is removed in Tailscale
 #   void-machine world         turns a new machine into a world instead of a space
 #   void-machine invite "Name" person@example.org     in a world: prints a code that joins one space
 #
@@ -96,12 +97,44 @@ S
     old=$(setting VOID_PUBLIC_ORIGIN)
     if [ "$old" != "$address" ]; then
         sed -i "s|^VOID_PUBLIC_ORIGIN=.*|VOID_PUBLIC_ORIGIN=$address|" "$conf"
-        say address "The address has changed from $old to $address. Sign-in must learn the new one before somebody can sign in. Its world learns it by itself."
+        moved "$old" "$address"
     else
         unsay address
     fi
     [ -e "$key" ] || age-keygen -o "$key" 2>/dev/null
     start
+}
+
+moved() { # OLD NEW
+    echo "$1" >"$data/was-at"
+    if [ "$(role)" = world ]; then say address "This world was at $1 and is at $2 now. Its spaces look for it at the old address and do not find it. Once the old machine is removed in Tailscale: void-machine name"
+    else say address "This space was at $1 and is at $2 now. Sign-in must learn the new address before somebody can sign in; its world learns it by itself. If it came from a copy, the machine it came from must not run any more, and once that one is removed in Tailscale, void-machine name brings the old address back."; fi
+}
+
+# The name of the machine it was on before, and with it the address its people and its spaces know. Tailscale gives it only when nobody has it.
+take_name() { # ADDRESS
+    local want=${1#https://} i
+    sudo tailscale set --hostname="${want%%.*}" || return 1
+    for ((i = 0; i < 15; i++)); do
+        if [ "$(tailscale status --json --peers=false | jq -r '.Self.DNSName | rtrimstr(".")')" = "$want" ]; then
+            sed -i "s|^VOID_PUBLIC_ORIGIN=.*|VOID_PUBLIC_ORIGIN=$1|" "$conf"
+            unsay address
+            sudo timeout 20 tailscale serve --bg --yes "http://127.0.0.1:$port" >/dev/null || echo "The address does not open yet. Restart the machine."
+            return 0
+        fi
+        sleep 1
+    done
+    sudo tailscale set --hostname="$(hostname)"
+    return 1
+}
+
+name() {
+    local was
+    was=$(cat "$data/was-at" 2>/dev/null) || die "This machine has the address it always had."
+    [ "$was" != "$(setting VOID_PUBLIC_ORIGIN)" ] || die "It is at $was already."
+    take_name "$was" || die "Another machine still has that name. Remove it in Tailscale first. Nothing was changed."
+    start; ready || die "It did not start: void-machine status"
+    echo "It is at $was again."
 }
 
 start() {
@@ -143,11 +176,7 @@ invite() {
     [ $# = 2 ] || die 'void-machine invite "Name" person@example.org'
     # shellcheck source=/dev/null
     set -a; . "$home/.config/void/world.env"; set +a
-    local code
-    code=$(bun "$repo/world/world.mjs" invite "$1" "$2")
-    again void-world # it reads the codes when it starts
-    ready || die "The world did not start again: journalctl --user -u void-world"
-    echo "$code"
+    bun "$repo/world/world.mjs" invite "$1" "$2" # a world that runs knows the code at once
 }
 
 # ---- new versions
@@ -216,10 +245,10 @@ backup() {
     cp -a "$data" "$tmp/void-data" || die "The copy failed. Is the disk full?"
     # shellcheck disable=SC2046
     ctl kill -s CONT --kill-whom=main $(units)
-    # The key does not travel inside what it opens.
-    rm -f "$tmp/void-data/copies.key" "$tmp/void-data/update.log"
     cp "$conf" "$tmp/void-data/services.env"
-    tar -C "$tmp" -cf - void-data | age -e -r "$(age-keygen -y "$key")" -o "$file.part"
+    # The key does not travel inside what it opens, nor what only this machine has to say. Who visited whom stays out of a world's copy:
+    # each space keeps its own list, and has promised how long, and a copy would remember for longer.
+    tar -C "$tmp" --exclude=void-data/copies.key --exclude=void-data/update.log --exclude=void-data/state/machine --exclude=void-data/state/world/visits -cf - void-data | age -e -r "$(age-keygen -y "$key")" -o "$file.part"
     mv "$file.part" "$file"
     echo "$file"
     # The last seven stay here. The ones that were sent stay where they went.
@@ -236,8 +265,16 @@ send() {
     else say copy "The last copy did not reach $to. It was sent last: $(cat "$copies/sent" 2>/dev/null || echo never)."; fi
 }
 
+# What a restore moved aside is somebody's, and lies there unencrypted. It goes when the owner says so, never by itself.
+kept() {
+    local all
+    all=$(find "$(dirname "$data")" -maxdepth 1 -name "$(basename "$data").before-*" | sort | tr '\n' ' ')
+    if [ -z "$all" ]; then unsay before
+    else say before "What was in this machine before a copy was put back is still here, not encrypted: ${all% }. It stays until the owner says that it may go."; fi
+}
+
 restore() {
-    local file=${1:-} tmp secret before
+    local file=${1:-} tmp secret before had was
     [ -f "$file" ] || die "void-machine restore FILE"
     file=$(realpath "$file")
     if [ -t 0 ]; then printf 'The key of this copy (AGE-SECRET-KEY-…): ' >&2; read -rs secret; echo >&2; else read -r secret; fi
@@ -246,19 +283,23 @@ restore() {
     trap "rm -rf '$tmp'" EXIT
     age -d -i <(printf '%s\n' "$secret") "$file" | tar -C "$tmp" -xf - || die "This key does not open this copy, or the copy is broken. Nothing was changed."
     [ -d "$tmp/void-data/state" ] || die "This is not a copy of a Void. Nothing was changed."
-    # shellcheck disable=SC2046
-    ctl stop $(units)
+    had=$(units)
+    # shellcheck disable=SC2086
+    ctl stop $had
     before=$data.before-$(date -u +%Y%m%dT%H%M%SZ)
     cp "$key" "$tmp/void-data/copies.key"
     mv "$data" "$before"; mv "$tmp/void-data" "$data"
+    # A new machine is a space until the copy says that it is a world.
+    # shellcheck disable=SC2086
+    [ "$(units)" = "$had" ] || ctl disable -q $had
     # This machine keeps its own address and owner's login. The space's name and node come from the copy.
     local line
     for line in KERNEL_NODE_ID KERNEL_NAME VOID_OWNER_NAME; do
         sed -i "s|^$line=.*|$(sed -n "s/^$line=.*/&/p" "$data/services.env" | sed 's/[&|\\]/\\&/g')|" "$conf"
     done
-    if [ "$(sed -n 's/^VOID_PUBLIC_ORIGIN=//p' "$data/services.env")" != "$(setting VOID_PUBLIC_ORIGIN)" ]; then
-        say address "This space came from a copy and has a new address, $(setting VOID_PUBLIC_ORIGIN). Sign-in must learn it before somebody can sign in. Its world learns it by itself. The machine it came from must not run any more."
-    fi
+    was=$(sed -n 's/^VOID_PUBLIC_ORIGIN=//p' "$data/services.env")
+    [ "$was" = "$(setting VOID_PUBLIC_ORIGIN)" ] || take_name "$was" || moved "$was" "$(setting VOID_PUBLIC_ORIGIN)"
+    kept
     rm "$data/services.env"
     start; ready || die "It did not start. What was here before lies in $before"
     echo "The copy is back. What was here before lies in $before"
@@ -272,15 +313,17 @@ status() {
     echo "Version: $(git -C "$repo" log -1 --format='%h, %cs')"
     last=$(find "$copies" -name 'void-*.tar.age' -printf '%f\n' 2>/dev/null | sort | tail -n 1 || true)
     echo "Last copy: ${last:-none}. Sent last: $(cat "$copies/sent" 2>/dev/null || echo never)"
+    kept
     [ ! -d "$said" ] || find "$said" -type f -exec cat {} +
 }
 
 case ${1:-} in
-setup | world | invite | build | update | backup | status | settle | ready) "$@" ;;
+setup | world | invite | name | build | update | backup | status | settle | ready) "$@" ;;
 restore) restore "${2:-}" ;;
 key) grep AGE-SECRET-KEY "$key" ;;
 daily) # each as a program of its own: behind `&&` or `if`, bash would not stop at an error inside them
+    kept
     "$0" backup || { say copy "The copy of $(date -u +%F) could not be made, so no new version was brought either. See: journalctl -u void-machine-daily"; exit 1; }
     "$0" update ;;
-*) sed -n '2,14p' "$0"; exit 2 ;;
+*) sed -n '2,13p' "$0"; exit 2 ;;
 esac

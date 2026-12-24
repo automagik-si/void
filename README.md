@@ -191,7 +191,7 @@ A Void on a machine of its own can have a public https address, set as `VOID_PUB
 
 ## Visits
 
-Spaces of different people can visit each other through a world (`docs/WORLD.md`, `world/world.mjs`). Whoever keeps the world sends an invitation; you press your picture, **Add a device or a person**, **A person** and **Join a world**, and paste it there. In the same place you then share your space with others of that world. With the private address of *On Your Phone* alone you can visit others, but into your own space comes only who you invited there, too, with their own Tailscale login. Visits are written down, here and in the world, for as long as your space remembers its history.
+Spaces of different people can visit each other through a world (`docs/WORLD.md`, `world/world.mjs`). Whoever keeps the world sends an invitation; you press your picture, **Add a device or a person**, **A person** and **Join a world**, and paste it there. In the same place you then share your space with others of that world. With the private address of *On Your Phone* alone you can visit others, but into your own space comes only who you invite there, with their own Tailscale login: under **A person**, *Invite somebody only to visit* lets them see your canvas and do there what you choose, and nothing else. An admin is another invitation, beside it. Visits are written down, here and in the world, for as long as your space remembers its history.
 
 ## Configuration (Environment Variables)
 

@@ -6,7 +6,8 @@
  * It has a key of its own, beside the kernel's secret, and signs passes with it: "this person is at your door now, by this
  * share". A space keeps the public half from the day it joins. Without that key nobody goes in anywhere, so keep it.
  *
- * All it knows are things in a kernel of its own, which keeps the record of who changed what. This is the guard before it.
+ * What it knows are things in a kernel of its own, which keeps the record of who changed what. This is the guard before it.
+ * Only visits are files beside its key, so that each can be forgotten by itself.
  *
  *   WORLD_KERNEL_URL=… WORLD_KERNEL_TOKEN_FILE=… WORLD_ADDRESS=https://… bun world/world.mjs
  *   …the same… bun world/world.mjs invite "Ada" ada@example.org      prints a code that works once
@@ -41,17 +42,34 @@ const text = { type: "string" };
 const KINDS = {
   person: { type: "object", required: ["name", "handle"], additionalProperties: false, properties: { name: text, handle: text, keeper: { type: "boolean" } } },
   code: { type: "object", required: ["person", "hash"], additionalProperties: false, properties: { person: text, hash: text } },
-  space: { type: "object", required: ["person", "name", "address", "key"], additionalProperties: false, properties: { person: text, name: text, address: text, key: text, color: text, keeps: { type: "number" } } },
+  space: { type: "object", required: ["person", "name", "address", "key"], additionalProperties: false, properties: { person: text, name: text, address: text, key: text, color: text, keeps: { type: "number" }, log_keeps: { type: "number" } } },
   share: { type: "object", required: ["space", "person", "what", "may", "at", "sig"], additionalProperties: false, properties: { space: text, person: text, what: text, may: text, at: { type: "number" }, sig: text } },
   // A share that was ended here. It stays, so that the space's next word does not bring the share back.
   ended: { type: "object", required: ["space", "at"], additionalProperties: false, properties: { space: text, at: { type: "number" } } },
-  // Who was where, by which share, and which things they changed there: never what is in them, nor what they are called.
-  visit: { type: "object", required: ["space", "person", "share", "from"], additionalProperties: false, properties: { space: text, person: text, share: text, from: { type: "number" }, until: { type: "number" }, edited: { type: "array", items: text }, keeps: { type: "number" } } },
 };
 async function put(id, kind, data, by) { await ask("/objects", { id, kind, data, actor_id: by }); all.set(id, { id, kind, data }); }
 async function drop(id, by) { await ask("/objects/remove", { id, actor_id: by }); all.delete(id); }
 const of = (kind) => [...all.values()].filter((t) => t.kind === kind);
 const get = (kind, id) => { const t = all.get(id); return t?.kind === kind ? t.data : null; };
+const KEY_FILE = process.env.WORLD_KEY_FILE || path.join(path.dirname(process.env.WORLD_KERNEL_TOKEN_FILE), "world-key.json"), VISITS = path.join(path.dirname(KEY_FILE), "visits");
+/**
+ * Who was where, by which share, and which things they changed there: never what is in them, nor what they are called. Each visit
+ * is a file of its own and not a thing in the kernel. What the kernel ever heard stays in its log, whose oldest part can only go for
+ * everybody at once. A visit has to go when the space it was in forgets, and what the world remembers of the others has to stay.
+ */
+const visits = {
+  file: (id) => path.join(VISITS, `${id}.json`),
+  get(id) { try { return JSON.parse(fs.readFileSync(visits.file(id), "utf8")); } catch (err) { if (err.code === "ENOENT") return null; throw err; } },
+  put(id, visit) {
+    fs.mkdirSync(VISITS, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(`${visits.file(id)}.new`, JSON.stringify(visit), { mode: 0o600, flush: true });
+    fs.renameSync(`${visits.file(id)}.new`, visits.file(id));
+  },
+  drop: (id) => fs.rmSync(visits.file(id), { force: true }),
+  /** What was being written when the computer went off. */
+  tidy() { for (const f of fs.existsSync(VISITS) ? fs.readdirSync(VISITS) : []) if (f.endsWith(".new")) fs.rmSync(path.join(VISITS, f), { force: true }); },
+  all: () => (fs.existsSync(VISITS) ? fs.readdirSync(VISITS) : []).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).map((id) => ({ id, data: visits.get(id) })).filter((v) => v.data),
+};
 async function open() {
   const there = new Map((await ask("/ontology")).types.map((k) => [k.kind, k]));
   for (const [kind, schema] of Object.entries(KINDS)) if (!isDeepStrictEqual(there.get(kind)?.schema, schema)) await ask("/ontology/define", { kind, label: kind, schema, registered_by: "world" });
@@ -102,23 +120,23 @@ async function end(share, by) {
   await drop(share, by);
   return [space, ...spacesOf(person).map((s) => s.id)];
 }
-/** A visit is remembered as long as the space it was in remembers. So nothing in the log here is older than the shortest of them: what still holds are things, and stays. */
+/** A visit is remembered as long as the space it was in remembers. The log is of everybody: it is as long as a keeper of this world wants, the one who wants it longest, and stays when none has said. */
 async function forget() {
   await readOn();
-  const DAY = 86_400_000, now = Date.now(), days = [];
-  for (const v of of("visit")) {
+  const DAY = 86_400_000, now = Date.now();
+  for (const v of visits.all()) {
     const keeps = (get("space", v.data.space) ?? v.data).keeps;
-    if (keeps) days.push(keeps);
-    if (keeps && (v.data.until ?? v.data.from) < now - keeps * DAY) await drop(v.id, "world");
+    if (keeps && (v.data.until ?? v.data.from) < now - keeps * DAY) visits.drop(v.id);
   }
-  for (const s of of("space")) if (s.data.keeps) days.push(s.data.keeps);
-  if (days.length) await ask("/history/forget", { before: now - Math.min(...days) * DAY, actor_id: "owner" });
+  const said = of("space").filter((s) => s.data.log_keeps && get("person", s.data.person)?.keeper).map((s) => s.data.log_keeps);
+  if (said.length) await ask("/history/forget", { before: now - Math.max(...said) * DAY, actor_id: "owner" });
 }
+const old = () => inTurn(forget).catch((err) => console.error(`[world] What is old could not be forgotten: ${err.message}`));
 /** Somebody leaves with all their spaces, and with what is shared by them and with them. The record of visits stays. */
 async function remove(person, by) {
   const its = spacesOf(person).map((s) => s.id), touched = [];
   await drop(person, by); // first: from here on nothing of theirs is answered
-  for (const v of of("visit")) { const keeps = its.includes(v.data.space) && get("space", v.data.space).keeps; if (keeps) await put(v.id, "visit", { ...v.data, keeps }, by); }
+  for (const v of visits.all()) { const keeps = its.includes(v.data.space) && get("space", v.data.space).keeps; if (keeps) visits.put(v.id, { ...v.data, keeps }); }
   for (const s of of("share")) if (s.data.person === person || its.includes(s.data.space)) { touched.push(s.data.space, ...spacesOf(s.data.person).map((x) => x.id)); await drop(s.id, by); }
   for (const id of [...of("code").filter((c) => c.data.person === person).map((c) => c.id), ...its]) await drop(id, by);
   return touched;
@@ -140,7 +158,7 @@ const COMMANDS = {
   async remove(address) { const p = of("person").find((x) => x.data.handle === handleOf(address)); if (!p) return "Nobody here signs in with that address."; await remove(p.id, "world"); },
   async end(share) { if (!get("share", `share-${share}`)) return "There is no such share."; await end(`share-${share}`, "world"); },
   async people() { for (const p of people()) { console.log(`${p.name} <${p.handle}>${p.keeper ? ", keeper" : ""}: ${p.spaces.map((s) => `${s.name} ${s.address}`).join(", ") || "no space yet"}`); for (const s of p.shares) console.log(`  ${s.id}  ${s.space} for ${s.with}, ${s.may}`); } },
-  async visits() { for (const { data: v } of of("visit").sort((a, b) => a.data.from - b.data.from)) console.log(`${new Date(v.from).toISOString()} ${v.until ? new Date(v.until).toISOString() : "now"}  ${get("person", v.person)?.name ?? v.person} in ${get("space", v.space)?.name ?? v.space}, share ${v.share}${v.edited?.length ? `, edited ${v.edited.join(" ")}` : ""}`); },
+  async visits() { for (const { data: v } of visits.all().sort((a, b) => a.data.from - b.data.from)) console.log(`${new Date(v.from).toISOString()} ${v.until ? new Date(v.until).toISOString() : "now"}  ${get("person", v.person)?.name ?? v.person} in ${get("space", v.space)?.name ?? v.space}, share ${v.share}${v.edited?.length ? `, edited ${v.edited.join(" ")}` : ""}`); },
 };
 /** Everybody, with their spaces and what they share: for the keeper alone. */
 const people = () => of("person").map(({ id, data: { name, handle, keeper } }) => ({
@@ -158,10 +176,9 @@ if (process.argv[2]) {
 
 /** The world's own key: made at the first start, for this account only. */
 function ownKey() {
-  const file = process.env.WORLD_KEY_FILE || path.join(path.dirname(process.env.WORLD_KERNEL_TOKEN_FILE), "world-key.json");
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${file} cannot be read: ${err.message}`); }
+  try { return JSON.parse(fs.readFileSync(KEY_FILE, "utf8")); } catch (err) { if (err.code !== "ENOENT") throw new Error(`${KEY_FILE} cannot be read: ${err.message}`); }
   const made = newKey();
-  fs.writeFileSync(file, JSON.stringify(made), { mode: 0o600, flag: "wx" });
+  fs.writeFileSync(KEY_FILE, JSON.stringify(made), { mode: 0o600, flag: "wx" });
   return made;
 }
 const KEY = ownKey();
@@ -193,7 +210,8 @@ function view(id) {
 const json = (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "Void-Contract": String(CONTRACT) } });
 const no = (status, error, message) => json({ ok: false, error, message }, status);
 const KEEPERS = new Set(["GET /people", "POST /people/invite", "POST /people/remove", "POST /shares/end"]);
-const about = (b) => ({ name: nameOf(b.name), address: addressOf(b.address, LOCAL), color: colorOf(b.color), keeps: Number.isInteger(b.keeps) && b.keeps > 0 ? b.keeps : null });
+const daysOf = (n) => (Number.isInteger(n) && n > 0 ? n : null);
+const about = (b) => ({ name: nameOf(b.name), address: addressOf(b.address, LOCAL), color: colorOf(b.color), keeps: daysOf(b.keeps), log_keeps: daysOf(b.log_keeps) });
 
 const ROUTES = {
   /** A space comes in with a code its person was given, and with the key it keeps. */
@@ -228,10 +246,10 @@ const ROUTES = {
   },
   /** A space says how a visit to it goes. Who it is and by which share the world knows from the pass. */
   "POST /visit": async ({ id, b }) => {
-    const visit = `visit-${b.visit}`, pass = passes.get(b.visit), was = get("visit", visit) ?? (pass && { space: pass.space, person: pass.person, share: pass.share, from: Date.now() });
+    const known = /^[0-9a-f]{24}$/.test(b.visit), pass = known && passes.get(b.visit), was = (known && visits.get(b.visit)) || (pass && { space: pass.space, person: pass.person, share: pass.share, from: Date.now() });
     if (was?.space !== id || was.until) return no(404, "not_found", "Nobody came with that.");
     const edited = [...new Set(Array.isArray(b.edited) ? b.edited : [])].filter((x) => typeof x === "string" && /^[\w.-]{1,96}$/.test(x));
-    await put(visit, "visit", { ...was, ...(edited.length && { edited }), ...(b.over === true && { until: Date.now() }) }, id);
+    visits.put(b.visit, { ...was, ...(edited.length && { edited }), ...(b.over === true && { until: Date.now() }) });
     return json({ ok: true });
   },
   // ---- From the space of a keeper ----
@@ -254,13 +272,13 @@ const ROUTES = {
   },
   /** How a space is now, with all its shares: what is not among them any more is over. */
   "PUT /me": async ({ id, b }) => {
-    const old = get("space", id), { name, address, color, keeps } = about(b), shares = Array.isArray(b.shares) ? b.shares.filter((s) => here(s?.person) && !get("ended", `ended-${s.id}`)) : null;
+    const old = get("space", id), { name, address, color, keeps, log_keeps } = about(b), shares = Array.isArray(b.shares) ? b.shares.filter((s) => here(s?.person) && !get("ended", `ended-${s.id}`)) : null;
     if (!name || !address || !shares) return no(400, "bad_space", "A space needs a name, its address and its shares.");
     for (const s of b.shares) {
       const other = get("share", `share-${s?.id}`);
       if (s?.space !== id || !isShare(old.key, s) || (other && other.space !== id)) return no(400, "bad_share", "A share is not signed by this space.");
     }
-    const now = { person: old.person, name, address, key: old.key, ...(color && { color }), ...(keeps && { keeps }) }, moved = !isDeepStrictEqual(now, old), longer = now.keeps !== old.keeps;
+    const now = { person: old.person, name, address, key: old.key, ...(color && { color }), ...(keeps && { keeps }), ...(log_keeps && { log_keeps }) }, moved = !isDeepStrictEqual(now, old), longer = now.keeps !== old.keeps || now.log_keeps !== old.log_keeps;
     const touched = [], mine = () => of("share").filter((s) => s.data.space === id), wanted = new Set(shares.map((s) => `share-${s.id}`));
     if (moved) await put(id, "space", now, id);
     if (longer) await forget();
@@ -294,6 +312,8 @@ const ROUTES = {
 };
 
 await open();
+visits.tidy();
+await old(); // before the first answer
 const at = new URL(ADDRESS), server = Bun.serve({
   hostname: process.env.WORLD_HOST || "127.0.0.1", port: Number(process.env.WORLD_PORT || at.port), maxRequestBodySize: MAX_BODY, idleTimeout: 60,
   async fetch(req) {
@@ -319,6 +339,6 @@ const at = new URL(ADDRESS), server = Bun.serve({
     }
   },
 });
-setInterval(() => void inTurn(forget).catch((err) => console.error(`[world] What is old could not be forgotten: ${err.message}`)), 3_600_000);
+setInterval(() => void old(), 3_600_000);
 setInterval(() => void inTurn(readOn).catch(() => {}), 1000); // the kernel is on this computer; while it is away nothing changes
 console.log(`[world] ${ADDRESS} is open, port ${server.port}: ${of("person").length} people, ${of("space").length} spaces, ${of("share").length} shares`);

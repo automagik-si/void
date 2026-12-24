@@ -37,7 +37,7 @@ export function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, first = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
@@ -111,6 +111,13 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       seq = w.events_count ?? 0;
       for (const k of o.types) kinds.set(k.kind, k);
       for (const t of w.objects) things.set(t.id, t);
+      // A Void that was off, or came back from a copy, may hold what it promised to forget. That goes before anybody can read it.
+      if (first) {
+        const run = first;
+        first = null;
+        const remove = async (id) => { const d = await kernel("/objects/remove", { id, actor_id: "owner" }); if (d.ok) things.delete(id); return d; };
+        await run({ things: { setting, forget, remove, list: (kind) => [...things.values()].filter((t) => t.kind === kind) } }).catch((err) => console.error(`[void-things] ${err.message}`)); // it is tried again with every beat
+      }
       return { ok: true };
     })());
   }

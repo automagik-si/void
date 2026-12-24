@@ -25,11 +25,11 @@ const command = async (...args) => { const c = spawn(process.execPath, [path.joi
 async function invite(...who) { const c = spawn(process.execPath, [path.join(root, "world/world.mjs"), "invite", ...who], { env, stdio: ["ignore", "pipe", "inherit"] }); let out = ""; for await (const d of c.stdout) out += d; return out.trim(); }
 
 /** A space without the rest of Void: its things, its cards and what it is asked by a page. */
-function space(name, look = {}, keeps = () => null) {
+function space(name, look = {}, keeps = () => null, privately = false, logKeeps = () => null) {
   const all = new Map(), cards = [], stateDir = path.join(dir, name);
   fs.mkdirSync(stateDir, { recursive: true });
   const things = { load: async () => ({ ok: true }), kind: () => ({}), list: (kind = "door") => [...all.values()].filter((t) => t.kind === kind), get: (id) => all.get(id), put: async (t) => { all.set(t.id, t); }, remove: async (id) => { all.delete(id); }, cards: { stand: (id) => cards.push(id) } };
-  const doors = createDoors({ silence: 3000, goodbye: 1500, taken: () => ["Captain"], stateDir, things, address: `http://${name}.localhost:1`, look: () => look, keeps, log: () => {}, wait: 50 });
+  const doors = createDoors({ silence: 3000, goodbye: 1500, taken: () => ["Captain"], stateDir, things, address: `http://${name}.localhost:1`, look: () => look, keeps, logKeeps, privately, log: () => {}, wait: 50 });
   const ask = async (method, route, body, human = { id: "owner", role: "owner" }) => {
     const r = await doors.handleHttp(new Request(`http://${name}.localhost:1${route}`, { method, body: body && JSON.stringify(body) }), new URL(`http://x${route}`), { human });
     const text = await r.text();
@@ -44,7 +44,7 @@ async function say(as, method, route, body, change = {}) {
   return { status: r.status, headers, ...(await r.json()) };
 }
 
-let kernel, server;
+let kernel, server, logDays = null;
 const open_ = [];
 try {
   // What may be the address of a space.
@@ -53,7 +53,7 @@ try {
   kernel = await start(kernelBin, ["serve", "--bind", `127.0.0.1:${kernelPort}`, "--state-dir", path.join(dir, "kernel")], kernelUrl);
   const codes = { ada: await invite("Ada", "Ada@example.org"), ben: await invite("Ben", "ben@example.org"), eve: await invite("Eve", "eve@example.org") };
   server = await open();
-  const ada = space("ada", { "--space-accent": "#e8743b", "--ground": "red;} body{display:none" }), ben = space("ben"), eve = space("eve");
+  const ada = space("ada", { "--space-accent": "#e8743b", "--ground": "red;} body{display:none" }, undefined, false, () => logDays), ben = space("ben"), eve = space("eve");
   open_.push(ada, ben, eve);
 
   // Coming in: once for each code, for the owner only, and the key stays here.
@@ -132,7 +132,8 @@ try {
   assert.equal((await knock(ada, Buffer.from(JSON.stringify({ ...claimed, v: CONTRACT, name: "Ada" })).toString("base64url"))).error, "pass_over", "the number opens nothing");
   // A space at a world that is older or newer: its owner reads which side it is, and it goes on by itself once both are alike.
   for (const [n, behind, words] of [[null, "world", /^The world has to become new first/], [CONTRACT + 1, "space", /^Your own space has to become new first/]]) {
-    const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => { const more = { headers: n === null ? {} : { "Void-Contract": String(n) } }; return req.url.endsWith("/wait") ? new Response(new ReadableStream({ start: (to) => to.enqueue(new TextEncoder().encode("doors\n")) }), more) : Response.json({ ok: true }, more); } }), late = space(`late${n}`);
+    let speaks = n;
+    const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => { const more = { headers: speaks === null ? {} : { "Void-Contract": String(speaks) } }; return req.url.endsWith("/wait") ? new Response(new ReadableStream({ start: (to) => to.enqueue(new TextEncoder().encode("doors\n")) }), more) : Response.json({ ok: true, person: B.person, doors: [], guests: [], holds: [] }, more); } }), late = space(`late${n}`);
     open_.push(late);
     const d = await late.ask("POST", "/api/doors/join", { world: `http://127.0.0.1:${other.port}`, code: "x", name: "Late" });
     assert.equal(d.error, "other_contract"); assert.match(d.message, words);
@@ -142,6 +143,8 @@ try {
     await until("which side is behind", async () => (await again.ask("GET", "/api/doors/")).behind === behind);
     await Bun.sleep(100);
     assert.equal((await again.ask("GET", "/api/doors/")).near, false, "and a line to such a world is none");
+    speaks = CONTRACT;
+    await until("it goes on, and nobody did anything", async () => { const d = await again.ask("GET", "/api/doors/"); return d.behind === null && d.near; });
     other.stop(true);
   }
   // Of a visit only the space it is to can say something, and nothing once it is over.
@@ -252,13 +255,33 @@ try {
   await until("he is out again", async () => !dan.titles().length && (await dan.ask("GET", "/api/doors/")).out);
   // A visit is remembered as long as the space it was in remembers what happened, also when that space is gone.
   const DAY = 86_400_000, first = async () => (await (await fetch(`${kernelUrl}/events?since=0`, { headers: { Authorization: `Bearer ${token}` } })).json()).first_seq;
-  const noted = async () => (await (await fetch(`${kernelUrl}/world`, { headers: { Authorization: `Bearer ${token}` } })).json()).objects.filter((o) => o.kind === "visit");
-  const visited = async (id, space, until) => assert.equal((await (await fetch(`${kernelUrl}/objects`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, kind: "visit", data: { space, person: A.person.id, share: "x", from: until - 1, until }, actor_id: "world" }) })).json()).ok, true);
-  await visited("visit-old", F.space, Date.now() - 40 * DAY); await visited("visit-late", F.space, Date.now() - 20 * DAY); await visited("visit-hers", E.space, Date.now() - 40 * DAY);
+  const files = path.join(dir, "kernel/visits"), noted = async () => fs.readdirSync(files).map((f) => ({ id: f.replace(".json", ""), data: JSON.parse(fs.readFileSync(path.join(files, f), "utf8")) }));
+  const visited = (id, space, until) => fs.writeFileSync(path.join(files, `${id}.json`), JSON.stringify({ space, person: A.person.id, share: "x", from: until - 1, until }));
+  visited("visit-old", F.space, Date.now() - 40 * DAY); visited("visit-late", F.space, Date.now() - 20 * DAY); visited("visit-hers", E.space, Date.now() - 40 * DAY);
   days = 30;
   const left = await until("the old one is forgotten", async () => { const l = (await noted()).map((o) => o.id); return !l.includes("visit-old") && l; });
   assert.ok(left.includes("visit-late") && left.includes("visit-hers"), "only what is too old, and only in this space");
   assert.equal(await first(), 1, "nothing here was written thirty days ago");
+  // How long the world's own log lasts its keeper says as a setting of their own space, and takes back the same way.
+  const saidBy = async () => (await (await fetch(`${kernelUrl}/world`, { headers: { Authorization: `Bearer ${token}` } })).json()).objects.find((o) => o.id === A.space).data.log_keeps;
+  for (const n of [30, undefined]) { logDays = n ?? null; await until("the world hears it", async () => (await saidBy()) === n); }
+  // Invited only to visit is of a private space, by the share alone: it is there after a start, nowhere in the world, and over with the share or with the world.
+  const nook = space("nook", {}, () => null, true);
+  open_.push(nook);
+  assert.equal((await nook.ask("POST", "/api/doors/join", { world, code: await invite("Nia", "nia@example.org"), name: "Nook" })).ok, true);
+  assert.equal((await fay.ask("POST", "/api/doors/share", { handle: "eve@example.org", may: "see", visit: true })).ok, true);
+  assert.equal(fay.doors.invites("eve@example.org"), null, "a public door needs none");
+  const eveOnly = (await nook.ask("POST", "/api/doors/share", { handle: "Eve@example.org", may: "see", visit: true })).share, again = space("nook", {}, () => null, true);
+  open_.push(again);
+  for (const one of [nook, again]) assert.deepEqual([one.doors.invites("eve@example.org")?.login, one.doors.invites("dan@example.org"), one.doors.invites("")], ["eve@example.org", null, null]);
+  again.doors.stop();
+  const inWorld = (await (await fetch(`${kernelUrl}/world`, { headers: { Authorization: `Bearer ${token}` } })).json()).objects.find((o) => o.id === `share-${eveOnly}`);
+  assert.ok(inWorld && !/visits|example\.org/.test(JSON.stringify(inWorld.data)), JSON.stringify(inWorld));
+  assert.equal((await ada.ask("POST", "/api/doors/end", { share: eveOnly })).ok, true);
+  await until("the keeper ended it", () => nook.doors.invites("eve@example.org") === null);
+  assert.equal((await nook.ask("POST", "/api/doors/share", { handle: "eve@example.org", may: "see", visit: true })).ok, true);
+  assert.equal(await command("remove", "nia@example.org"), "");
+  await until("and out of the world nobody visits", () => nook.doors.invites("eve@example.org") === null);
   // Whoever visits while the space itself is put out of the world still reads there that it is over.
   const frames = () => fay.front().headers.get("content-security-policy").split("; ").at(-1);
   assert.equal((await fay.ask("POST", "/api/doors/share", { handle: "eve@example.org", may: "see" })).ok, true);
