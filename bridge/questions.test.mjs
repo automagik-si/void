@@ -377,6 +377,7 @@ const fs = require("node:fs"), [what, where] = process.argv.slice(2), far = wher
 if (what === "get") console.log(far ? '{"address":"ryzen/t52q","cols":60,"rows":40}' : ${JSON.stringify(JSON.stringify(info))});
 if (what === "read") console.log(JSON.stringify({ text: fs.readFileSync(screen, "utf8") }));
 if (what === "keys" || what === "send") fs.appendFileSync(${JSON.stringify(typed)}, "BY " + what);
+if (what === "events") { const parent = process.ppid; setInterval(() => { if (process.ppid !== parent) process.exit(); }, 500).unref(); } // nobody ends it when Void is stopped
 if (what === "events") { const all = where === "--json" && process.argv.length === 4; setInterval(() => { if (all && !globalThis.told && fs.existsSync(${JSON.stringify(at("go"))})) { globalThis.told = true; console.log(${JSON.stringify(JSON.stringify({ seq: 1, terminals }))}); } }, 50); }
 if (what === "attach") {
   process.stdin.setRawMode(true);

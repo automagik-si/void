@@ -349,6 +349,7 @@ if (what === "get") console.log(JSON.stringify(one));
 if (what === "read") console.log(JSON.stringify({ text: "" }));
 if (what === "send") { if (!over()) { console.error("terminal is waiting on a dialog (typing would answer its dialog)"); process.exit(1); } fs.appendFileSync(${JSON.stringify(typed)}, process.argv[4] + "\\n"); console.log("{}"); }
 if (["keys", "attach", "interrupt"].includes(what)) fs.appendFileSync(${JSON.stringify(typed)}, "PRESSED " + what + "\\n");
+if (what === "events") { const parent = process.ppid; setInterval(() => { if (process.ppid !== parent) process.exit(); }, 500).unref(); } // nobody ends it when Void is stopped
 if (what === "events") {
   console.log(JSON.stringify({ terminals: [one] }));
   let told = over();

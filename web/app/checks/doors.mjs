@@ -2,10 +2,10 @@
  * Two blank spaces and one world in a real browser (scripts/two-spaces.mjs): each has its own look and a door to the other,
  * a press goes in and Home comes back, and the space behind the door can do nothing with the one it is seen from.
  * Ben joins the world by hand, with his invitation. One writes in the other's space by hand, and the other reads who did, takes back and undoes under
- * the card: the visit ends in front of the visitor's eyes.
+ * the card: the visit ends in front of the visitor's eyes. While the world stands still a press says so, and goes in by itself later.
  * SHOTS=<folder> keeps pictures.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -92,9 +92,32 @@ try {
   await chrome.key("Escape");
   check("and so does Escape", (await until(() => js(`!document.querySelector("#visit")`))) === true);
 
+  // ---- The world stands still, and nobody is told: what is open stays open, and no answer comes ----
+  const worldPid = Number(spawnSync("pgrep", ["-P", String(both.pid), "-f", "world/world.mjs"], { encoding: "utf8" }).stdout.trim());
+  const reads = () => js(`(() => { const d = document.querySelector("#visit")?.contentDocument; return d?.querySelector("button") ? { words: d.querySelector("p").innerText, focus: d.activeElement?.innerText, frame: Boolean(d.querySelector("iframe")) } : null; })()`);
+  process.kill(worldPid, "SIGSTOP");
+  try {
+    for (const time of ["first", "second"]) {
+      const d = await until(door);
+      await chrome.click(d.x, d.y);
+      const said = await until(reads, (v) => /does not answer/.test(v?.words), 9000);
+      check(`a press while the world is away says why, with the way home beside it (${time})`, /^The world does not answer now\. This opens by itself as soon as it is back\.$/.test(said?.words) && said.focus === "Home" && !said.frame, said);
+      if (time === "second") break;
+      await shot("visit-waits");
+      await chrome.key("Escape");
+      check("and Home leaves it", (await until(() => js(`!document.querySelector("#visit") && !document.querySelector("[inert]")`))) === true);
+    }
+  } finally { process.kill(worldPid, "SIGCONT"); }
+  const back = Date.now(), came = await until(edge, (e) => e?.here, 20_000);
+  check("once it is back she is in, without another press", came?.here === true && (await until(() => inside(`location.pathname`), (v) => v === "/matrix")) === "/matrix", came);
+  console.log(`     in ${((Date.now() - back) / 1000).toFixed(1)} s after the world was back`);
+  await chrome.key("Escape");
+  await until(() => js(`!document.querySelector("#visit")`));
+
   // ---- Somebody who was not invited ----
   await js(`(() => { const f = document.createElement("iframe"); f.id = "try"; f.src = "/visit/0123456789abcdef"; document.body.append(f); })()`);
   check("a door that was not given leads nowhere", /not here any more/.test(await until(() => js(`document.querySelector("#try").contentDocument?.body?.innerText`), (t) => /door/.test(t))));
+  check("and the way home is there, too", await js(`document.querySelector("#try").contentDocument.querySelector("button")?.innerText === "Home"`));
 
   // ---- Taken back ----
   const share = await js(`fetch("/api/doors/").then((r) => r.json()).then((d) => d.shares[0].id)`);

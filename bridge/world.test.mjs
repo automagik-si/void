@@ -167,8 +167,8 @@ try {
   await end(server);
   assert.ok(isIn(ada, went.cookie), "not at once: it may only have started again");
   await until("the visit is over", () => !isIn(ada, went.cookie));
-  assert.equal((await knock(ada, late)).error, "not_shared");
-  assert.match((await ben.ask("GET", `/visit/${shared.share}`)).text, /The world does not answer\./);
+  assert.equal((await knock(ada, late)).error, "world_away", "and it is not said that the share is over");
+  assert.match((await ben.ask("GET", `/visit/${shared.share}`)).text, /The world does not answer now\./);
   server = await open();
   await until("the world is there again", async () => { went = await knock(ada, (await passFor(B, shared.share)).pass); return went.ok; });
   assert.deepEqual([ada.titles(), ben.titles()].map((t) => t.length), [0, 1]);

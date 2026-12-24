@@ -25,6 +25,7 @@ import { addressOf, BEHIND, colorOf, CONTRACT, contractOf, isLoopback, isRequest
 const need = (name) => process.env[name] || (console.error(`[world] ${name} is not set.`), process.exit(2));
 const ADDRESS = new URL(need("WORLD_ADDRESS")).origin, KERNEL = need("WORLD_KERNEL_URL");
 const LOCAL = ["127.0.0.1", "localhost"].includes(new URL(ADDRESS).hostname); // a world on one computer, to try it
+const BEAT = 2000; // an open line says a byte this often, in ms, and tells the space so: who hears nothing for two and a half of them knows that it is cut
 const MAX_BODY = 1 << 20; // what the kernel takes in one request
 const kernel = createKernel({ url: KERNEL, tokenFile: need("WORLD_KERNEL_TOKEN_FILE"), log: (line) => console.error(line.replace("[void-bridge]", "[world]")) });
 const hash = (text) => crypto.createHash("sha256").update(text).digest("hex");
@@ -302,12 +303,12 @@ const ROUTES = {
         if (!lines.has(id)) lines.set(id, new Set());
         lines.get(id).add(line);
         say("doors");
-        beat = setInterval(() => say(""), 15_000);
+        beat = setInterval(() => say(""), BEAT);
         req.signal.addEventListener("abort", over);
       },
       cancel: over,
     });
-    return new Response(body, { headers: { "Content-Type": "text/plain", "Cache-Control": "no-store", "Void-Contract": String(CONTRACT) } });
+    return new Response(body, { headers: { "Content-Type": "text/plain", "Cache-Control": "no-store", "Void-Contract": String(CONTRACT), "Void-Beat": String(BEAT) } });
   },
 };
 
