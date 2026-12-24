@@ -58,7 +58,7 @@ try {
   // ---- A code, made at the computer ----
   const code = async () => { const r = await (await send("/api/phone", atHome(owner), "POST")).json(); assert.ok(r.link.startsWith(`${AWAY}/add#`), JSON.stringify(r)); return r.link.split("#")[1]; };
   const use = (value, headers = { ...mine, ...page, origin: AWAY }) => send("/add", headers, "POST", { code: value });
-  assert.deepEqual(await (await send("/api/phone", atHome(owner))).json(), { ok: true, on: true, signed_in: 0 });
+  assert.deepEqual(await (await send("/api/phone", atHome(owner))).json(), { ok: true, on: true, signed_in: 0, devices: [] });
   for (const method of ["GET", "POST", "DELETE"]) {
     assert.equal((await send("/api/phone", atHome(guest), method)).status, 403, `a guest: ${method}`);
     assert.equal((await send("/api/phone", {}, method)).status, 401, `nobody: ${method}`);
@@ -151,8 +151,16 @@ try {
   for (const route of ["/mcp", "/mcp/", "/api/agent/mint-claim", "/api/agent/claim", "/auth/agent/pair", "/auth/agent/pair/poll", "/auth/oidc/start", "/auth/oidc/callback", "/auth/window", "/signin", "/join/x", "/.well-known/oauth-protected-resource", "/api/mcp/join-config"]) {
     for (const method of ["GET", "POST", "DELETE"]) assert.equal((await send(route, writes, method)).status, 404, `closed to the phone: ${method} ${route}`);
   }
-  assert.deepEqual(await (await send("/api/phone", phone)).json(), { ok: true, on: false, on_the_computer: true }, "the page asks, and is told where codes are made");
-  for (const method of ["POST", "DELETE", "PUT"]) assert.equal((await send("/api/phone", writes, method)).status, 404, `closed to the phone: ${method} /api/phone`);
+  const stand = await (await send("/api/phone", phone)).json();
+  assert.deepEqual([stand.on, stand.signed_in, stand.devices.length, stand.devices[0].here], [true, 0, 1, true], "the phone sees itself");
+  assert.ok(!JSON.stringify(stand).includes(sid), "what the page knows a device by is not what lets it in");
+  for (const method of ["PUT", "PATCH"]) assert.equal((await send("/api/phone", writes, method)).status, 405, method);
+  // Nobody else gets a code, sees a device or takes one out: no sign-in, a made-up one, the computer's own, and a page of somebody else.
+  for (const [who, headers] of [["nobody", { ...writes, cookie: "" }], ["a made-up sign-in", { ...writes, cookie: `__Host-void_phone=${"A".repeat(32)}` }], ["the computer's sign-in", { ...writes, cookie: `void_session=${owner.sid}` }], ["the computer's as a phone's", { ...writes, cookie: `__Host-void_phone=${owner.sid}` }],
+    ["a guest's", { ...writes, cookie: `__Host-void_phone=${guest.sid}` }], ["another login", { ...writes, "tailscale-user-login": "bob@example.test" }], ["the open internet", { ...writes, "tailscale-funnel-request": "?1" }], ["a neighbour's page", { ...writes, origin: "https://other.example.test", "sec-fetch-site": "same-site" }], ["no page", without(writes, "origin")]]) {
+    for (const method of who === "no page" ? ["POST", "DELETE"] : ["GET", "POST", "DELETE"]) { const r = await send("/api/phone", headers, method, method === "DELETE" ? { id: stand.devices[0].id } : undefined); assert.ok([401, 403].includes(r.status) && !/short|devices/.test(await r.text()), `${who}: ${method} ${r.status}`); }
+  }
+  assert.equal((await send("/auth/session", phone)).status, 204, "and the phone is still in");
   assert.equal((await (await send("/api/approvals/approve", { ...writes, "content-type": "application/json" }, "POST", {})).json()).error, "other_window", "an approval from the phone");
 
   // ---- Another website, or a neighbour's page: the browser sends the phone's cookie along ----
@@ -226,6 +234,35 @@ try {
     if (r.ok) next = { ...next, cookie: cookieFrom(r) };
   }
 
+  // ---- A device that is in lets in the owner's next one, and the owner takes out the one they choose ----
+  const makes = async (device) => (await send("/api/phone", { ...device, origin: AWAY }, "POST")).json(), list = async (device) => (await (await send("/api/phone", device ?? atHome(owner))).json()).devices;
+  const theirs = await makes(old), iphone = { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1" };
+  assert.ok(theirs.link.startsWith(`${AWAY}/add#`) && theirs.for_ms === 120_000);
+  for (const [who, headers] of [["another login", { "tailscale-user-login": "bob@example.test" }], ["a neighbour's page", { origin: "https://other.example.test" }], ["the open internet", { "tailscale-funnel-request": "?1" }]]) assert.equal((await use(theirs.short, { ...mine, ...page, origin: AWAY, ...headers })).status, 403, `the phone's code: ${who}`);
+  assert.equal((await use(theirs.short, { ...without(typing, "x-forwarded-for"), "x-forwarded-for": "100.64.0.78" })).status, 403, "the phone's code on a device of nobody");
+  const letIn = await use(theirs.short, { ...mine, ...page, origin: AWAY, ...iphone }), newer = { ...phone, ...iphone, cookie: cookieFrom(letIn) };
+  assert.deepEqual([letIn.status, (await use(theirs.short)).status, (await use(theirs.link.split("#")[1])).status], [200, 403, 403], "once");
+  assert.deepEqual([await signedIn(newer), await signedIn(old)], [204, 204]);
+  const seen = await list(newer);
+  assert.deepEqual([seen.length, seen.filter((d) => d.here).map((d) => d.name)], [3, ["iPhone, Safari"]], "each device is there, by what it is");
+  assert.deepEqual(await list(), seen.map(({ here, ...d }) => d), "at the computer, too");
+  assert.equal((await send("/api/phone", { ...newer, origin: AWAY }, "DELETE", { id: seen.find((d) => d.here).id })).status, 404, "a device does not take itself out here");
+  for (const id of ["", null, 7, {}, "zz", sid, `phone.${sid}`]) assert.equal((await send("/api/phone", { ...newer, origin: AWAY }, "DELETE", { id })).status, 404, `no such device: ${JSON.stringify(id)}`);
+  assert.deepEqual([await signedIn(old), await signedIn(next), await signedIn(newer)], [204, 204, 204], "and nobody went by that");
+  // Taken out: what is open on it closes, and what it made or makes lets nobody in.
+  const oldId = (await list(old)).find((d) => d.here).id, pending = await makes(old), oldTerminal = line({ ...without(old, ...Object.keys(page)), origin: AWAY });
+  await until(() => oldTerminal.text.includes("attached t01"), "its terminal");
+  const left = await (await send("/api/phone", { ...newer, origin: AWAY }, "DELETE", { id: oldId })).json();
+  assert.deepEqual([left.signed_in, left.devices.some((d) => d.id === oldId)], [1, false]);
+  await until(() => oldTerminal.closed, "its terminal goes with it");
+  assert.deepEqual([await signedIn(old), await signedIn(next), await signedIn(newer)], [401, 204, 204], "only that one");
+  assert.equal((await use(pending.short)).status, 403, "a code it made before");
+  assert.equal((await send("/api/phone", { ...old, origin: AWAY }, "POST")).status, 401, "and it makes none");
+  const own = await makes(newer);
+  assert.equal((await send("/auth/logout", { ...newer, origin: AWAY }, "POST")).status, 303);
+  assert.equal((await use(own.short)).status, 403, "a code of a device that signed itself out");
+  old.cookie = cookieFrom(await use(await code()));
+
   // ---- A device signs itself out alone, the computer signs out all, and a code dies with the sign-in it was made from ----
   const out = await send("/auth/logout", { ...next, origin: AWAY }, "POST");
   assert.deepEqual([out.status, out.headers.get("location")], [303, "/add"]);
@@ -262,7 +299,7 @@ try {
   assert.equal(await at({ ...good, publicOrigin: "https://void.example.org" }, passed), 403);
   let clock = 0;
   const timed = createAway({ log() {}, ...good, now: () => clock }), human = { ...person("owner"), disconnect: new AbortController() };
-  const made = () => timed.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human }).json().then((r) => r.link.split("#")[1]);
+  const made = () => timed.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human }).then((r) => r.json()).then((r) => r.link.split("#")[1]);
   const enters = async (value) => (await timed.admit(new Request(`http://${HOST}/add`, { method: "POST", headers: { ...without(mine, "host"), ...page, origin: AWAY }, body: JSON.stringify({ code: value }) }), null, inside)).status;
   const [soon] = [await made()];
   clock += 119_000;
@@ -279,18 +316,34 @@ try {
     assert.equal((await asked.admit(new Request(`http://${HOST}/add`, { method: "POST", headers: { ...without(mine, "host"), ...page, origin: AWAY, "tailscale-user-login": BOB }, body: JSON.stringify({ code: short }) }), null, inside)).status, status, `an invitation typed after ${after} ms`);
   }
 
-  // ---- Whether the owner's own phone makes the code: one choice, off ----
-  for (const ownerAddsAway of [undefined, true]) {
-    const one = createAway({ log() {}, ...good, ...(ownerAddsAway && { ownerAddsAway }), now: () => 0 }), ask = (route, method, more = {}, body) => one.admit(new Request(`http://${HOST}${route}`, { method, headers: { ...without(mine, "host"), ...page, origin: AWAY, ...more }, body }), null, inside);
-    const first = await one.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human }).json();
+  // ---- Whether the owner's own phone makes the code: one choice, on. Its code, too, lasts two minutes, and no longer than its sign-in ----
+  for (const ownerAddsAway of [undefined, false]) {
+    clock = 0;
+    const one = createAway({ log() {}, ...good, ...(ownerAddsAway === false && { ownerAddsAway }), now: () => clock }), ask = (route, method, more = {}, body) => one.admit(new Request(`http://${HOST}${route}`, { method, headers: { ...without(mine, "host"), ...page, origin: AWAY, ...more }, body }), null, inside);
+    const first = await (await one.handleHttp(new Request("http://x/api/phone", { method: "POST" }), new URL("http://x/api/phone"), { human })).json();
     const phone = { cookie: (await ask("/add", "POST", {}, JSON.stringify({ code: first.short }))).headers.get("set-cookie").split(";")[0] };
-    if (!ownerAddsAway) { assert.equal((await ask("/api/phone", "POST", phone)).status, 404, "off"); continue; }
+    if (ownerAddsAway === false) {
+      assert.deepEqual(await (await ask("/api/phone", "GET", phone)).json(), { ok: true, on: false, on_the_computer: true }, "off: the page is told where codes are made");
+      for (const method of ["POST", "DELETE"]) assert.equal((await ask("/api/phone", method, phone)).status, 404, `off: ${method}`);
+      continue;
+    }
+    for (const [after, status] of [[119_999, 200], [120_000, 403]]) {
+      const { short } = await (await ask("/api/phone", "POST", phone)).json();
+      clock += after;
+      assert.equal((await ask("/add", "POST", {}, JSON.stringify({ code: short }))).status, status, `the phone's code after ${after} ms`);
+    }
+    const back = clock;
+    clock = Date.now() + 31 * 86_400_000 - 1000;
+    const atTheEnd = await (await ask("/api/phone", "POST", phone)).json();
+    clock += 1000;
+    assert.equal((await ask("/add", "POST", {}, JSON.stringify({ code: atTheEnd.short }))).status, 403, "its sign-in is over");
+    clock = back;
     const next = await (await ask("/api/phone", "POST", phone)).json();
     const other = { cookie: (await ask("/add", "POST", {}, JSON.stringify({ code: next.short }))).headers.get("set-cookie").split(";")[0] };
     assert.equal((await ask("/health", "GET", other)).status, 200, "a next device, by the phone's code");
     assert.equal((await ask("/api/phone", "POST")).status, 401, "a device that is not signed in");
-    const before = (await one.handleHttp(new Request("http://x/api/phone"), new URL("http://x/api/phone"), { human }).json()).signed_in;
-    assert.deepEqual(await (await ask("/api/phone", "GET", phone)).json(), { ok: true, on: true, signed_in: before - 1 }, "it counts the others");
+    const before = (await (await one.handleHttp(new Request("http://x/api/phone"), new URL("http://x/api/phone"), { human })).json()).signed_in;
+    assert.equal((await (await ask("/api/phone", "GET", phone)).json()).signed_in, before - 1, "it counts the others");
     await ask("/api/phone", "DELETE", phone);
     assert.deepEqual([(await ask("/health", "GET", phone)).status, (await ask("/health", "GET", other)).status], [200, 401], "it signs out the others and not itself");
   }

@@ -134,7 +134,8 @@ try {
   await phone.go("about:blank");
   await phone.go(link);
   await check("the owner's phone is signed in and shows Void", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, [await js(phone, "location.href"), await plain(phone)]);
-  await check("the computer says so", (await until(() => words(computer), (t) => /is signed in/.test(t ?? ""))) === "It is in. One device is signed in. Sign it out One more", await words(computer));
+  await until(() => words(computer), (t) => /It is in/.test(t ?? ""));
+  await check("the computer says so, and what it is", /^It is in\. Linux, Chrome in since .+ Take out One more$/.test(await words(computer)), await words(computer));
   await shot(computer, "signed-in");
   const { result: { cookies } } = await phone.send("Network.getCookies", { urls: [AWAY] }), kept = cookies[0] ?? {};
   await check("it holds one cookie, for this address alone and out of reach of scripts", cookies.length === 1 && kept.name === "__Host-void_phone" && kept.secure && kept.httpOnly && kept.domain === NAME && (await js(phone, "document.cookie")) === "", cookies.map(({ value, ...c }) => c));
@@ -169,9 +170,9 @@ try {
   await check("nor does the page ask for what is not open to it", (await refused()).length === 0, await refused());
 
   // ---- The computer signs it out ----
-  await press(computer, "#phone p button");
-  await check("signed out from the computer, the phone shows nothing of Void any more", /This device is not signed in/.test(await until(() => plain(phone), (t) => /not signed in/.test(t ?? ""))), await plain(phone));
-  await check("and the computer says nothing of it any more", (await until(() => words(computer), (t) => !/is signed in/.test(t ?? ""))) === "It is in. One more", await words(computer));
+  await press(computer, "#phone li button");
+  await check("taken out at the computer, the phone shows nothing of Void any more", /This device is not signed in/.test(await until(() => plain(phone), (t) => /not signed in/.test(t ?? ""))), await plain(phone));
+  await check("and the computer says nothing of it any more", (await until(() => words(computer), (t) => !/in since/.test(t ?? ""))) === "It is in. One more", await words(computer));
   await phone.go("about:blank");
   await phone.go(link);
   await check("the old code is over", /This code is over/.test(await until(() => plain(phone), (t) => /over/.test(t ?? ""))), await plain(phone));
@@ -194,6 +195,29 @@ try {
   await phone.type(short[1].toLowerCase());
   await phone.key("Enter", "Enter", "\r");
   await check("the right one opens Void there, too", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, await plain(phone));
+
+  // ---- The owner is on the way: the phone lets in the next device, and takes it out ----
+  await add(phone, "device");
+  const away2 = await until(() => js(phone, `[...document.querySelectorAll("#phone b")].map((b) => b.textContent)`), (b) => b?.length === 2);
+  await check("the owner's phone shows a code itself, and that it is in", away2?.[0] === AWAY && /^\w{4}-\w{4}$/.test(away2[1]) && (await js(phone, `Boolean(document.querySelector("#phone svg"))`)) && /Linux, Chrome this one$/.test(await words(phone)), await words(phone));
+  await shot(phone, "phone-lets-in");
+  const laptop = await openChrome({ width: 820, height: 900, args });
+  device = LOGIN;
+  try {
+    await laptop.go(`${AWAY}/matrix`);
+    await until(() => js(laptop, `document.querySelector("form")?.hidden === false`));
+    await press(laptop, "input");
+    await laptop.type(away2[1].toLowerCase());
+    await laptop.key("Enter", "Enter", "\r");
+    await check("the next device is in, as the owner", (await ready(laptop)) && (await js(laptop, `window.VoidViewer().role`)) === "owner", await plain(laptop));
+    await check("the phone says so, and lists both", /^It is in\. Linux, Chrome in since .+ Take out Linux, Chrome this one One more$/.test((await until(() => words(phone), (t) => /It is in/.test(t ?? ""))) ?? ""), await words(phone));
+    await check("so does the computer", (await until(() => js(computer, `document.querySelectorAll("#phone li").length`), (n) => n === 2)) === 2, await words(computer));
+    await shot(phone, "phone-list");
+    await press(phone, "#phone li button");
+    await check("taken out on the phone, it shows nothing of Void any more", /This device is not signed in/.test(await until(() => plain(laptop), (t) => /not signed in/.test(t ?? ""))), await plain(laptop));
+    await check("and the phone is still in", (await until(() => js(phone, `document.querySelectorAll("#phone li").length`), (n) => n < 2)) === 1 && (await js(phone, `await fetch("/auth/session").then((r) => r.status)`)) === 204, await words(phone));
+  } finally { await laptop.close(); }
+  await phone.run(`document.querySelector("#add-panel").hidePopover()`);
 
   // ---- Bob is invited as an admin, with a link the owner makes on the page, and comes in as himself ----
   await press(computer, "#add-back");

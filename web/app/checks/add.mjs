@@ -26,7 +26,7 @@ for (const phone of [false, true]) {
     if (url.pathname === "/api/add") return Response.json(body ? asking.press(body) : asking.stand());
     if (url.pathname === "/api/computers") { if (body) did.push(body); return Response.json(body ? { ok: true } : { ok: true, computers: [{ name: "This computer", here: true, state: "connected", works: 0, waits: 0 }, { id: "a", name: "attic", state: "connected", works: 0, waits: 0 }], asks: [] }); }
     if (url.pathname === "/api/doors/") return Response.json({ ok: true, world, shares: [] });
-    if (url.pathname === "/api/phone") return Response.json({ ok: true, ...(req.method === "POST" ? { ...code(""), for_ms: 120_000 } : { ...devices, signed_in: inside }) });
+    if (url.pathname === "/api/phone") return Response.json({ ok: true, ...(req.method === "POST" ? { ...code(""), for_ms: 120_000 } : { ...devices, signed_in: inside, devices: ["iPhone, Safari", "Mac, Safari", "Windows, Edge"].slice(0, inside).map((name, i) => ({ id: `d${i}`, name, since: Date.now() - i * 3_600_000 })) }) });
     if (url.pathname === "/api/people") { if (body) did.push(body); return Response.json({ ok: true, on: true, roles: ROLES, people: [], ...(body && code("person=")) }); }
     return null;
   };
@@ -63,12 +63,17 @@ for (const phone of [false, true]) {
 
     // ---- A device ----
     await press("My phone or computer");
-    await check("a device: a picture, an address and a code", /^My phone or computer Scan this with your phone\. Or open https:\/\/void\.example\.test:7443 there and type WT56-C3WW\. /.test((await soon(words, (w) => /WT56/.test(w ?? ""))) ?? "") && await js(`Boolean(${ADD}.querySelector("#phone svg.add-code"))`), await words());
+    await check("a device: a picture, an address and a code", /^My phone or computer Scan this with the new device\. Or open https:\/\/void\.example\.test:7443 there and type WT56-C3WW\. /.test((await soon(words, (w) => /WT56/.test(w ?? ""))) ?? "") && await js(`Boolean(${ADD}.querySelector("#phone svg.add-code"))`), await words());
     await fits("the code");
     await shot("device");
     inside = 1;
     page.push({ type: "phone" });
-    await check("the moment it is in, the place says so and the code is gone", /It is in\. One device is signed in\. Sign it out One more$/.test((await soon(words, (w) => /It is in/.test(w ?? ""))) ?? "") && !(await js(`Boolean(${ADD}.querySelector("#phone svg"))`)), await words());
+    await check("the moment it is in, the place says so and the code is gone", /It is in\. iPhone, Safari in since .+ Take out One more$/.test((await soon(words, (w) => /It is in/.test(w ?? ""))) ?? "") && !(await js(`Boolean(${ADD}.querySelector("#phone svg"))`)), await words());
+    inside = 3;
+    page.push({ type: "phone" });
+    await check("with several, each can be taken out, and all of them", (await soon(() => js(`${ADD}.querySelectorAll("#phone li button").length`), (n) => n === 3)) === 3 && /Sign them all out/.test(await words()), await words());
+    await fits("the list of devices");
+    await shot("devices");
     await press("Back");
     await check("back to the ways", /^Add My phone/.test((await soon(words, (w) => /^Add /.test(w ?? ""))) ?? ""), await words());
 

@@ -19,6 +19,7 @@
 /* A camera needs dark on light with a border, by day and by night. */
 #add-panel .add-code { display:block; width:100%; max-width:264px; margin:8px auto 0; border-radius:14px; background:#fff; }
 #phone p { text-align:center; } #phone p + p { color:var(--space-muted); } #phone b { color:var(--space-ink); }
+#phone ul { display:grid; gap:8px; margin-bottom:12px; text-align:left; } #phone li button { font-size:13px; } #phone li span { min-width:0; overflow-wrap:anywhere; } #phone small { display:block; color:var(--space-muted); font-size:13px; }
 #phone p button { border:0; padding:0; background:none; color:var(--space-accent); font:inherit; text-decoration:underline; cursor:pointer; }
 #add-panel form { display:grid; gap:14px; margin-top:8px; }
 #add-panel form label { display:grid; gap:5px; font-weight:600; }

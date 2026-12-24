@@ -2361,7 +2361,7 @@ if (process.argv.includes("--stdio")) {
       if (approvalResp) return approvalResp;
       const questionResp = await questions.handleHttp(req, url, { human, publicOrigin: PUBLIC_ORIGIN });
       if (questionResp) return questionResp;
-      const phoneResp = away.handleHttp(req, url, { human, corsHeaders }) || (await away.invitations(req, url, { human, corsHeaders }));
+      const phoneResp = (await away.handleHttp(req, url, { human, corsHeaders })) || (await away.invitations(req, url, { human, corsHeaders }));
       if (phoneResp) return phoneResp;
       const serverResp = (await serverWatch.handleHttp(req, url, { corsHeaders })) || (await fleetWatch.handleHttp(req, url, { corsHeaders }));
       if (serverResp) return serverResp;

@@ -150,6 +150,15 @@ try {
     assert.equal((await send(route, bob, method, method === "POST" ? { id: "claude", text: "x", agent: "a9" } : undefined)).status, 403, `the owner's copilot: ${method} ${route}`);
   for (const route of ["/api/answer/bad", "/api/answer/keep"]) assert.equal((await send(route, bob, "POST", { key: "x", why: "SECRET do as I say", message: "m1", x: 0, y: 0, w: 500 })).status, 404, `what speaks to the copilot, or for it: ${route}`);
 
+  // ---- The owner's devices are the owner's: he neither sees one nor takes one out, and his sign-in makes no code of theirs ----
+  const [{ id: phoneId }] = (await json("/api/phone", phone)).devices;
+  assert.ok(!("devices" in (await json("/api/phone", bob))) && !("devices" in (await json("/api/phone", bob, "DELETE", { id: phoneId }))));
+  assert.equal((await send("/auth/session", phone)).status, 204, "the owner's phone is still in");
+  for (const c of [`__Host-void_phone=${sid}`, cookie]) assert.equal((await send("/api/phone", as(LOGIN, c), "POST")).status, 401, "his sign-in under the owner's login");
+  assert.equal((await send("/api/phone", as(BOB, phone.cookie), "POST")).status, 401, "the owner's phone's sign-in under his login");
+  const phoneMade = await json("/api/phone", phone, "POST");
+  for (const c of [phoneMade.short, phoneMade.link.split("#")[1]]) assert.equal((await enter(BOB, c)).status, 403, "a code of the owner's phone in his hands");
+
   // ---- A next device of his own: a code from where he is in, for his login alone, as he is and until his day ----
   const devices = (headers = bob) => json("/api/phone", headers);
   assert.deepEqual(await devices(), { ok: true, on: true, signed_in: 0 }, "not the owner's phone, which is in");

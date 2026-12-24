@@ -47,7 +47,7 @@
   if (own.matches || navigator.standalone) keep(HAS, "yes"); // so the browser this app belongs to does not offer it again
   const wanted = () => small.matches && location.protocol === "https:" && top === window && !read(HAS);
   const first = !read(SAID);
-  const HOW = samsung ? "To have Void as an app, open it in Chrome, sign in with a new code from the computer, and install it there. From this browser many phones refuse it as unsafe."
+  const HOW = samsung ? "To have Void as an app, open it in Chrome, sign in with a new code, and install it there. From this browser many phones refuse it as unsafe."
     : apple ? "To have Void as an app, press Share, then Add to Home Screen."
     : "To have Void as an app, open the browser's menu and press Add to Home screen.";
   const make = (tag, more) => Object.assign(document.createElement(tag), more);

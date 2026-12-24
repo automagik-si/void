@@ -143,6 +143,7 @@ try {
     const r = await mcp(from("attic", pass), ...read, { route, method }), text = await r.text();
     assert.ok([401, 403, 404].includes(r.status) || (method === "GET" && text.includes("not signed in")), `${method} ${route}: ${r.status}`);
   }
+  for (const method of ["GET", "POST", "DELETE"]) assert.equal((await fetch(`${here}/api/phone`, { method, headers: from("attic", { ...pass, origin: AWAY, "sec-fetch-site": "same-origin" }) })).status, 401, `a lead that looks like the owner's page gets no code for a device: ${method}`);
   assert.equal((await mcp(from("attic", pass), "", {}, { method: "GET" })).status, 405, "no stream of everybody's words");
   await shut("a browser asks beforehand", await mcp(from("attic", { origin: AWAY }), "", {}, { method: "OPTIONS" }));
   // Its way is not this computer's: a file it names is not read here.

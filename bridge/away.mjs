@@ -8,8 +8,11 @@
  * A third one is for the owner's devices that Tailscale names no person for, because they carry a tag:
  *   VOID_AWAY_DEVICES  their Tailscale addresses, IPv4 and IPv6, with commas between them
  *
- * People the owner invited (people.mjs) come in with their own login, as themselves, and with a session of their own kind. On a
- * device they are in on they make the code for their next one, as the owner does on the computer.
+ * People the owner invited (people.mjs) come in with their own login, as themselves, and with a session of their own kind.
+ *
+ * The code for a next device is made on the computer or on any device that is in, and lets in only a device of the same person:
+ * the owner's for the owner's login, an invited person's for theirs. It dies with the sign-in it was made in. The owner sees each
+ * of their devices that is in, and takes out one or all, on any of them.
  *
  * Being in the network is not being allowed: Void has terminals, so whoever gets in owns this computer. Every request
  * that was passed on, whatever it asks for, needs all of this:
@@ -18,7 +21,7 @@
  *   2. It is for that address, over https, and not from the open internet (Funnel).
  *   3. No other website sends it. The other computers of the network count as the same site to a browser, so cookies go
  *      along with what their pages ask for: Origin and Sec-Fetch-Site decide.
- *   4. The device signed in, with a code from the computer or an invitation's link. Each works once, and only for its own login.
+ *   4. The device signed in, with a code or an invitation's link. Each works once, and only for its own login.
  * A visit from another space (doors.mjs) is the one other way past 4: only with an invited person's login, by a share and a
  * pass of the world, which works once. Whoever comes so is a visitor, with no more than a visitor has, whatever they are else.
  * Somebody can be invited only to visit: by the share itself, with no link, code or sign-in. Nothing below the visits hears them.
@@ -32,12 +35,12 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { endOtherPhones, endPhoneSession, phoneSession, phonesSignedIn, startPhoneSession } from "./auth.mjs";
+import { endOtherPhones, endPhone, endPhoneSession, phoneId, phoneList, phoneSession, startPhoneSession } from "./auth.mjs";
 import { qr } from "./qr.mjs";
 import { isOwner, manages, ROLES } from "./roles.mjs";
 
-/** Whether the owner's own signed-in phone makes the code for their next device, as an admin's does, or only the computer. The one place to choose. */
-const OWNER_ADDS_AWAY = false;
+/** Whether the owner's own signed-in phone makes the code for their next device, as an admin's does, or only the computer. The owner chose it; this is the one place to change it. */
+const OWNER_ADDS_AWAY = true;
 /** The one page for every code: a device of the owner's, of an invited person's, and an invitation. The code says which it is. */
 const ADD = "/add";
 /** Where codes were used before. Links that were sent still open the page. */
@@ -106,6 +109,14 @@ const json = (body, status, more) => Response.json(body, { status, headers: { ..
 const cookieOf = (sid, age, name = COOKIE) => ({ "Set-Cookie": `${name}=${sid}; Max-Age=${age}; Path=/; HttpOnly; Secure; SameSite=Lax` });
 const same = (a, b) => { const [x, y] = [a, b].map((t) => Buffer.from(t)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
+/** What a device is, in words of ours, by what its browser says of itself. */
+function deviceOf(req) {
+  const ua = req.headers.get("user-agent") ?? "", first = (pairs) => pairs.find(([is]) => is.test(ua))?.[1];
+  const kind = first([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android.*Mobile/, "Android phone"], [/Android/, "Android tablet"], [/Windows/, "Windows"], [/Macintosh/, "Mac"], [/CrOS/, "Chromebook"], [/Linux/, "Linux"]]);
+  const browser = first([[/Edg/, "Edge"], [/SamsungBrowser/, "Samsung Internet"], [/Firefox|FxiOS/, "Firefox"], [/Chrome|CriOS/, "Chrome"], [/Safari/, "Safari"]]);
+  return [kind, browser].filter(Boolean).join(", ");
+}
+
 function read(text) {
   try { const u = new URL(text); return u.protocol === "https:" && u.origin === text.replace(/\/$/, "") && !LOOPBACK.includes(u.hostname) ? u : null; } catch { return null; }
 }
@@ -148,7 +159,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
   /** Uses up the code of this login: who made it, or null. */
   function useCode(login, code) {
     const p = codes.get(login);
-    if (!p || typeof code !== "string" || p.until <= now() || p.of.disconnect?.signal.aborted) return null;
+    if (!p || typeof code !== "string" || p.until <= now() || p.of.disconnect?.signal.aborted || p.of.expiresAt <= now()) return null;
     if (!same(code, p.code) && !same(tidy(code), p.short)) {
       if (++p.tries >= TRIES) codes.delete(login);
       return null;
@@ -203,11 +214,22 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     return json({ ok: true }, 200, cookieOf(entered.sid, Math.floor((entered.until - now()) / 1000), BADGE));
   }
 
-  /** /api/phone, for the owner where they are in: as an invited person has it, over all of the owner's devices. */
-  function ownersDevices(req, person, sid) {
-    if (req.method === "POST") return json(makeCode("", person), 200);
-    if (req.method === "DELETE") { codes.delete(""); endOtherPhones(sid); onEvent({ type: "phone" }); }
-    return json({ ok: true, on: true, signed_in: phonesSignedIn() - 1 }, 200);
+  /**
+   * /api/phone, for the owner: a new code, which devices are in, and taking out one, { id }, or all. `sid`: the device that asks,
+   * which never takes itself out here; none at the computer.
+   */
+  async function ownersDevices(req, person, sid = null, more = {}) {
+    const me = sid && phoneId(sid);
+    if (!["GET", "POST", "DELETE"].includes(req.method)) return json({ ok: false, error: "method" }, 405, more);
+    if (req.method === "POST") return json(makeCode("", person), 200, more);
+    if (req.method === "DELETE") {
+      const { id } = await req.json().catch(() => null) || {};
+      if (id === undefined) { codes.delete(""); if (sid) endOtherPhones(sid); else endPhoneSession(); }
+      else if (id === me || !endPhone(id)) return json({ ok: false, error: "not_there", message: "This device is not in any more." }, 404, more);
+      onEvent({ type: "phone" });
+    }
+    const devices = phoneList().map((d) => (d.id === me ? { ...d, here: true } : d));
+    return json({ ok: true, on: true, signed_in: devices.filter((d) => !d.here).length, devices }, 200, more);
   }
   /** /api/phone, for an invited person where they are in: a code for a next device of their own, and signing out all but this one. */
   function ownDevices(req, person, sid) {
@@ -229,7 +251,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
     if (!owner) return json({ ok: false, error: people?.invites(code) ? "for_them" : "code_over" }, 403); // the owner tries the link they are about to send
     const before = sidOf(req);
     if (before) endPhoneSession(before); // the same device again
-    const sid = startPhoneSession(owner);
+    const sid = startPhoneSession(owner, deviceOf(req));
     onEvent({ type: "phone" });
     return json({ ok: true }, 200, cookieOf(sid, MONTH));
   }
@@ -277,7 +299,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       if (path === "/api/phone" && !adds && req.method === "GET") return json({ ok: true, on: false, on_the_computer: true }, 200); // codes are made there
       if (path !== "/auth/session" && !adds && CLOSED.test(path)) return json({ ok: false, error: "only_on_the_computer" }, 404);
       if (invited) noteDown(person, req, url);
-      if (adds) return closeUp(invited ? ownDevices(req, person, sid) : ownersDevices(req, person, sid), path);
+      if (adds) return closeUp(invited ? ownDevices(req, person, sid) : await ownersDevices(req, person, sid), path);
       asking.set(req, person);
       const res = await next(req, srv);
       return res && closeUp(res, path); // nothing to answer once it is a WebSocket
@@ -318,14 +340,12 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
         return json({ ok: false, error: "not_kept", message: "Void could not write it down. Try again." }, 500, corsHeaders);
       }
     },
-    /** /api/phone, for the owner's page on the computer: how it stands, a new code, and signing all devices out. */
+    /** /api/phone, for the owner's page on the computer. */
     handleHttp(req, url, { human = null, corsHeaders = {} } = {}) {
       if (url.pathname !== "/api/phone") return null;
       if (!isOwner(human)) return json({ ok: false, error: "owner_only" }, 403, corsHeaders);
       if (!on) return json({ ok: true, on: false }, 200, corsHeaders);
-      if (req.method === "POST") return json(makeCode("", human), 200, corsHeaders);
-      if (req.method === "DELETE") { codes.delete(""); endPhoneSession(); onEvent({ type: "phone" }); }
-      return json({ ok: true, on: true, signed_in: phonesSignedIn() }, 200, corsHeaders);
+      return ownersDevices(req, human, null, corsHeaders);
     },
   };
 }

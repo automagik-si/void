@@ -439,18 +439,27 @@ export function endHumanSession(cookieHeader) {
   return removed;
 }
 
-/* The owner's phone and other devices, each signed in by a code of its own from this computer (away.mjs). The dot keeps its key out of
+/* The owner's phone and other devices, each signed in by a code of its own, from this computer or from one of them (away.mjs). The dot keeps its key out of
    reach of `void_session`: what a device holds opens nothing on this computer, and the other way round. */
 const PHONE = "phone.";
 
 const phones = () => [...humanSessions].filter(([key, person]) => key.startsWith(PHONE) && person.role === "owner" && person.expiresAt > Date.now());
 
 export const phoneSession = (sid) => phones().find(([key]) => key === PHONE + sid)?.[1] || null;
-export const phonesSignedIn = () => phones().length;
+/** What a page may know a device by: it opens nothing. */
+export const phoneId = (sid) => crypto.createHash("sha256").update(PHONE + sid).digest("hex").slice(0, 16);
+/** Each of them, the newest first: what it is, and since when it is in. */
+export const phoneList = () => phones().map(([key, person]) => ({ id: phoneId(key.slice(PHONE.length)), name: person.device || "A device", since: Date.parse(person.joinedAt) })).sort((a, b) => b.since - a.since);
+/** The one with this id is out, and what is open on it closes. False when it is not there. */
+export function endPhone(id) {
+  const key = typeof id === "string" && phones().map(([key]) => key).find((key) => phoneId(key.slice(PHONE.length)) === id);
+  if (key) endPhoneSession(key.slice(PHONE.length));
+  return Boolean(key);
+}
 
-export function startPhoneSession(owner) {
+export function startPhoneSession(owner, device = "") {
   const sid = b64url(crypto.randomBytes(24));
-  humanSessions.set(PHONE + sid, { ...owner, joinedAt: new Date().toISOString(), expiresAt: Date.now() + HUMAN_SESSION_TTL_MS, disconnect: new AbortController() });
+  humanSessions.set(PHONE + sid, { ...owner, device, joinedAt: new Date().toISOString(), expiresAt: Date.now() + HUMAN_SESSION_TTL_MS, disconnect: new AbortController() });
   saveHumanSessions();
   return sid;
 }
