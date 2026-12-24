@@ -17,7 +17,7 @@ umask 077
 me=workspace home=/home/workspace
 if [ "$(id -u)" = 0 ] && [ "${1:-}" != setup ]; then exec runuser -u "$me" -- env -C "$home" HOME="$home" USER="$me" LOGNAME="$me" "$0" "$@"; fi
 repo=$home/void data=$home/void-data conf=$home/.config/void/services.env copies=$home/void-copies
-key=$data/copies.key said=$data/said here=$(dirname "$(realpath "$0")")
+key=$data/copies.key said=$data/state/machine here=$(dirname "$(realpath "$0")")
 port=17777 kernel_port=17788
 XDG_RUNTIME_DIR=/run/user/$(id -u "$me")
 export XDG_RUNTIME_DIR PATH=$home/.bun/bin:$home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -27,7 +27,7 @@ role() { [ -e "$data/world" ] && echo world || echo space; }
 units() { if [ "$(role)" = world ]; then echo void-world-kernel void-world; else echo arca-void-kernel arca-void-mcp; fi; }
 ctl() { systemctl --user "$@"; }
 setting() { sed -n "s/^$1=//p" "$conf" 2>/dev/null | tail -n 1; }
-# What the machine wants to tell its owner stays until it is no longer so.
+# What the machine wants to tell its owner stays until it is no longer so. Void reads it there and gives it to the copilot (bridge/attention.mjs).
 say() { mkdir -p "$said"; printf '%s\n' "$2" >"$said/$1"; }
 unsay() { rm -f "$said/$1"; }
 answers() { curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$port/health" 2>/dev/null; }
@@ -231,7 +231,7 @@ backup() {
 send() {
     local to
     to=$(cat "$home/.config/void/copy-to" 2>/dev/null || true)
-    if [ -z "$to" ]; then say copy "The daily copy lies only in this machine. Name another device of yours that keeps it: echo DEVICE >~/.config/void/copy-to"; return 0; fi
+    if [ -z "$to" ]; then say copy "The daily copy lies only in this machine. If the machine is lost, so is the space. Another device of the owner in Tailscale can keep the copies: its name goes into ~/.config/void/copy-to"; return 0; fi
     if sudo tailscale file cp "$1" "$to:"; then unsay copy; date -u +%FT%TZ >"$copies/sent"; echo "Sent to $to"
     else say copy "The last copy did not reach $to. It was sent last: $(cat "$copies/sent" 2>/dev/null || echo never)."; fi
 }
@@ -279,6 +279,8 @@ case ${1:-} in
 setup | world | invite | build | update | backup | status | settle | ready) "$@" ;;
 restore) restore "${2:-}" ;;
 key) grep AGE-SECRET-KEY "$key" ;;
-daily) backup && update ;;
+daily) # each as a program of its own: behind `&&` or `if`, bash would not stop at an error inside them
+    "$0" backup || { say copy "The copy of $(date -u +%F) could not be made, so no new version was brought either. See: journalctl -u void-machine-daily"; exit 1; }
+    "$0" update ;;
 *) sed -n '2,14p' "$0"; exit 2 ;;
 esac

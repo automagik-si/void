@@ -103,7 +103,7 @@ import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
 import { askedFor } from "./asked.mjs";
-import { createAttention } from "./attention.mjs";
+import { createAttention, machineSays } from "./attention.mjs";
 import { createHcLive, pressIn, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
 import { createComputers } from "./computers.mjs";
@@ -338,6 +338,7 @@ const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : crea
 const attention = hcLive && createAttention({
   file: path.join(STATE_DIR, "attention.json"), live: hcLive, mine: () => copilotManager.getState()?.hc_id ?? null,
   leads: () => overseers.leads(), cards: () => things.list("task"), mayWake: overseers.mayWake,
+  machine: () => machineSays(path.join(STATE_DIR, "machine")),
   tell: (text) => copilotManager.tell("agents", text),
 });
 /** What the stream knows, as `readHcNow` gives it. A computer answers while a terminal of it is there. */

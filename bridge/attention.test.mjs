@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createAttention, quote } from "./attention.mjs";
+import { createAttention, machineSays, quote } from "./attention.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-attention-")), MIN = 60_000;
 const status = (state, more = {}) => ({ state, kind: null, msg: null, ...more });
@@ -11,9 +11,9 @@ const status = (state, more = {}) => ({ state, kind: null, msg: null, ...more })
 function world(name, { fresh = false } = {}) {
   const file = path.join(dir, `${name}.json`);
   if (!fresh && !fs.existsSync(file)) fs.writeFileSync(file, "{}"); // not its very first day
-  const w = { time: 1_800_000_000_000, hc: new Map(), up: true, told: [], took: true, wakes: () => true, leads: [{ id: "akasha", name: "Akasha lead", project: "Akasha", terminal: "t7" }], tasks: [] };
+  const w = { time: 1_800_000_000_000, hc: new Map(), up: true, told: [], machine: [], took: true, wakes: () => true, leads: [{ id: "akasha", name: "Akasha lead", project: "Akasha", terminal: "t7" }], tasks: [] };
   const live = { get: (a) => (w.up ? w.hc.get(a) ?? null : null), all: () => (w.up ? [...w.hc.values()] : null) };
-  const make = () => createAttention({ file, live, mine: () => "t1", leads: () => w.leads, cards: () => w.tasks, mayWake: (id) => w.wakes(id), tell: (text) => { if (w.took) w.told.push(text); return w.took; }, now: () => w.time, together: 1e6 });
+  const make = () => createAttention({ file, live, mine: () => "t1", leads: () => w.leads, cards: () => w.tasks, machine: () => w.machine, mayWake: (id) => w.wakes(id), tell: (text) => { if (w.took) w.told.push(text); return w.took; }, now: () => w.time, together: 1e6 });
   w.a = make();
   w.say = (address, s, more = {}) => { const before = w.hc.get(address) ?? null, t = { address, name: null, labels: {}, records: null, parent: null, notify: true, turn: 1, ...before, status: s, status_ms: w.time, ...more }; w.hc.set(address, t); w.a.change(t, before); };
   w.gone = (address, how) => { const before = w.hc.get(address); w.hc.delete(address); w.a.change(null, before, how); };
@@ -131,6 +131,25 @@ try {
     assert.match(w.pass(1)[0], /its terminal ended/);
     w.restart(); assert.deepEqual(w.pass(1), []);
     w.up = false; assert.deepEqual([w.pass(1), w.a.picture().known, w.a.picture().agents[0].state], [[], false, "not known"]);
+  }
+  // What the machine under this Void says reaches the owner by the copilot: also on the very first day, once, and again when it was over in between
+  {
+    const w = world("machine", { fresh: true }), copy = { name: "copy", text: "The last copy did not reach “laptop”." };
+    w.machine = [copy];
+    const [note, ...more] = w.pass(1);
+    assert.equal(more.length, 0);
+    assert.match(note, /^The machine this Void runs on \(void-machine status\) says “The last copy did not reach 'laptop'\.”\.\nThe owner may never open that machine's terminal: tell them /);
+    assert.deepEqual(w.a.picture().machine, [copy.text]);
+    w.restart(); assert.deepEqual(w.pass(24 * 60 * MIN), [], "once");
+    w.say("t1", status("working")); w.machine = [copy, { name: "update", text: "A new version waits." }];
+    assert.deepEqual(w.pass(MIN), [], "not in its turn");
+    w.say("t1", status("idle")); const [second] = w.pass(1);
+    assert.ok(second.includes("A new version waits.") && !second.includes("laptop"));
+    w.machine = []; assert.deepEqual([w.pass(1), w.a.picture().machine], [[], undefined]);
+    w.machine = [copy]; assert.equal(w.pass(1).length, 1, "it was well in between");
+    const said = path.join(dir, "said"); assert.deepEqual(machineSays(said), [], "a computer that is no such machine");
+    fs.mkdirSync(said); fs.writeFileSync(path.join(said, "copy"), `${copy.text}\n`); fs.writeFileSync(path.join(said, "update"), "");
+    assert.deepEqual(machineSays(said), [copy]);
   }
   console.log("attention.test.mjs: all passed");
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
