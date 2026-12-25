@@ -14,8 +14,9 @@ export type Log = { entries: Entry[]; waiting: { at: string; words: string; by?:
 export const empty: Log = { entries: [], waiting: [] };
 
 // Read when somebody looks, and again when Void says they changed.
-type Feed = { agents: Agent[]; note: string };
-let feed: Feed = { agents: [], note: "" };
+/** `known`: Void has said who there is. */
+type Feed = { agents: Agent[]; note: string; known: boolean };
+let feed: Feed = { agents: [], note: "", known: false };
 const watchers = new Set<() => void>();
 let reading = false, again = false;
 export async function readAgents() {
@@ -24,7 +25,7 @@ export async function readAgents() {
   try {
     const r = await fetch("/api/crew", { cache: "no-store" });
     const d = await r.json();
-    feed = d.ok ? { agents: d.agents, note: "" } : { agents: [], note: r.status === 403 ? "Only the owner of this Void sees its agents." : "Void cannot read the agents right now." };
+    feed = d.ok ? { agents: d.agents, note: "", known: true } : { agents: [], known: false, note: r.status === 403 ? "Only the owner of this Void sees its agents." : "Void cannot read the agents right now." };
   } catch { feed = { ...feed, note: "Void does not answer. It tries again with the next news." }; }
   reading = false;
   watchers.forEach((f) => f());

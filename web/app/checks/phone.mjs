@@ -3,6 +3,7 @@
  * the keyboard); SIZE=320x560 is another one.
  * `bun web/app/checks/phone.mjs`, after `bun run build` here. SHOTS=<folder> keeps pictures. An emulated phone is no phone.
  */
+import path from "node:path";
 import { CHROME } from "./chrome.mjs";
 import { openDay } from "./day.mjs";
 
@@ -12,7 +13,8 @@ let failed = 0, kept = 0;
 /** The painter of the ships takes its 3D from the network, which a check does not have: this one paints a disc in the ship's colour. */
 const PAINTER = `export const POSE = { half: 2.2, up: .25 }; export const portrait = () => ""; export function dressPictures() {}
 export function poses(color, turns, side) { const c = document.createElement("canvas"); c.width = side * turns.length; c.height = side * 2; const p = c.getContext("2d"); p.fillStyle = color; for (let i = 0; i < turns.length * 2; i++) { p.beginPath(); p.arc((i % turns.length + .5) * side, ((i / turns.length | 0) + .5) * side, side * .38, 0, 7); p.fill(); } return c; }`;
-const { chrome, open, until, sent, say, agent, lead, room, crewTold, things, shell, close } = await openDay({ width: W, height: H, terminal: true, answer: (url) => (url.pathname === "/matrix/portrait.js" ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : null) });
+const acts = []; // what was pressed on cards
+const { chrome, open, until, sent, say, agent, lead, room, crewTold, canvas, things, shell, dir, close } = await openDay({ width: W, height: H, terminal: true, answer: (url, req) => { if (url.pathname === "/api/things/act") void req.clone().json().then((d) => acts.push(d)); return url.pathname === "/matrix/portrait.js" ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : null; } });
 const { run, send } = chrome;
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${String(++kept).padStart(2, "0")}-${name}.png`) : null);
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-${failed}`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`); };
@@ -279,7 +281,7 @@ try {
   await soon(rows, (t) => /Its own screen/.test(t?.text));
   await swipe([180, 250], [180, 400], true);
   await check("in the terminal of a program the program hears the finger, and no keyboard comes", /\x1b\[<64;/.test(await soon(() => shell.typed)) && !(await rows()).keys, [shell.typed, await rows()]);
-  await press(".cs-term-back"); await press(".cs-fold");
+  await press(".cs-term-back"); await press("#cs-whisper"); await press(".cs-fold");
 
   // ---- The answer to a finished card ----
   for (let i = 0; i < 6 && !(await top(PHOTOS)); i++) { await press(".pf-front"); await Bun.sleep(700); await still(); }
@@ -321,9 +323,104 @@ try {
   await things.tool("thing_put", { id: "report", data: { fits_phone: false } }, "copilot");
   await check("a card that does not say so keeps its size, for two fingers", (await soon(report, (w) => w === 1000)) === 1000, await report());
 
+  // ---- The tab of a card: there one follows the work, and says what comes next ----
+  await Bun.sleep(700); await still();
+  const put = (id, data) => things.tool("thing_put", { id, kind: "task", data }, "copilot"), go = async (id) => { await run(`(VoidUnit.home(), dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { card: ${JSON.stringify(id)} } })))`); await soon(() => box(".ow-card")); await Bun.sleep(150); await still(); };
+  const page = () => js(`(() => { const host = document.querySelector("#cs-sky-chat"), top = host.getBoundingClientRect(), face = document.querySelector(".ow-card"), r = face?.getBoundingClientRect(), sel = getSelection(); return { text: host.innerText.replace(/\\s+/g, " ").trim(), card: face?.innerText.replace(/\\s+/g, " ").trim() ?? "", at: Math.round(host.scrollTop), left: Math.round(host.scrollHeight - host.scrollTop - host.clientHeight), begins: r && Math.round(r.top - top.top), wide: host.scrollWidth <= host.clientWidth, h: host.clientHeight }; })()`);
+  const inOrder = (text, ...all) => all.every((t, i) => text.includes(t) && (!i || text.indexOf(all[i - 1]) < text.indexOf(t)));
+  await press(`${TABLE} .vt-card h2`);
+  now = await page();
+  await check("the tab of a card begins with the card: what it is, how it stands, its question, what will come", (await chat()).to === "card" && now.at === 0 && now.wide && inOrder(now.card, "Waiting for you", "A table for Sunday", "Eight people", "At the window, or outside by the water?", "1 of 2 ready", "What you will get", "The table is booked"), now);
+  await check("with the field below, and all of it large enough for a finger", (await chat()).field && !(await js(TOO_SMALL.replace(".va :is", ":is(.va, .ow-card) :is"))).length, await js(TOO_SMALL.replace(".va :is", ":is(.va, .ow-card) :is")));
+  await shot("card-tab");
+  await put("table", { results: [{ text: "A place that has room for eight", state: "checked" }, { text: "The table is booked", state: "shown" }], ask: { text: "Is one o'clock right?" } });
+  now = await soon(page, (p) => p?.card.includes("Is one o'clock right?"));
+  await check("it changes as the work does", inOrder(now.card, "Is one o'clock right?", "2 of 2 ready", "Ready, not checked yet") && !now.card.includes("At the window"), now);
+  await press("#cs-input"); await size(TYPING); await still();
+  await chrome.type("At one, please");
+  await check("over the keyboard the question is still in sight", await js(`(() => { const a = document.querySelector(".ow-card .vt-ask").getBoundingClientRect(), b = document.querySelector("#cs-sky-chat").getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })()`) && (await chat()).field, await page());
+  await shot("card-tab-writing");
+  await press(".cs-send-btn"); await soon(() => sent.at(-1)?.card === "table");
+  say("copilot", "One o'clock it is. ".repeat(30));
+  now = await soon(page, (p) => p?.text.endsWith("Copy") && p.left < 3);
+  await check("what they say goes to Claude about that card, and the answer comes below it, in sight", sent.at(-1).text === "At one, please" && sent.at(-1).card === "table" && inOrder(now.text, "What you will get", "At one, please", "One o'clock it is.") && now.left < 3, [sent.at(-1), now]);
+  await run("document.activeElement.blur()"); await size(H); await still();
+  await shot("card-tab-answer");
+  await press(".cs-fold"); await press(`${TABLE} .vt-card h2`);
+  await check("opened again it begins with the card", (await page()).at === 0, await page());
+  await run("VoidUnit.home()"); await still();
+  say("human", "And the wine?", { about: { id: "table" } }); say("copilot", "Red, two bottles. ".repeat(40));
+  await soon(() => js(`Boolean(document.querySelector('.un-tab [data-sign="new"]'))`));
+  await run(`document.querySelector('#copilot-strip [role="tab"][title="A table for Sunday"]').scrollIntoView({ inline: "center" })`); await still();
+  await press(`#copilot-strip [role="tab"]`, "A table for Sunday");
+  await check("or at what was said about it since", (await page()).left < 3 && (await page()).at > 0, await page());
+
+  await put("table", { ask: { text: "Red wine, or white?", from: "Marina", id: "q1" } });
+  await press(".cs-fold"); await press(`${TABLE} .vt-card h2`);
+  await soon(() => box(".ow-card .vt-answer input"));
+  await press(".ow-card .vt-answer input"); await size(TYPING); await still();
+  await chrome.type("White");
+  await check("a question of who leads the project is answered right there, with one field on the screen", (await reach(".ow-card .vt-answer input")).ok && (await reach(".ow-card .vt-answer .vt-yes")).ok && !(await box("#cs-input")), [await reach(".ow-card .vt-answer input"), await reach(".ow-card .vt-answer .vt-yes"), await box("#cs-input")]);
+  await shot("card-tab-question");
+  await run("VoidUnit.home()"); await go("table"); await run(`document.querySelector(".ow-card .vt-answer").scrollIntoView({ block: "center" })`); await press(".ow-card .vt-answer input");
+  await check("half an answer is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-answer input").value`)) === "White");
+  await press(".ow-card .vt-answer .vt-yes"); await soon(() => acts.at(-1)?.id === "table");
+  await check("the same way as on the card", JSON.stringify(acts.at(-1)) === JSON.stringify({ id: "table", name: "answer", args: { text: "White", question: "Red wine, or white?", asked: "q1" } }), acts.at(-1));
+  await run("document.activeElement.blur()"); await size(H); await still();
+
+  await go("train");
+  now = await page();
+  await check("the tab of an agent has its card, too, and what it does now only once", (await chat()).to === "agent" && now.at === 0 && inOrder(now.card, "Working", "The train to the coast", "You want to be there", "Now", "What you will get") && now.text.split("Seat 40 is looked at.").length === 2, now);
+  await shot("agent-tab");
+  await press(".un-close");
+  await run(`VoidUnit.go({ to: "agent", id: "a1", title: "Book the train" })`);
+  await check("also when one came to it by its name", (await soon(page, (p) => p?.card)).card.includes("The train to the coast"), await page());
+  await put("two", { title: "Two at once", state: "now", agent: ["a1", "a2"], project: "Travel" });
+  await soon(() => js(`Boolean(document.querySelector('.va[data-id="two"]'))`));
+  await go("two");
+  now = await page();
+  await check("a card that several work on says who, and a press leads to one of them", (await chat()).to === "card" && now.card.includes("Watch Book the train") && now.card.includes("Watch Count the bills") && (await js(`document.querySelectorAll(".ow-card .cd-ship").length`)) === 2, now);
+  await shot("several");
+  await press(".ow-card .cd-ship");
+  await check("with the card still on top", (await chat()).to === "agent" && (await page()).card.includes("Two at once"), await page());
+
+  await go("two"); await press("#cs-input"); await size(TYPING); await still(); await chrome.type("Can you");
+  canvas.tool("canvas_remove", { id: "two" });
+  now = await soon(chat, (c) => c?.to === "claude");
+  await check("a card that is taken away while they write: its tab closes, and the words go on with Claude", now.to === "claude" && now.focus && now.value === "About “Two at once”: Can you" && !now.tabs.includes("Two at once") && /^“Two at once” is not here any more\./.test(await js(`document.querySelector(".un-left")?.innerText ?? ""`)), now);
+  await shot("gone");
+  await chrome.type(" ask them?");
+  await check("they just write on", (await chat()).value === "About “Two at once”: Can you ask them?" && !(await box(".un-left")), await chat());
+  await run(`VoidUnit.draft({ to: "claude" }, "")`); await run("document.activeElement.blur()"); await size(H); await still();
+  await put("roses", { title: "The roses", state: "you", ask: { text: "Red, or white?", from: "Marina", id: "q2" } });
+  await soon(() => js(`Boolean(document.querySelector('.va[data-id="roses"]'))`));
+  await go("roses"); await press(".ow-card .vt-answer input"); await chrome.type("Red");
+  canvas.tool("canvas_remove", { id: "roses" });
+  now = await soon(chat, (c) => c?.to === "claude");
+  await check("and so does an answer they had begun on the card", now.value === "About “The roses”: Red", now);
+  await run(`VoidUnit.draft({ to: "claude" }, "")`); await run("document.activeElement.blur()"); await still();
+
+  await put("album", { title: "The album", state: "now", project: "Family", report: "It is printed.", results: [{ text: "It is printed", state: "checked" }] });
+  await things.tool("proof", { id: "album", label: "The cover", file: path.join(dir, "seen.png") }, "copilot");
+  await soon(() => js(`Boolean(document.querySelector('.va[data-id="album"]'))`)); await Bun.sleep(700);
+  await go("album"); await soon(() => js(`document.querySelector(".ow-card .vt-shots img")?.naturalWidth`));
+  await check("a finished one shows its proof and asks there, too", inOrder((await page()).card, "Done", "The album", "The cover", "It is printed.", "Are you happy with it?"), await page());
+  await run(`document.querySelector(".ow-card .vt-happy").scrollIntoView({ block: "end" })`);
+  await press(".ow-card .vt-happy button", "Not yet"); await chrome.type("The back page"); await run("VoidUnit.home()"); await go("album");
+  await check("and what is missing, half written, is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-happy input").value`)) === "The back page");
+  await press(".ow-card .vt-happy input"); await chrome.key("Escape", "Escape");
+  await run(`document.querySelector(".ow-card .vt-happy").scrollIntoView({ block: "end" })`);
+  await shot("finished");
+  await press(".ow-card .vt-yes");
+  await soon(async () => (await chat()).small); await still();
+  now = await chat();
+  await check("yes there: it goes, its tab as well, and the cards are in sight", things.get("album").data.verdicts?.at(-1).happy === true && now.small && now.to === "claude" && !now.tabs.includes("The album") && !(await box(".un-left")), now);
+
   // ---- A large screen has none of this ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await Bun.sleep(1200);
   await check("on a large screen no ship stands on a card: there they fly", (await js(`document.querySelectorAll(".cd-ship").length`)) === 0 && (await js(`document.querySelectorAll(".fl-ship.out").length`)) === 2, await js(`[document.querySelectorAll(".cd-ship").length, document.querySelectorAll(".fl-ship.out").length]`));
+  await run(`dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { card: "table" } }))`); await Bun.sleep(300);
+  await check("and a card stands beside its words, not among them", (await chat()).to === "card" && !(await box(".ow-card")), await chat());
   await check("no rule for a phone reaches a large screen", await js(`(() => { const rules = [...[...document.styleSheets].find((s) => s.href?.endsWith("/small.css")).cssRules]; return rules.filter((r) => !(r instanceof CSSMediaRule)).every((r) => r.cssText === ".pf-front, .cs-fold { display: none; }") && rules.filter((r) => r instanceof CSSMediaRule).every((r) => /max-width: 780px/.test(r.conditionText)); })()`));
   await check("the page had no errors", !chrome.errors.length, chrome.errors.slice(0, 3));
 } finally { close(); }

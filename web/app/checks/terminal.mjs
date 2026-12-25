@@ -8,7 +8,7 @@ import { openVoid } from "./void.mjs";
 if (!CHROME) { console.log("skipped: there is no Chrome here"); process.exit(0); }
 let failed = 0;
 const check = (what, ok, seen) => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`); };
-const { chrome, open, until, shell, sent, close } = await openVoid({ terminal: true, messages: [{ id: "a", from: "human", text: "How is it going?" }, { id: "b", from: "copilot", author: "Claude", text: "All is well." }] });
+const { chrome, open, until, shell, sent, close } = await openVoid({ terminal: true, answer: (url) => (url.pathname === "/api/crew" ? Response.json({ ok: true, agents: [{ id: "a1", title: "Sign-in", state: "working", started_at: new Date().toISOString(), waiting: [] }] }) : null), messages: [{ id: "a", from: "human", text: "How is it going?" }, { id: "b", from: "copilot", author: "Claude", text: "All is well." }] });
 const { run, click, key, type } = chrome;
 const rest = () => Bun.sleep(350);
 const look = () => run(`(() => { const box = document.querySelector("#copilot-strip"), r = box.getBoundingClientRect(), shown = (s) => Boolean(box.querySelector(s)?.checkVisibility()), rows = box.querySelector(".xterm-viewport");

@@ -81,6 +81,8 @@ addEventListener("pageshow", (e) => { if (!e.persisted) return; for (const t of 
 
 const waitingFor = (to: string) => things.filter((t) => t.to === to && !t.going);
 export const hasFiles = (to: string) => waitingFor(to).length > 0;
+/** What waits in one tab waits in another from now on. */
+export function pass(from: string, to: string) { for (const t of waitingFor(from)) t.to = to; changed(); }
 
 /** Nothing was sent, and it is seen why: a file says so itself, or the person took it away. The words go back. */
 export class Stays extends Error {}

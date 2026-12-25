@@ -391,7 +391,7 @@ body.chat-open #copilot-strip:not([data-to="claude"], [data-to="card"]) :is(.cs-
 body.chat-open #copilot-strip[data-to="nobody"] { display: none; }
 body.chat-open #copilot-strip[data-to="watched"] #cs-form { display: none; }
 .un-tabs { display: flex; gap: 3px; padding: 8px 14px 0; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
-.un-tabs + .un-failed { margin-top: 8px; }
+.un-tabs + :is(.un-failed, .un-left) { margin-top: 8px; }
 body.chat-open #copilot-strip.small .un-tabs { display: none; }
 body.chat-open.chat-terminal #copilot-strip:has(.un-tabs) { gap: 8px; background: var(--vc-panel); box-shadow: 0 18px 44px -18px #0005; }
 .un-tab { flex: 0 1 190px; min-width: 92px; display: flex; align-items: center; border-radius: 12px; color: var(--space-muted); font: 500 13px/1.3 "DM Sans", system-ui, sans-serif; }
@@ -412,6 +412,7 @@ body.chat-open.chat-terminal #copilot-strip:has(.un-tabs) { gap: 8px; background
 .un-picker i:not(.av) { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--who, var(--space-accent)); }
 .un-picker span { flex: 1 0 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .un-picker small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; opacity: .78; }
+.un-left { margin: 6px 22px 0; font: 400 14px/1.45 "DM Sans", system-ui, sans-serif; color: var(--space-muted); }
 .un-failed { margin: 6px 22px 0; font: 500 13.5px/1.45 "DM Sans", system-ui, sans-serif; color: color-mix(in srgb, #d64559 75%, var(--space-ink)); }
 .ac.un-talk { display: block; } .un-lead > * + * { margin-top: 10px; } .un-away { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; color: var(--space-muted); } .un-away button { padding: 4px 0; border: 0; border-radius: 4px; background: none; color: var(--space-muted); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .un-away button:hover { color: var(--space-ink); }
 .un-talk ol { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; } .un-talk li[data-first]:not(:first-child) { margin-top: 12px; }

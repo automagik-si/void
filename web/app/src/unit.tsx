@@ -7,7 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
 import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
-import { arrived, Attached, hasFiles, Stays, withFiles } from "./attach";
+import { takeAnswer } from "./answer";
+import { arrived, Attached, hasFiles, pass, Stays, withFiles } from "./attach";
 import type { Agent } from "./crew";
 import { useWayBack } from "./back";
 import { fold, OneLine, unfold, useFold, WayBack } from "./fold";
@@ -18,22 +19,23 @@ import { LeadWords } from "./lead";
 import { bringWords, Standing } from "./open-words";
 import { latestOf } from "./start-of";
 import { readThread, ROOM_THREAD, say, threadWith, useRooms, watchRooms, type Actor, type Words } from "./rooms";
-import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Asked, type Tabs } from "./tabs";
+import { aimAt, allOf, CLAUDE, closeTab, keyOf, openOf, openTab, present, turnsOf, type Aim, type Asked, type Tabs } from "./tabs";
 import { TabTerminal } from "./tab-terminal";
+import { watchThings } from "./things";
 import { callable, whoIsHere, type Here } from "./here";
 import { Drawer, NAME, RoomTalk, useRead } from "./void-chat";
 
 // ---- Whom it is for ----
-/** `seen`: for each tab, the last thing in it that was in front of the person. `terms`: the terminal that a tab shows in place of its words. `room`: the panel of the Void chat is open. */
-type State = { tabs: Tabs; terms: Record<string, string>; room: boolean | null; seen: Record<string, string>; failed: string };
+/** `seen`: for each tab, the last thing in it that was in front of the person. `terms`: the terminal that a tab shows in place of its words. `room`: the panel of the Void chat is open. `left`: what is not here any more, and where its words are. */
+type State = { tabs: Tabs; terms: Record<string, string>; room: boolean | null; seen: Record<string, string>; failed: string; left: string };
 const KEPT = "void.tabs", DRAFT = "void.draft:", SENDING = "void.sending:";
 const saved = (): Partial<State> => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}"); } catch { return {}; } };
-const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, terms: {}, room: null, seen: {}, failed: "" };
-let state: State = { ...FIRST, ...saved(), ...(phone.matches && { room: null }), failed: "" }; // a phone begins at the cards
+const FIRST: State = { tabs: { list: [], at: keyOf(CLAUDE) }, terms: {}, room: null, seen: {}, failed: "", left: "" };
+let state: State = { ...FIRST, ...saved(), ...(phone.matches && { room: null }), failed: "", left: "" }; // a phone begins at the cards
 const watchers = new Set<() => void>();
 function set(next: Partial<State>) {
   state = { ...state, ...next };
-  const { failed: _, ...rest } = state;
+  const { failed: _, left: __, ...rest } = state;
   try { sessionStorage.setItem(KEPT, JSON.stringify(rest)); } catch { /* private window */ }
   watchers.forEach((f) => f());
 }
@@ -51,7 +53,7 @@ function write(words: string) {
   input.value = words;
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
-addEventListener("input", (e) => { if (e.target === field()) { keep(state.tabs.at, field()!.value); if (state.failed) set({ failed: "" }); } });
+addEventListener("input", (e) => { if (e.target === field()) { keep(state.tabs.at, field()!.value); if (state.failed || state.left) set({ failed: "", left: "" }); } });
 
 const guest = () => Boolean(window.VoidChatState?.guest);
 /** Whom an admin asks in Claude's place: the owner's copilot, in a talk of their own. The agents they only watch. */
@@ -61,7 +63,7 @@ function turn(tabs: Tabs) {
   const before = state.tabs.at, input = field(), moved = tabs.at !== before;
   if (input && moved) keep(before, input.value);
   const terms = Object.fromEntries(Object.entries(state.terms).filter(([key]) => tabs.list.some((a) => keyOf(a) === key)));
-  set({ tabs, terms, ...(moved && { failed: "" }) });
+  set({ tabs, terms, ...(moved && { failed: "", left: "" }) });
   if (!moved) return;
   dispatchEvent(new Event("void-aim")); // dictation belongs to whom it was begun for
   if (input) { input.value = draftOf(tabs.at); input.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -69,6 +71,7 @@ function turn(tabs: Tabs) {
 const toField = () => { if (!matchMedia("(pointer: coarse)").matches) field()?.focus({ preventScroll: true }); };
 /** Opens somebody's tab, or goes to it. `typing`: the person goes on in the field. */
 export function go(aim: Aim, typing = true) {
+  gone.delete(keyOf(aim));
   turn(openTab(state.tabs, aim));
   if (phone.matches && state.room) set({ room: false }); // there one place at a time
   unfold();
@@ -83,6 +86,36 @@ function show(key: string, name?: string) {
 }
 function close(key: string) { turn(closeTab(state.tabs, key)); toField(); }
 export const showRoom = (room: boolean) => set({ room });
+
+/** Tabs that closed because what they were for is not here any more. */
+const gone = new Set<string>();
+/** What was half written there goes on to Claude, with the name of what it was about. */
+function hand(aim: Aim, words: string, typing = false) {
+  const from = keyOf(aim), to = keyOf(CLAUDE), files = hasFiles(from), here = state.tabs.at === to, name = "title" in aim ? aim.title : aim.card!.title;
+  keep(from, "");
+  if (!words.trim() && !files) return "";
+  pass(from, to);
+  const had = here ? field()?.value ?? "" : draftOf(to), its = `About “${name}”: ${words}`, all = (typing ? [had, its] : [its, had]).filter(Boolean).join(" "); // what they are writing stays last, at the cursor
+  keep(to, all);
+  if (here) write(all);
+  return ` What you had begun about it is ${here ? "here now" : "in the first tab now"}, for ${window.VoidChatState?.name ?? "Claude"}.`;
+}
+/** Closes the tabs of what is not here any more. `seen`: the open one is in front of the person, who is told. */
+function sweep(cards: Parameters<typeof present>[1], agents: Agent[] | null, seen: boolean, done: Set<string>) {
+  const { tabs } = state, { at } = tabs, now = present(tabs, cards, agents);
+  if (now.tabs === tabs) return;
+  const were = now.gone.map((aim) => {
+    const open = keyOf(aim) === at, card = "card" in aim && aim.card?.id;
+    return { aim, open, words: [open ? field()?.value : draftOf(keyOf(aim)), card && takeAnswer(card)].filter(Boolean).join(" ") };
+  });
+  turn(now.tabs);
+  const told = were.flatMap(({ aim, open, words }) => {
+    gone.add(keyOf(aim));
+    const where = hand(aim, words, open), card = "card" in aim ? aim.card?.id : undefined;
+    return where || (open && seen && !(card && done.has(card))) ? `“${"title" in aim ? aim.title : aim.card!.title}” is not here any more.${where}` : [];
+  });
+  if (told.length) set({ left: told.join(" ") });
+}
 
 async function post(aim: Aim, text: string, files: string[] = []): Promise<{ ok: boolean; gone?: string[] }> {
   if (aim.to === "person") return { ok: await say(threadWith(aim.id), text) };
@@ -103,12 +136,14 @@ const lines = new Map<string, Promise<unknown>>(); // to each tab one thing afte
 async function deliver(text: string, along = false) {
   const aim = openOf(state.tabs), key = keyOf(aim), onWay = `${SENDING}${Date.now()}:${key}`;
   try { sessionStorage.setItem(onWay, text); } catch { /* private window */ }
+  dispatchEvent(new Event("void-sent"));
   const before = lines.get(key), mine = along && hasFiles(key) ? withFiles(key, text, async (ids) => { await before; return post(aim, text, ids); }) : (async () => { await before; return post(aim, text); })();
   lines.set(key, mine.catch(() => {}));
   try {
     if ((await mine).ok) return;
     throw new Error("It was not sent. Try again.");
   } catch (err) {
+    if (gone.has(key)) { const where = hand(aim, text); return set({ failed: "", left: `It was not sent.${where}` }); }
     const why = err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.";
     const here = state.tabs.at === key;
     // In front of what was begun since.
@@ -255,9 +290,10 @@ function TabRow({ tabs, at, small, onBack }: { tabs: Shown[]; at: string; small:
   return onBack ? <div className="un-places"><WayBack onBack={onBack} />{all}</div> : all;
 }
 
-function AgentWords({ agent, id, title }: { agent?: Agent; id: string; title: string }) {
+/** `carded`: its card stands above, with what it does now. */
+function AgentWords({ agent, id, title, carded }: { agent?: Agent; id: string; title: string; carded: boolean }) {
   const log = useLog(id, agent?.news ?? "");
-  return <div className="ac un-talk"><Talk log={log} name={title} color={agent?.color} state={agent?.state} now={agent?.now} /></div>;
+  return <div className="ac un-talk"><Talk log={log} name={title} color={agent?.color} state={agent?.state} now={carded ? undefined : agent?.now} /></div>;
 }
 
 type Chat = NonNullable<Window["VoidChatState"]>;
@@ -307,9 +343,10 @@ function useMinute(on: boolean) {
 }
 
 /** Everything in the chat that changes with whom it is for. `claude` draws what was said with Claude, about a card or not. */
-export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; claude: (card: string | undefined, hidden: boolean, onAway: (away: boolean) => void) => React.ReactNode }) {
-  const { tabs, terms, room, seen, failed } = useUnit(), terminal = chat.guest ? undefined : terms[tabs.at];
-  const { agents } = useAgents();
+/** `ready`: it is known which cards there are. `card` draws one as its tab shows it on a phone. */
+export function Unit({ chat, find, cards, ready, card: draw, claude }: { chat: Chat; find: (id: string) => Pressed | null; cards: () => { id: string; title: string; data: Record<string, unknown> }[]; ready: boolean; card: (id: string) => React.ReactNode; claude: (card: string | undefined, hidden: boolean, onAway: (away: boolean) => void) => React.ReactNode }) {
+  const { tabs, terms, room, seen, failed, left } = useUnit(), terminal = chat.guest ? undefined : terms[tabs.at];
+  const { agents, known: knows } = useAgents();
   const rooms = useRooms();
   const box = chat.host.parentElement;
   const { small, inside } = useFold(box), [away, setAway] = useState(false);
@@ -351,8 +388,12 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   }, [rooms.actors]);
   const other = person ?? (aim.to === "claude" ? chat.talk : undefined);
   useEffect(() => { if (other) void readThread(threadWith(other)); }, [other]);
+  const [, again] = useState(0), done = useRef(new Set<string>());
+  useEffect(() => watchThings(() => again((n) => n + 1)), []); // which card an agent works on may change
+  useEffect(() => { if (!chat.guest) sweep(ready ? cards() : null, knows ? agents : null, !small, done.current); });
+  // The person said yes to it: on a phone they see it go, and what comes next.
   useEffect(() => {
-    const onPoof = (e: Event) => turn(withoutCard(state.tabs, (e as CustomEvent).detail.card, (key) => Boolean(key === state.tabs.at ? field()?.value : draftOf(key))));
+    const onPoof = (e: Event) => { const { card } = (e as CustomEvent).detail, at = openOf(state.tabs); done.current.add(card); if (phone.matches && "card" in at && at.card?.id === card) fold(); };
     addEventListener("void-poof", onPoof);
     return () => removeEventListener("void-poof", onPoof);
   }, []);
@@ -361,6 +402,10 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
     if (Object.keys(now).length) set({ seen: { ...seen, ...now } });
   });
   const card = "card" in aim ? aim.card?.id : undefined;
+  // On a phone the card itself is the top of its tab. One that is opened again begins there, or at what was said since.
+  const page = narrow && !small && !terminal ? card ?? (aim.to === "agent" && !lead ? assign(agents, cards()).find((a) => a.id === aim.id)?.card : null) : null, face = page ? draw(page) : null;
+  const begun = useRef({ as: "", news: false }), as = `${tabs.at} ${small}`;
+  if (begun.current.as !== as) begun.current = { as, news: open?.sign === "new" };
   const was = useRef(tabs.at);
   useEffect(() => { if (was.current !== tabs.at && card) pulse(card, open?.color); was.current = tabs.at; }, [tabs.at]);
   // The field is built again now and then (copilot.js): it says whom it is for, and has their words, each time.
@@ -381,15 +426,16 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   return (
     <>
     <div style={{ display: "contents" }} {...inside}>
-      {createPortal(<>{(places.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={places} at={tabs.at} small={small} onBack={narrow ? leave : undefined} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
+      {createPortal(<>{(places.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={places} at={tabs.at} small={small} onBack={narrow ? leave : undefined} />}{failed && <p className="un-failed" role="alert">{failed}</p>}{left && <p className="un-left" role="status">{left}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
       {chat.files && <Attached place={chat.files} to={takes ? tabs.at : null} name={open?.name ?? chat.name} onNone={() => { if (!chat.guest && !chat.talk) set({ failed: "Files can go to Claude and to agents, not to people." }); }} />}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
+      {face && <section key={`card ${page}`} className="ow-card" data-id={page} data-news={begun.current.news || undefined}>{face}</section>}
       {aim.to === "claude" && chat.talk ? <RoomTalk words={rooms.threads.get(threadWith(chat.talk)) ?? []} quiet="Ask it something. It answers here, apart from what it talks about with its owner." />
         : aim.to === "claude" ? claude(aim.card?.id, small || Boolean(chat.guest) || Boolean(terminalOn), setAway)
         : aim.to === "agent" ? <Standing of={tabs.at} beside={aim.card?.id ?? aim.id} writing={false} hidden={small || Boolean(terminal)} label={`What ${open?.name ?? aim.title} says`} stick onAway={setAway}>
-          {lead ? <LeadWords key={aim.id} agent={lead} /> : <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} />}
+          {lead ? <LeadWords key={aim.id} agent={lead} /> : <AgentWords key={aim.id} agent={agents.find((a) => a.id === aim.id)} id={aim.id} title={open?.name ?? aim.title} carded={Boolean(face)} />}
           {chat.talk && !lead && <p className="ac-quiet">Only the owner writes to it. You can ask {chat.name}.</p>}
         </Standing>
         : <RoomTalk words={rooms.threads.get(threadWith(aim.id)) ?? []} quiet={`Nothing said yet between you and ${aim.title}.`} />}

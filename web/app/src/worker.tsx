@@ -4,9 +4,9 @@
  * what the agent said last. A press on it brings the chat there. All of it is what the crew really knows and the results the copilot keeps, drawn by the page outside any
  * face's frame. What is not known is left out.
  */
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { agentsNow } from "./agent-log";
-import { Answer } from "./answer";
+import { Answer, takeAnswer, useBegun } from "./answer";
 import { CardShips } from "./card-ship";
 import { duration } from "./crew";
 import { stands } from "./stands";
@@ -17,8 +17,8 @@ import { Proof } from "./proof";
 import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
 import { drawnBare, isTerminal, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
 
-/** How a card stands: in the queue whole, short or as one line, or by itself. main.tsx says it. */
-export const Stand = createContext<{ form?: Form; open?: () => void; close?: () => void; back?: () => void }>({});
+/** How a card stands: in the queue whole, short or as one line, or by itself. `inTab`: at the top of its own tab, on a phone. main.tsx says it. */
+export const Stand = createContext<{ form?: Form; inTab?: boolean; open?: () => void; close?: () => void; back?: () => void }>({});
 
 type Result = { text: string; state: string; note?: string };
 type Spent = { ms?: number; cost_usd?: number | null };
@@ -84,7 +84,7 @@ function linksOf(links: unknown) {
 function attach(el: Element, thing: ThingData, worker?: Worker) {
   // Words reach a terminal another way, unless an overseer works in it.
   const agent = worker?.now && !worker.now.terminal ? worker.now.id : agentsNow().find((a) => a.hc && a.hc === worker?.name)?.id ?? null;
-  const asked = new CustomEvent("void-attach", { cancelable: true, detail: { card: el.closest<HTMLElement>(".va")?.dataset.id ?? thing.id, agent } });
+  const asked = new CustomEvent("void-attach", { cancelable: true, detail: { card: el.closest<HTMLElement>("[data-id]")?.dataset.id ?? thing.id, agent } });
   dispatchEvent(asked);
   if (!asked.defaultPrevented && worker) open(worker);
 }
@@ -96,20 +96,22 @@ export const totalOf = total;
 
 /** Whether the person is happy with it. Yes: it goes back into the void. Not yet: one line says what is missing. */
 function Happy({ id }: { id: string }) {
-  const [asks, setAsks] = useState(false), [words, setWords] = useState(""), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("");
+  const own = useId(); // the same card can also stand in its tab
+  const [words, setWords] = useBegun(id, "missing"), [asks, setAsks] = useState(Boolean(words)), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("");
   useEffect(() => { const soon = setTimeout(ready, 300); return () => clearTimeout(soon); }, []); // what a press plays is made before it
-  const cardOf = (e: React.SyntheticEvent) => (e.currentTarget as Element).closest<HTMLElement>(".va")!;
+  const cardOf = (e: React.SyntheticEvent) => document.querySelector<HTMLElement>(`.va[data-id="${CSS.escape((e.currentTarget as Element).closest<HTMLElement>("[data-id]")!.dataset.id!)}"]`)!; // from its tab, too, it is the one on the canvas that goes
   const say = async (args: { happy: boolean; words?: string }, card?: HTMLElement) => {
+    if (args.happy) takeAnswer(id); // nothing is missing any more
     if (card) begin(card); // the finger is answered before Void is asked
     setBusy(true); setWrong("");
     const d = await press(id, "verdict", args);
-    if (!d.ok) { if (card) undo(card); setBusy(false); setWrong(d.message ?? "That did not work."); }
+    if (d.ok) takeAnswer(id); else { if (card) undo(card); setBusy(false); setWrong(d.message ?? "That did not work."); }
   };
   return (
     <form className="vt-happy" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setAsks(false); }} onSubmit={(e) => { e.preventDefault(); if (words.trim()) void say({ happy: false, words: words.trim() }); }}>
       {asks
-        ? <><label htmlFor={`missing-${id}`}>What is missing?</label><input id={`missing-${id}`} autoFocus maxLength={400} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" /><button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button></>
-        : <><span id={`happy-${id}`}>Are you happy with it?</span><button type="button" className="vt-yes vt-got" aria-describedby={`happy-${id}`} disabled={busy} onPointerEnter={(e) => prepare(cardOf(e))} onPointerDown={(e) => prepare(cardOf(e))} onFocus={(e) => prepare(cardOf(e))} onClick={(e) => void say({ happy: true }, cardOf(e))}>Yes</button><button type="button" disabled={busy} onClick={() => setAsks(true)}>Not yet</button></>}
+        ? <><label htmlFor={own}>What is missing?</label><input id={own} autoFocus maxLength={400} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" /><button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button></>
+        : <><span id={own}>Are you happy with it?</span><button type="button" className="vt-yes vt-got" aria-describedby={own} disabled={busy} onPointerEnter={(e) => prepare(cardOf(e))} onPointerDown={(e) => prepare(cardOf(e))} onFocus={(e) => prepare(cardOf(e))} onClick={(e) => void say({ happy: true }, cardOf(e))}>Yes</button><button type="button" disabled={busy} onClick={() => setAsks(true)}>Not yet</button></>}
       {wrong && <p role="status">{wrong}</p>}
     </form>
   );
@@ -182,13 +184,13 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   if (stand.form && stand.form !== "whole") return <Behind thing={thing} form={stand.form} word={word} tone={tone} now={now} workers={workers} all={promised} onOpen={stand.open} />;
   if (isFinished(thing.data)) return <Report thing={thing} workers={workers} />;
   return (
-    <div className="vt-card" onClick={attached}>
+    <div className="vt-card" onClick={stand.inTab ? undefined : attached}>
       <p className="vt-top">
         <CardShips workers={workers} asks={waitsForYou(thing.data)} />
         <b data-tone={tone}>{word}</b>{why && why !== word && <span className="vt-why">{why}</span>}
-        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={(e) => showWork({ id: e.currentTarget.closest<HTMLElement>(".va")?.dataset.id ?? thing.id, title: name }, who.now?.id ?? who.name)}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
+        {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={(e) => showWork({ id: e.currentTarget.closest<HTMLElement>("[data-id]")?.dataset.id ?? thing.id, title: name }, who.now?.id ?? who.name)}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
       </p>
-      <h2><button type="button">{name}</button></h2>
+      <h2>{stand.inTab ? name : <button type="button">{name}</button>}</h2>
       {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}
       {question && <p className="vt-ask">{question}</p>}
       <Answer thing={thing} />

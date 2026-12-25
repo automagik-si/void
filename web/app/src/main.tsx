@@ -157,6 +157,15 @@ function useCanvas(streaming: string) {
   return drawn;
 }
 
+type Standing = React.ComponentProps<typeof Stand>["value"];
+/** What a card holds: on the canvas, and on a phone also at the top of its tab. */
+const Holds = ({ card, writing = false, stand }: { card: Stored; writing?: boolean; stand: Standing }) => (
+  <JSONUIProvider key={card.version} registry={registry} initialState={card.spec.state} handlers={actions}>
+    <Stand value={stand}><Renderer spec={card.spec} registry={registry} loading={writing} /></Stand>
+  </JSONUIProvider>
+);
+const IN_TAB: Standing = { inTab: true };
+
 /** `wide`: how wide it is on a small screen. There all stand in one column. */
 type Place = { x?: number; y?: number; form?: Form; wide?: number; opened?: boolean; onOpen: (id: string | null) => void; onTall: (id: string, h: number) => void };
 const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = card.x, y: toY = card.y, form, wide, opened = false, onOpen, onTall }: { card: Stored; writing: boolean; fresh: boolean } & Place) {
@@ -254,9 +263,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
           : <button type="button" className="va-close" aria-label={`Remove ${title}`} onClick={() => setAsking(true)}>×</button>}
       </header>
       <div className="va-body">
-        <JSONUIProvider key={card.version} registry={registry} initialState={card.spec.state} handlers={actions}>
-          <Stand value={stand}><Renderer spec={card.spec} registry={registry} loading={writing} /></Stand>
-        </JSONUIProvider>
+        <Holds card={card} writing={writing} stand={stand} />
       </div>
       {!small && <GuestLine id={thingIn(card)?.id ?? ""} />}
     </article>
@@ -318,7 +325,9 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
 
 const dataOf = (card: Stored) => thingIn(card)?.data ?? null;
 
-const placesOf = (cards: Stored[]) => cards.flatMap((c) => { const data = dataOf(c); return data ? [{ id: c.id, title: c.title || titleOf(c.id, c.spec), data }] : []; });
+const placesOf = (cards: Stored[]) => cards.map((c) => ({ id: c.id, title: c.title || titleOf(c.id, c.spec), data: dataOf(c) ?? {} }));
+/** What is made to be large has no room in a tab. */
+const inTab = (card?: Stored) => card && (wideOf(card.w, 0, thingIn(card)?.data.fits_phone === true) === 0 ? <Holds card={card} stand={IN_TAB} /> : <p className="ac-quiet">{card.title || titleOf(card.id, card.spec)} is too wide to stand here, too. It is among the cards.</p>);
 
 /** Tells the fleet (web/matrix/fleet.js) who is there and which card each agent works on. */
 function Fleet({ cards, queue }: { cards: Stored[]; queue: Places | null }) {
@@ -340,24 +349,38 @@ function Fleet({ cards, queue }: { cards: Stored[]; queue: Places | null }) {
 function useFollow(host: HTMLElement | undefined, body: React.RefObject<HTMLDivElement | null>, whose: string) {
   useEffect(() => {
     if (!host || !body.current) return;
-    let follow = true;
-    let was = 0, tall = 0;
+    const find = (what: string) => body.current?.querySelector<HTMLElement>(what);
+    let follow: boolean | null = null; // null: as the page begins, at its end, or at the card on top of it when nothing was said since
+    let was = 0, tall = 0, begins = 0;
     // Only going up is the reader's doing: words that arrive fast also leave the end behind for a moment.
     const onScroll = () => {
-      if (host.scrollHeight - host.scrollTop - host.clientHeight < 60) follow = true;
+      if (!host.scrollTop && find(".ow-card")) follow &&= false; // at the card, not at an end
+      else if (host.scrollHeight - host.scrollTop - host.clientHeight < 60) follow = true;
       else if (host.scrollTop < was - 1 && host.scrollHeight >= tall) follow = false; // a new question makes the page short: nobody went up
       was = host.scrollTop; tall = host.scrollHeight;
     };
-    const toEnd = () => { if (follow) host.scrollTop = host.scrollHeight; };
-    const grown = new ResizeObserver(toEnd);
+    const toEnd = () => {
+      const card = find(".ow-card");
+      if ((follow ?? (!card || Boolean(card.dataset.news))) && (!card || find(".ow-turn, .un-talk li"))) host.scrollTop = host.scrollHeight;
+    };
+    const onSent = () => { follow = true; toEnd(); }, onOpened = () => { if (!find(".ow-card")) return; follow = null; host.scrollTop = begins = 0; toEnd(); };
+    // The keyboard takes half the page: the line on the card they write in stays in sight, or the question they are about to answer.
+    const grown = new ResizeObserver(() => {
+      const at = document.activeElement, line = at?.closest(".ow-card form");
+      if (line) return line.scrollIntoView({ block: "nearest" });
+      toEnd();
+      if (at?.id === "cs-input" && host.scrollTop === begins) { find(".ow-card .vt-ask")?.scrollIntoView({ block: "nearest" }); begins = host.scrollTop; }
+    });
     grown.observe(body.current);
     grown.observe(host);
     // What they open stays where they read it.
     const onOpen = (e: Event) => { if ((e.target as Element).closest('.ac-more[aria-expanded="false"]')) follow = false; };
     host.addEventListener("scroll", onScroll, { passive: true });
     host.addEventListener("click", onOpen, true);
+    addEventListener("void-sent", onSent); addEventListener("void-chat-fold", onOpened);
+    onOpened(); // not where the page before it stood
     toEnd();
-    return () => { grown.disconnect(); host.removeEventListener("scroll", onScroll); host.removeEventListener("click", onOpen, true); };
+    return () => { grown.disconnect(); host.removeEventListener("scroll", onScroll); host.removeEventListener("click", onOpen, true); removeEventListener("void-sent", onSent); removeEventListener("void-chat-fold", onOpened); };
   }, [host, body, whose]);
 }
 
@@ -393,7 +416,7 @@ function App() {
       <Fleet cards={canvas.cards} queue={canvas.queue} />
       {createPortal(
         <div ref={body} className="vc vc-chat">
-          <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} claude={(card, hidden, onAway) => <ClaudeWords key={card ?? ""} chat={chat} card={card} hidden={hidden} onAway={onAway} />} />
+          <Unit chat={chat} find={find} cards={() => placesOf(canvas.cards)} ready={canvas.ready} card={(id) => inTab(canvas.cards.find((c) => c.id === id))} claude={(card, hidden, onAway) => <ClaudeWords key={card ?? ""} chat={chat} card={card} hidden={hidden} onAway={onAway} />} />
         </div>,
         chat.host,
       )}

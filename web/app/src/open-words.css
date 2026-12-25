@@ -86,6 +86,9 @@ body:not(.chat-terminal) #copilot-strip[data-open-words] .un-tab:not([data-open]
 .ow-page .ow-work:has(button) { display: none; } /* the line over the field says it */
 .ow-page :is(.ow-foot, .ow-notes) button { min-height: 44px; padding: 0 14px; font-size: 15px; } .ow-page :is(.ow-say, .ow-cards button) { min-height: 44px; font-size: 16px; }
 .ow-page .ow-tools { margin-left: -14px; opacity: 1; } .ow-page .ow-notes button { margin-left: -14px; }
+/* The card itself is the top of its tab: on the ground of the page, and not a paper on it. */
+.ow-card { flex: none; } .ow-card .vt-card { padding: 4px 0 14px; border-radius: 0; background: none; box-shadow: none; cursor: auto; } .ow-card :is(.vt-ask, form) { scroll-margin: 8px; }
+#copilot-strip:has(.ow-card form :is(input, input ~ button):focus) :is(.cs-live-slot, .cs-unfold-bar) { display: none; } /* one field on the screen; a mere button must not move under the finger */
 body.chat-terminal .ow-page { display: none; }
 @media (max-width: 780px), (max-height: 500px) and (pointer: coarse) { #cs-term-btn { display: none; } } /* that line has it, too */
 @media (prefers-reduced-motion: reduce) { .ow { animation: none; } .ow-tools { transition: none; } }

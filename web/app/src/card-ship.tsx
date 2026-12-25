@@ -43,7 +43,7 @@ function CardShip({ agent }: { agent: Kept }) {
   }, [mood, agent.last_at]);
   return (
     <button type="button" className="cd-ship" data-mood={mood} data-flat={flat || undefined} style={{ "--light": color } as React.CSSProperties} aria-label={`${says} Open it`}
-      onClick={(e) => { e.stopPropagation(); dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { agent: agent.id, card: e.currentTarget.closest<HTMLElement>(".va")?.dataset.id ?? null } })); }}>
+      onClick={(e) => { e.stopPropagation(); dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { agent: agent.id, card: e.currentTarget.closest<HTMLElement>("[data-id]")?.dataset.id ?? null } })); }}>
       <canvas ref={pic} /><i className="fl-mark" />
     </button>
   );

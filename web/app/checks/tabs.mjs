@@ -18,10 +18,13 @@ const things = [["sign-in", "The sign-in page", { agent: "a1" }], ["colours", "T
 const cards = things.map((t, i) => ({ id: t.id, title: t.data.title, x: -560 + i * 390, y: -330, w: 340, h: 160, version: 1, spec: { root: "r", elements: { r: { type: "Thing", props: { id: t.id }, children: [] } } } }));
 const logs = { a0: [], a1: [], a2: [{ kind: "heard", from: "you", text: "Are they calm?" }, { kind: "say", text: "The greens are calm now." }] };
 const json = (d) => Response.json({ ok: true, ...d });
+const all = [...cards];
+let cut = false; // the line to Void
 const answer = (url) => {
+  if (cut && /^\/api\/(canvas|crew|things)/.test(url.pathname)) return new Response("no", { status: 502 });
   const log = /^\/api\/crew\/(\w+)\/log$/.exec(url.pathname);
   if (log) return json({ at: logs[log[1]].length, waiting: [], entries: url.searchParams.get("after") === "0" ? logs[log[1]].map((e, i) => ({ n: i + 1, at, ...e })) : [] });
-  return { "/api/canvas": () => json({ cards }), "/api/things": () => json({ things, kinds: [], live: {} }), "/api/crew": () => json({ agents }) }[url.pathname]?.();
+  return { "/api/canvas": () => json({ cards }), "/api/things": () => json({ things, kinds: [], live: {} }), "/api/crew": () => json({ agents: agents.filter((a) => !a.gone) }) }[url.pathname]?.();
 };
 const { chrome, open, until, push, say, sent, close, me } = await openVoid({ answer, others: [{ id: "ben", name: "Ben", kind: "human" }, { id: "scout", name: "Scout", kind: "agent" }, { id: "copilot-claude", name: "Claude", kind: "agent" }], messages: [{ id: "a", from: "human", text: "How is it going?" }, { id: "b", from: "copilot", author: "Claude", text: "All is well." }] });
 const { run, click, key, type } = chrome;
@@ -118,13 +121,50 @@ try {
   await open();
   same("the tabs are there after the page loads again", (await look()).open, "An idea");
   const had = (await look()).tabs;
-  push({ type: "canvas", changed: [], removed: ["idea", "sign-in"] });
-  await rest();
-  same("a card that leaves the canvas by itself closes no tab", (await look()).tabs, had);
-  await run(`for (const card of ["idea", "sign-in"]) dispatchEvent(new CustomEvent("void-poof", { detail: { card } }))`);
+  // ---- What a tab is for is not here any more ----
+  const leave = (...ids) => { for (const id of ids) cards.splice(cards.findIndex((c) => c.id === id), 1); push({ type: "canvas", changed: [], removed: ids }); };
+  const left = () => run(`document.querySelector(".un-left")?.innerText ?? ""`);
+  leave("idea");
   await rest();
   now = await look();
-  check("one they are done with takes its tab along, but not one with words in it", had.includes("An idea") && !now.tabs.includes("An idea") && now.tabs.includes("Sign-in"), now);
+  same("a card that leaves the canvas takes its tab along, and the chat goes on with Claude", [had.includes("An idea"), now.tabs.includes("An idea"), now.open], [true, false, "Claude"]);
+  same("and says so", await left(), "“An idea” is not here any more.");
+  await clear(); await type("and the lamps");
+  same("until they go on", await left(), "");
+  leave("sign-in", "colours");
+  await rest();
+  now = await look();
+  same("two at once: the agent that has finished goes with its card, the one at work stays", now.tabs, ["Claude", "Colours"]);
+  same("what was half written about it stands with Claude, before what they write now", now.draft, "About “Sign-in”: make it blue and the lamps");
+  check("and it is said where it is", /^“Sign-in” is not here any more\. .*here now, for Claude\.$/.test(await left()), await left());
+  await shot("left");
+  await press(`${tab(2)} [role=tab]`);
+  await type("and the blues");
+  agents[1].gone = true; push({ type: "crew" });
+  await until(async () => (await look()).open === "Claude", "the end of the agent").catch(() => {});
+  now = await look();
+  same("an agent that is not there any more takes its tab along; what they are writing stays last", [now.tabs, now.draft], [[], "About “Sign-in”: make it blue and the lamps About “Colours”: and the blues"]);
+  await clear();
+  delete agents[1].gone; cards.push(...all); push({ type: "canvas", changed: all, removed: [] }); push({ type: "crew" });
+  await rest();
+  same("a card that comes back opens no tab by itself", (await look()).tabs, []);
+  await until(async () => { await card("idea"); return (await look()).open === "An idea"; }, "its tab"); // the ship puts it down first
+  await type("not yet");
+  cut = true; push({ type: "init", client_id: "check", viewer: me, actors: [me], rooms: [], threads: [], messages: [] }); push({ type: "crew" });
+  await rest();
+  same("a line that is cut closes no tab", [(await look()).open, (await look()).draft], ["An idea", "not yet"]);
+  await open();
+  same("not even when the page loads without it", [(await look()).open, (await look()).draft], ["An idea", "not yet"]);
+  cards.splice(cards.findIndex((c) => c.id === "idea"), 1);
+  cut = false; push({ type: "init", client_id: "check", viewer: me, actors: [me], rooms: [], threads: [], messages: [] });
+  await until(async () => (await look()).open === null, "the cards").catch(() => {});
+  now = await look();
+  same("once it is back, the tab of a card that left meanwhile closes, and the words are with Claude", [now.tabs, now.draft], [[], "About “An idea”: not yet"]);
+  cards.push(all[2]); await open(); await card("idea"); await clear();
+  cards.pop(); await open();
+  same("so does one that left while the page was closed", (await look()).tabs, []);
+  cards.push(all[2]);
+  await open(); await card("sign-in"); await card("colours");
 
   // ---- @ and # ----
   const list = () => run(`[...document.querySelectorAll("#un-picker [role=option]")].map((o) => o.querySelector("span").innerText + (o.getAttribute("aria-selected") === "true" ? " <" : ""))`);

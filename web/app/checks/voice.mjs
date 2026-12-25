@@ -138,7 +138,7 @@ const watch = () => phone.run(`clearInterval(window.watching); window.seen = [];
 /** An empty field, and the microphone pressed. Gives back when its sound began to come. */
 async function begin() {
   await Bun.sleep(600); // no finger is faster
-  await phone.run(`document.querySelector("#cs-input").value = ""; window.given = []`);
+  await phone.run(`(() => { const f = document.querySelector("#cs-input"); f.value = ""; f.dispatchEvent(new Event("input", { bubbles: true })); window.given = []; })()`); // as a person empties it: the page hears of it
   asked.length = 0;
   await tap(MIC);
   await until(() => js("window.given.length > 0"));
@@ -282,7 +282,7 @@ try {
   // ---- The button answers the finger, not the browser ----
   await phone.run(`(() => { window.felt = []; navigator.vibrate = (ms) => { felt.push([performance.now(), ms]); return true; }; window.slow = 1500; window.turned = []; const b = document.querySelector("${MIC}"); b.addEventListener("click", () => turned.push(["press", performance.now()]), true); new MutationObserver(() => turned.push([b.dataset.voice, performance.now()])).observe(b, { attributeFilter: ["data-voice"] }); })()`);
   speak(5);
-  await phone.run(`document.querySelector("#cs-input").value = ""`);
+  await phone.run(`(() => { const f = document.querySelector("#cs-input"); f.value = ""; f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
   await tap(MIC);
   await until(recording, Boolean, 6000);
   await Bun.sleep(3000);

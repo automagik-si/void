@@ -45,6 +45,7 @@
   body.chat-open #copilot-strip:is([data-to="agent"], [data-to="person"]) { background: color-mix(in srgb, var(--tint) 13%, var(--vc-panel)); }
   /* Open it is a place over the whole page, as a chat on a phone is everywhere: its places at the top (Claude, the shared chat, whoever one talks to), the words, and the one field. */
   body.chat-open #copilot-strip:not(.small) { z-index: 65; height: 100dvh; max-height: none; max-width: none; padding-top: var(--safe-top); box-sizing: border-box; border-radius: 0; box-shadow: none; }
+  body.chat-open:has(#copilot-strip:not(.small)) #void-field iframe { pointer-events: none; } /* a finger on the talk must not land in a page behind it */
   body.chat-open #copilot-strip .cs-sky-chat, body.chat-open.chat-all #copilot-strip .cs-sky-chat { flex: 1; min-height: 0; max-height: none; padding: 10px 18px 8px; overscroll-behavior: contain; }
   .un-places { flex: none; display: flex; align-items: center; min-height: 50px; } .un-places .un-tabs { flex: 1; min-width: 0; padding: 0 8px 0 0; }
   .un-places .cs-fold { display: grid; place-items: center; flex: none; width: 48px; height: 48px; padding: 0; border: 0; background: none; color: inherit; } body.chat-open #copilot-strip.small .un-places { display: none; }
@@ -67,7 +68,7 @@
   body.chat-open #copilot-strip.small .cs-line:not([data-more], [data-doing]) { display: none; } /* read already: the cards have the room */
   .cs-send-btn { background: var(--space-ink); }
   .vc-chat { font-size: max(16px, var(--chat-text, 16px)); }
-  .ac, .ac-more, .un-failed, .un-picker { font-size: 16px; }
+  .ac, .ac-more, :is(.un-failed, .un-left), .un-picker { font-size: 16px; }
   .vc-to, .ac-log small, .ac-log li[data-from="work"] p, .ac-quiet, .un-talk :is(small, li[data-from="work"] p) { font-size: 14px; }
   .ac-more { min-height: 44px; padding-inline: 16px; font-size: 15px; }
   body.chat-open #copilot-strip .cs-whisper { min-height: 44px; font-size: 13px; } .ct-stop { min-height: 44px; padding: 0 16px; font-size: 14px; } .ct-step { font-size: 13px; }

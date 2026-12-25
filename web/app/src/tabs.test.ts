@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Agent } from "./crew";
-import { aimAt, allOf, asked, CLAUDE, closeTab, keyOf, openOf, openTab, turnsOf, withoutCard, type Aim, type Tabs } from "./tabs";
+import { aimAt, allOf, asked, CLAUDE, closeTab, keyOf, openOf, openTab, present, turnsOf, type Aim, type Tabs } from "./tabs";
 
 const agent = (id: string, title: string, more: Partial<Agent> = {}) => ({ id, title, state: "working", started_at: "2030-01-01T10:00:00Z", ended_at: null, ...more }) as Agent;
 const card = { id: "sign-in", title: "The sign-in" };
@@ -38,10 +38,26 @@ test("a closed tab gives its place to its neighbour, Claude's stays", () => {
   expect(closeTab(three, "claude")).toEqual(three);
 });
 
-test("a card they are done with takes its tab with it, except when words wait in it", () => {
-  expect(keys(withoutCard(three, "sign-in", () => false))).toEqual(["claude", "agent a2", "claude idea"]);
-  expect(withoutCard(three, "sign-in", (key) => key === "agent a1")).toEqual(three);
-  expect(withoutCard(three, "another", () => false)).toEqual(three);
+const at = (id: string, data = {}) => ({ id, title: id, data }), crew = [agent("a1", "Fix"), agent("a2", "Draw")];
+test("a card that left takes its tab along, and an open one gives its place to Claude", () => {
+  const now = present(three, [at("sign-in")], crew);
+  expect([keys(now.tabs), now.tabs.at, now.gone]).toEqual([["claude", "agent a1", "agent a2"], "claude", [idea]]);
+  expect(present({ ...three, at: "agent a2" }, [at("sign-in")], crew).tabs.at).toBe("agent a2");
+});
+
+test("while nobody knows which cards and agents there are, all tabs stay", () => {
+  expect(present(three, null, null)).toEqual({ tabs: three, gone: [] });
+  expect(present(three, [at("sign-in"), at("idea")], crew).tabs).toBe(three); // and nothing changed is the same thing
+  expect(keys(present(three, [], null).tabs)).toEqual(["claude", "agent a1", "agent a2"]); // of an agent without its card one has to know more
+});
+
+test("an agent's tab stays while it works, follows its work to another card, and goes with the agent or once it has ended", () => {
+  const left = (cards: ReturnType<typeof at>[], agents: Agent[]) => present(three, [at("idea"), ...cards], agents).tabs.list.find((a) => keyOf(a) === "agent a1");
+  expect(left([], crew)).toEqual({ to: "agent", id: "a1", title: "Fix" });
+  expect(left([at("new", { agent: "a1" })], crew)).toEqual({ ...fix, card: { id: "new", title: "new" } } as Aim);
+  expect(left([], [agent("a1", "Fix", { state: "done", ended_at: "2030-01-01T11:00:00Z" })])).toBeUndefined();
+  expect(left([at("sign-in")], [agent("a2", "Draw")])).toBeUndefined();
+  expect(left([at("led", { agent: "t1" })], [agent("a1", "Fix", { leads: "Garden", hc: "t1" } as Partial<Agent>)])).toEqual({ to: "agent", id: "a1", title: "Fix" }); // who leads has many
 });
 
 test("a card's tab has what was said about that card, and no more", () => {

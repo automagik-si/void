@@ -1,6 +1,6 @@
 /** Whom the one chat talks to: a tab for each. Only the rules; unit.tsx draws them. */
 import type { Agent } from "./crew";
-import { agentNamed, namesOf } from "./places";
+import { agentNamed, assign, namesOf } from "./places";
 
 type CardRef = { id: string; title: string };
 export type Aim =
@@ -35,9 +35,24 @@ export function closeTab({ list, at }: Tabs, key: string): Tabs {
   const left = list.filter((_, j) => j !== i);
   return { list: left, at: at === key ? keyOf(left[i] ?? left[i - 1] ?? CLAUDE) : at };
 }
-/** The person is done with a card: its tab goes, too, unless words wait in it. */
-export function withoutCard(tabs: Tabs, card: string, waits: (key: string) => boolean): Tabs {
-  return tabs.list.filter((a) => "card" in a && a.card?.id === card && !waits(keyOf(a))).reduce((t, a) => closeTab(t, keyOf(a)), tabs);
+/**
+ * The tabs that still stand for something. One about a card goes with the card; one of an agent goes with the agent, or with its card once
+ * it has ended. Work that has another card now is followed there. `cards` or `agents` is null while nobody knows which there are.
+ */
+export function present(tabs: Tabs, cards: { id: string; title: string; data: Record<string, unknown> }[] | null, agents: Agent[] | null): { tabs: Tabs; gone: Aim[] } {
+  const gone: Aim[] = [], stays = (aim: Aim): Aim | null => {
+    const agent = aim.to === "agent" ? agents?.find((a) => a.id === aim.id) : undefined;
+    if (aim.to === "person") return aim;
+    if (aim.to === "agent" && agents && !agent) return null;
+    if (!cards || !aim.card || cards.some((c) => c.id === aim.card!.id)) return aim;
+    if (aim.to === "claude") return null;
+    if (!agent) return aim;
+    const { card: _, ...alone } = aim, at = agent.leads ? null : assign(agents!, cards).find((a) => a.id === agent.id)!.card, next = cards.find((c) => c.id === at);
+    return next ? { ...alone, card: { id: next.id, title: next.title } } : agent.ended_at ? null : alone;
+  };
+  const list = tabs.list.flatMap((aim) => { const now = stays(aim); if (!now) gone.push(aim); return now ?? []; });
+  if (list.every((a, i) => a === tabs.list[i]) && !gone.length) return { tabs, gone };
+  return { tabs: { list, at: gone.some((a) => keyOf(a) === tabs.at) ? keyOf(CLAUDE) : tabs.at }, gone };
 }
 
 /** What was said after each thing the person wrote that is `mine`, with those. `before`: also what came before they wrote at all. */

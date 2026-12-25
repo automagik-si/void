@@ -192,7 +192,7 @@ export function ClaudeWords({ chat, card, hidden, onAway }: { chat: Chat; card?:
   // Heard once, when it is whole, and not word by word.
   const [heard, setHeard] = useState(""), was = useRef(ended?.id);
   useEffect(() => { if (ended && was.current !== ended.id) { was.current = ended.id; if (!hidden) setHeard(spoken(ended.text) || startOf(ended.text)); } }, [ended?.id]);
-  if (!now && !busy) return card && narrow && !hidden ? <p className="ac-quiet">{chat.name} knows which card you mean. What do you want to say about it?</p> : null;
+  if (!now && !busy) return null;
   const keep = async () => {
     const el = box.current!.closest(".ow")?.getBoundingClientRect(), c = window.VoidField!.camera(), id = ended!.id; // on a phone they stand on no place of the canvas: the card gets a free one
     const place = el && { x: Math.round((el.left - c.x) / c.z), y: Math.round((el.top - c.y) / c.z), w: Math.round(el.width) };
