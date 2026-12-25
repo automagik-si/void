@@ -26,14 +26,17 @@ export function createCardAnswers({
 
   return {
     /** `pressed`: with a button of the page itself, not from a face, whose words an agent may have written. */
-    async act(_name, { text, question }, thing, human, pressed = false) {
+    async act(_name, { text, question, asked }, thing, human, pressed = false) {
       if (!manages(human)) return fail(403, "owner_only", "Only who manages this Void can answer.");
       const said = typeof text === "string" ? text.trim() : "";
       if (!said) return fail(400, "text_required", "There was nothing to send.");
       if (said.length > MAX_ANSWER) return fail(400, "too_long", `An answer has at most ${MAX_ANSWER} letters.`);
       // It answers what the person saw, and nothing that came there since.
-      if (question !== undefined && question !== thing.data?.ask?.text) return fail(409, "question_changed", "The question is another one now. Read it again.");
+      const changed = () => fail(409, "question_changed", "The question is another one now. Read it again.");
+      // Two questions may have the same words, so the page also says which one it showed.
+      if ((question !== undefined && question !== thing.data?.ask?.text) || (asked !== undefined && asked !== thing.data?.ask?.id)) return changed();
       const taken = pressed && question !== undefined ? await overseer(human, thing, said) : null;
+      if (taken?.changed) return changed();
       if (taken) { show(thing.id, { text: said, ...taken, state: "waiting" }); return { ok: true }; }
       const crew = await agents();
       const its = namesOf(thing.data?.agent).map((n) => crew.find((a) => a.id === n || a.title === n)).filter(Boolean);

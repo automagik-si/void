@@ -4,11 +4,13 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { empty, otherName, type By, type Entry, type Log } from "./agent-log";
+import { Along } from "./along";
+import type { Sent } from "./attached";
 import { PlainMarkdown } from "./markdown";
 import { useRooms } from "./rooms";
 import { Avatar, Busy } from "./avatar";
 
-export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean; by?: By };
+export type Line = { key: string; from: "you" | "agent" | "work"; text: string; delivered?: boolean; by?: By; files?: Sent[] };
 
 /**
  * Their words, and for each the first thing it said after and, once it has gone on, the last. Of what the copilot
@@ -26,7 +28,7 @@ export function talkOf({ entries, waiting }: Log, ended: boolean): Line[] {
       later = null;
       yours = e.from === "you";
       answered = false;
-      if (yours) lines.push({ key: `${e.n}`, from: "you", text: e.text, delivered: true, by: e.by });
+      if (yours) lines.push({ key: `${e.n}`, from: "you", text: e.text, delivered: true, by: e.by, ...(e.files && { files: e.files }) });
       else lines = [...lines.filter((l) => l.from !== "work"), { key: `${e.n}`, from: "work", text: "Claude gave it new work" }];
     } else if (e.kind === "say") {
       if (yours && !answered) { agent(e); answered = true; }
@@ -34,7 +36,7 @@ export function talkOf({ entries, waiting }: Log, ended: boolean): Line[] {
     }
   }
   if (ended) { if (later) agent(later); }
-  for (const w of waiting) lines.push({ key: w.at, from: "you", text: w.words, delivered: false, by: w.by });
+  for (const w of waiting) lines.push({ key: w.at, from: "you", text: w.words, delivered: false, by: w.by, ...(w.files && { files: w.files }) });
   return lines;
 }
 
@@ -99,7 +101,8 @@ export function Talk({ log, name, color, state = "", now = "", waits = "on its w
           return (
             <li key={l.key} data-from={l.from} data-other={other && true} data-first={first || undefined} className={who ? "av-line" : undefined} style={{ "--who": who?.color } as React.CSSProperties}>
               {first && who && <><Avatar {...who} /><b className="vc-author">{who.name}</b></>}
-              {l.from === "agent" ? <Said text={l.text} /> : <p>{l.text}</p>}
+              {l.from === "agent" ? <Said text={l.text} /> : l.text && <p>{l.text}</p>}
+              <Along files={l.files} />
               {l.from === "you" && <small>{l.delivered ? "delivered" : waits}</small>}
             </li>
           );

@@ -1,0 +1,31 @@
+/* What goes along with the words (attach.tsx): in the line, above what is typed. */
+#copilot-strip:not([data-to="claude"], [data-to="card"], [data-to="agent"]) #cs-file-btn { display: none; }
+.cs-files { --tile: 56px; --off: 34px; flex: 0 0 100%; min-width: 0; color: var(--space-ink); font: 400 14px/1.4 "DM Sans", system-ui, sans-serif; } .cs-files:empty { display: none; }
+.cs-unfold-bar:has(> .cs-files:not(:empty)) { flex-wrap: wrap; border-radius: 22px; }
+.cs-files p { margin: 0; } .cs-files .un-failed { padding: 0 12px 6px 0; }
+.at-over { padding: 9px 0 5px; font-weight: 500; } #copilot-strip:has(.at-over) { background: color-mix(in srgb, var(--who, var(--space-accent)) 16%, var(--vc-panel)) !important; }
+.at-words { padding: 0 12px 4px 0; color: var(--space-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.at-list { display: flex; gap: 8px; margin: 0 0 0 -8px; padding: 8px 8px 6px 0; overflow: auto hidden; scrollbar-width: none; list-style: none; }
+.at-list li { position: relative; flex: none; height: var(--tile); min-width: var(--tile); max-width: min(230px, 70vw); overflow: hidden; border-radius: 16px; background: color-mix(in srgb, var(--space-ink) 7%, transparent); }
+.at-list li[data-picture] { width: var(--tile); transition: width .2s ease; }
+.at-list img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .2s ease; } .at-list li:is([data-busy], [data-state="failed"]) img { opacity: .45; }
+.at-name { display: flex; min-width: 0; max-width: 100%; font-weight: 500; white-space: nowrap; } .at-name > span { overflow: hidden; text-overflow: ellipsis; }
+.at-list .at-name { box-sizing: border-box; height: 100%; align-items: center; padding: 0 40px 0 16px; } .at-list li:has(.at-mark):not([data-picture]) .at-name { padding-left: 46px; }
+/* The same ring as around the microphone: how much is there. */
+.at-mark { position: absolute; inset: 0 auto 0 0; width: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: inherit; } li[data-picture] .at-mark { inset: 0; width: auto; padding: 12px 8px 0 0; } /* beside the × */ button.at-mark { cursor: pointer; }
+.at-list li[data-picture]:has(button.at-mark) { width: calc(var(--tile) + var(--off)); } li[data-picture] button.at-mark { right: var(--off); padding: 0; } /* room for both: a press in the middle is not to throw it away */
+.at-ring { width: 28px; height: 28px; transform: rotate(-90deg); fill: none; stroke: currentColor; stroke-width: 4; } .at-ring circle:first-child { stroke-opacity: .2; } .at-ring circle:last-child { stroke-dasharray: 100; stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+.at-ring[data-turns] { animation: at-turn 1.1s linear infinite; } @keyframes at-turn { from { rotate: 0deg; } to { rotate: 360deg; } }
+.at-again { width: 22px; height: 22px; fill: none; stroke: color-mix(in srgb, #d64559 75%, var(--space-ink)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.at-off { position: absolute; top: 0; right: 0; display: grid; place-items: start end; width: var(--off); height: var(--off); padding: 4px; border: 0; background: none; cursor: pointer; }
+.at-off i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: color-mix(in srgb, var(--vc-panel) 88%, transparent); color: var(--space-ink); font: 500 15px/1 "DM Sans", system-ui, sans-serif; } li:not([data-picture]) .at-off { height: 100%; place-items: center; } li:not([data-picture]) .at-off i { background: none; font-size: 18px; color: var(--space-muted); }
+:is(.at-mark, .at-off, .at-sent button):focus-visible { outline: var(--focus); outline-offset: -3px; border-radius: 14px; }
+/* In the chat, with the words they went with. */
+.at-sent { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 6px 0 2px; } .at-sent button { padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: none; cursor: zoom-in; } .at-sent img { display: block; max-width: min(220px, 60vw); max-height: 150px; }
+.at-sent .at-name { box-sizing: border-box; max-width: min(260px, 80vw); padding: 7px 14px; border-radius: 14px; background: var(--vc-soft); color: var(--space-ink); font-size: 14px; }
+li[data-from="you"]:not([data-other]) .at-sent { justify-content: flex-end; }
+@media (max-width: 780px), (max-height: 500px) and (pointer: coarse) { /* a phone, as in small.ts */
+  .cs-files { --tile: 68px; --off: 44px; font-size: 15px; } .at-list { margin-left: -8px; padding: 10px 12px 2px 0; } .at-off { padding: 5px; } .at-off i { width: 24px; height: 24px; font-size: 17px; }
+  .at-list .at-name { padding-right: 46px; }
+}
+@media (prefers-reduced-motion: reduce) { .at-ring[data-turns] { animation: none; } .at-ring circle, .at-list :is(img, li) { transition: none; } }

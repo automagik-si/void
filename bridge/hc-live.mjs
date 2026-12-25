@@ -77,6 +77,15 @@ export function createHcLive({ env = process.env, start = () => spawn("hc", ["ev
 
 const hc = (args, env, timeout = 5000) => new Promise((done) => execFile("hc", args, { env, timeout, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }, (err, out) => { try { done(err ? null : JSON.parse(out)); } catch { done(null); } }));
 
+/** Puts a file beside a terminal, on that terminal's own computer. `hc` types nothing: the words name it. Gives { ok, path, at }, or { ok: false, kind } in the words of `hc`. */
+export const putBeside = (address, file, env = process.env) => new Promise((done) => execFile("hc", ["put", address, file, "--json"], { env, timeout: 300_000, encoding: "utf8" }, (err, out, said) => {
+  try {
+    if (!err) return done({ ok: true, path: JSON.parse(out).path, at: address });
+    const { kind, message } = JSON.parse(said || out).error;
+    done({ ok: false, kind: /at most .* per put/.test(message) ? "too_large" : kind });
+  } catch { done({ ok: false, kind: "failed" }); }
+}));
+
 /** What stands on a terminal's screen now, or null. */
 export const screenOf = async (address, env = process.env) => (await hc(["read", address, "--json"], env))?.text ?? null;
 

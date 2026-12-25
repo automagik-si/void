@@ -41,7 +41,8 @@ const words = async (url, req) => { // what the bridge does with them (void-brid
   const { agent, text } = await req.json();
   return Response.json({ ok: Boolean(overseers.get(agent) && overseers.said(human, overseers.get(agent), { where: "tab", text })) });
 };
-page = await openVoid({ others: [{ id: "harbour-lead", name: "Harbour lead", kind: "agent" }], answer: async (url, req) => (await overseers.handleHttp(req, url, { human })) || (await words(url, req)) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
+let pressed = null; // what the page sent with its last answer
+page = await openVoid({ others: [{ id: "harbour-lead", name: "Harbour lead", kind: "agent" }], answer: async (url, req) => (url.pathname === "/api/things/act" && (pressed = await req.clone().json()), null) || (await overseers.handleHttp(req, url, { human })) || (await words(url, req)) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
 const { chrome, open, until, close } = page, { run, click, type, key } = chrome;
 const box = `.va[data-id="${card.id}"]`, text = () => run(`document.querySelector(${JSON.stringify(box)})?.innerText ?? ""`);
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${name}.png`) : null);
@@ -65,6 +66,7 @@ try {
   await type("Yes, at ten");
   await key("Enter", "Enter", "\r");
   await until(async () => (await text()).includes("It waits until they read it."), "that the answer waits");
+  check("the page says which question it answers, not only its words", pressed?.args?.asked === question, pressed);
   check("the question is gone, and the card says that the answer waits", !(await text()).includes("Your answer to"), await text());
   await shot("waits");
   const { words } = await project("words");
@@ -91,7 +93,9 @@ try {
   const atCard = await flown();
   check("the ship of the one that changed its card stands over that card, and its place at the project is empty", atCard.overCard && !atCard.home, atCard);
   await shot("at-card");
-  await until(() => run("performance.now() > 4500"), "the page to be open for a while"); // just after that nobody flies: everybody is put where they are
+  // For 2.5 s after the page first hears of the ships nobody flies: everybody is put where they are. That counts from then, however late it was, and they are there now.
+  const heardOf = await run("performance.now()");
+  await until(async () => (await run("performance.now()")) > heardOf + 2500, "the page to be past its opening");
   later += 130_000;
   await news();
   const back = await flight("it at home", (f) => !f.out && !f.flies);

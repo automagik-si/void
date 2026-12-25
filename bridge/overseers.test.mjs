@@ -163,7 +163,7 @@ try {
   assert.equal((await dataOf(card)).ask, undefined);
   assert.equal((await copilot("void_overseer", { action: "list" })).questions[0].text, "May I open it to everybody on Friday?");
   assert.equal((await copilot("void_overseer", { action: "bring", question: asked.question })).ok, true);
-  assert.deepEqual([(await dataOf(card)).state, (await dataOf(card)).ask], ["you", { text: "May I open it to everybody on Friday?", from: "Harbour lead" }]);
+  assert.deepEqual([(await dataOf(card)).state, (await dataOf(card)).ask], ["you", { id: asked.question, text: "May I open it to everybody on Friday?", from: "Harbour lead" }]);
 
   // ---- The owner's own words: written by the signed-in owner alone, bound to the question that was on the screen ----
   const record = path.join(dir, "owner-words.jsonl"), written = () => (fs.existsSync(record) ? fs.readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -227,6 +227,48 @@ try {
   assert.ok(!JSON.stringify((await other.call("void_talk", { action: "read" })).words).includes("Only to you"));
   assert.equal(fs.statSync(record).mode & 0o777, 0o600);
   assert.equal(written().length, 3);
+  // ---- A newer question takes the place of an older one, only where the lead says so ----
+  const two = (await project("put", { data: { title: "Oars are stored" } })).card.id;
+  const open = async () => (await copilot("void_overseer", { action: "list" })).questions.filter((q) => q.card === two).map((q) => q.text);
+  const bring = (question) => copilot("void_overseer", { action: "bring", question });
+  const answerTwo = (args) => send("/api/things/act", owner, { id: two, name: "answer", args });
+  const shed = await project("ask", { id: two, text: "In the shed?" }), paint = await project("ask", { id: two, text: "Paint them?" });
+  await bring(shed.question);
+  assert.deepEqual(await open(), ["In the shed?", "Paint them?"], "two real questions stand on one card, and neither closes by itself");
+  assert.equal((await dataOf(two)).ask.id, shed.question, "the card says which question it shows");
+  for (const [who, its] of [["another of the project", second], ["another project", other]]) {
+    assert.equal((await its.call("void_project", { op: "withdraw", question: shed.question })).error, "not_found", who);
+    assert.equal((await its.call("void_project", { op: "ask", id: two, text: "Mine instead?", replaces: shed.question })).ok, false, who);
+  }
+  assert.deepEqual(await open(), ["In the shed?", "Paint them?"], "nobody closes what another asked");
+  assert.equal((await project("ask", { id: card, text: "Elsewhere?", replaces: shed.question })).error, "not_found", "only on the card it stands on");
+  const boat = await project("ask", { id: two, text: "In the boat house?", replaces: shed.question });
+  assert.equal(boat.ok, true, JSON.stringify(boat));
+  assert.deepEqual(await open(), ["Paint them?", "In the boat house?"]);
+  data = await dataOf(two);
+  assert.deepEqual([data.ask, data.state], [undefined, "now"], "the replaced one leaves the card");
+  assert.equal((await answerTwo({ text: "Yes", question: "In the shed?" })).error, "question_changed", "a late press answers nothing");
+  assert.equal((await bring(shed.question)).ok, false, "nor is it brought again");
+  const stored = () => (project("cards").then((out) => Object.fromEntries(out.cards.find((c) => c.id === two).questions.map((q) => [q.text, q.state]))));
+  assert.equal((await stored())["In the shed?"], "replaced", "the record says what became of it");
+  assert.equal((await project("ask", { id: two, text: "In the boat house?", replaces: shed.question })).question, boat.question, "said twice it is one");
+  await bring(boat.question);
+  assert.equal((await project("withdraw", { question: boat.question })).ok, true);
+  assert.deepEqual([(await dataOf(two)).ask, (await stored())["In the boat house?"], await open()], [undefined, "withdrawn", ["Paint them?"]]);
+  assert.equal((await answerTwo({ text: "Yes", question: "In the boat house?" })).error, "question_changed");
+  assert.equal((await bring(boat.question)).ok, false);
+  assert.equal((await project("ask", { id: two, text: "In the loft?", replaces: boat.question })).error, "not_open");
+  assert.equal(written().length, 3, "nothing of it is an answer");
+  // Two leads ask in the same words: the answer goes to the one whose question the card showed.
+  const ours = await project("ask", { id: two, text: "Now?" }), theirs = await second.call("void_project", { op: "ask", id: two, text: "Now?" });
+  await bring(ours.question);
+  await bring(theirs.question);
+  assert.equal((await answerTwo({ text: "Yes", question: "Now?", asked: ours.question })).error, "question_changed", "the same words, and another question");
+  assert.equal((await answerTwo({ text: "Yes", question: "Now?", asked: theirs.question })).ok, true);
+  assert.deepEqual([(await second.call("void_project", { op: "words" })).words.map((w) => w.question.id), written().length], [[theirs.question], 4]);
+  assert.equal((await project("withdraw", { question: theirs.question })).error, "not_found");
+  assert.equal((await second.call("void_project", { op: "withdraw", question: theirs.question })).error, "not_open", "what was answered stays answered");
+
   // The record itself asks who writes, too, whatever calls it.
   const alone = createOwnerWords({ file: path.join(dir, "alone.jsonl") }), one = { id: "harbour-lead", project: "Harbour" }, yesTo = { to: one.id, project: one.project, where: "chat", text: "Yes" };
   for (const who of [null, {}, { role: "owner", kind: "agent" }, { role: "collaborator", kind: "human" }, { role: "admin", kind: "human" }]) assert.equal(alone.write(who, yesTo), null);

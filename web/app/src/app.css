@@ -4,6 +4,7 @@
 @import "streamdown/styles.css";
 @import "@fontsource-variable/dm-sans/wght.css";
 @import "./open-words.css";
+@import "./attach.css";
 @source "../node_modules/streamdown/dist/*.js";
 @source "../node_modules/@streamdown/code/dist/*.js";
 @source "../node_modules/@streamdown/mermaid/dist/*.js";

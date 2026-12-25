@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Chart } from "./chart";
 import type { Say } from "./parts";
-import { Large, Shown } from "./proof";
+import { Large, Shown } from "./large";
 import type { Proof } from "./queue";
 import type { Part } from "./said";
 import { FRAME_URL, guard, look } from "./things";

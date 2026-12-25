@@ -92,6 +92,9 @@ try {
   const view = await copilot();
   await view("thing_put", { id: "inner", kind: "task", data: { title: "The inner one", state: "now" }, face: `export default function Face() { return <b>inside a face</b>; }` });
   await view("thing_put", { id: "bag", kind: "task", data: { title: "Pack the bag", state: "now", agent: "t01" }, place: { x: 0, y: 0, w: 380 }, shows: ["inner"], face: `import { useThing, Thing } from "void"; export default function Face() { const { me } = useThing(); return <section><h1>{me.data.title}</h1><Thing id="inner" /></section>; }` });
+  // It is looked at whole: taken out of the queue, as somebody who drags it does.
+  await until(async () => (await (await fetch(`${here}/api/canvas`, { headers: { cookie: `void_session=${sid}` } })).json()).cards.some((c) => c.id === "bag" && c.queue !== undefined));
+  await view("canvas_move", { id: "bag", x: 0, y: 0, w: 380 });
 
   // ---- Before anybody signed in ----
   await phone.go(`${AWAY}/matrix`);
@@ -247,6 +250,8 @@ try {
   await until(() => js(phone, `document.querySelector("#come")?.checkVisibility()`));
   await shot(phone, "come-in");
   await press(phone, "#come");
+  // The owner was signed in here before, so the page empties what it kept of them and loads once more (web/app/src/unit.tsx).
+  await until(() => js(phone, `window.VoidViewer?.()?.name === "Bob" && performance.getEntriesByType("navigation")[0].type === "reload"`), Boolean, 30_000);
   await check("he is in, as himself and as an admin", (await ready(phone)) && JSON.stringify(await js(phone, `[window.VoidViewer().name, window.VoidViewer().role]`)) === '["Bob","admin"]', [await js(phone, "location.href"), await plain(phone)]);
   const hisFaces = await until(async () => (await phone.frames("document.body.innerText")).join(" | "), (t) => /Pack the bag/.test(t));
   await check("he sees the canvas", /Pack the bag/.test(hisFaces), hisFaces);

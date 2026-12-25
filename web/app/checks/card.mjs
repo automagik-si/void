@@ -106,6 +106,10 @@ try {
   await task("promised", { results: [{ text: "A door in blue", state: "open" }] }, { x: 1040, y: 0, w: 480 });
   await task("auto", { agent: "zz9gone", auto: true, note: "It is no longer running.", state: "waiting" }, { x: 1040, y: 420, w: 480 });
   await task("plain", {}, { x: 520, y: 1100, w: 480 });
+  // They are looked at as cards that somebody took out of the queue, each at a place of its own.
+  const places = { mine: [0, 0], many: [520, 0], alone: [0, 900], promised: [1040, 0], auto: [1040, 420], plain: [520, 1100] };
+  await until(async () => (await (await fetch(`${here}/api/canvas`, { headers: owner })).json()).cards.filter((c) => places[c.id] && c.queue !== undefined).length === 6);
+  for (const [id, [x, y]] of Object.entries(places)) await view("canvas_move", { id, x, y, w: 480 });
   // What the pages in the cards are told, to see when one is put to rest.
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.toTabs = []; const send = WebSocket.prototype.send; WebSocket.prototype.send = function (m) { if (this.url.endsWith("/ws/tab") && typeof m === "string") window.toTabs.push(JSON.parse(m)); return send.call(this, m); };` });
   await chrome.send("Network.setCookie", { name: "void_session", value: sid, url: here });
@@ -116,7 +120,7 @@ try {
   await check("a card says how the work stands, what it is, and opens each who works on it", /^Working .*Paint the door.*The way is dark at night.*RFC 12 Its page Back to the queue$/.test(said.mine) && /Watch Counter working Watch Builder working Long gone is not here now Back to the queue$/.test(said.many) && /^Working Nobody named/.test(said.alone), said);
   await check("a terminal, of which only its state is known, claims no more", !/Not known|Nothing said/.test(said.alone), said.alone);
   await check("work that nobody has begun says so, with what it will bring", said.promised === "No agent on this Not begun 0 of 1 ready What you will get A door in blue Back to the queue", said.promised);
-  await check("a card Void made by itself says that its agent is gone", said.auto === "Not running any more By itself", said.auto);
+  await check("a card Void made by itself says that its agent is gone", said.auto === "Not running any more By itself Back to the queue", said.auto);
   await check("and one of which only its name is known says no more", said.plain === "No agent on this Nobody at all Back to the queue", said.plain);
   await until(() => inFace("mine", "#said"));
   const links = await js(`[...document.querySelectorAll('.va[data-id="mine"] .vt-links a')].map((a) => [a.href, a.target, a.rel])`);

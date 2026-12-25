@@ -10,7 +10,7 @@
  */
 
 import fs from "node:fs";
-import { SHORT } from "./crew.mjs";
+import { NO_WORDS, SHORT } from "./crew.mjs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -298,8 +298,8 @@ export function createCopilotManager({
     return true;
   }
 
-  function addHumanMessage(cur, { id, text, ownerName, authorId = null, to = null, about = null }) {
-    const msg = { id, from: "human", author: ownerName, ...(authorId && { author_id: authorId }), text, ts: new Date().toISOString(), ...(to && { to }), ...(about && { about }) };
+  function addHumanMessage(cur, { id, text, ownerName, authorId = null, to = null, about = null, files = [] }) {
+    const msg = { id, from: "human", author: ownerName, ...(authorId && { author_id: authorId }), text, ts: new Date().toISOString(), ...(to && { to }), ...(about && { about }), ...(files.length && { files }) };
     cur.messages = [...(cur.messages || []), msg].slice(-60);
     writeState(cur);
     onEvent({ type: "copilot_message", message: msg, session: cur });
@@ -737,23 +737,31 @@ export function createCopilotManager({
     return { ok: true, message: msg, session: cur };
   }
 
-  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `card` is what they are about. `sent` hears whether its terminal took them. `room` is the same message in Void's own chat. */
-  function sendHumanMessage(text, { ownerName = "Captain", authorId = null, agent = null, card = null, room = null, sent = () => {} } = {}) {
+  /** Puts a file beside the copilot's terminal (attached.mjs). `sendHumanMessage` then names it. */
+  function putFile(file) {
+    const cur = readState();
+    if (!cur) return Promise.resolve({ ok: false, kind: "no_copilot" });
+    if (cur.transport !== "terminal") useTerminal(cur);
+    return stream.put(file, streamConfig(cur));
+  }
+
+  /** `agent`, one of the crew, is whom the words are for: the copilot passes them on. `card` is what they are about. `sent` hears whether its terminal took them. `room` is the same message in Void's own chat. `files` are beside the terminal already. */
+  function sendHumanMessage(text, { ownerName = "Captain", authorId = null, agent = null, card = null, room = null, files = [], sent = () => {} } = {}) {
     const cur = readState();
     if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
     const clean = String(text || "").trim();
-    if (!clean) return { ok: false, status: 400, error: "text_required" };
+    if (!clean && !files.length) return { ok: false, status: 400, error: "text_required" };
     if (cur.transport !== "terminal") useTerminal(cur);
     const id = `hm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const msg = addHumanMessage(cur, { id, text: clean, ownerName, authorId, to: agent && { id: agent.id, title: agent.title }, about: card && { id: card.id, title: card.title } });
+    const msg = addHumanMessage(cur, { id, text: clean, ownerName, authorId, to: agent && { id: agent.id, title: agent.title }, about: card && { id: card.id, title: card.title }, files });
 
     // In a real session a slash command is a command, so it goes in exactly as typed. Not one meant for an agent.
-    const isCommand = !agent && /^\/[a-z]/i.test(clean);
+    const isCommand = !agent && !files.length && /^\/[a-z]/i.test(clean);
     // A title is free text: it must not end the header early.
     const named = ({ id, title }) => `${title.replace(/[[\]()\s]+/g, " ").trim()} (${id})`;
-    const who = agent ? `${ownerName} → agent ${named(agent)}` : card ? `${ownerName} · about the card ${named(card)}` : ownerName;
+    const who = [agent ? `${ownerName} → agent ${named(agent)}` : card ? `${ownerName} · about the card ${named(card)}` : ownerName, ...files.map((f) => f.words)].join(" · ");
     // The config lets a restarted bridge attach to, or resume, this conversation.
-    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur), { ids: [id, room].filter(Boolean), mine: true });
+    const r = stream.sendTurn(isCommand ? clean : `[Void · ${who}]: ${clean || NO_WORDS}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur), { ids: [id, room].filter(Boolean), mine: true });
     void r.sent?.then((t) => sent(Boolean(t.ok)));
     return { ok: true, message: msg, delivered: Boolean(r.ok), session: readState(), activity: stream.getActivity() };
   }
@@ -855,6 +863,7 @@ export function createCopilotManager({
     markConnected,
     recordCopilotSay,
     sendHumanMessage,
+    putFile,
     tell,
     hear,
     pass,

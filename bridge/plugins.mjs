@@ -4,7 +4,7 @@
  * - Zero framework bloat: each plugin is one folder `plugins/<id>/plugin.mjs`.
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
- * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, face: "file.tsx" } }), `things`
+ * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, cards, face: "file.tsx" } }), `things`
  *   ([{ id, kind, data }], made once), `live({ things, agents, terminals, previews })`, which answers { thingId: now },
  *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
  *   `act({ name, args, thing, things, now, owner })`, which hears the actions its kinds declare, also from its own faces, and answers what
@@ -161,7 +161,7 @@ export async function createPluginHost({
     const isOn = (p) => p === settings || isEnabled(p.id);
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
-    for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) { if (spec.private) things.keepPrivate(kind); if (spec.ownersWords) things.keepForOwner(kind, spec.ownersWords); }
+    for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) { if (spec.private) things.keepPrivate(kind); if (spec.ownersWords) things.keepForOwner(kind, spec.ownersWords); if (spec.cards) things.keepCard(kind); }
     for (const p of bringing) if (p.act) for (const kind of Object.keys(p.kinds ?? {})) things.onAct(kind, async (name, args, thing, human) => {
       const out = isEnabled(p.id) ? await p.act({ name, args, thing, things, now: now(), owner: isOwner(human) }) : null;
       if (!out) return { ok: false, status: 400, error: "refused", message: "That did not work." };
@@ -234,7 +234,7 @@ export async function createPluginHost({
     async function arrange(plugin, agents) {
       const has = things.cards;
       if (!has || !(await things.load()).ok || Object.keys(plugin.kinds ?? {}).some((kind) => !things.kind(kind))) return;
-      const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id), placed: has.placed(t.id) }));
+      const of = (kind) => things.list(kind).map((t) => ({ ...t, card: has.of(t.id), dropped: has.removedBy(t.id) }));
       const before = new Map(Object.keys(plugin.kinds ?? {}).flatMap((kind) => things.list(kind)).map(({ id }) => [id, things.get(id).version]));
       for (const want of plugin.cards({ things: of, agents, now: now(), since, shown: has.shown })) {
         if (want.line) { has.line(want); continue; }

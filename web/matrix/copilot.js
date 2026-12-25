@@ -46,6 +46,8 @@
   const lineEl = document.createElement("div"); // all that is left of the conversation while the chat is small (web/app/src/fold.tsx)
   const asksEl = document.createElement("div"); // what waits for the person's yes: right above the line they type in
   asksEl.className = "cs-asks";
+  const filesEl = document.createElement("div"); // what goes along with the words (web/app/src/attach.tsx)
+  filesEl.className = "cs-files";
 
   const stuckLabel = () => (activity?.state === "error" ? activity.label || "Turn failed" : activity?.phase === "blocked" ? activity.label : "");
 
@@ -56,6 +58,7 @@
       line: lineEl,
       term: termEl,
       asks: asksEl,
+      files: filesEl,
       guest,
       talk: session?.asks, // an admin's page: whom they ask, in a talk of their own. The owner's words with the copilot never come here.
       name: session?.name || "Copilot",
@@ -1298,10 +1301,11 @@
     }
 
     const sttOn = canHear("stt");
+    const filesOn = !guest && !sess.asks; // only who writes to the copilot itself
     const voiceOn = !guest && window.VoidViewer?.()?.role === "owner" && canTalk();
 
     // Rebuild the input only when it looks different, so a new message never moves the cursor.
-    const look = JSON.stringify([sess.id, sttOn, voiceOn, Boolean(activeSpace), Boolean(sess.hc_id)]);
+    const look = JSON.stringify([sess.id, sttOn, voiceOn, filesOn, Boolean(activeSpace), Boolean(sess.hc_id)]);
     if (stripEl.querySelector("#cs-form")?.dataset.look === look) {
       renderLiveActivity();
       return;
@@ -1323,6 +1327,12 @@
             <svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M13 17h6"/></svg>
           </button>
         ` : ""}
+        ${filesOn ? `
+          <button type="button" class="cs-mic-btn" id="cs-file-btn" data-voice="" title="Attach files" aria-label="Attach files">
+            <svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.8 8.8a5.6 5.6 0 0 1-7.9-7.9l9.2-9.2a3.7 3.7 0 0 1 5.3 5.3l-9.2 9.1a1.9 1.9 0 0 1-2.7-2.6l8.3-8.2"/></svg>
+          </button>
+          <input type="file" id="cs-file" multiple hidden />
+        ` : ""}
         ${sttOn ? `
           <button type="button" class="cs-mic-btn" id="cs-mic-btn" title="Voice typing (Alt+V)">
             ${RING}${WAVES}<svg class="cs-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg><svg class="cs-icon cs-again" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.2M20 4v7h-7"/></svg>
@@ -1341,6 +1351,9 @@
     stripEl.querySelector("#cs-form").before(asksEl);
 
     const form = stripEl.querySelector("#cs-form");
+    form.prepend(filesEl);
+    const fileBtn = stripEl.querySelector("#cs-file-btn");
+    if (fileBtn) fileBtn.onclick = () => stripEl.querySelector("#cs-file").click();
     const inp = stripEl.querySelector("#cs-input");
     const micBtn = stripEl.querySelector("#cs-mic-btn");
     const voiceBtn = stripEl.querySelector("#cs-voice-btn");
@@ -1361,8 +1374,8 @@
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (!(await stopVoiceTyping())) return;
-      const text = inp.value.trim();
-      if (!text) return;
+      const text = inp.value.trim(), files = window.VoidUnit.files();
+      if (!text && !files) return;
       keptRec = null;
       sayVoice();
       showMic();
@@ -1370,14 +1383,14 @@
       inp.value = "";
       inp.dispatchEvent(new Event("input", { bubbles: true }));
       const toCopilot = window.VoidUnit.aim().to === "claude";
-      if (toCopilot && liveCall?.client) {
+      if (toCopilot && liveCall?.client && !files) {
         appendLocalSkyMessage("human", session?.owner_name || "You", text);
         liveCall.client.sendUtterance(text);
         return;
       }
       // A slash command answers in the terminal, not in the chat.
-      if (toCopilot && !session?.asks && /^\/[a-z]/i.test(text)) setTerminalView(true);
-      await window.VoidUnit.deliver(text);
+      if (toCopilot && !files && !session?.asks && /^\/[a-z]/i.test(text)) setTerminalView(true);
+      await window.VoidUnit.deliver(text, true);
     };
     requestAnimationFrame(focusChatBar);
     setTimeout(focusChatBar, 120);

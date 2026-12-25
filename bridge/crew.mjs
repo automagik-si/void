@@ -35,6 +35,8 @@ export function colorFor(id, taken) {
   return mine.find((c) => !taken.includes(c)) ?? mine[0];
 }
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** In place of the words of a message that is only files, as in one from WhatsApp. */
+export const NO_WORDS = "(no words)";
 /** Goes with the owner's words to an agent (copilot.mjs), and is not shown back to them. */
 export const SHORT = "(Answer in one to three plain sentences, in their language: they read this in a small chat and do not code.)";
 
@@ -382,9 +384,9 @@ async function readAdded(file, a, ownPorts) {
 function logOf(a, wrote, after, printed = false) {
   const yours = new Map(); // entry number -> the words as the person typed them, and who that was
   const waiting = [];
-  for (const { text, ts, author, author_id } of wrote) {
-    const by = author_id && { by: { id: author_id, name: author } };
-    const words = oneLine(text).slice(0, WORDS);
+  for (const { text, ts, author, author_id, files } of wrote) {
+    const by = { ...(author_id && { by: { id: author_id, name: author } }), ...(files && { files: files.map(({ id, name, picture }) => ({ id, name, picture })) }) };
+    const words = oneLine(text || NO_WORDS).slice(0, WORDS);
     const heard = (h) => oneLine(h.words.replace(SHORT, ""));
     const found = a.heard.find((h) => !yours.has(h.n) && Date.parse(h.at) >= Date.parse(ts) - 1000 && (heard(h) === words || heard(h).endsWith(`]: ${words}`)));
     if (found) yours.set(found.n, { text, by });

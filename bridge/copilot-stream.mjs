@@ -545,6 +545,15 @@ export function createCopilotStream({
     return sendToTerminal(text, more);
   }
 
+  /** Puts a file beside the terminal, for the words that come next. */
+  async function put(file, cfgFallback = null) {
+    if (!active && cfgFallback) start(cfgFallback);
+    if (!active) return { ok: false, kind: "no_copilot" };
+    const session = active, fresh = !session.conversationId && !session.opened;
+    session.opened = true;
+    return session.terminal.put(file, session.conversationId, fresh);
+  }
+
   function markMcpSay() {
     if (active) active.saidViaMcp = true;
   }
@@ -608,6 +617,7 @@ export function createCopilotStream({
   return {
     start,
     sendTurn,
+    put,
     markMcpSay,
     noteMcpTool,
     cancel,

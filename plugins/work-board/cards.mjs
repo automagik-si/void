@@ -4,15 +4,16 @@
  * wrote that names the agent takes its place. A finished task stays with its report until the person said whether they are
  * happy with it. For an automatic card nobody promised anything: it asks nothing and leaves by itself.
  *
- * In: `things` (kind => [{ id, data, updated_at_ms, card: { id, x, y, loose, queue, since } | null, dropped: "self" | "person" | null,
- * placed: whether its writer said where it stands }]),
+ * A written task always has a card, unless somebody took it away, and it stands in the queue unless a person moved it out.
+ *
+ * In: `things` (kind => [{ id, data, updated_at_ms, card: { id, x, y, loose, queue, since } | null, dropped: "self" | "person" | null }]),
  * `agents` (the crew), `now`, `since` (when the bridge started) and `shown(kind)` (something on the canvas shows these).
  * Out, one for each thing to act on: { id, remove: true }, or { id, kind, data?, show?, title?, at? }. `data` is laid
  * over what is there, `show` says whether it has a card, and `at` is a place somebody chose for the card it takes over
  * from. Last { line: ids, projects: id => name }, all queues (web/app/src/queue.ts) as one, front first.
  */
 import { humanSentence } from "../../bridge/crew.mjs";
-import { finishedAt, inOrder, isDone, isRead, projectOf } from "../../web/app/src/queue.ts";
+import { finishedAt, inOrder, isDone, isFinished, isRead, projectOf } from "../../web/app/src/queue.ts";
 
 const LEAVES_AFTER = 10 * 60_000; // how long an automatic card stands when its agent is done
 const AT_WORK = new Set(["working", "quiet"]);
@@ -68,15 +69,16 @@ export function cards({ things, agents, now, since, shown = () => false }) {
 
   for (const task of written) {
     const its = agents.filter((a) => names(task, a)), working = its.some((a) => AT_WORK.has(a.state)), finished = isDone(task.data);
-    const over = taken.get(task.id), own = task.placed && task.card?.queue === undefined; // out of the queue: its writer said where it stands
-    const at = !task.card?.loose && (own ? task.card && { ...task.card, loose: true } : over?.loose && over) || undefined;
+    const over = taken.get(task.id), at = !task.card?.loose && over?.loose ? over : undefined;
+    // One that was finished without proof and never had a card says nothing anybody waits for.
+    const missing = !task.card && (!finished || isFinished(task.data));
     const data = finished && !working && !isRead(task.data) ? spent(its) : {}, more = Object.keys(data).length ? { kind: "task", data } : {};
     if (isRead(task.data)) { if (task.card) out.push({ id: task.id, show: false }); }
-    else if (at || (over && (!own || task.card)) || (!task.card && ((task.dropped === "self" && !finished) || (working && !boardUp)))) out.push({ id: task.id, ...more, show: at || !boardUp || task.card ? true : undefined, title: task.data.title, project: projectOf(task.data), at });
+    else if (at || over || missing) out.push({ id: task.id, ...more, show: true, title: task.data.title, project: projectOf(task.data), at });
     else if (more.data) out.push({ id: task.id, ...more });
   }
 
-  const gone = new Set([...out.filter((o) => o.remove || o.show === false), ...tasks.filter((t) => t.placed && t.card?.queue === undefined)].map((o) => o.id)), said = new Map(out.map((o) => [o.id, o.data]));
+  const gone = new Set(out.filter((o) => o.remove || o.show === false).map((o) => o.id)), said = new Map(out.map((o) => [o.id, o.data]));
   const queue = [...tasks, ...out.filter((o) => o.kind && !tasks.some((t) => t.id === o.id)).map((o) => ({ id: o.id, data: {} }))].filter((t) => !gone.has(t.id));
   const all = queue.map((t) => ({ id: t.id, since: t.card?.since, data: { ...t.data, ...said.get(t.id) } }));
   out.push({ line: inOrder(all), projects: Object.fromEntries(all.map((t) => [t.id, projectOf(t.data)])) });

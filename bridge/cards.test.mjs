@@ -143,17 +143,21 @@ try {
   assert.deepEqual([at("agent-a4"), void1.things.get("agent-a4"), at("w2").x, at("w2").y], [null, null, 3000, 2000], "also where the person put it");
   assert.equal(spot.loose, true);
 
-  // One written with a place of its own stays there, and does not come into the queue.
+  // A place that its writer gives does not take a task out of the queue: only somebody who moves its card does.
   crew.push(agent("a5", "Fifth", { started_at: iso(clock) }));
   await void1.pass();
-  await void1.things.tool("thing_put", { id: "w3", kind: "task", data: { title: "Its own place", state: "now", agent: "a5" }, place: { x: 4200, y: 2000, w: 400 } }, "copilot");
+  await void1.things.tool("thing_put", { id: "w3", kind: "task", data: { title: "A place was given", state: "now", agent: "a5" }, place: { x: 4200, y: 2000, w: 400 } }, "copilot");
   await void1.pass();
-  assert.deepEqual([void1.things.get("agent-a5"), at("w3").x, at("w3").y, line().includes("w3")], [null, 4200, 2000, false]);
+  assert.deepEqual([void1.things.get("agent-a5"), line().includes("w3"), at("w3").x === 4200], [null, true, false], "a place given by its writer keeps no task out of the queue");
+  await move("w3", { x: 4200, y: 2000 });
+  await void1.pass();
+  assert.deepEqual([at("w3").x, at("w3").y, line().includes("w3")], [4200, 2000, false], "where the person put it, it stays");
+  await void1.things.tool("thing_put", { id: "w3", data: { note: "On it" } }, "copilot");
+  await void1.pass();
+  assert.deepEqual([at("w3").x, line().includes("w3")], [4200, false]);
   await move("w3", { back: true });
   await void1.pass();
   assert.equal(line().includes("w3"), true, "until somebody brings it in");
-  await void1.pass();
-  assert.equal(line().includes("w3"), true);
 
   // A written task that is done waits for the answer; the record stays. Not done any more: it is back.
   Object.assign(crew.find((a) => a.id === "a4"), done(clock, "Done."));
@@ -304,6 +308,26 @@ try {
   assert.deepEqual(data("lamp").spent, { ms: 1, cost_usd: 2 });
   await void1.pass();
   assert.equal(void1.things.get("lamp").version, version);
+
+  // ---- While the board shows all tasks, a new one still gets its card, in its place in the queue ----
+  await void1.things.tool("thing_put", { id: "work", place: { x: -3000, y: 0, w: 1050 } }, "copilot");
+  await void1.pass();
+  assert.ok(at("work"), "the board stands");
+  const fresh = await void1.things.tool("thing_put", { id: "fresh", kind: "task", data: { title: "Fresh", state: "you", project: "Other" } }, "copilot");
+  assert.ok(fresh.card, `a new task gets a card at once, though the board shows it: ${fresh.note}`);
+  await void1.pass();
+  assert.equal(line().indexOf("fresh"), line().findIndex((id) => data(id).state === "you"), "in the queue, among what waits for the person");
+  // One that came into the world another way.
+  await void1.things.put({ id: "other-way", kind: "task", data: { title: "Another way", state: "now" } }, "copilot");
+  await void1.pass();
+  assert.ok(line().includes("other-way"), "a task that nobody made a card for gets one");
+  await person("other-way");
+  await void1.pass();
+  assert.equal(at("other-way"), null, "and one the person took away stays away");
+  await void1.things.put({ id: "long-over", kind: "task", data: { title: "Long over", state: "done", done_at: iso(T0) } }, "copilot");
+  await void1.pass();
+  assert.equal(at("long-over"), null, "one that was finished without proof and never had a card gets none now");
+  await void1.things.tool("thing_remove", { id: "work" }, "copilot");
 
   // ---- The first queue on a canvas that has charts already: right of them, and none of it on them ----
   fs.writeFileSync(path.join(dir, "canvas.json"), JSON.stringify({ cards: [{ id: "charts", x: -960, y: 36, w: 1000, h: 1400, spec: { root: "t", elements: { t: { type: "Text", props: { text: "charts" }, children: [] } } } }] }));

@@ -143,7 +143,7 @@ try {
   // The canvas: no card of a private thing, and nothing done to one.
   const cards = (await get("/api/canvas", visitor)).cards;
   assert.deepEqual(cards.map((c) => c.id), ["sign"]);
-  assert.equal((await get("/api/canvas", owner)).cards.length, 3);
+  assert.equal((await get("/api/canvas", owner)).cards.length, 4, "each task has its card, also while the board lists it");
   for (const route of ["remove", "move", "measure"]) assert.equal((await send(`/api/canvas/${route}`, visitor, { id: "work", x: 1, y: 1, h: 100 })).status, 403, route);
 
   // Scripts: another agent's reads none of it, writes none of it and opens no kind. A visitor runs none.

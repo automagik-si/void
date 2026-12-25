@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { COPILOT_PROGRAMS } from "./copilot-programs.mjs";
-import { pressIn, screenOf } from "./hc-live.mjs";
+import { pressIn, putBeside, screenOf } from "./hc-live.mjs";
 
 const HOOK_SCRIPT = path.join(import.meta.dirname, "copilot-hook.sh");
 const STATUS_SCRIPT = path.join(import.meta.dirname, "copilot-status.sh");
@@ -80,6 +80,7 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
   let watcher = null;
   let finder = null;
   let events = null;
+  let left = null; // the log of a conversation that ended with its program, until the next words tell of it
   let boot = null; // { resolve, prompted, status }: the program that was just launched
   let queue = Promise.resolve();
 
@@ -313,8 +314,17 @@ export function createCopilotTerminal(cfg, { onRecord, onSession, onStatus, onOp
       const r = await open({ sessionId, prompt: text, fresh, attachOnly: cfg.single });
       if (!r.ok || r.delivered) return r;
       // Closed by a person, and unable to resume: tell the new one where the conversation is.
-      const lost = r.started && !program.resumes && earlier && !fresh;
-      return type(lost ? `You are taking over a conversation whose program was closed. Its log: ${earlier}. Your brief: ${cfg.briefPath}. Read both, then answer this: ${text}` : text);
+      const lost = r.started && !program.resumes && !fresh ? earlier : left;
+      left = null;
+      return type(lost ? `You are taking over a conversation whose program was closed. Its log: ${lost}. Your brief: ${cfg.briefPath}. Read both, then answer this: ${text}` : text);
+    }),
+    /** A file that the next words name. A program that was closed is started first, as for words. */
+    put: (file, sessionId, fresh = false) => enqueue(async () => {
+      const earlier = logPath;
+      const r = await open({ sessionId, fresh, attachOnly: cfg.single });
+      if (!r.ok) return { ok: false, kind: "not_found" };
+      if (r.started && !program.resumes && !fresh) left = earlier;
+      return putBeside(address, file, env);
     }),
     // In the same queue: hc can hold a message for a moment, and a stop that overtakes it stops nothing.
     interrupt: () => enqueue(() => hc(["interrupt", name, "--json"], { env, timeout: 15_000 })),

@@ -69,6 +69,8 @@ hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; 
 
 Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
+**Files and pictures** go along with what you write, to your copilot and to every agent: press the paperclip, drop them on the page, or paste a picture. `hc put` places each one beside the terminal it is for, also on another computer, and it stays there as long as that terminal. One file can have 8 MB, which is the limit of `hc`.
+
 ### Mission control: your machines, live
 
 Ask your copilot for mission control. Every machine of your Arca stands on the canvas as a planet: as big as its memory, with rings for processor and memory, its virtual machines inside, and what needs attention under its name. Pick one to see its last half hour, its busiest virtual machines and its storage; for the computer Void runs on, also its programs.

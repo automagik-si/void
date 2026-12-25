@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { Talk } from "./agent-chat";
 import { agentsNow, readAgents, useAgents, useLog } from "./agent-log";
+import { arrived, Attached, hasFiles, Stays, withFiles } from "./attach";
 import type { Agent } from "./crew";
 import { useWayBack } from "./back";
 import { fold, OneLine, unfold, useFold, WayBack } from "./fold";
@@ -83,33 +84,36 @@ function show(key: string, name?: string) {
 function close(key: string) { turn(closeTab(state.tabs, key)); toField(); }
 export const showRoom = (room: boolean) => set({ room });
 
-async function post(aim: Aim, text: string) {
-  if (aim.to === "person") return say(threadWith(aim.id), text);
+async function post(aim: Aim, text: string, files: string[] = []): Promise<{ ok: boolean; gone?: string[] }> {
+  if (aim.to === "person") return { ok: await say(threadWith(aim.id), text) };
   const asked = talk();
   if (asked) {
     if (aim.to === "agent") throw new Error("Only the owner writes to it.");
-    return say(threadWith(asked), text);
+    return { ok: await say(threadWith(asked), text) };
   }
   const whom = aim.to === "agent" ? { agent: aim.id } : { card: aim.card?.id };
-  const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom }), signal: AbortSignal.timeout(15_000) });
+  const r = await fetch("/api/copilot/message", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...whom, ...(files.length && { files }) }), signal: AbortSignal.timeout(files.length ? 90_000 : 15_000) }); // the bridge waits a minute for files
   const d = await r.json();
-  if (!d.ok && d.message) throw new Error(d.message);
+  if (!d.ok && d.message && !d.gone) throw new Error(d.message);
   if (d.ok && aim.to === "agent") void readAgents();
-  return d.ok as boolean;
+  return d;
 }
-/** Sends the words to the open tab. When that fails they are back in the field, or wait in that tab. */
-async function deliver(text: string) {
+const lines = new Map<string, Promise<unknown>>(); // to each tab one thing after the other: words do not overtake files
+/** Sends the words to the open tab, `along` with the files that stand above them. When that fails they are back in the field, or wait in that tab. */
+async function deliver(text: string, along = false) {
   const aim = openOf(state.tabs), key = keyOf(aim), onWay = `${SENDING}${Date.now()}:${key}`;
   try { sessionStorage.setItem(onWay, text); } catch { /* private window */ }
+  const before = lines.get(key), mine = along && hasFiles(key) ? withFiles(key, text, async (ids) => { await before; return post(aim, text, ids); }) : (async () => { await before; return post(aim, text); })();
+  lines.set(key, mine.catch(() => {}));
   try {
-    if (await post(aim, text)) return;
+    if ((await mine).ok) return;
     throw new Error("It was not sent. Try again.");
   } catch (err) {
     const why = err instanceof Error && err.name === "Error" ? err.message : "Void does not answer. Your words are still here.";
     const here = state.tabs.at === key;
     // In front of what was begun since.
     if (here) write([text, field()?.value].filter(Boolean).join(" ")); else keep(key, [text, draftOf(key)].filter(Boolean).join(" "));
-    if (here) set({ failed: why });
+    if (here && !(err instanceof Stays)) set({ failed: why });
   } finally { try { sessionStorage.removeItem(onWay); } catch { /* private window */ } }
 }
 /** Words that were on their way when the page went away: nobody saw whether they arrived, so they wait to be sent. */
@@ -121,9 +125,9 @@ try {
     if (to === state.tabs.at) state = { ...state, failed: "This may not have gone out. Your words are still here." };
   }
 } catch { /* private window */ }
-declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; terminal: () => string | undefined; watch(card: { id: string; title: string }, name: string): void; deliver: typeof deliver; draft(aim: Aim, words?: string): string } } }
+declare global { interface Window { VoidUnit?: { aim: () => Aim; atHome: () => boolean; go: typeof go; home: typeof home; terminal: () => string | undefined; watch(card: { id: string; title: string }, name: string): void; deliver: typeof deliver; files(): boolean; draft(aim: Aim, words?: string): string } } }
 window.VoidUnit = {
-  aim: () => openOf(state.tabs), atHome: () => state.tabs.at === keyOf(CLAUDE), go, home, deliver,
+  aim: () => openOf(state.tabs), atHome: () => state.tabs.at === keyOf(CLAUDE), go, home, deliver, files: () => hasFiles(state.tabs.at),
   terminal: () => state.terms[state.tabs.at],
   /** Opens the tab of who works on a card, with what they do in a terminal. */
   watch(card, name) {
@@ -333,6 +337,8 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
   const terminalOn = useTerminalOn();
   const label = `Talk to ${about ? `${chat.name} about ${about.title}` : open?.name ?? chat.name}…`;
 
+  const takes = !chat.guest && !chat.talk && aim.to !== "person"; // whoever may write to it may send it files
+  useEffect(() => arrived(chat.messages.flatMap((m) => m.files ?? [])), [chat.messages]);
   usePresses(find, agents);
   useShip();
   // A link may name somebody to talk to (`?dm=`). It counts once.
@@ -378,6 +384,7 @@ export function Unit({ chat, find, cards, claude }: { chat: Chat; find: (id: str
       {createPortal(<>{(places.length > 1 || (chat.guest && all.length > 0)) && <TabRow tabs={places} at={tabs.at} small={small} onBack={narrow ? leave : undefined} />}{failed && <p className="un-failed" role="alert">{failed}</p>}
         <Picker input={field()} find={(ask) => ask.sign === "@" ? whoIs(ask, tabs.at, chat, agents, rooms.actors, cards())
           : rooms.title.toLowerCase().includes(ask.query) ? [{ key: "room", name: rooms.title, note: "the Void chat, everybody reads it", choose: (rest) => { write(rest); showRoom(true); } }] : []} /></>, chat.head)}
+      {chat.files && <Attached place={chat.files} to={takes ? tabs.at : null} name={open?.name ?? chat.name} onNone={() => { if (!chat.guest && !chat.talk) set({ failed: "Files can go to Claude and to agents, not to people." }); }} />}
       {terminal && <TabTerminal key={tabs.at + terminal} place={chat.term} name={terminal} title={open?.name ?? ""} agent={agents.find((a) => a.id === terminal)} onBack={() => { show(tabs.at); toField(); }} />}
       {aim.to === "claude" && chat.talk ? <RoomTalk words={rooms.threads.get(threadWith(chat.talk)) ?? []} quiet="Ask it something. It answers here, apart from what it talks about with its owner." />
         : aim.to === "claude" ? claude(aim.card?.id, small || Boolean(chat.guest) || Boolean(terminalOn), setAway)

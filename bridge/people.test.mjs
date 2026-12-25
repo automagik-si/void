@@ -38,7 +38,7 @@ case $1 in
   get) printf '{"address":"t90","state":"live","pid":1,"foreground":{"pid":1,"argv":[""'; find "${dir}" -name '*.json' -printf ',"%p"'; printf ']}}\\n' ;;
   send) printf '%s\\n' "$3" >> "${sent}"; echo '{}' ;;
   attach) echo "attached $2"; stty raw 2>/dev/null; exec tee -a "${typed}-$2" ;;
-  events) exec sleep 600 ;;
+  events) while kill -0 $PPID 2>/dev/null; do sleep 0.2; done ;; # listens for as long as the bridge that asked lives
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });

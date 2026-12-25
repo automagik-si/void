@@ -106,7 +106,7 @@ import { createQuestions } from "./questions.mjs";
 import { askedFor } from "./asked.mjs";
 import { createAttention, machineSays } from "./attention.mjs";
 import { createStandstill } from "./standstill.mjs";
-import { createHcLive, pressIn, screenOf } from "./hc-live.mjs";
+import { createHcLive, pressIn, putBeside, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
 import { createComputers } from "./computers.mjs";
 import { createPeople } from "./people.mjs";
@@ -122,6 +122,7 @@ import { createCardAnswers } from "./card-answers.mjs";
 import { createPractice } from "./practice.mjs";
 import { createKernel } from "./kernel.mjs";
 import { createDoors } from "./doors.mjs";
+import { createAttached } from "./attached.mjs";
 import { createFiles } from "./files.mjs";
 import { addressOf } from "../world/signed.mjs";
 import { createOutside } from "./outside.mjs";
@@ -303,6 +304,10 @@ const doors = practice ? null : createDoors({ stateDir: STATE_DIR, things, addre
 things.onWrote((human, thing) => doors?.wrote(human, thing));
 // The page an agent makes, at a name of its own.
 const previews = createPreviews({ file: path.join(STATE_DIR, "previews.json"), port: PORT, ownPorts: OWN_PORTS, task: (id) => things.get(id), signedIn: (cookie) => Boolean(getHumanByCookie(cookie)) });
+const ownerWords = createOwnerWords({ file: path.join(STATE_DIR, "owner-words.jsonl") });
+const attached = createAttached({ dir: path.join(STATE_DIR, "attached") }); // files on their way to `hc`
+/** The file of a message that this person wrote, to the copilot, an agent or an overseer. */
+const attachedTo = (human, id) => [...(copilotManager.getState()?.messages ?? []).filter((m) => m.author_id === human.id), ...overseers.leads().flatMap((o) => ownerWords.to(o)).filter((e) => e.by.id === human.id)].flatMap((m) => m.files ?? []).find((f) => f.id === id);
 const overseers = createOverseers({
   stateDir: STATE_DIR,
   things,
@@ -311,7 +316,7 @@ const overseers = createOverseers({
   gate: away.origin,
   computers,
   tell: (text) => copilotManager.tell("overseers", text),
-  words: createOwnerWords({ file: path.join(STATE_DIR, "owner-words.jsonl") }),
+  words: ownerWords,
   onRead({ to, at, text, card, message }) {
     if (message) setDelivery(message, "delivered");
     if (card) things.setAnswer(card.id, { to: overseers.get(to)?.name ?? to, at, text, state: "delivered" });
@@ -2426,11 +2431,29 @@ if (process.argv.includes("--stdio")) {
         });
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }
+      // A file for the words that come next. Who may send one is said above, for everything that is the copilot's.
+      if (url.pathname === "/api/copilot/file" && req.method === "POST") {
+        const out = await attached.take(req, url.searchParams.get("name"), human);
+        return Response.json(out, { status: out.status ?? 200, headers: corsHeaders });
+      }
+      if (url.pathname.startsWith("/api/copilot/file/")) {
+        const id = url.pathname.slice("/api/copilot/file/".length);
+        if (req.method === "DELETE") return Response.json({ ok: attached.drop(id, human) }, { headers: corsHeaders });
+        if (req.method === "GET") return attached.show(attachedTo(human, id));
+      }
       if (url.pathname === "/api/copilot/message" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         const lead = overseers.get(body.agent), text = String(body.text ?? "").trim();
+        const ids = Array.isArray(body.files) ? [...new Set(body.files.map(String))] : [];
+        using _ = await attached.turn(); // until this one is answered, the next waits
+        if (ids.some((id) => attachedTo(human, id))) return Response.json({ ok: true, again: true }, { headers: corsHeaders }); // it went before, and only the answer was lost
+        /** The files stand beside the terminal before the words go. Without them the words stay with the person. */
+        const land = (to) => (ids.length ? attached.land(ids, human, to) : { ok: true, files: [] });
         if (lead) {
-          const said = text && text.length <= 4000 && overseers.said(human, lead, { where: "tab", text });
+          const fits = (text || ids.length) && text.length <= 4000, there = fits && (await land({ at: () => lead.terminal, put: (file) => putBeside(lead.terminal, file) }));
+          if (there && !there.ok) return Response.json(there, { status: there.status, headers: corsHeaders });
+          const said = there && overseers.said(human, lead, { where: "tab", text, ...(ids.length && { files: there.files }) });
+          if (said) attached.sent(ids, human);
           return Response.json(said ? { ok: true } : { ok: false, error: "not_sent", message: "Only the owner writes to it, at most 4000 letters." }, { status: said ? 200 : 400, headers: corsHeaders });
         }
         let agent = null;
@@ -2440,13 +2463,17 @@ if (process.argv.includes("--stdio")) {
         }
         const card = body.card == null ? null : canvas.list().find((c) => c.id === body.card);
         if (card === undefined) return Response.json({ ok: false, error: "no_such_card", message: "This card is not on the canvas any more." }, { status: 404, headers: corsHeaders });
+        const there = await land({ at: () => copilotManager.getState()?.hc_id, put: copilotManager.putFile });
+        if (!there.ok) return Response.json(there, { status: there.status, headers: corsHeaders });
         const out = copilotManager.sendHumanMessage(body.text, {
           ownerName: human.name || OWNER_NAME,
           authorId: human.id,
           mcpOrigin: `http://127.0.0.1:${PORT}`,
           agent,
           card,
+          files: there.files,
         });
+        if (out.ok) attached.sent(ids, human);
         if (agent) await crew.list(); // the panels hear that the words are on their way
         return Response.json(out, { status: out.ok ? 200 : (out.status || 400), headers: corsHeaders });
       }

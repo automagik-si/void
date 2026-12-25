@@ -12,10 +12,10 @@ export function createOwnerWords({ file, now = Date.now }) {
   const all = []; // the oldest do not say who wrote them: that was always the owner
   try { for (const line of fs.readFileSync(file, "utf8").split("\n")) try { if (line) all.push(Object.freeze({ by: { owner: true }, ...JSON.parse(line) })); } catch {} } catch {}
   return {
-    /** `question`: { id, text } when it answers one. `by` says who wrote. Null for anybody but the owner. */
-    write(human, { to, project, where, text, card, question, message }) {
+    /** `question`: { id, text } when it answers one. `by` says who wrote. `files` stand beside the overseer's terminal (attached.mjs). Null for anybody but the owner. */
+    write(human, { to, project, where, text, card, question, message, files }) {
       if (human?.role !== "owner" || human.kind !== "human") return null;
-      const entry = Object.freeze({ id: `w_${crypto.randomBytes(8).toString("hex")}`, at: new Date(now()).toISOString(), by: { id: human.id, name: human.name, owner: human.role === "owner" }, to, project, where, text, card, question, message });
+      const entry = Object.freeze({ id: `w_${crypto.randomBytes(8).toString("hex")}`, at: new Date(now()).toISOString(), by: { id: human.id, name: human.name, owner: human.role === "owner" }, to, project, where, text, card, question, message, files });
       fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
       all.push(entry);
       return entry;

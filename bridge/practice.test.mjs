@@ -48,6 +48,7 @@ async function client(configFile, name) {
   const http = (method, body, extra = {}, target = url) =>
     fetch(target, { method, headers: { "Content-Type": "application/json", ...headers, ...extra }, body: body && JSON.stringify(body) });
   const init = await http("POST", { jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name } } });
+  assert.equal(init.status, 200, `${name} did not get in: ${await init.clone().text()}`); // who is answered with this has joined the world
   const sid = { "Mcp-Session-Id": init.headers.get("mcp-session-id") };
   const rpc = async (method, params) => (await (await http("POST", { jsonrpc: "2.0", id: 2, method, params }, sid)).json()).result;
   return {

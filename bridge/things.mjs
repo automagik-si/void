@@ -379,7 +379,6 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (bad) return bad;
     const own = notToSay({ id, kind, data });
     if (own) return own;
-    if (place) placed.add(id); // before the world hears of it: the automatic cards are arranged at once
     const next = { ...old?.data };
     for (const [key, value] of Object.entries(data ?? {})) if (value === null) delete next[key]; else next[key] = value;
     if (Array.isArray(data?.results) && keepsResults(kind ?? old.kind)) next.results = timed(data.results, old?.data.results, new Date().toISOString());
@@ -395,8 +394,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       troubles.delete(id);
     }
     const t = things.get(id), shown = shownBy(t.kind);
-    // What something on the canvas already shows needs no card of its own.
-    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, project: typeof next.project === "string" ? next.project.trim() : undefined, make: place !== undefined || (!old && !shown.length) }) ?? null;
+    // What something on the canvas already shows needs no card of its own, unless each of its kind has one.
+    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, project: typeof next.project === "string" ? next.project.trim() : undefined, make: place !== undefined || (!old && (!shown.length || carded.has(t.kind))) }) ?? null;
     return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
   }
 
@@ -406,7 +405,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     const own = [kind, old?.kind].flatMap((k) => ownersWords.get(k) ?? []).find((key) => (whole || key in Object(data)) && !isDeepStrictEqual(data?.[key], old?.data?.[key]));
     return own ? fail(403, "not_yours_to_say", `"${own}" is what the person said. Nobody else writes it.`) : null;
   }
-  const placed = new Set(); // the things whose writer said where they stand
+  const carded = new Set(); // kinds of which each new thing gets a card
   /** Lays `data` over version `from` of what is there; a key that is null goes away. In turn with every other write. */
   const patch = (id, kind, data, from, by) => inTurn(async () => {
     const old = things.get(id), next = { ...old?.data };
@@ -541,7 +540,6 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const cards = canvas && {
     of: (id) => { const at = canvas.showing(id); return at && { ...at, since: canvas.since(id) }; },
     removedBy: (id) => canvas.removedBy(id),
-    placed: (id) => placed.has(id),
     shown: (kind) => shownBy(kind).length > 0,
     /** Gives it a card at the end of the queue, or at `at`. One that has a card is moved to `at`. */
     stand(id, { title, project, at, w, by } = {}) {
@@ -550,7 +548,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     },
     /** The queues: the cards of these things, front first, and which project each is of. */
     line: (want) => canvas.line(want),
-    take: (id) => { placed.delete(id); canvas.unstand(id, "self"); },
+    take: (id) => canvas.unstand(id, "self"),
     remove: (id) => drop(id, "owner", "self"),
   };
 
@@ -574,6 +572,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     change: async (id, data) => { const { ok, status, error, message } = await inTurn(() => write({ id, data }, "owner")); return ok ? { ok } : { ok, status, error, message }; },
     setting, forget,
     keepPrivate: (kind) => { declared.add(kind); },
+    /** A new thing of this kind gets a card, also when something on the canvas shows it already. */
+    keepCard: (kind) => { carded.add(kind); },
     /** These keys of its data are what the owner said, with a press. No tool writes them. */
     keepForOwner: (kind, keys) => { ownersWords.set(kind, keys); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),

@@ -1,28 +1,8 @@
 /** What a finished task is there by: a picture or a short video, large when pressed, or a page to try. The first thing its report shows. */
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
+import { Large, Shown } from "./large";
 import { proofOf, type Proof as One } from "./queue";
 import { pagesThatAnswer, type ThingData } from "./things";
-
-const srcOf = (name: string) => `/api/things/proof/${encodeURIComponent(name)}`;
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-
-export function Shown({ one, large = false, onLost, src = srcOf }: { one: One; large?: boolean; onLost?: () => void; src?: (name: string) => string }) {
-  return one.video
-    ? <video src={src(one.video)} aria-label={one.label} muted loop playsInline autoPlay={!calm.matches} controls={large} onError={onLost} />
-    : <img src={src(one.image!)} alt={one.label} draggable={false} onError={onLost} />;
-}
-
-export function Large({ one, onClose, src }: { one: One; onClose: () => void; src?: (name: string) => string }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => dialog.current!.showModal(), []);
-  const close = () => dialog.current?.close();
-  return createPortal(
-    <dialog ref={dialog} className="vt-big" aria-label={one.label} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === dialog.current) close(); }}>
-      <Shown one={one} large src={src} />
-      <p>{one.label}<button type="button" className="cr-close" aria-label="Close" onClick={close}>×</button></p>
-    </dialog>, document.body);
-}
 
 export function Proof({ thing }: { thing: ThingData }) {
   const all = proofOf(thing.data), asks = all.some((p) => p.url), key = JSON.stringify(all);

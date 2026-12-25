@@ -109,6 +109,7 @@ export default {
       label: "Task",
       private: true,
       face: null, // the page draws it (web/app/src/worker.tsx)
+      cards: true, // each piece of work has a card of its own, also while the board lists it
       ownersWords: ["verdicts"], // nobody answers for them (bridge/things.mjs)
       actions: ["answer", "verdict"], // the owner's words, to whoever works on it (bridge/card-answers.mjs), and whether they are happy with it
       schema: {
