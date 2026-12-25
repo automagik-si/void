@@ -12,7 +12,7 @@ import { hits, nook, room, type Rect, type Scene, type Spot } from "./free";
 import { Parts } from "./parts";
 import { keptFor } from "./question";
 import { blocksOf, idOf, read, spoken } from "./said";
-import { small as phone, useSmall } from "./small";
+import { isWorld, small as phone, useSmall } from "./small";
 import { startOf } from "./start-of";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -185,7 +185,7 @@ export function ClaudeWords({ chat, card, hidden, onAway }: { chat: Chat; card?:
   const ended = now?.said.at(-1);
   const beside = useMemo(() => [...(now?.said.map((m) => m.text) ?? []), ...blocksOf(streaming, chat.breaks).main].map((t) => read(t, true).beside).findLast(Boolean) ?? "", [now, streaming]);
   const first = useRef(now?.id);
-  useEffect(() => { if (first.current !== now?.id) { first.current = now?.id; if (!document.getElementById("copilot-strip")?.dataset.terminal) unfold(); } }, [now?.id]); // a new question brings its answer into sight
+  useEffect(() => { if (first.current !== now?.id) { first.current = now?.id; if (!document.getElementById("copilot-strip")?.dataset.terminal && !isWorld()) unfold(); } }, [now?.id]); // a new question brings its answer into sight; asked of the ship on a phone it begins in the line
   const narrow = useSmall() > 0;
   const box = useRef<HTMLDivElement>(null), at = useRef(busy); at.current = busy && !hidden;
   useEffect(() => { if (busy && !hidden) window.VoidField?.attend?.(() => { const r = box.current?.closest(".ow")?.getBoundingClientRect(); return r?.width ? { x: r.right - 24, y: r.top + 18 } : null; }, () => at.current); }, [busy && !hidden, now?.id]);

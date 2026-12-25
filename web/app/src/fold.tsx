@@ -4,7 +4,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { small as phone } from "./small";
+import { useSaid } from "./matter";
+import { isWorld, small as phone } from "./small";
 import { startOf } from "./start-of";
 
 const KEY = "void.chat.small";
@@ -52,7 +53,7 @@ export function useFold(box: HTMLElement | null) {
     const onFocus = () => setTimeout(() => { away = false; });
     const onEnter = (e: Event) => { if (field(e) && !away && !box.hasAttribute("data-quiet") && !stays()) make(false); };
     const onInput = (e: Event) => { if (field(e) && e.isTrusted && !stays()) make(false); };
-    const onPress = (e: Event) => { const at = e.target as Element; if (terminal() || stays() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close, .cs-fold")) make(false); };
+    const onPress = (e: Event) => { const at = e.target as Element; if (at.closest("[data-matter]")) return; if (terminal() || stays() ? at.closest(".cs-line") : !at.closest(".cs-asks, .un-close, .cs-fold")) make(false); };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement;
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || at?.closest(".xterm, [role=dialog], [popover]")) return;
@@ -84,7 +85,7 @@ export function useFold(box: HTMLElement | null) {
     dispatchEvent(new CustomEvent("void-chat-fold", { detail: { small: isSmall, first: first.current } }));
     if (first.current) { first.current = false; return; }
     const to = box.offsetHeight;
-    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (from === to || isWorld() || matchMedia("(prefers-reduced-motion: reduce)").matches) return; // the world view of a phone has its own way (world.tsx)
     // A terminal tells its program each size it gets, so it has its own from the start and only comes into sight.
     const steps = document.body.classList.contains("chat-terminal")
       ? [{ clipPath: `inset(${to - from}px 0 0 round 26px)` }, { clipPath: "inset(0 round 26px)" }]
@@ -102,7 +103,12 @@ export const WayBack = ({ onBack }: { onBack: () => void }) => (
 
 /** The one line of the small chat: what it is doing, or how the last words begin. */
 export function OneLine({ place, doing, text, more, onOpen }: { place: HTMLElement; doing: string; text: string; more: boolean; onOpen?: () => void }) {
-  const line = doing || startOf(text) || "Open the chat";
+  const line = doing || startOf(text) || "Open the chat", said = useSaid();
+  // In the world view of a phone Claude's ship stands beside it, and it says what matters now while there is nothing new to read, and also while Claude works if something waits for the person. A press leads there.
+  if (said && !more && (!doing || said.first)) return createPortal(
+    <button type="button" className="cs-line" data-matter data-needs={said.needs || undefined} disabled={!said.to} onClick={said.go}>
+      <span aria-live="polite"><b>{said.says}</b> {said.why}</span>{said.to && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>}
+    </button>, place);
   return createPortal(
     <button type="button" className="cs-line" data-more={more || undefined} data-doing={Boolean(doing) || undefined} aria-expanded={false} title="Show the words" onClick={onOpen}>
       <span aria-live="polite">{line}</span>{more && <i role="img" aria-label="There is more to read" />}

@@ -8,6 +8,10 @@ export const small = matchMedia("(max-width: 780px), (max-height: 500px) and (po
 const wide = () => (small.matches ? Math.min(QUEUE.w, innerWidth - 24) : 0);
 export const useSmall = () => useSyncExternalStore((f) => { addEventListener("resize", f); return () => removeEventListener("resize", f); }, wide);
 
+/** The world view, for who asked for it (web/matrix/phone-app.js says so on the root). */
+export const isWorld = () => document.documentElement.dataset.phone === "world";
+export const useWorld = () => useSyncExternalStore((f) => { const seen = new MutationObserver(f); seen.observe(document.documentElement, { attributeFilter: ["data-phone"] }); return () => seen.disconnect(); }, isWorld);
+
 /** What is made to be large, such as a map or a wall of charts, keeps its size: it is there for two fingers. `fits`: its face can also be read in one column. */
 export const wideOf = (own: number, wide: number, fits = false) => (own > 620 && !fits ? own : wide);
 

@@ -28,13 +28,14 @@ import { assign, type Assigned } from "./places";
 import { poof } from "./poof";
 import { Ground, Project } from "./project";
 import { areaOf, column, formOf, isRead, needsYou, QUEUE, same, stack, type Form, type Places } from "./queue";
-import { slopOf, useSmall, wideOf } from "./small";
+import { slopOf, useSmall, useWorld, wideOf } from "./small";
 import { useSmallTop } from "./small-top";
 import { drawsOf } from "./said";
 import { thingOf, watchThings } from "./things";
 import { Unit, useOpenTab } from "./unit";
 import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
+import { World } from "./world";
 
 type Message = { id: string; from: "human" | "copilot"; author?: string; author_id?: string; text: string; breaks?: number[]; to?: { title: string }; about?: { id: string; title: string }; waits?: boolean; files?: Sent[] };
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below, and `files` in the line above what is typed. While it
@@ -62,7 +63,7 @@ type Field = {
   build(id: string, pieces: HTMLElement[]): void;
   view(): Box | null;
   pan(dx: number, dy: number): void;
-  read(id: string): void;
+  read(id: string, atOnce?: boolean): void;
   onChange(tell: () => void): () => void;
   show(look: Look): boolean;
   slide(id: string, node: HTMLElement, from: Drawn, to: Drawn): void;
@@ -164,6 +165,7 @@ const Holds = ({ card, writing = false, stand }: { card: Stored; writing?: boole
     <Stand value={stand}><Renderer spec={card.spec} registry={registry} loading={writing} /></Stand>
   </JSONUIProvider>
 );
+const classOf = (card: Stored) => `va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`;
 const IN_TAB: Standing = { inTab: true };
 
 /** `wide`: how wide it is on a small screen. There all stand in one column. */
@@ -251,7 +253,7 @@ const CanvasCard = memo(function CanvasCard({ card, writing, fresh, x: toX = car
   }), [form, opened, card.id, card.loose, onOpen]);
 
   return (
-    <article ref={el} className={`va vc${({ Card: " plain", Crew: " plain", FleetMap: " bare", Thing: " bare" } as Record<string, string>)[card.spec.elements[card.spec.root]?.type ?? ""] ?? ""}`} data-id={card.id} data-form={form && (opened ? "opened" : form)} data-new={(fresh && Boolean(form)) || undefined} data-asks={Boolean(dataOf(card)?.ask) || undefined} aria-label={title}
+    <article ref={el} className={classOf(card)} data-id={card.id} data-form={form && (opened ? "opened" : form)} data-new={(fresh && Boolean(form)) || undefined} data-asks={Boolean(dataOf(card)?.ask) || undefined} aria-label={title}
       style={{ width: w, transform: `translate(${x}px, ${y}px)`, "--by": card.by?.color } as React.CSSProperties}>
       <header ref={head} className="va-head" tabIndex={0} title={`Press to ${small ? "open it" : "talk about it"}, drag to ${form ? "take it out of the queue" : "move it"}. With the keyboard: Enter and the arrow keys.`}
         onPointerDownCapture={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }}
@@ -321,6 +323,32 @@ function Canvas({ cards: all, queue, look, ready, pen }: ReturnType<typeof useCa
       })}
       {queue && <Past at={inOne?.end ?? { x: queue.x, y: queue.y - 60 }} standing={cards.map((c) => thingIn(c)?.id)} />}
     </>, world);
+}
+
+/** The same cards in the world view of a phone (world.tsx): one at a time, whole. */
+const WorldCard = memo(function WorldCard({ card, writing }: { card: Stored; writing: boolean }) {
+  const title = card.title || titleOf(card.id, card.spec), wide = useSmall(), fits = thingIn(card)?.data.fits_phone === true, w = wideOf(card.w, wide, fits);
+  const stand = useMemo((): Standing => ({ ...(card.queue !== undefined && { form: "whole" }), ...(card.loose && { back: () => void send("move", { id: card.id, back: true }) }) }), [card.queue === undefined, card.loose, card.id]);
+  const talk = (e: React.MouseEvent) => { // a card of work does it by itself (worker.tsx)
+    if (!(e.target as Element).closest("button, a, input, textarea, select, label, summary, video, audio, [role=button], .vt-card, .lp-screen") && getSelection()?.isCollapsed) dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { card: card.id } }));
+  };
+  return (
+    <article className={classOf(card)} data-id={card.id} aria-label={title} style={{ width: w, ...(w > wide && { zoom: wide / w }) }} onClick={talk}>
+      <header className="va-head"><span className="va-title">{title}</span></header>
+      <div className="va-body"><Holds card={card} writing={writing} stand={stand} /></div>
+      <GuestLine id={thingIn(card)?.id ?? ""} />
+    </article>
+  );
+});
+function WorldOf({ cards: all, queue, look, ready, pen, busy }: ReturnType<typeof useCanvas> & { busy: boolean }) {
+  const [, again] = useState(0), [said, setSaid] = useState<Look | null>(null), [once] = useState(looker), [shown, setShown] = useState<string | null>(null);
+  useEffect(() => watchThings(() => again((n) => n + 1)), []);
+  useEffect(() => { looks.add(setSaid); return () => { looks.delete(setSaid); }; }, []);
+  const show = (to: Look | null, from: "reply" | "void") => { if (to && "card" in to && to.card) once(JSON.stringify(to), from, () => window.VoidCopilot?.forMe() !== false && setShown(to.card as string)); };
+  useEffect(() => show(look, "reply"), [JSON.stringify(look)]);
+  useEffect(() => show(said, "void"), [said]);
+  const cards = all.filter((c) => c.spec.elements[c.spec.root]).map((c) => ({ ...c, title: c.title || titleOf(c.id, c.spec), data: dataOf(c), card: c }));
+  return window.VoidField ? <World cards={cards} places={queue} ready={ready} busy={busy} shown={shown} thing={(c) => thingIn(c.card)?.id} draw={(c) => <WorldCard card={c.card} writing={c.id === pen} />} /> : null;
 }
 
 const dataOf = (card: Stored) => thingIn(card)?.data ?? null;
@@ -395,7 +423,7 @@ function App() {
       .reduce((s, patches) => applyPatches(s, patches.filter((p) => p.path.startsWith("/layout/"))), start).layout,
     [chat?.messages, chat?.streaming, start],
   );
-  const canvas = useCanvas(chat?.streaming ?? "");
+  const canvas = useCanvas(chat?.streaming ?? ""), world = useWorld();
 
   useLayoutEffect(() => {
     const css = document.documentElement.style;
@@ -412,7 +440,7 @@ function App() {
   };
   return (
     <>
-      <Canvas {...canvas} />
+      {world ? <WorldOf {...canvas} busy={Boolean(chat?.doing || chat?.streaming)} /> : <Canvas {...canvas} />}
       <Fleet cards={canvas.cards} queue={canvas.queue} />
       {createPortal(
         <div ref={body} className="vc vc-chat">

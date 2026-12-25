@@ -80,6 +80,7 @@
   const session = () => window.VoidCopilot?.get?.() || null;
   /** Whether the copilot is of who sits here. Else its ship is docked at that person's portrait on the canvas, and here is a ship of one's own. */
   const mine = () => { const by = session()?.owner_id, me = window.VoidViewer?.()?.id; return !by || !me || by === me; };
+  const unseen = () => document.documentElement.dataset.phone === "world"; // there the ship is another one (web/app/src/world.tsx), and nothing is drawn for nobody
   const working = () => window.VoidCopilot?.getActivity?.()?.state === "working";
 
   // ---- The numbers ----
@@ -265,10 +266,10 @@
     }
     drawHand(home, dt);
     if (state === "out" && now - tracked < 300) return; // the canvas draws the next one
-    if (!dock.hidden && !document.hidden && (live || flights.size)) frame = requestAnimationFrame(draw);
+    if (!dock.hidden && !document.hidden && !unseen() && (live || flights.size)) frame = requestAnimationFrame(draw);
   }
   function track(now) { tracked = now; cancelAnimationFrame(frame); draw(now); }
-  const wake = () => { if (!frame && !dock.hidden) { last = 0; frame = requestAnimationFrame(draw); } };
+  const wake = () => { if (!frame && !dock.hidden && !unseen()) { last = 0; frame = requestAnimationFrame(draw); } };
 
   // ---- Out on the canvas: the ship floats beside its hand, and the hand is where purposes.js says ----
   const body = { x: 0, y: 0, vx: 0, reach: 0, grip: 0, ring: 1, at: { x: 0, y: 0 } };

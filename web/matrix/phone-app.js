@@ -15,6 +15,19 @@
   colour();
   new MutationObserver(colour).observe(root, { attributeFilter: ["data-theme"] });
 
+  // ---- The world view, for who asked for it: ?phone=world turns it on in this browser, any other word off (web/app/src/world.tsx) ----
+  const VIEW = "void.phone", asked = new URL(location.href).searchParams.get("phone");
+  if (asked !== null) {
+    keep(VIEW, asked === "world" ? asked : null);
+    const url = new URL(location.href);
+    url.searchParams.delete("phone");
+    history.replaceState(history.state, "", url);
+  }
+  const world = asked === "world" || (asked === null && read(VIEW) === "world");
+  const view = () => { if (world && small.matches) root.dataset.phone = "world"; else delete root.dataset.phone; };
+  view();
+  small.addEventListener("change", view);
+
   // ---- Where one left ----
   // An app that was swiped away begins without its session storage. The open tabs and the unsent words wait outside of it, until sign-out.
   const LEFT = "void.app.left", WORDS = /^void\.(tabs|tabs\.of|draft:.*|sending:.*)$/, SAME_PLACE = 30 * 60_000;
@@ -28,7 +41,7 @@
   function cardInSight() {
     if (!document.body.classList.contains("off-front")) return null;
     const roof = document.querySelector(".topbar").getBoundingClientRect().bottom + 40;
-    const seen = [...document.querySelectorAll(".va")].map((el) => [el.getBoundingClientRect(), el.dataset.id]).filter(([r]) => r.bottom > roof && r.top < innerHeight);
+    const seen = [...document.querySelectorAll(".va")].map((el) => [el.getBoundingClientRect(), el.dataset.id]).filter(([r]) => r.bottom > roof && r.top < innerHeight && r.right > 40 && r.left < innerWidth - 40);
     return seen.sort((a, b) => a[0].top - b[0].top)[0]?.[1] ?? null;
   }
   function leave() {

@@ -1,0 +1,98 @@
+/* The world view of a phone (world.tsx). While something moves only transform and opacity change, and the browser does that by itself. */
+:root[data-phone="world"] {
+  .pf-viewport, .topbar .top-actions { visibility: hidden; pointer-events: none; } .pf-viewport * { visibility: hidden !important; }
+  :is(#ship-dock, #ship-body, #ship-lifeline), :is(#ship-dock, #ship-body, #ship-lifeline) * { animation: none !important; } /* the ship is another one here */
+  body .topbar, body.field-open .topbar { background: none; pointer-events: none; }
+
+  /* ---- The dock: Claude's ship, what it says, and the one field ---- */
+  body.chat-open:has(.pw-ship:not([hidden])) #copilot-strip.small { padding-left: var(--ship-wide, 82px); }
+  body.chat-open #copilot-strip.small { padding: 6px 0 0 12px; background: none; box-shadow: none; border-radius: 0; box-sizing: border-box; pointer-events: none; }
+  body.chat-open #copilot-strip.small > * { pointer-events: auto; }
+  body.chat-open #copilot-strip.small .cs-line { display: flex; min-height: 50px; padding: 2px 14px 2px 6px; line-height: 20px; }
+  body.chat-open #copilot-strip.small .cs-unfold-bar { margin: 2px 10px 10px 0; background: var(--vc-panel); box-shadow: var(--lift); }
+  body.chat-open #copilot-strip.small .cs-unfold-bar:not(:has(#cs-input:not(:placeholder-shown)), :has([data-voice="on"], [data-voice="asked"])) :is(#cs-voice-btn, .cs-send-btn),
+  body.chat-open #copilot-strip.small :is(#cs-file-btn, #cs-term-btn) { display: none; } /* they are there once the chat is open */
+  .cs-line[data-matter] { color: var(--space-muted); } .cs-line[data-matter]:disabled { cursor: default; }
+  .cs-line[data-matter] b { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--space-ink); font-weight: 600; }
+  .cs-line svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+  .pw-ship {
+    position: fixed; z-index: 63; left: var(--safe-left); bottom: calc(4px + var(--safe-bottom)); width: 86px; height: 96px; padding: 0; border: 0; background: none;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    &[hidden] { display: none; } &:focus-visible { outline: var(--focus); outline-offset: -6px; border-radius: 30px; }
+    i, canvas { display: block; width: 100%; } i { position: absolute; left: 0; bottom: 2px; aspect-ratio: 1; } canvas { height: 100%; }
+    i::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--ship) 60%, transparent), transparent); opacity: 0; transform: scale(.7); transition: opacity .2s, transform .3s; }
+    canvas { position: relative; transition: transform .16s cubic-bezier(.3, .7, .3, 1); } &:active canvas { transform: scale(.93); }
+    &[data-listens] i::before { opacity: 1; transform: scale(1.15); }
+    &[data-flat] canvas { width: 40px; height: 40px; margin: 23px; border-radius: 50%; background: var(--ship); }
+  }
+  body.chat-open:has(#copilot-strip:not(.small)) .pw-ship, body.room-open .pw-ship, body:has(.va-body :is(input, textarea):focus) .pw-ship { display: none; }
+}
+
+/* A phone on its side, and not one that shows its keyboard: what the ship says and the field stand beside each other. */
+@media (max-height: 500px) and (min-width: 560px) {
+  :root[data-phone="world"] {
+    body.chat-open #copilot-strip.small { flex-direction: row; align-items: center; max-width: none; --ship-wide: 74px; }
+    body.chat-open #copilot-strip.small .cs-line { flex: 1 1 40%; width: auto; min-width: 0; } body.chat-open #copilot-strip.small .cs-unfold-bar { flex: 1 1 60%; }
+    .pw-ship { width: 70px; height: 66px; }
+  }
+}
+
+/* ---- Places beside each other, cards below each other ---- */
+.pw { position: absolute; inset: 0; --low: calc(var(--chat-covers, 116px) - 8px); --top: calc(52px + var(--safe-top)); --peek: 66px; timeline-scope: --pw-row; }
+body:has(.va-body :is(input, textarea):focus) .pw { --low: 0px; }
+.pw-row { position: absolute; inset: 0; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; scroll-timeline: --pw-row x; }
+.pw-place { position: relative; flex: none; width: 100%; height: 100%; overflow: clip; scroll-snap-align: start; scroll-snap-stop: always; view-timeline: --pw-place x; contain: strict; --light: oklch(.72 .14 var(--hue)); }
+.pw-place[data-bare] { --light: var(--space-muted); }
+.pw-light { position: absolute; inset: -6% 0 0; pointer-events: none; background: radial-gradient(50% 58% at 50% 42%, color-mix(in srgb, var(--light) 26%, transparent), color-mix(in srgb, var(--light) 9%, transparent) 62%, transparent); }
+.pw-place > header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: center; align-items: center; gap: 2px; height: calc(52px + var(--safe-top)); padding: var(--safe-top) 58px 8px; box-sizing: border-box; }
+.pw-name { min-width: 0; min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--space-ink); }
+.pw-name h2 { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 19px/1.3 "DM Sans", system-ui, sans-serif; letter-spacing: -.01em; }
+.pw-name:focus-visible { outline: var(--focus); border-radius: 16px; }
+.pw .ld-ship { position: relative; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; } .pw .ld-ship span { display: none; } .pw .ld-ship canvas { width: 40px; height: 40px; margin: 2px; }
+.pw .ld-ship[data-flat] canvas { width: 22px; height: 22px; margin: 11px; border-radius: 50%; background: var(--light); }
+.pw-room { position: absolute; inset: var(--top) 0 var(--low); margin: 0; padding: 0; list-style: none; overflow: hidden auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior-y: contain;
+  mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 26px), transparent); } /* nothing is cut off by an edge */
+.pw-room:has(:is(input, textarea):focus) { scroll-snap-type: none; } .pw-room form { scroll-margin: 20px 0 34px; }
+.pw-page { position: relative; display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: calc(100% - var(--peek)); padding: 12px 0 22px; scroll-snap-align: start; scroll-snap-stop: always; view-timeline: --pw-page block; }
+.pw-page:last-child { min-height: 100%; }
+.pw-page[data-tall]::after { content: ""; position: absolute; bottom: 0; height: 1px; width: 1px; scroll-snap-align: end; scroll-margin-bottom: var(--peek); scroll-snap-stop: always; } /* a push into a long card stops at its end, and the next one goes on */
+.pw-page[data-tall]:last-child::after { scroll-margin-bottom: 0; }
+.pw-stand { position: relative; transform-origin: 50% 0; }
+.pw-stand > .va { position: relative; translate: none; user-select: none; -webkit-user-select: none; }
+.pw .va-head { touch-action: auto; } /* here the head is no handle: a swipe may begin on it */
+.pw-stand::after { content: ""; position: absolute; inset: 0; border-radius: 20px; pointer-events: none; opacity: 0; box-shadow: 0 0 30px 5px color-mix(in srgb, #D97757 70%, transparent); }
+.pw-stand.pw-lit::after { animation: pwLit 1.5s ease-out; } @keyframes pwLit { 12% { opacity: 1; } }
+.pw-gone { display: grid; place-content: center; height: 100%; margin: 0; color: var(--space-muted); font: 400 16px/1.4 "DM Sans", system-ui, sans-serif; animation: pwGone 1.6s; } @keyframes pwGone { 0%, 75% { opacity: 0; } }
+.pw-empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; color: var(--space-muted); font: 400 18px/1.4 "DM Sans", system-ui, sans-serif; }
+
+/* As many lights as there are places; the long one is where one is. */
+.pw-dots { position: absolute; z-index: 3; top: calc(47px + var(--safe-top)); left: 50%; translate: -50% 0; display: flex; gap: var(--gap); --gap: min(8px, 120px / var(--n)); pointer-events: none; }
+.pw-dots i { width: 6px; height: 6px; border-radius: 3px; background: oklch(.68 .13 var(--hue)); opacity: .34; } .pw-dots i[data-bare] { background: var(--space-muted); } .pw-dots i[data-needs] { opacity: 1; }
+.pw-dots b { position: absolute; left: -5px; top: 0; width: 16px; height: 6px; border-radius: 3px; background: var(--space-ink); }
+
+/* ---- All of it from far away ---- */
+.pw::after { content: ""; position: absolute; z-index: 5; inset: auto 0 0; height: calc(var(--low) + 30px); pointer-events: none; background: linear-gradient(to top, var(--vc-page) calc(100% - 34px), transparent); opacity: 0; } .pw[data-far]::after { opacity: 1; }
+.pw::before { content: ""; position: absolute; z-index: 5; inset: 0 0 auto; height: calc(var(--top) + 6px); pointer-events: none; background: linear-gradient(to bottom, var(--vc-page) 70%, transparent); opacity: 0; } .pw[data-far]::before { opacity: 1; }
+.pw-map { position: absolute; inset: 0; z-index: 4; overflow: hidden auto; scrollbar-width: none; display: grid; align-content: safe center; transform-origin: 0 0; padding: var(--top) 14px calc(var(--low) + 12px); box-sizing: border-box; opacity: 0; will-change: transform, opacity; } /* it is drawn before it is asked for: the first moment of two fingers must not wait */
+.pw-row { transform-origin: 0 0; } .pw[data-held] :is(.pw-row, .pw-map) { overflow: hidden; }
+.pw-map ol { display: grid; margin: 0; padding: 0; list-style: none; gap: 14px 6px; --fit: calc((100dvh - var(--top) - var(--low) - 60px) / var(--rows) - 86px); --sun: clamp(64px, var(--fit), 170px); }
+.pw-map[data-wide="2"] ol { grid-template-columns: 1fr 1fr; --sun: clamp(64px, var(--fit), 124px); } .pw-map[data-wide="3"] ol { grid-template-columns: repeat(3, 1fr); --sun: clamp(60px, var(--fit), 92px); }
+.pw-map[data-wide="2"] li:nth-child(even) { translate: 0 34px; } .pw-map[data-wide="3"] li:nth-child(3n + 2) { translate: 0 26px; } .pw-map[data-wide]:not([data-wide="1"]) ol { padding-bottom: 34px; }
+@media (max-height: 500px) { .pw-map[data-wide] ol { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); --sun: 64px; } .pw-map[data-wide] li { translate: none !important; } }
+.pw-map li button { display: grid; justify-items: center; align-content: end; width: 100%; height: 100%; padding: 4px 2px; border: 0; background: none; color: var(--space-ink); font: 400 14px/1.3 "DM Sans", system-ui, sans-serif; --light: oklch(.72 .14 var(--hue)); }
+.pw-map li button[data-bare] { --light: var(--space-muted); } .pw-map li button:focus-visible { outline: var(--focus); border-radius: 24px; }
+.pw-map b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 17px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; } .pw-map[data-wide="3"] b { font-size: 15px; }
+.pw-map small { font-size: 14px; color: var(--space-muted); text-wrap: balance; } .pw-map small[data-needs] { color: #a8470f; } :root:not([data-theme="day"]) .pw-map small[data-needs] { color: #ffb07a; }
+.pw-sun { position: relative; display: grid; place-items: center; width: calc(var(--sun) * (.56 + .44 * var(--much))); aspect-ratio: 1; margin: 12px 0 6px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--light) 74%, var(--vc-page)), color-mix(in srgb, var(--light) 34%, transparent) 58%, transparent); }
+.pw-sun canvas { position: absolute; width: 40px; height: 40px; transform: rotate(var(--turn)) translateY(calc(var(--sun) * (.56 + .44 * var(--much)) * -.4)) rotate(calc(-1 * var(--turn))); }
+.pw-map .vt-past { position: static; translate: none !important; justify-self: center; margin-top: 18px; }
+
+@supports (animation-timeline: view()) {
+  .pw-dots b { animation: pwDot linear both; animation-timeline: --pw-row; } @keyframes pwDot { to { transform: translateX(calc((var(--n) - 1) * (6px + var(--gap)))); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .pw-place > header { animation: pwName linear both; animation-timeline: --pw-place; } @keyframes pwName { 0%, 28% { opacity: 0; } 50% { opacity: 1; } 72%, 100% { opacity: 0; } }
+    /* The next card waits at the lower edge, a little further away, and comes up to where it stands. */
+    .pw-stand { animation: pwNext linear both; animation-timeline: --pw-page; animation-range: entry 0% entry 100%; } @keyframes pwNext { from { transform: translateY(calc(12px - var(--free, 0px))) scale(.94); opacity: .55; } }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .pw-stand.pw-lit::after { animation: none; } }

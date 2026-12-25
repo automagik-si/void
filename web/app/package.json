@@ -22,6 +22,7 @@
     "check:watch": "bun checks/watch.mjs",
     "check:queue": "bun checks/queue.mjs",
     "check:phone": "bun checks/phone.mjs",
+    "check:phone-world": "bun checks/phone-world.mjs",
     "check:questions": "bun checks/questions.mjs",
     "check:update": "bun checks/update.mjs",
     "check:app": "bun checks/app.mjs",

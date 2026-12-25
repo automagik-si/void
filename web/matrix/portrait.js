@@ -43,12 +43,12 @@ export function portrait(key) {
 }
 
 /**
- * Claude in this colour from several sides, for who moves many of them (fleet.js): one picture per turn, beside each
+ * Claude in this colour, or the pet of this profile, from several sides, for who moves many of them (fleet.js): one picture per turn, beside each
  * other, each `side` px large. The upper row rests, the lower one burns.
  */
 export function poses(color, turns, side) {
   const { renderer, scene } = open();
-  const { model, thrust } = buildShip(claudeIn(color));
+  const { model, thrust } = buildShip(color[0] === "#" ? claudeIn(color) : color);
   model.getObjectByName("star").scale.setScalar(1.35);
   const camera = new T.OrthographicCamera(-POSE.half, POSE.half, POSE.up + POSE.half, POSE.up - POSE.half, .1, 100);
   camera.position.z = 20;
