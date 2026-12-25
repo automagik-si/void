@@ -140,11 +140,14 @@ try {
 
   // ---- She shares with him anew while he is on his way: he comes again by himself ----
   await js(`fetch("/visit/" + document.querySelector(".vd").closest(".va").dataset.id.slice(5)).then((r) => r.text()).then((t) => { window.early = /\\/front#([\\w-]+)/.exec(t)[1]; })`);
+  await js(`(() => { window.opened = []; new MutationObserver((all) => { for (const { target: t } of all) if (t.matches(".va.opening") && !opened.some((o) => o.id === t.dataset.id)) opened.push({ id: t.dataset.id, whole: !t.style.clipPath }); }).observe(document.querySelector("#void-field"), { subtree: true, attributes: true, attributeFilter: ["class"] }); })()`);
   await adas("doors/share", { handle: "ben@example.org", may: "edit" });
   check("an old pass brings his page the word to come again", (await js(`new Promise((done) => { addEventListener("message", (e) => { if (e.data?.t === "void-again") done(true); }); const f = document.createElement("iframe"); f.src = ${JSON.stringify(ada.at)} + "/front#" + window.early; document.body.append(f); setTimeout(done, 6000, false); }).then((ok) => { document.querySelector('iframe[src*="/front#"]').remove(); return ok; })`)) === true);
 
   // ---- He writes in her space ----
   there = ada;
+  const drawn = await until(() => js(`opened`), (o) => o?.length);
+  check("his new door is drawn from its corner, and does not stand there whole first", drawn?.length > 0 && drawn.every((o) => !o.whole), drawn);
   const his2 = await until(door);
   await chrome.click(his2.x, his2.y);
   check("Ben is in Ada's space, and may write there", (await until(() => inside(`Boolean(window.VoidField && document.querySelector("#new-note")) && document.body.dataset.visitor`))) === "edit");

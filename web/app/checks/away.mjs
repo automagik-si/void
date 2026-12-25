@@ -209,11 +209,15 @@ try {
   try {
     await laptop.go(`${AWAY}/matrix`);
     await until(() => js(laptop, `document.querySelector("form")?.hidden === false`));
+    await phone.send("Network.enable");
+    const line = (offline) => phone.send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await line(true); // the phone has no line at the moment the other one comes in
     await press(laptop, "input");
     await laptop.type(away2[1].toLowerCase());
     await laptop.key("Enter", "Enter", "\r");
     await check("the next device is in, as the owner", (await ready(laptop)) && (await js(laptop, `window.VoidViewer().role`)) === "owner", await plain(laptop));
-    await check("the phone says so, and lists both", /^It is in\. Linux, Chrome in since .+ Take out Linux, Chrome this one One more$/.test((await until(() => words(phone), (t) => /It is in/.test(t ?? ""))) ?? ""), await words(phone));
+    await line(false);
+    await check("the phone says so as soon as it has a line again, and lists both", /^It is in\. Linux, Chrome in since .+ Take out Linux, Chrome this one One more$/.test((await until(() => words(phone), (t) => /It is in/.test(t ?? ""))) ?? ""), await words(phone));
     await check("so does the computer", (await until(() => js(computer, `document.querySelectorAll("#phone li").length`), (n) => n === 2)) === 2, await words(computer));
     await shot(phone, "phone-list");
     await press(phone, "#phone li button");

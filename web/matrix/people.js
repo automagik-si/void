@@ -117,6 +117,6 @@
   const quietly = () => void look().catch(() => {});
   addEventListener("matrix-viewer-ready", quietly);
   quietly();
-  addEventListener("void-sse-event", (e) => { if (e.detail?.type === "people") quietly(); });
+  addEventListener("void-sse-event", (e) => { if (["people", "init"].includes(e.detail?.type)) quietly(); });
   addEventListener("void-add", (e) => { if (e.detail.way === "person") { begin(e.detail.ask); quietly(); } else made.replaceChildren(); });
 })();

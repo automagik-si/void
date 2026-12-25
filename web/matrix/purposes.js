@@ -1223,6 +1223,8 @@
       side(-34, -44);
       await glide({ x: c.x + 5, y: c.y + 5 });
       await grab();
+      const cut = (w, h) => { c.el.style.clipPath = `inset(-2px calc(100% - ${w.toFixed(1)}px) calc(100% - ${h.toFixed(1)}px) -2px round 20px)`; };
+      cut(10, 10); // before it is seen: else it stands there whole for a moment, and a press then is lost
       c.el.classList.replace("coming", "opening");
       side(48, -30);
       const a = mine();
@@ -1231,7 +1233,7 @@
         c = cardsDrawn.get(id) || c; // it grows while it is written
         t = Math.min(1, t + dt / 0.4);
         const e = ease(t), w = Math.max(10, c.w * e), h = Math.max(10, c.h * e);
-        c.el.style.clipPath = `inset(-2px calc(100% - ${w.toFixed(1)}px) calc(100% - ${h.toFixed(1)}px) -2px round 20px)`;
+        cut(w, h);
         if (a) { a.hop = null; a.x = c.x + w - 5; a.y = c.y + h - 5; }
         return t >= 1;
       });

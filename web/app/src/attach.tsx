@@ -9,8 +9,8 @@ import { Name, seen, urlOf } from "./along";
 import { MOST, TOO_LARGE, type Sent } from "./attached";
 import { small } from "./small";
 
-/** `going`: words went off with it. `never`: another try changes nothing. */
-type Thing = { key: number; to: string; file: File; picture?: string; up: number; state: "up" | "ready" | "failed"; id?: string; why: string; never?: boolean; going?: string; ask?: XMLHttpRequest; settled: Promise<void> };
+/** `going`: words went off with it. `never`: another try changes nothing. `less`: a photo that was made smaller. */
+type Thing = { key: number; to: string; file: File; picture?: string; up: number; state: "up" | "ready" | "failed"; id?: string; why: string; never?: boolean; less?: boolean; going?: string; ask?: XMLHttpRequest; settled: Promise<void> };
 let things: Thing[] = [], last = 0;
 const watchers = new Set<() => void>();
 const changed = () => { things = [...things]; watchers.forEach((f) => f()); };
@@ -19,9 +19,34 @@ const went = new Set<string>(); // their message stands in the chat
 
 const nameOf = (file: File) => file.name || "file";
 
+/** A photo over the limit, as sharp as fits. The browser turns it the right way round, and nothing but the picture stays in it. */
+async function smaller(t: Thing) {
+  const img = new Image(), canvas = document.createElement("canvas"), c = canvas.getContext("2d")!;
+  img.src = t.picture!;
+  await img.decode();
+  const long = Math.max(img.naturalWidth, img.naturalHeight);
+  for (let side = Math.min(long, 4096); things.includes(t);) {
+    canvas.width = (img.naturalWidth * side) / long; canvas.height = (img.naturalHeight * side) / long;
+    c.imageSmoothingQuality = "high";
+    c.fillStyle = "#fff"; c.fillRect(0, 0, canvas.width, canvas.height); // a jpg has nothing to see through
+    c.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const made = await new Promise<Blob | null>((go) => canvas.toBlob(go, "image/jpeg", 0.9));
+    if (!made) return;
+    if (made.size <= MOST) return void Object.assign(t, { file: new File([made], `${nameOf(t.file).replace(/\.[^.]*$/, "")}.jpg`, { type: made.type }), less: true });
+    side *= Math.min(0.95, 0.97 * Math.sqrt(MOST / made.size));
+  }
+}
+let making: Promise<unknown> = Promise.resolve(); // one after the other: a phone has no room for many large photos at once
+/** A gif is left as it is: made smaller it would stand still. */
+const fit = (t: Thing) => (t.file.size > MOST && t.picture && t.file.type !== "image/gif" ? (making = making.then(() => smaller(t)).catch(() => {})) : Promise.resolve());
+
 function send(t: Thing) {
   Object.assign(t, { state: "up", up: 0, id: undefined, why: "" });
-  t.settled = new Promise((done) => {
+  t.settled = fit(t).then(() => goUp(t));
+}
+function goUp(t: Thing) {
+  return new Promise<void>((done) => {
+    if (!things.includes(t)) return done(); // taken away meanwhile
     const ask = (t.ask = new XMLHttpRequest()), end = (more: Partial<Thing>) => { Object.assign(t, more, { ask: undefined }); done(); changed(); };
     if (t.file.size > MOST) return end({ state: "failed", never: true, why: `${nameOf(t.file)} is too large. ${TOO_LARGE}` });
     ask.open("POST", `/api/copilot/file?name=${encodeURIComponent(nameOf(t.file))}`);
@@ -136,10 +161,11 @@ function One({ t }: { t: Thing }) {
 
 /** Above the words, in the line itself. */
 export function Attached({ place, to, name, onNone }: { place: HTMLElement; to: string | null; name: string; onNone: () => void }) {
-  const all = useThings().filter((t) => t.to === to), over = useWays(to, onNone), bad = all.find((t) => t.state === "failed" && !t.going), words = all.find((t) => t.going?.trim())?.going;
+  const all = useThings().filter((t) => t.to === to), over = useWays(to, onNone), bad = all.find((t) => t.state === "failed" && !t.going), less = all.filter((t) => t.less), words = all.find((t) => t.going?.trim())?.going;
   return createPortal(<>
     {over && <p className="at-over">Let go, and it goes along to {name}</p>}
     {all.length > 0 && <ul className="at-list" aria-label="Goes along with your words">{all.map((t) => <One key={t.key} t={t} />)}</ul>}
+    {less.length > 0 && <p className="at-words" role="status">{less.length > 1 ? `${less.length} photos were` : "The photo was"} made smaller, so that {less.length > 1 ? "they fit" : "it fits"}.</p>}
     {words && <p className="at-words">{words}</p>}
     {bad && <p className="un-failed" role="alert">{bad.why}</p>}
   </>, place);

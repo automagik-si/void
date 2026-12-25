@@ -58,7 +58,7 @@
   const look = () => void show().catch(() => {});
   addEventListener("matrix-viewer-ready", look);
   look(); // over a slow line this comes after who looks is known
-  addEventListener("void-sse-event", (e) => { if (e.detail?.type === "phone") look(); });
+  addEventListener("void-sse-event", (e) => { if (["phone", "init"].includes(e.detail?.type)) look(); }); // init: the line to Void is there again, and what came meanwhile was told to nobody here
   // A code is on the screen only while somebody looks at it.
   addEventListener("void-add", () => {
     if (!here()) return put();

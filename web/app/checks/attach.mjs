@@ -29,7 +29,7 @@ fs.writeFileSync(at("evening.png"), picture(240, 320, [190, 130, 90]));
 fs.writeFileSync(at("large photo.png"), picture(640, 480, [150, 180, 220], 60));
 fs.writeFileSync(at("The plan for the garden, with all the lamps and their places.pdf"), "%PDF-1.4");
 fs.writeFileSync(at("list.csv"), "a,b");
-fs.writeFileSync(at("film.mov"), Buffer.alloc(8 * 1024 * 1024 + 1));
+for (const name of ["film.mov", "broken.jpg"]) fs.writeFileSync(at(name), Buffer.alloc(8 * 1024 * 1024 + 1));
 const PLAN = "The plan for the garden, with all the lamps and their places.pdf";
 
 const now = "2030-01-01T10:00:00Z", agent = { id: "a1", title: "Garden", type: null, model: null, state: "working", started_at: now, ended_at: null, last_at: now, doing: "", tool_calls: 1, steps: [], preview_url: null, estimate: null, report: null, now: "I am drawing the path.", news: "1", color: "#58B23E" };
@@ -223,6 +223,32 @@ for (const [size, width, height, theme] of [["computer", 1400, 900, "day"], ["co
     await press(".at-list li:first-child .at-off");
     same("and goes with ×", [(await tray()).length, await says()], [1, []]);
 
+    // ---- A photo over the limit ----
+    check("under the limit a picture goes as it is", kept.get(taken.at(-1).id).equals(fs.readFileSync(at("hill.png"))));
+    if (!night) {
+      await choose("broken.jpg"); await until(async () => (await tray())[1]?.[1] === "failed", "the picture that is none");
+      same("a picture that can not be read is too large, as before", await says(), ["broken.jpg is too large. At most 8 MB can go along."]);
+      await press(".at-list li:last-child .at-off");
+      const upNow = taken.length;
+      // As a camera writes it: lying on its side (Exif 6), what is up at the left. Up is red, down is blue.
+      await run(`void (async () => { const c = document.createElement("canvas"); c.width = 4400; c.height = 4200; const p = c.getContext("2d"), d = p.createImageData(4400, 4200), w = new Uint32Array(d.data.buffer);
+        for (let i = 0; i < w.length; i++) { const n = Math.random() * 200 | 0, m = n + 55; w[i] = 0xff000000 | (i % 4400 < 2200 ? n << 16 | n << 8 | m : m << 16 | n << 8 | n); } // so much in it that 4096 is still too much
+        p.putImageData(d, 0, 0);
+        const plain = await new Promise((go) => c.toBlob(go, "image/jpeg", 1)), exif = Uint8Array.from([0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+        const t = new DataTransfer(), photo = new File([plain.slice(0, 2), exif, plain.slice(2)], "The garden.v2.JPEG", { type: "image/jpeg" }); t.items.add(photo);
+        document.querySelector("#cs-input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: t, bubbles: true, cancelable: true })); window.heavy = photo.size; })()`);
+      await until(() => taken.length > upNow, "the photo", 60_000); await ready(2);
+      const heavy = await js(`window.heavy`), photo = taken.at(-1), bytes = kept.get(photo.id);
+      check("a photo over the limit goes along, just under it, with the name of what it is now", heavy > 8 * 1024 * 1024 && photo.name === "The garden.v2.jpg" && photo.size <= 8 * 1024 * 1024 && photo.size > 5 * 1024 * 1024, [heavy, photo]);
+      const seen = await run(`(async () => { const i = new Image(); i.src = "/api/copilot/file/${photo.id}"; await i.decode(); const c = document.createElement("canvas"); c.width = c.height = 9; const p = c.getContext("2d"); p.drawImage(i, 0, 0, 9, 9); const at = (y) => { const [r, , b] = p.getImageData(4, y, 1, 1).data; return r > b ? "red" : "blue"; }; return [i.naturalWidth, i.naturalHeight, at(1), at(7)]; })()`);
+      check("the right way round, and as sharp as fits", seen[0] < seen[1] && Math.abs(seen[1] / seen[0] - 4400 / 4200) < 0.01 && seen[1] > 2000 && seen[1] < 4096 && seen[2] === "red" && seen[3] === "blue", seen);
+      check("nothing but the picture is in it", !bytes.subarray(0, 4096).includes("Exif"));
+      same("one sentence says so", await js(`[...document.querySelectorAll(".cs-files [role=status]")].map((e) => e.innerText)`), ["The photo was made smaller, so that it fits."]);
+      await shot("smaller");
+      await press(".at-list li:last-child .at-off");
+      same("and goes with it", [(await tray()).length, await js(`document.querySelectorAll(".cs-files [role=status]").length`)], [1, 0]);
+    }
+
     // ---- In an agent's tab ----
     await run(`dispatchEvent(new CustomEvent("void-attach", { cancelable: true, detail: { agent: "a1", card: null } }))`); await rest(600);
     same("in another tab they are not", (await tray()).length, 0);
@@ -241,7 +267,7 @@ for (const [size, width, height, theme] of [["computer", 1400, 900, "day"], ["co
     await run(`VoidUnit.go({ to: "person", id: "ben", title: "Ben" })`); await rest();
     same("there is none to a person", await js(`document.querySelector("#cs-file-btn").checkVisibility()`), false);
     // Whoever leaves takes along what was not sent.
-    const last = taken.at(-2).id; check("one waits at Void", kept.has(last));
+    const last = taken.findLast((t) => t.name === "hill.png").id; check("one waits at Void", kept.has(last));
     await chrome.go("about:blank");
     await until(() => !kept.has(last), "it is gone with them").catch(() => {});
     check("whoever leaves takes along what was not sent", !kept.has(last));
