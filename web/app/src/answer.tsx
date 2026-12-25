@@ -1,4 +1,7 @@
-/** The question of an overseer on its card, with a line to answer it in, and how far the answer got (bridge/overseers.mjs). */
+/**
+ * A question on its card, and how far the answer got. An overseer's has a line to answer it in (bridge/overseers.mjs). The copilot's own may offer
+ * choices, `ask.options`: a press on one sends exactly those words. Anything else is written in the chat, as ever.
+ */
 import { useId, useState } from "react";
 import { liveOf, press, type ThingData } from "./things";
 
@@ -13,11 +16,33 @@ export function takeAnswer(card: string) { const words = begun.get(card)?.words.
 type Given = { text: string; to?: string; state: string };
 
 export function Answer({ thing }: { thing: ThingData }) {
-  const { text: question, from, id: asked } = (thing.data.ask ?? {}) as { text?: unknown; from?: unknown; id?: string };
+  const { text: question, from, id: asked, options, recommend } = (thing.data.ask ?? {}) as { text?: unknown; from?: unknown; id?: string; options?: unknown; recommend?: unknown };
   const given = (liveOf(thing.id) as { answer?: Given } | undefined)?.answer;
   if (typeof question === "string" && typeof from === "string") return <Line key={asked ?? question} id={thing.id} question={question} asked={asked} from={from} />;
+  const all = Array.isArray(options) ? [...new Set(options.filter((o): o is string => typeof o === "string" && Boolean(o.trim())))] : [];
+  if (typeof question === "string" && all.length) return <Choices key={question} id={thing.id} question={question} all={all} best={typeof recommend === "string" ? recommend : ""} given={given} />;
   if (!given?.to) return null;
   return <p className="vt-given" role="status">You answered {given.to}: “{given.text}” <small>{given.state === "delivered" ? "They have read it." : "It waits until they read it."}</small></p>;
+}
+
+/** `best`: what the copilot would choose. It is one of them, or a sentence of its own. */
+function Choices({ id, question, all, best, given }: { id: string; question: string; all: string[]; best: string; given?: Given }) {
+  const [busy, setBusy] = useState(""), [wrong, setWrong] = useState("");
+  const send = async (text: string) => {
+    if (busy) return;
+    setBusy(text); setWrong("");
+    const d = await press(id, "answer", { text, question });
+    setBusy("");
+    if (!d.ok) setWrong(d.message ?? "That did not work.");
+  };
+  if (given && given.state !== "not sent") return <p className="vt-given" role="status">You answered: “{given.text}”</p>;
+  return (
+    <div className="vt-happy vt-choices" role="group" aria-label={question} onClick={(e) => e.stopPropagation()}>
+      {best && !all.includes(best) && <span>I would say: {best}</span>}
+      {[...all].sort((a, b) => Number(b === best) - Number(a === best)).map((o) => <button key={o} type="button" className={o === best ? "vt-yes" : undefined} disabled={Boolean(busy)} aria-busy={busy === o} onClick={() => void send(o)}>{o}{o === best && <small>I would say this</small>}</button>)}
+      {(wrong || given) && <p role="alert">{wrong || "It was not sent. Press again."}</p>}
+    </div>
+  );
 }
 
 /** The question goes along with the answer, as it stood here: Void refuses it when another one has come since. */

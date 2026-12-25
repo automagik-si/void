@@ -10,6 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isPlace, pathTo } from "../web/app/src/address.ts";
 import { OPEN_ROLES } from "./roles.mjs";
 
 const STATE_DIR = process.env.VOID_STATE_DIR || process.env.ARCA_VOID_STATE_DIR || path.join(process.env.HOME || "/tmp", ".local/state/void");
@@ -280,7 +281,7 @@ export function matrixDmId(value) {
   return typeof value === "string" && /^[a-z0-9][a-z0-9_.-]{0,95}$/.test(value) ? value : null;
 }
 
-export async function startOidcLogin({ inviteToken = null, pet = "human", returnTo = "/matrix", dm = null } = {}) {
+export async function startOidcLogin({ inviteToken = null, pet = "human", returnTo = "/matrix", dm = null, at = null } = {}) {
   const doc = await getDiscovery();
   const state = b64url(crypto.randomBytes(24));
   const nonce = b64url(crypto.randomBytes(24));
@@ -294,7 +295,8 @@ export async function startOidcLogin({ inviteToken = null, pet = "human", return
   // Keep the conversation local to this one login. Neither state nor the
   // registered callback URL sent to the identity provider carries the actor.
   const actorId = returnTo === "/matrix" ? matrixDmId(dm) : null;
-  pendingOidcFlows.set(state, { verifier, nonce, inviteToken, pet, destination, actorId, createdAt: Date.now() });
+  const place = returnTo === "/matrix" && isPlace(at) ? at : null; // the place in Void that a link led to
+  pendingOidcFlows.set(state, { verifier, nonce, inviteToken, pet, destination, actorId, place, createdAt: Date.now() });
   const redirectUri = `${PUBLIC_ORIGIN}/auth/oidc/callback`;
   const authUrl = new URL(doc.authorization_endpoint);
   authUrl.searchParams.set("response_type", "code");
@@ -396,7 +398,7 @@ export async function finishOidcCallback({ code, state, mayClaim = false }) {
   const sid = b64url(crypto.randomBytes(24));
   humanSessions.set(sid, person);
   saveHumanSessions();
-  const destination = flow.actorId ? "/matrix?dm=" + encodeURIComponent(flow.actorId) : flow.destination;
+  const destination = flow.place ? pathTo(flow.place) : flow.actorId ? "/matrix?dm=" + encodeURIComponent(flow.actorId) : flow.destination;
   return { sid, person, destination };
 }
 

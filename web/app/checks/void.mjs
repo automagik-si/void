@@ -5,6 +5,7 @@ import { openChrome } from "./chrome.mjs";
 
 const WEB = path.resolve(import.meta.dir, "../../matrix");
 const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
+const NOT_KEPT = "--disable-features=BackForwardCache"; // a page kept for the way back keeps its line, and over plain http a browser has six
 
 /** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is the other end of it and of every other one; `to` says which were opened. Without a `browser` the page is only served. */
 export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0, browser = true } = {}) {
@@ -49,7 +50,7 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     session.messages = [...session.messages, { id: `m${++n}`, from, author: from === "human" ? "Ada" : "Claude", text, ...more }];
     push({ type: "copilot_message", session });
   }
-  const chrome = browser ? await openChrome({ width, height, args: [NO_NETWORK] }) : null;
+  const chrome = browser ? await openChrome({ width, height, args: [NO_NETWORK, NOT_KEPT] }) : null;
   const open = async (query = "") => {
     await chrome.go(`${server.url}matrix${query}`);
     await until(() => chrome.run(`Boolean(document.body?.classList.contains("field-open") && document.querySelector(".vc-chat"))`), "the page");

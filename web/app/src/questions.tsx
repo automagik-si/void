@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pictureOf } from "./card-ship";
+import { led } from "./linked";
 import { asks, inSight, meaning, plainly, says, stoodStill, STANDS, type Question } from "./question";
 import { small } from "./small";
 
@@ -19,7 +20,7 @@ export function Questions() {
     if (window.VoidViewer?.()?.role !== "owner") return setNews(NONE); // nobody else is told
     const mine = ++turn.current;
     try {
-      const d = await (await fetch("/api/questions", { cache: "no-store" })).json();
+      const d = await (await fetch(`/api/questions${led.to ? `?at=${led.to}` : ""}`, { cache: "no-store" })).json();
       if (mine === turn.current) setNews(d.ok && d.question ? d : NONE);
     } catch { /* the next news asks again */ }
   }, []);
@@ -47,7 +48,7 @@ export function Questions() {
 
 function Notice({ q, more, again }: { q: Question; more: number; again: () => Promise<void> }) {
   const box = useRef<HTMLElement>(null), text = useRef<HTMLPreElement>(null), pic = useRef<HTMLCanvasElement>(null), since = useRef(Infinity), back = useRef(0);
-  const [open, setOpen] = useState(false), [over, setOver] = useState(false), [flat, setFlat] = useState(true), [held, setHeld] = useState(false), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState(""), [away, setAway] = useState(false), [later, setLater] = useState(false);
+  const [open, setOpen] = useState(false), [over, setOver] = useState(false), [flat, setFlat] = useState(true), [held, setHeld] = useState(false), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState(""), [away, setAway] = useState(() => !q.answerable && led.to === q.at.replace("question", "terminal")), [later, setLater] = useState(false);
   const color = /^#[0-9a-f]{6}$/i.test(q.color ?? "") ? q.color! : "#8a8f9e", command = plainly(q.command), { begin, rest } = inSight(command), hidden = Boolean(rest) && !open;
 
   // Over everything, also over what the browser itself puts on top. The keyboard comes here only when nothing else has it.
@@ -61,6 +62,7 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
     if ((!at || at === document.body) && !matchMedia("(pointer: coarse)").matches) e.focus({ preventScroll: true });
     return () => { document.removeEventListener("visibilitychange", begin); removeEventListener("focus", onBack); };
   }, []);
+  useEffect(() => () => { led.to = null; }, []); // the link was for this one
   useEffect(() => {
     if (buzzed.has(q.id)) return;
     buzzed.add(q.id);
@@ -122,8 +124,8 @@ function Notice({ q, more, again }: { q: Question; more: number; again: () => Pr
 
   /** Its terminal, inside Void. This waits behind it, and comes back when it closes. */
   function look() {
-    if (!q.where) return window.VoidCopilot?.terminal?.();
     setAway(true);
+    if (!q.where) return window.VoidCopilot?.terminal?.();
     window.VoidWorkbench?.openTab(q.where);
   }
 

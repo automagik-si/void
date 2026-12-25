@@ -165,3 +165,6 @@ body[data-workbench] :is(#ship-dock, #ship-body, #ship-lifeline, #authorship) { 
 .wb-others-list { display: flex; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow-y: auto; }
 .wb-no-match { margin: 0; font: 450 12px/1.3 "DM Sans", sans-serif; color: #8f96a6; }
 .wb-others[hidden], .wb-no-match[hidden] { display: none; }
+
+/* On a phone the terminal that was asked for stands first, the other one below it. */
+@media (max-width: 780px) { .wb-pane.picked { order: -1; } }

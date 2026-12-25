@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { forAdmin, forGuest } from "./guest-view.mjs";
+import { placeOf } from "../web/app/src/address.ts";
 import { askedFor } from "./asked.mjs";
 import { createQuestions, isForGood, readQuestion, veil } from "./questions.mjs";
 
@@ -208,24 +209,72 @@ try {
     await shown(q);
     clock += 3_600_000;
     await wait(80);
-    assert.deepEqual(q.mine(), { tool: "Bash", by: "itself", here: true });
+    assert.deepEqual(q.mine(), { tool: "Bash", here: true, until: null });
     stood = { since: 5, words: true };
     assert.deepEqual((await q.list()).question.stood, stood);
     assert.ok(!t.pressed.length, "it still waits");
     q.close();
   }
 
-  // 10b. A question of the copilot's that only `hc` knows of is shown, to be answered in its terminal: no press on the page counts
+  // 10b. A program that is older than the hooks: what it asks is known from `hc`, and answered like in every other terminal
   {
-    const news = [], q = make({ onEvent: (e) => news.push(e) }), s = { since: 7, kind: "permission", msg: "approve Bash: rm -rf $A/*" };
-    q.note(s); q.note(s);
-    const { question, more } = await q.list();
-    assert.deepEqual([question.name, question.where, question.tool, question.command, question.answerable, question.trouble, more, news.length], ["Claude, or a helper,", null, "Bash", "rm -rf $A/*", false, "Void cannot answer this one. Answer it in the terminal, or stop the helper that asks.", 0, 1]);
-    assert.deepEqual([(await q.answer(question.id, true, {})).error, q.mine()], ["not_here", null]);
-    q.note({ ...s, since: 8 });
-    assert.notEqual((await q.list()).question.id, question.id, "another question");
-    q.note(null);
+    const file = path.join(dir, "older.jsonl"), blocked = (msg, status_ms, more = {}) => ({ address: "t1", cols: 200, status_ms, status: { state: "blocked", kind: "permission", msg, ...more } }), works = { address: "t1", status: { state: "working" } };
+    const own = (t) => Object.assign(t, { own: true }), q = make({ file, settle: 30, late: 60 });
+    const t = own(stage(drawn({ command: "S=/srv/a; rm -rf $S/320", agent: "general-purpose" })));
+    q.waits("t1", blocked("approve Bash: S=/srv/a; rm -rf $S/320", 7), t);
+    assert.equal(q.mine(), undefined, "it still looks");
+    const { question } = await shown(q);
+    assert.deepEqual([question.name, question.where, question.at, question.command, question.answerable, question.for_good], ["A helper of Claude", null, "question", "S=/srv/a; rm -rf $S/320", true, true]);
+    assert.deepEqual(q.mine(), { tool: "Bash", here: true, until: null });
+    assert.deepEqual([(await q.answer(question.id, true, "owner")).answer, t.pressed], ["allowed", ["\r"]]);
+    q.waits("t1", works, t);
+    assert.deepEqual([(await q.list()).question, q.mine()], [null, null]);
+    assert.ok(!fs.readFileSync(file, "utf8").includes("rm -rf"), "never the command");
+
+    // As safe as ever: another command, or somebody at the terminal, and nothing is pressed
+    for (const [next, why] of [[drawn({ command: "rm -rf $B/*" }), "changed"], [drawn({ command: "rm -rf $A/*", focus: 2 }), "touched"], [EMPTY, "changed"]]) {
+      const s = own(stage(drawn({ command: "rm -rf $A/*" })));
+      q.waits("t1", blocked("approve Bash: rm -rf $A/*", 8), s);
+      const one = (await shown(q, (l) => l.question?.answerable)).question;
+      s.before = () => { s.on[0] = next; };
+      assert.deepEqual([(await q.answer(one.id, true, "owner")).error, s.pressed], [why, []]);
+      q.waits("t1", works, s);
+    }
+    // What cannot be read is shown, and only the terminal answers it
+    const odd = own(stage("something else · esc to cancel"));
+    q.waits("t1", blocked("answer: Which?", 9, { kind: "question" }), odd);
+    const other = (await shown(q)).question;
+    assert.deepEqual([other.name, other.answerable, other.kind, (await q.answer(other.id, true, "owner")).error, q.mine().here], ["Claude, or a helper,", false, "question", "not_here", false]);
+    q.waits("t1", works, odd);
+
+    // Where the hooks do tell of it, it is one question and not two, and it does not come back while hc is late
+    const both = own(stage(drawn({ command: "rm -rf $A/*" })));
+    q.waits("t1", blocked("approve Bash: rm -rf $A/*", 10), both);
+    q.heard(asks("rm -rf $A/*"), both);
+    const one = await shown(q, (l) => l.question?.answerable);
+    await wait(120); await q.beat();
+    assert.deepEqual([(await q.list()).more, (await q.list()).question.name], [0, "Claude"]);
+    assert.equal((await q.answer(one.question.id, true, "owner")).answer, "allowed");
+    await q.beat();
     assert.equal((await q.list()).question, null);
+    q.waits("t1", works, both);
+    await wait(120);
+    assert.equal((await q.list()).question, null);
+    q.close();
+  }
+
+  // 10c. A link to one brings that one to the front. It answers nothing, and the others stay as they are
+  {
+    const q = make({ settle: 30 }), blocked = (address, command) => ({ address, cols: 200, status_ms: 1, status: { state: "blocked", kind: "permission", msg: `approve Bash: ${command}` } });
+    const a = stage(drawn({ command: "rm -rf $A/*" })), b = stage(drawn({ command: "rm -rf $B/*" }));
+    q.waits("t7", blocked("t7", "rm -rf $A/*"), a); q.waits("ryzen/t7", blocked("ryzen/t7", "rm -rf $B/*"), b);
+    await shown(q, (l) => l.more === 1);
+    const at = placeOf("question", "ryzen/t7"), led = await q.list(at);
+    assert.deepEqual([led.question.where, led.question.at, led.more, (await q.list()).question.where], ["ryzen/t7", at, 1, "t7"]);
+    assert.deepEqual([(await q.list("question-aaaaaaaa")).question.where, q.at("ryzen/t7"), q.at("t9"), q.at()], ["t7", at, null, placeOf("question", "t7")]);
+    assert.deepEqual([a.pressed, b.pressed], [[], []], "looking presses nothing");
+    assert.equal((await q.answer(led.question.id, false, "owner")).answer, "refused");
+    assert.deepEqual([a.pressed, b.pressed], [[], ["\x1b"]]);
     q.close();
   }
 

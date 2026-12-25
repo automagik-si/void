@@ -99,6 +99,24 @@ try {
     assert.equal(flow.destination,destination);
     auth.endHumanSession("void_session="+flow.sid);
   }
+  // A link leads through the sign-in to its place, and to nothing else.
+  for (const [returnTo,at,destination] of [
+    ["/matrix","card-4k2m9x1q","/matrix?at=card-4k2m9x1q"],
+    ["/matrix","question","/matrix?at=question"],
+    ["/matrix","terminal-4k2m9x1q","/matrix?at=terminal-4k2m9x1q"],
+    ["/matrix","https://other.invalid","/matrix"],
+    ["/matrix","//other.invalid","/matrix"],
+    ["/matrix","question&return_to=window","/matrix"],
+    ["/matrix","card-4k2m9x1q\r\nSet-Cookie: a=b","/matrix"],
+    ["/matrix","settings","/matrix"],
+    ["/matrix",["question"],"/matrix"],
+    ["/window","question","/auth/window"],
+    ["https://other.invalid","question","/matrix"],
+  ]) {
+    const flow = await login({}, {}, {returnTo,at});
+    assert.equal(flow.destination,destination);
+    auth.endHumanSession("void_session="+flow.sid);
+  }
   assert.equal((await login()).person.id, viewer.id);
   console.log("Automagik ID claim, session, invitation and profile checks passed");
 } finally {

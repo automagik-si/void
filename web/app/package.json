@@ -26,7 +26,8 @@
     "check:questions": "bun checks/questions.mjs",
     "check:update": "bun checks/update.mjs",
     "check:app": "bun checks/app.mjs",
-    "check:attach": "bun checks/attach.mjs"
+    "check:attach": "bun checks/attach.mjs",
+    "check:links": "bun checks/links.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

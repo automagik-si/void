@@ -36,6 +36,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { endOtherPhones, endPhone, endPhoneSession, phoneId, phoneList, phoneSession, startPhoneSession } from "./auth.mjs";
+import { FORM } from "../web/app/src/address.ts";
 import { qr } from "./qr.mjs";
 import { isOwner, manages, ROLES } from "./roles.mjs";
 
@@ -68,12 +69,14 @@ const CLOSED = /^\/(mcp|signin|join|\.well-known|auth|api\/(agent|mcp|phone))(\/
 
 /** What is scanned from a screen is used at once. An invitation waits for a press: chat programs open links by themselves, in a browser of their own. */
 const SCRIPT = `(async () => {
+  // A link to a place in Void ends there once the device is in. Nothing but such a place goes along.
+  const at = new URLSearchParams(location.search).get("at"), inside = "/matrix" + (${FORM}.test(at ?? "") ? "?at=" + at : "");
   const form = document.querySelector("form"), field = document.querySelector("input"), come = document.querySelector("#come");
   const say = (t, typed) => { document.querySelector("p").textContent = t; form.hidden = !typed; come.hidden = true; };
   const enter = async (code, no) => {
     try {
       const r = await fetch("${ADD}", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
-      if (r.ok) return location.replace("/matrix");
+      if (r.ok) return location.replace(inside);
       field.value = "";
       if ((await r.json().catch(() => ({}))).error === "for_them") return say("This is for the person you invited. It works only on a device of theirs.");
       say(no, true);
@@ -91,7 +94,7 @@ const SCRIPT = `(async () => {
   }
   if (code) return enter(code, "This code is over: it works once, for two minutes. Make a new one, then scan it or type it here.");
   try {
-    if ((await fetch("/auth/session")).ok) return location.replace("/matrix");
+    if ((await fetch("/auth/session")).ok) return location.replace(inside);
     say("This device is not signed in. Where you are in already, press your picture, then Add a device. Scan the code, or type it here.", true);
   } catch { say("Void does not answer. Try again.", true); }
 })();`;

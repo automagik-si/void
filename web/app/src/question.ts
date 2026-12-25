@@ -1,6 +1,6 @@
 /** The words of a question of the copilot's program, apart from the page (bridge/questions.mjs asks it, questions.tsx draws it). */
 export type Question = {
-  id: string; agent: string | null; where: string | null; kind: string; name: string; color: string | null; tool: string; what: string; why: string; command: string;
+  id: string; at: string; agent: string | null; where: string | null; kind: string; name: string; color: string | null; tool: string; what: string; why: string; command: string;
   for_good: boolean; until: number | null; answerable: boolean; pressing: boolean; trouble: string; stood?: { since: number; words: boolean } | null;
 };
 

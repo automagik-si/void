@@ -9,6 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { qr } from "../../../bridge/qr.mjs";
+import { pathTo, placeOf } from "../src/address.ts";
 import { CHROME, openChrome } from "./chrome.mjs";
 import { serve } from "./serve.mjs";
 
@@ -185,7 +186,7 @@ try {
   await phone.go(`${AWAY}/matrix?other`);
   await check("a device without a person, not on the list, sees nothing", (await until(() => plain(phone), (t) => /not open/.test(t ?? ""))) === "This is not open to you.", await plain(phone));
   device = { address: MAC };
-  await phone.go(`${AWAY}/matrix?mac`);
+  await phone.go(`${AWAY}${pathTo(placeOf("card", "bag"))}`); // it comes by a link to a card
   await until(() => js(phone, `document.querySelector("form")?.hidden === false`));
   await press(computer, "#phone button.add-yes");
   const short = await until(() => js(computer, `[...document.querySelectorAll("#phone b")].map((b) => b.textContent)`), (b) => b?.length === 2);
@@ -197,7 +198,11 @@ try {
   await press(phone, "input");
   await phone.type(short[1].toLowerCase());
   await phone.key("Enter", "Enter", "\r");
-  await check("the right one opens Void there, too", (await ready(phone)) && (await js(phone, "location.href")) === `${AWAY}/matrix`, await plain(phone));
+  await check("the right one opens Void there, too, and the link is done", (await ready(phone)) && (await until(() => js(phone, "location.href"), (h) => h === `${AWAY}/matrix`)) === `${AWAY}/matrix`, [await js(phone, "location.href"), await plain(phone)]);
+  const bag = await until(() => js(phone, `(() => { const r = document.querySelector('.ow-card[data-id="bag"]').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, w: innerWidth, h: innerHeight }; })()`), (r) => r?.left >= 0 && r.right <= r.w && r.top >= 0 && r.top < r.h / 2);
+  await check("at the very card the link named, after the sign-in", bag?.left >= 0 && bag.right <= bag.w && bag.top >= 0 && bag.top < bag.h / 2, bag);
+
+  await phone.run(`document.querySelector(".un-places .cs-fold")?.click()`);
 
   // ---- The owner is on the way: the phone lets in the next device, and takes it out ----
   await add(phone, "device");

@@ -83,6 +83,18 @@ try {
   assert.ok(Math.abs(kept.expiresAt - Date.now() - 30 * 86_400_000) < 60_000, "for 30 days");
   assert.equal((await (await send("/api/phone", atHome(owner))).json()).signed_in, 1);
 
+  // ---- A link to a place gives nobody more than the bare address does, and says nothing of whether there is such a place ----
+  for (const at of ["question", "card-4k2m9x1q", "https://evil.example"]) {
+    const signedOut = { ...mine, ...opened, "sec-fetch-site": "cross-site" }, [bare, led] = await Promise.all(["/matrix", `/matrix?at=${encodeURIComponent(at)}`].map(async (r) => { const got = await send(r, signedOut); return [got.status, got.headers.get("location"), await got.text()]; }));
+    assert.deepEqual(led, bare, "a device that is not signed in gets the same page");
+    assert.ok(!led[2].includes("evil"), "nothing of the address is written into it");
+    const other = await send(`/matrix?at=${encodeURIComponent(at)}`, { ...signedOut, "tailscale-user-login": "bob@example.test" });
+    assert.deepEqual([other.status, await other.text()], [403, NO], "somebody else");
+    // At the computer's own address it goes along into the sign-in, when it is a place.
+    const home = await send(`/matrix?at=${encodeURIComponent(at)}`, opened);
+    assert.deepEqual([home.status, home.headers.get("location")], [302, `/auth/oidc/start?return_to=matrix${at.startsWith("https") ? "" : `&at=${at}`}`]);
+  }
+
   // ---- Everybody else gets one refusal, whatever they ask for, also with the phone's own cookie ----
   const stolen = { cookie: phone.cookie, ...page, origin: AWAY };
   await refused("a device without a person", { ...passed, ...stolen });
@@ -174,6 +186,7 @@ try {
     assert.equal((await send("/matrix", { ...phone, "sec-fetch-site": site, "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })).status, 403, `${site}: a frame`);
     assert.equal((await send("/api/matrix/leave", { ...phone, ...opened, "sec-fetch-site": site })).status, 403, `${site}: a link to something else`);
     assert.equal((await send("/matrix", { ...phone, ...opened, "sec-fetch-site": site })).status, 200, `${site}: a link to Void`);
+    assert.match(await (await send("/matrix?at=question", { ...phone, ...opened, "sec-fetch-site": site })).text(), /<canvas id="dust"/, `${site}: a link to a place in it`);
   }
   const answer = await send("/api/version", phone);
   assert.deepEqual([...answer.headers.keys()].filter((k) => k.startsWith("access-control-")), []);

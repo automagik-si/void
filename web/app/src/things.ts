@@ -39,6 +39,7 @@ export const watchThings = (f: () => void) => { watchers.add(f); return () => { 
 export const thingOf = (id: string) => things.get(id) ?? null;
 export const liveOf = (id: string) => live.get(id);
 export const allThings = () => [...things.values()];
+export const thingsKnown = () => ready;
 
 // What Void tells while a list is on its way may be missing in that list: it is told again once the list is here.
 let loading = 0, meanwhile: Told[] = [];

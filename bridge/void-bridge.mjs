@@ -105,7 +105,10 @@ import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
 import { askedFor } from "./asked.mjs";
 import { createAttention, machineSays } from "./attention.mjs";
+import { createLinks } from "./links.mjs";
 import { createStandstill } from "./standstill.mjs";
+import { isPlace } from "../web/app/src/address.ts";
+import { isDone } from "../web/app/src/queue.ts";
 import { createHcLive, pressIn, putBeside, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
 import { createComputers } from "./computers.mjs";
@@ -346,18 +349,19 @@ function whoseTerminal(address) {
   const called = [t?.name, t?.labels?.where, t?.labels?.purpose, t?.title].find((v) => typeof v === "string" && v.trim()) ?? address;
   return { name: `${called.trim().slice(0, 60)}${far}`, color: colorFor(address, []) };
 }
-/** Not the copilot's own terminal, which says itself what it asks, nor those of Void's own agents. */
-const isOthers = (t) => t.address !== copilotManager.getState()?.hc_id && !/^void-(copilot|purpose)-/.test(t.name ?? "");
+/** The copilot's own terminal says itself what it asks, unless its program is older than the hooks. Those of Void's own agents ask nobody. */
+const isOwnTerminal = (address) => address === copilotManager.getState()?.hc_id, asksHere = (t) => isOwnTerminal(t.address) || !/^void-(copilot|purpose)-/.test(t.name ?? "");
 const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : createHcLive({
   env: HC_ENV,
   onAll: (all) => attention?.all(all),
   onChange: (t, before, how) => {
     const { address } = t ?? before;
     attention?.change(t, before, how);
-    if (address === copilotManager.getState()?.hc_id) void standstill?.look();
+    if (isOwnTerminal(address)) void standstill?.look();
     if (t?.status?.state !== before?.status?.state) overseers.look();
-    questions.waits(address, t && isOthers(t) ? t : null, { screen: () => screenOf(address, HC_ENV), press: (key, may) => pressIn(address, key, may, { env: HC_ENV }),
-      ...(!address.includes("/") && t?.labels?.["revive.session"] && { record: () => askedFor(CLAUDE_DIR, t.labels["revive.session"]) }) });
+    const own = isOwnTerminal(address), session = own ? copilotManager.getState().conversation_id : t?.labels?.["revive.session"];
+    questions.waits(address, t && asksHere(t) ? t : null, { own, screen: () => screenOf(address, HC_ENV), press: (key, may) => pressIn(address, key, may, { env: HC_ENV }),
+      ...(!address.includes("/") && session && { record: () => askedFor(CLAUDE_DIR, session) }) });
   },
   onBeat: () => { void questions.beat(); attention?.look(); void standstill?.look(); },
   onAway: () => questions.away(),
@@ -369,6 +373,17 @@ const attention = hcLive && createAttention({
   machine: () => machineSays(path.join(STATE_DIR, "machine")),
   tell: (text) => copilotManager.tell("agents", text),
 });
+/** What is written to the owner outside Void can lead to its place in it. */
+const links = createLinks({
+  origin: away.origin || (addressOf(PUBLIC_ORIGIN, true) ? PUBLIC_ORIGIN : ""),
+  // A card is known by the thing that stands on it. A task that was finished and read has no card, and still stands in the list of what is done.
+  card(id) {
+    const cards = canvas.list().map((c) => { const root = c.spec.elements[c.spec.root]; return { id: c.id, thing: root?.type === "Thing" ? root.props?.id : null }; });
+    const its = cards.find((c) => c.id === id || c.thing === id), done = things.get(id);
+    return its ? its.thing ?? its.id : done?.kind === "task" && isDone(done.data) ? id : null;
+  },
+  agents: () => crew.list(), terminal: (address) => Boolean(hcLive?.get(address)), waits: questions.at,
+});
 /** While the copilot stands at a question it can say nothing: then its owner hears of it. */
 const standstill = hcLive && createStandstill({
   file: path.join(STATE_DIR, "standstill.json"),
@@ -377,8 +392,8 @@ const standstill = hcLive && createStandstill({
     if (address && !hcLive.all()) return null;
     return t?.status?.state === "blocked" && { since: t.status_ms, kind: t.status.kind, msg: t.status.msg };
   },
-  asked: questions.mine, show: questions.note, held: copilotManager.held,
-  name: () => copilotManager.getState()?.name ?? "Your copilot", link: () => process.env.VOID_AWAY_ORIGIN ?? "", minutes: () => things.setting("question_after_minutes"),
+  asked: questions.mine, held: copilotManager.held,
+  name: () => copilotManager.getState()?.name ?? "Your copilot", link: links.at, minutes: () => things.setting("question_after_minutes"),
   reaches: () => Boolean(pluginHost?.isEnabled("omni") && pluginHost.get("omni").reachesOwner()),
   send: async (said) => (pluginHost?.isEnabled("omni") ? pluginHost.get("omni").tellOwner(said) : { ok: false, error: "no_chat" }),
 });
@@ -422,6 +437,7 @@ if (!practice) void pluginHost.bring({ things, crew, previews, terminals: async 
 
 if (!practice) pluginHost.connect({
   ready: () => Boolean(copilotManager.getState()?.conversation_id),
+  link: links.to,
   hand: (turn, about) => copilotManager.pass(turn, about),
   tell: (text, from) => copilotManager.tell(from, text),
   broadcast: (evt) => broadcastMatrixEvent(evt, null),
@@ -1100,7 +1116,7 @@ const TOOLS = [
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true, about?: the id of a card or an agent, the address of a terminal that waits, or 'question', 'talk', 'terminal': Void adds the link that opens it. Give it whenever your human has to look or do something; the text says in one sentence what}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1998,7 +2014,8 @@ if (process.argv.includes("--stdio")) {
         return new Response(null, { status: 302, headers: { Location: `${PUBLIC_ORIGIN}/auth/window`, "Cache-Control": "no-store" } });
       }
       if (!human && page) {
-        const login = new URLSearchParams({ return_to: "matrix" });
+        const login = new URLSearchParams({ return_to: "matrix" }), at = url.searchParams.get("at");
+        if (isPlace(at)) login.set("at", at);
         const dm = matrixDmId(url.searchParams.get("dm"));
         if (dm && url.pathname.startsWith("/matrix")) login.set("dm", dm);
         return new Response(null, {
@@ -2358,6 +2375,7 @@ if (process.argv.includes("--stdio")) {
       if (thingResp) return thingResp;
       const noteResp = await notes.handleHttp(req, url, { human, headers: corsHeaders });
       if (noteResp) return noteResp;
+      if (url.pathname === "/api/agree") await things.sync(); // with no page open nothing else reads the world, and a question would be missing
       const agreedResp = await agreed.handleHttp(req, url, { human, corsHeaders });
       if (agreedResp) return agreedResp;
       const doorsResp = await doors?.handleHttp(req, url, { human, headers: corsHeaders });
@@ -2635,7 +2653,7 @@ if (process.argv.includes("--stdio")) {
           const inviteToken = url.searchParams.get("invite") || null;
           const pet = url.searchParams.get("pet") || "human";
           const returnTo = "/" + url.searchParams.get("return_to");
-          const { authUrl, state } = await startOidcLogin({ inviteToken, pet, returnTo, dm:url.searchParams.get("dm") });
+          const { authUrl, state } = await startOidcLogin({ inviteToken, pet, returnTo, dm:url.searchParams.get("dm"), at:url.searchParams.get("at") });
           return new Response(null, {status:302,headers:{
             Location:authUrl, "Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
             "Set-Cookie": setCookie("void_login", state, 300),

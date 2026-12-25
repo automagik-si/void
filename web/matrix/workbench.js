@@ -95,6 +95,7 @@
   let dockMode = "left"; // left | right | full
   let userWidth = null;
   let activeId = null;
+  let wanted = null; // asked for before the list that has it was here
   let drawn = "";
   let purposes = [];
   let hcTerminals = []; // every running one, as the bridge last told the owner
@@ -381,6 +382,7 @@
   function sync() {
     if (!isOpen()) return;
     const terms = all(), main = terms.filter((t) => !t.other);
+    if (terms.some((t) => t.id === wanted)) { activeId = wanted; wanted = null; }
     // Another terminal is attached only when picked: attaching resizes it under whoever is using it.
     if (!terms.some((t) => t.id === activeId)) activeId = main[0]?.id || null;
     const look = JSON.stringify([terms, activeId, notOwner]);
@@ -404,7 +406,7 @@
     const other = active && splitMode && root.offsetHeight >= 360 ? terms.find((t) => !t.other && t !== active) : null;
     const shown = terms.filter((t) => t === active || t === other);
     for (const t of shown) if (!sessions.has(t.id)) attach(t);
-    for (const sess of sessions.values()) sess.paneEl.hidden = !shown.some((t) => t.id === sess.id);
+    for (const sess of sessions.values()) { sess.paneEl.hidden = !shown.some((t) => t.id === sess.id); sess.paneEl.classList.toggle("picked", sess.id === activeId); }
     panesEl.classList.toggle("split-2", shown.length > 1);
   }
 
@@ -426,7 +428,7 @@
 
   /** Opens the Workbench on this terminal, if it is running. */
   function openTab(id) {
-    if (all().some((t) => t.id === id)) activeId = id;
+    wanted = id;
     if (isOpen()) sync();
     else openWorkbench();
     focusActive();
@@ -456,6 +458,7 @@
   function closeWorkbench() {
     if (!isOpen()) return;
     root.hidden = true;
+    wanted = null;
     for (const sess of [...sessions.values()]) drop(sess); // the programs keep running
     drawn = "";
     layout();

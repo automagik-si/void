@@ -1512,8 +1512,8 @@
       /** Whether what the copilot does is for who sits here: it is the owner's. */
       forMe: () => !session?.asks,
       select: selectShip,
-      /** Its terminal, in the place of the chat. */
-      terminal: () => setTerminalView(true),
+      /** Its terminal, in the place of the chat, or the chat again. */
+      terminal: (on = true) => setTerminalView(on),
       getPlugins: () => plugins,
       togglePlugin: togglePluginCap,
       reset: async () => {

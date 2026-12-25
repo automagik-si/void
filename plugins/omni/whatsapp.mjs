@@ -32,9 +32,10 @@ export function writerOf(raw) {
 
 /**
  * `hand(turn, { mine })` answers whether the copilot's terminal took it, which can be long after when that asks something; `mine`: the owner wrote in it. `ready()` whether there is a copilot, `tell(text)` is a note of
- * Void's own, `ownerName()` what the owner is called, `transcribe(bytes, type)` gives the words of a voice message or null.
+ * Void's own, `ownerName()` what the owner is called, `transcribe(bytes, type)` gives the words of a voice message or null, and `link(about)` the
+ * address of a place in Void: { ok, link }, "" when a phone has no way to this Void, or why there is no such place.
  */
-export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, server = createServer(),
+export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, link = async () => ({ ok: true, link: "" }), server = createServer(),
   now = Date.now, longPoll = 25_000, settle = 1200, together = 5000, voice = 4000, rest = [2000, 30_000], look = 30_000, patience = 90_000, sure = 4000 }) {
   const dir = path.join(stateDir, "omni"), file = path.join(dir, "chats.json"), files = path.join(dir, "files");
   let stopped = false;
@@ -218,12 +219,21 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
     }
   }
 
-  async function send({ chat: said, text, answer, react, file: at, voice: spoken }, own = false) {
+  async function send({ chat: said, text, answer, react, file: at, voice: spoken, about }, own = false) {
     const chat = find(said);
     if (!chat) return notChosen();
-    const words = typeof text === "string" ? text.trim() : "";
+    let words = typeof text === "string" ? text.trim() : "", note;
     if (!words && !react && !at) return no("nothing_to_send", "Give text, react or file.");
-    if (react && (words || at)) return no("one_at_a_time", "A reaction goes alone.");
+    if (react && (words || at || about !== undefined)) return no("one_at_a_time", "A reaction goes alone.");
+    if (about !== undefined) {
+      if (at && Bun.file(String(at)).type.startsWith("audio/")) return no("one_at_a_time", "A sound file shows no words, so it carries no link. Send the words with about on their own.");
+      const place = await link(about);
+      if (!place.ok) return place;
+      // It leads into the owner's own Void: nobody else could open it, and nobody else is told of it.
+      if (!isMine(chat)) note = "No link was added: only your human's own chat gets one, others cannot open it.";
+      else if (!place.link) note = "No link was added: this Void has no address that a phone can open.";
+      else words = [words, place.link].filter(Boolean).join("\n");
+    }
     const to = { instanceId: chat.instance, to: chat.to };
     let route = "", body;
     try {
@@ -249,12 +259,12 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       // Never sent again by itself: twice is worse than a question.
       return err.unsure ? no("not_sure", "It may have been sent: Omni did not say. Look with whatsapp before you send it again.") : no("not_sent", `Not sent. ${err.message}`);
     }
-    if (react || !id) return { ok: true, state: "sent" };
+    if (react || !id) return { ok: true, state: "sent", ...(note && { note }) };
     let m = null;
     for (const until = now() + sure; now() < until && !["delivered", "read", "failed"].includes(m?.deliveryStatus);) { await Bun.sleep(Math.min(500, sure)); m = await record(chat, id).catch(() => null); }
     if (m?.deliveryStatus === "failed") return no("not_sent", "WhatsApp did not deliver it.");
     if (!["delivered", "read"].includes(m?.deliveryStatus) && !own) void watch(chat, id);
-    return { ok: true, state: stateOf(m) ?? "sent" };
+    return { ok: true, state: stateOf(m) ?? "sent", ...(note && { note }) };
   }
 
   /** The language of the last words the owner wrote there that say one. Void's page is in English, so that is what holds otherwise. */

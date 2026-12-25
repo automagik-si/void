@@ -25,9 +25,9 @@ function asking(tell) {
   };
   const q = createQuestions({ stood: () => t.stood ?? null, onEvent: (e) => tell(e), whoIs: async (a, where) => (where ? { name: where.includes("/") ? "Akasha on ryzen" : "Akasha", color: "#E9C62F" } : a ? PEOPLE[a] : { name: "Claude", color: "#FF8754" }) });
   /** Another terminal that waits, as `hc` tells it, with what stands on its screen. Null: it goes on working. */
-  t.other = (address, status, screen = "") => q.waits(address, { address, cols: 200, status_ms: 1, status: status ? { state: "blocked", ...status } : { state: "working" } }, { screen: async () => screen, press: async (key, may) => { if (!may(screen)) return false; t.pressed.push(`${address} ${{ "\r": "yes", "\x1b": "no" }[key]}`); screen = "❯ "; return true; } });
+  t.other = (address, status, screen = "", own = false) => q.waits(address, { address, cols: 200, status_ms: 1, status: status ? { state: "blocked", ...status } : { state: "working" } }, { own, screen: async () => screen, press: async (key, may) => { if (!may(screen)) return false; t.pressed.push(`${address} ${{ "\r": "yes", "\x1b": "no" }[key]}`); screen = "❯ "; return true; } });
   /** One of the copilot's that only `hc` knows of, and since when it stands still. */
-  t.note = (s, words = false) => { t.stood = s && { since: s.since, words }; q.note(s); };
+  t.older = (status, screen, since, words = false) => { t.stood = status && { since, words }; t.other("t1", status, screen, true); };
   t.answer = async (url, req) => (url.pathname === "/matrix/portrait.js" && CHECKS ? new Response(PAINTER, { headers: { "Content-Type": "text/javascript" } }) : q.handleHttp(req, url, { human: t.me }));
   return t;
 }
@@ -194,12 +194,22 @@ if (!CHECKS) {
 
       // ---- The copilot stands still, and somebody wrote meanwhile ----
       const since = new Date(2026, 11, 23, 14, 2).getTime();
-      t.note({ since, kind: "permission", msg: "approve Bash: docker compose down" }, true);
+      t.older({ kind: "permission", msg: "approve Bash: docker compose down" }, "something else · esc to cancel", since, true);
       const old = await there("docker compose down");
-      await check("one that only its terminal answers: it says so, since when, and that the words are kept", old?.buttons.map((b) => b.says).join() === "Open the terminal" && /Nothing goes on since .*02.*Your words are kept and go in afterwards\./.test(old.text)
-        && old.text.includes("Claude, or a helper, wants to:") && old.text.includes("Void cannot answer this one. Answer it in the terminal, or stop the helper that asks."), old);
+      await check("one that cannot be read: only its terminal answers it, and it says since when, and that the words are kept", old?.buttons.map((b) => b.says).join() === "Open the terminal" && /Nothing goes on since .*02.*Your words are kept and go in afterwards\./.test(old.text)
+        && old.text.includes("Claude, or a helper, wants to:") && old.text.includes("so answer it there"), old);
       await still(); await shot("stands-still");
-      t.note(null); await gone();
+      await press("Open the terminal");
+      await check("its button opens the copilot's terminal, and the notice does not stand before it", (await soon(() => js(`document.body.classList.contains("chat-terminal")`))) && (await gone()) === null);
+      await run(`document.querySelector(".cs-term-back").click()`);
+      await check("back from there it still waits", Boolean(await there("docker compose down")));
+      t.older(null); await gone();
+      t.pressed.length = 0; t.older({ kind: "permission", msg: "approve Bash: rm -rf $C/*" }, asked, since);
+      const helper = await there("Empty the cellar");
+      await check("a helper's question that no hook told of is answered with the same two buttons", helper?.text.includes("A helper of Claude wants to:") && helper.text.includes("rm -rf $C/*") && helper.buttons.map((b) => b.says).join() === "Don’t allow,Allow", helper);
+      await still(); await shot("helper"); await stands(); await press("Don’t allow"); await gone();
+      await check("and the answer goes into the copilot's terminal", pressed() === "t1 no", pressed());
+      t.older(null);
       page.say("human", "Is the lake done?", { waits: true });
       const line = () => js(`[...document.querySelectorAll(".ow-turn")].map((e) => e.innerText).find((x) => x.includes("Is the lake done?")) ?? null`);
       const waits = await soon(line);

@@ -13,6 +13,8 @@ export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "n
 export type Log = { entries: Entry[]; waiting: { at: string; words: string; by?: By; files?: Sent[] }[]; note?: string };
 export const empty: Log = { entries: [], waiting: [] };
 
+/** Void has said who there is, or why not. */
+export const agentsRead = () => feed.known || Boolean(feed.note);
 // Read when somebody looks, and again when Void says they changed.
 /** `known`: Void has said who there is. */
 type Feed = { agents: Agent[]; note: string; known: boolean };

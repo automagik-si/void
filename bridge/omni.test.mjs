@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathTo, placeOf } from "../web/app/src/address.ts";
 import { createServer } from "../plugins/omni/server.mjs";
 import { createWhatsApp } from "../plugins/omni/whatsapp.mjs";
 import { languageOf, nameOf, turnOf, wordsOf } from "../plugins/omni/words.mjs";
@@ -309,6 +310,30 @@ try {
     stream.stop();
   }
 
+  // ---- What a message is about: its link stands under the words, in the chat with the owner alone ----
+  {
+    const asked = [], LINK = "https://void.example:8443/matrix?at=card-4k2m9x1q", link = async (about) => { asked.push(about); return about === "gone" ? { ok: false, error: "no_such_place", message: "Not sent: there is no such place." } : { ok: true, link: about === "home" ? "" : LINK }; };
+    const wa = start(path.join(root, "about"), { link }), sent = () => omni.sent.splice(0).map((m) => [m.to, m.text ?? m.caption]), photo = path.join(root, "lake.png"), sound = path.join(root, "lake.ogg");
+    fs.writeFileSync(photo, "x"); fs.writeFileSync(sound, "x");
+    await wa.choose({ chat: OWN, mine: true, name: "Olive" }); await wa.choose({ chat: GROUP }); await wa.choose({ chat: SECRET, name: "Ana" });
+    sent();
+    const own = await wa.send({ chat: "Olive", text: "Which colour?", about: "fence" });
+    assert.deepEqual([own.ok, own.note, sent()], [true, undefined, [[OWNER.lid, `Which colour?\n${LINK}`]]], "a line of its own, the last one");
+    assert.deepEqual([(await wa.send({ chat: "Olive", file: photo, text: "The lake", about: "fence" })).ok, sent()], [true, [[OWNER.lid, `The lake\n${LINK}`]]]);
+    for (const chat of [GROUP, "Ana"]) {
+      const r = await wa.send({ chat, text: "Which colour?", about: "fence" });
+      assert.deepEqual([r.ok, sent().map((m) => m[1])], [true, ["Which colour?"]], "nobody else gets a private link");
+      assert.match(r.note, /No link was added: only your human/);
+    }
+    for (const chat of ["Olive", GROUP]) assert.deepEqual([(await wa.send({ chat, text: "x", about: "gone" })).error, sent()], ["no_such_place", []], "what is not there is refused, and nothing goes out");
+    const home = await wa.send({ chat: "Olive", text: "x", about: "home" });
+    assert.deepEqual([home.ok, sent()], [true, [[OWNER.lid, "x"]]]); assert.match(home.note, /No link was added.*address/);
+    assert.deepEqual([(await wa.send({ chat: "Olive", about: "fence" })).error, (await wa.send({ chat: "Olive", react: "👍", about: "fence" })).error, (await wa.send({ chat: "Olive", file: sound, text: "x", about: "fence" })).error, sent()], ["nothing_to_send", "one_at_a_time", "one_at_a_time", []]);
+    asked.length = 0; await wa.send({ chat: "Olive", text: "Done." });
+    assert.deepEqual([asked, sent()], [[], [[OWNER.lid, "Done."]]]);
+    wa.stop();
+  }
+
   // ---- Void's own word to the owner goes to the chat with them alone. A group they are in is not that chat ----
   {
     const only = start(path.join(root, "own")), SAY = { en: "x", pt: "y" };
@@ -369,15 +394,14 @@ if (what === "events") {
     const probe = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = probe, here = `http://127.0.0.1:${port}`;
     probe.stop(true);
     const proc = Bun.spawn([process.execPath, path.join(import.meta.dirname, "void-bridge.mjs")], {
-      env: { ...process.env, HOME: home, OMNI_CONFIG_DIR: cli, CLAUDE_CONFIG_DIR: "", VOID_STATE_DIR: home, VOID_BEINGS_DIR: at("beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", VOID_AWAY_ORIGIN: "", ARCA_VOID_DISABLE_WATCH: "1" },
+      env: { ...process.env, HOME: home, OMNI_CONFIG_DIR: cli, CLAUDE_CONFIG_DIR: "", VOID_STATE_DIR: home, VOID_BEINGS_DIR: at("beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0", VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: "http://127.0.0.1:1", VOID_EMPTY: "1", VOID_AWAY_ORIGIN: "https://void.example.test:7443", VOID_AWAY_LOGIN: "olive@example.test", ARCA_VOID_DISABLE_WATCH: "1" },
       stdout: "ignore", stderr: process.env.LOUD ? "inherit" : "ignore",
     });
     try {
       const mine = { cookie: `void_session=${sid}`, origin: here, "content-type": "application/json" }, get = (route) => fetch(here + route, { headers: mine }).then((r) => r.json()).catch(() => null);
       await until(async () => (await get("/health"))?.ok, "the bridge");
       await until(() => omni.sent.length, "the owner is told");
-      const clock = new Date(since).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-      assert.deepEqual(omni.sent.map((m) => [m.to, m.text]), [[OWNER.lid, `Claude has stood still since ${clock}: it, or one of its helpers, asks whether it may run a command.\nNo words of yours are waiting.\nVoid cannot answer this one. Only its terminal on the computer helps, or stopping the helper that asks.`]]);
+      assert.deepEqual(omni.sent.map((m) => [m.to, m.text]), [[OWNER.lid, "Claude needs your yes or no to run a command.\nAnswer in the terminal, it opens here: https://void.example.test:7443/matrix?at=terminal"]]);
       const { question } = await get("/api/questions");
       assert.deepEqual([question.name, question.command, question.answerable, question.stood], ["Claude, or a helper,", command, false, { since, words: false }]);
       assert.equal((await fetch(`${here}/api/questions/answer`, { method: "POST", headers: mine, body: JSON.stringify({ id: question.id, allow: true }) })).status, 409);
@@ -390,17 +414,25 @@ if (what === "events") {
       await until(() => omni.sent.length > 1, "the words from WhatsApp are answered");
       await until(async () => (await get("/api/questions")).question.stood.words, "the page knows that words wait");
       await Bun.sleep(1500);
-      assert.deepEqual(omni.sent.slice(1).map((m) => [m.to, m.text]), [[OWNER.lid, "Claude está esperando uma resposta. O que você escreveu está guardado."]], "once, and nothing in the group");
+      assert.deepEqual(omni.sent.slice(1).map((m) => [m.to, m.text]), [[OWNER.lid, "Claude precisa da sua resposta primeiro. Depois lê o que você escreveu.\nResponda no terminal, ele abre aqui: https://void.example.test:7443/matrix?at=terminal"]], "once, and nothing in the group");
       assert.equal(fs.existsSync(typed), false, "a yes from WhatsApp is no answer");
 
       fs.writeFileSync(over, "");
-      await until(() => omni.sent.length > 2, "the end");
-      assert.deepEqual(omni.sent.slice(2).map((m) => [m.to, m.text]), [[OWNER.lid, "Claude voltou a trabalhar. O que você escreveu já chegou lá."]]);
       const read = () => fs.readFileSync(typed, "utf8").trim().split("\n");
-      await until(() => read().length >= 3, "everybody's words");
+      await until(() => fs.existsSync(typed) && read().length >= 3, "everybody's words");
       const lines = read();
       assert.deepEqual([lines[0], lines.slice(1).sort()], ["[Void · Olive]: Is the lake done?", ["[WhatsApp · Olive (owner)]: sim, pode rodar", "[WhatsApp · The garden club · Ana]: hello all"]]);
       assert.deepEqual([last().waits, (await get("/api/questions")).question], [undefined, null]);
+      assert.equal(omni.sent.length, 2, "nothing is needed any more, so nothing is said");
+      // The copilot's own tool, as it calls it: a card that stands on the canvas gets its link, one that does not is refused.
+      const post = (body, more) => fetch(`${here}/mcp?actor=copilot-claude&role=copilot`, { method: "POST", headers: { "Content-Type": "application/json", ...more }, body: JSON.stringify(body) });
+      const session = (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "test" } } })).headers.get("mcp-session-id");
+      const view = async (op, params) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "void_view", arguments: { op, params } } }, { "Mcp-Session-Id": session })).json()).result.structuredContent;
+      await view("canvas_draw", { patches: [{ op: "add", path: "/root", value: "t" }, { op: "add", path: "/title", value: "Shopping" }, { op: "add", path: "/elements/t", value: { type: "Text", props: { text: "Milk" }, children: [] } }] });
+      const [card] = (await get("/api/canvas")).cards;
+      assert.deepEqual([(await view("whatsapp_send", { chat: OWN, text: "Look at the list, please.", about: card.id })).ok, omni.sent.at(-1).text], [true, `Look at the list, please.\nhttps://void.example.test:7443${pathTo(placeOf("card", card.id))}`]);
+      for (const about of ["no-such-card", "question"]) assert.equal((await view("whatsapp_send", { chat: OWN, text: "x", about })).ok, false, about);
+      assert.equal(omni.sent.length, 3);
       for (const f of ["standstill.json", "questions.jsonl"]) assert.ok(!fs.existsSync(at(f)) || !fs.readFileSync(at(f), "utf8").includes("abc123"), f);
     } finally { proc.kill(); await proc.exited; }
   }

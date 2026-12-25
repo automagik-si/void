@@ -11,12 +11,14 @@
  * Every other terminal of the owner is heard through `hc`, which says at once that one waits and mostly for what (`waits`). What is
  * shown and pressed there is what its own screen says. A command taller than its terminal is
  * taken from the program's own record, when exactly one there ends as the screen does. What cannot be known whole is only shown.
+ * The copilot's own terminal is heard in that way, too, for as long as its program is older than the hooks and says nothing itself.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { placeOf } from "../web/app/src/address.ts";
 import { isOwner } from "./roles.mjs";
 
-const SETTLE_MS = 1200, EVERY_MS = 500, UNSEEN_MS = 60_000, ODD_MS = 1500, BACK_MS = 5000;
+const SETTLE_MS = 1200, EVERY_MS = 500, UNSEEN_MS = 60_000, ODD_MS = 1500, BACK_MS = 5000, LATE_MS = 5000;
 /** "/ tmp" is not "/tmp"; only how many spaces or lines are between two words does not count, because `hc` does not say it. */
 const spaced = (s) => String(s ?? "").trim().split(/\s+/).join(" ");
 const squeeze = (s) => String(s ?? "").replace(/\s+/g, "");
@@ -113,7 +115,6 @@ const WHY = {
   touched: "Somebody is at the terminal right now, so nothing was pressed.",
   twice: "Two questions look the same, so Void cannot tell them apart. Answer in the terminal.",
   ending: "It was about to end by itself, so nothing was pressed.",
-  old: "Void cannot answer this one. Answer it in the terminal, or stop the helper that asks.",
   terminal: "Void could not reach the terminal, so nothing was pressed.",
   unsure: "Void pressed it once, but cannot see that the terminal took it. Look in the terminal.",
 };
@@ -122,17 +123,20 @@ const WHY = {
  * `whoIs(agent)` gives { name, color } of one of the crew, or of the copilot for null. `file` is where it is written down who asked, for what, and
  * the answer. `stood()` says since when the copilot stands still, and whether words wait for it (standstill.mjs).
  */
-export function createQuestions({ file = null, onEvent = () => {}, stood = () => null, whoIs = async () => null, every = EVERY_MS, backMs = BACK_MS, now = Date.now } = {}) {
+export function createQuestions({ file = null, onEvent = () => {}, stood = () => null, whoIs = async () => null, every = EVERY_MS, backMs = BACK_MS, settle = SETTLE_MS, late = LATE_MS, now = Date.now } = {}) {
   let open = [], terminal = null, timer = null, looking = null, told = "";
-  const called = (q, who) => (q.noted ? `${who?.name ?? "Your copilot"}, or a helper,` : q.where && q.type ? `A helper of ${who?.name ?? q.where}` : who?.name);
-  const own = () => open.filter((q) => !q.where && !q.noted), waiting = new Map(); // address -> what `hc` said last of a terminal that waits
+  const called = (q, who) => (q.self && !q.seen ? `${who?.name ?? "Your copilot"}, or a helper,` : q.where && q.type ? `A helper of ${who?.name ?? q.where}` : who?.name);
+  /** `own`: what the copilot's hooks told. `self`: one of the copilot's that only `hc` knows of. */
+  const own = () => open.filter((q) => !q.where), copilots = (q) => !q.where || q.self, askedBy = (q) => whoIs(q.agent, q.self ? null : q.where).catch(() => null), waiting = new Map(); // address -> what `hc` said last of a terminal that waits
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  /** One is shown: first what can be answered here. */
-  const front = () => { const there = open.filter((q) => q.on); return there.find((q) => q.pressing) ?? there.find((q) => q.answerable) ?? there[0] ?? null; };
+  /** Its address (address.ts), which stays the same as long as something waits there. */
+  const placeAt = (q) => placeOf("question", q.self ? "" : q.where ?? "");
+  /** One is shown: the one a link led to, then what can be answered here. */
+  const front = (at = null) => { const there = open.filter((q) => q.on); return there.find((q) => placeAt(q) === at) ?? there.find((q) => q.pressing) ?? there.find((q) => q.answerable) ?? there[0] ?? null; };
   const count = () => open.filter((q) => q.on || !q.where).length;
   function tell() {
-    const q = front(), is = q ? JSON.stringify([q.id, q.trouble, q.answerable, q.pressing, q.reason, q.command, q.description, count(), q.where ? null : stood()]) : "";
+    const q = front(), is = q ? JSON.stringify([q.id, q.trouble, q.answerable, q.pressing, q.reason, q.command, q.description, count(), copilots(q) ? stood() : null]) : "";
     if (is !== told) { told = is; onEvent({ type: "question" }); }
   }
 
@@ -144,8 +148,8 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
   }
   /** Never the command itself: it can hold a secret. */
   async function writeDown(q, answer, by) {
-    const who = await whoIs(q.agent, q.where).catch(() => null), at = (ms) => new Date(ms).toISOString();
-    const row = { asked_at: at(q.at), who: called(q, who) ?? q.type ?? "copilot", agent: q.agent, ...(q.where && { terminal: q.where }), tool: q.tool, what: veil(q.description), answer, answered_at: at(now()), by };
+    const who = await askedBy(q), at = (ms) => new Date(ms).toISOString();
+    const row = { asked_at: at(q.at), who: called(q, who) ?? q.type ?? "copilot", agent: q.agent, ...(!copilots(q) && { terminal: q.where }), tool: q.tool, what: veil(q.description), answer, answered_at: at(now()), by };
     try { fs.appendFileSync(file, `${JSON.stringify(row)}\n`, { mode: 0o600 }); } catch (e) { console.error(`[questions] ${e.message}`); }
   }
 
@@ -170,21 +174,10 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
     }
     tell();
   }
-  /** The one of the copilot's own that Void shows: what kind, whose, and whether it can be answered here. */
+  /** The one of the copilot's own that Void shows: what for, whether it can be answered here, and when it ends by itself. Undefined while Void still looks at the terminal. */
   function mine() {
-    const there = own().filter((q) => q.on), q = there.find((o) => o.answerable) ?? there[0];
-    return q ? { tool: q.tool, by: q.agent ? "helper" : "itself", here: q.answerable } : null;
-  }
-  /** One of the copilot's that Void knows only from `hc`, because its terminal is older than the hooks: shown, and answered nowhere but there. Null: it is over. */
-  function note(s) {
-    const was = open.find((q) => q.noted), is = s && String(s.since);
-    if (was && was.is !== is) close(was, "in the terminal");
-    if (s && was?.is !== is) {
-      const [, tool = "", words = ""] = s.kind === "permission" ? /^approve ([^:]{1,80}): (.*)$/s.exec(s.msg ?? "") ?? [] : [];
-      open.push({ id: crypto.randomUUID(), noted: true, is, agent: null, type: null, tool, kind: s.kind ?? "other", command: words, description: s.kind === "permission" ? "" : String(s.msg ?? "").replace(/^answer: /, ""), input: "null", at: s.since,
-        on: true, answerable: false, pressing: false, unsure: false, over: false, missed: 0, reason: "", until: null, trouble: WHY.old });
-    }
-    tell();
+    const there = open.filter((q) => copilots(q) && q.on), q = there.find((o) => o.answerable) ?? there[0];
+    return q ? { tool: q.tool, here: q.answerable, until: q.until } : open.some((o) => copilots(o) && o.missed < 2) ? undefined : null;
   }
   const watch = () => (looking ||= look().catch((e) => console.error(`[questions] ${e.message}`)).finally(() => { looking = null; }));
   function keepLooking() {
@@ -200,6 +193,7 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
     const agent = rec.agent_id ?? null, command = typeof rec.tool_input?.command === "string" ? rec.tool_input.command : null, input = JSON.stringify(rec.tool_input ?? null);
     switch (rec.hook_event_name) {
       case "PermissionRequest":
+        for (const q of open.filter((o) => o.self && !o.pressing)) close(q, "unseen"); // it says so itself: one question, not two
         open.push({ id: crypto.randomUUID(), agent, type: rec.agent_type ?? null, tool: String(rec.tool_name ?? ""), description: String(rec.tool_input?.description ?? ""), command, input, at: now(), on: false, missed: 0, answerable: false, pressing: false, unsure: false, odd: false, reason: "", until: null, trouble: "" });
         return keepLooking();
       case "PostToolUse": case "PostToolUseFailure": { // it ran, so it was answered
@@ -238,12 +232,15 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
     if (was) { was.over = true; if (!was.pressing) close(was, was.on || was.seen ? "in the terminal" : "unseen"); }
     if (is && !was?.pressing) ask(address, t, from);
   }
-  function ask(address, t, from, settle = SETTLE_MS) {
+  function ask(address, t, from, after = settle) {
     const { kind = null, msg = "" } = t.status, [, tool = "", words = null] = kind === "permission" ? /^approve ([^:]{1,80}): (.*)$/s.exec(msg ?? "") ?? [] : [];
-    const q = { id: crypto.randomUUID(), where: address, from, is: JSON.stringify([t.status_ms, t.status.kind, t.status.msg]), kind: kind ?? "other", words, cols: t.cols, settle: kind === "permission" ? settle : 0, seen: null, agent: null, type: null, tool, at: now(), on: false, missed: 0,
+    const q = { id: crypto.randomUUID(), where: address, self: Boolean(from.own), from, is: JSON.stringify([t.status_ms, t.status.kind, t.status.msg]), kind: kind ?? "other", words, cols: t.cols, settle: kind === "permission" ? after : 0, seen: null, agent: null, type: null, tool, at: now(), on: false, missed: 0,
       description: kind === "permission" ? "" : String(msg ?? "").replace(/^answer: /, ""), command: words, input: "null", answerable: false, pressing: false, unsure: false, over: false, reason: "", until: null, trouble: "" };
     open.push(q);
-    void (async () => { while (open.includes(q) && !q.on && !q.over && q.missed < 2) { await lookThere(q); if (!q.on) await pause(every / 2); } })();
+    void (async () => {
+      if (q.self) { await pause(after); if (own().length) return void (open = open.filter((o) => o !== q)); } // its hooks may say it a moment later
+      while (open.includes(q) && !q.on && !q.over && q.missed < 2) { await lookThere(q); if (!q.on) await pause(every / 2); }
+    })();
   }
   /** Reads its screen: as it opens until something can be shown, then only when `hc` gives a sign of life or somebody presses. */
   async function lookThere(q) {
@@ -269,28 +266,32 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
     tell();
   }
   /** `hc` gave a sign of life. What waits is looked at once more: another computer can go silent without a word. */
-  const beat = () => Promise.all(open.filter((q) => q.where && !q.pressing).map(lookThere));
+  function beat() {
+    const w = [...waiting].find(([, { from }]) => from.own);
+    if (w && !open.some(copilots)) ask(w[0], w[1].t, w[1].from, late); // it still waits, and its hooks say nothing of it
+    return Promise.all(open.filter((q) => q.where && !q.pressing && (!q.self || q.on || q.missed)).map(lookThere));
+  }
   /** Nothing is known of the other terminals. */
   function away() { waiting.clear(); for (const q of open.filter((o) => o.where)) { q.over = true; if (!q.pressing) close(q, "unseen"); } }
 
   /** What the owner's page shows: one question at a time, as the terminal does. */
-  async function list() {
-    const q = front();
+  async function list(at = null) {
+    const q = front(at);
     if (!q) return { ok: true, question: null, more: 0 };
-    const who = await whoIs(q.agent, q.where).catch(() => null);
+    const who = await askedBy(q);
     return {
       ok: true, more: count() - 1,
       question: {
-        id: q.id, agent: q.agent, where: q.where ?? null, kind: q.kind ?? "permission", name: called(q, who) ?? "An agent", color: who?.color ?? null, tool: q.tool, what: q.description, why: q.reason, command: q.command ?? (q.where ? "" : JSON.stringify(JSON.parse(q.input), null, 2)),
-        for_good: isForGood(q.command, q.reason), until: q.until, answerable: q.answerable, pressing: q.pressing, trouble: q.trouble, stood: q.where ? null : stood(),
+        id: q.id, at: placeAt(q), agent: q.agent, where: q.self ? null : q.where ?? null, kind: q.kind ?? "permission", name: called(q, who) ?? "An agent", color: who?.color ?? null, tool: q.tool, what: q.description, why: q.reason, command: q.command ?? (q.where ? "" : JSON.stringify(JSON.parse(q.input), null, 2)),
+        for_good: isForGood(q.command, q.reason), until: q.until, answerable: q.answerable, pressing: q.pressing, trouble: q.trouble, stood: copilots(q) ? stood() : null,
       },
     };
   }
 
   /** `id` counts once. The answer goes into the terminal only when the question still stands there as the owner saw it. */
   async function answer(id, allow, by) {
-    const q = front();
-    if (!q || typeof id !== "string" || q.id !== id) return fail(410, "gone", WHY.gone);
+    const q = open.find((o) => o.on && o.id === id);
+    if (!q) return fail(410, "gone", WHY.gone);
     if (!q.answerable || q.pressing) return fail(409, "not_here", q.trouble || "Answer this one in the terminal.");
     q.id = crypto.randomUUID();
     q.pressing = true;
@@ -337,18 +338,20 @@ export function createQuestions({ file = null, onEvent = () => {}, stood = () =>
     q.pressing = false;
     close(q, how, by);
     const w = waiting.get(q.where);
-    if (w) ask(q.where, w.t, w.from, q.over ? SETTLE_MS : 5000); // `hc` may still tell of the one just answered
+    if (w) ask(q.where, w.t, w.from, q.over ? settle : late); // `hc` may still tell of the one just answered
   }
 
   return {
-    heard, clear, list, answer, waits, beat, away, mine, note,
+    heard, clear, list, answer, waits, beat, away, mine,
+    /** The place of the question that waits in this terminal, or of the one that is shown; null when none does. */
+    at(address) { const q = address ? open.find((o) => o.on && o.where === address) : front(); return q ? placeAt(q) : null; },
     /** /api/questions. Only a page the owner is signed in to, and an answer only from such a page itself. */
     async handleHttp(req, url, { human = null, publicOrigin = "" } = {}) {
       const route = /^\/api\/questions(\/answer)?$/.exec(url.pathname);
       if (!route) return null;
       const reply = ({ status = 200, ...out }) => Response.json(out, { status, headers: { "Cache-Control": "no-store" } });
       if (!isOwner(human)) return reply(fail(403, "owner_only", "Only the owner of this Void answers its copilot."));
-      if (!route[1]) return req.method === "GET" ? reply(await list()) : reply(fail(405, "method", "GET only."));
+      if (!route[1]) return req.method === "GET" ? reply(await list(url.searchParams.get("at"))) : reply(fail(405, "method", "GET only."));
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return reply(fail(405, "method", "POST JSON only."));
       const from = req.headers.get("origin"), site = req.headers.get("sec-fetch-site");
       if (!from || (from !== url.origin && from !== publicOrigin) || (site && site !== "same-origin")) return reply(fail(403, "other_page", "Only Void's own page can answer."));

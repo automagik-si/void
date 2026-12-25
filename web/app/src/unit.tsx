@@ -79,7 +79,7 @@ export function go(aim: Aim, typing = true) {
 }
 export const home = () => go(CLAUDE);
 /** Puts a terminal in the place of a tab's words; without one the words are back. */
-function show(key: string, name?: string) {
+export function show(key: string, name?: string) {
   const { [key]: _, ...terms } = state.terms;
   set({ terms: name ? { ...terms, [key]: name } : terms });
   dispatchEvent(new Event("void-terminal"));

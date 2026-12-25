@@ -18,6 +18,7 @@ import { Computers } from "./computers";
 import type { CrewHost } from "./crew";
 import { Markdown } from "./markdown";
 import { GuestLine } from "./guest-line";
+import { Linked } from "./linked";
 import { ClaudeWords } from "./open-words";
 import { Preview, type PreviewOptions } from "./preview";
 import { applyPatches, type Box, type Card, readReply, START, titleOf, type Layout, type Look, looker } from "./protocol";
@@ -64,6 +65,7 @@ type Field = {
   view(): Box | null;
   pan(dx: number, dy: number): void;
   read(id: string, atOnce?: boolean): void;
+  visit(id: string): void;
   onChange(tell: () => void): () => void;
   show(look: Look): boolean;
   slide(id: string, node: HTMLElement, from: Drawn, to: Drawn): void;
@@ -72,7 +74,7 @@ type Field = {
   lean?(to: { x: number; y: number; k: number } | null): void;
   tow(id: string, from: { x: number; y: number }, to: { x: number; y: number }, done: () => void): { x: number; y: number } | null;
 };
-declare global { interface Window { VoidCopilot?: { forMe(): boolean; terminal?(): void; get(): { id?: string; status?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string, aside?: boolean): Promise<boolean>; picture(color: string): Promise<string | null> }; VoidFace?: (at: HTMLElement, person: { name: string; picture?: string }) => void; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
+declare global { interface Window { VoidCopilot?: { forMe(): boolean; terminal?(on?: boolean): void; get(): { id?: string; status?: string; hc_id?: string } | null }; VoidChatState?: ChatState; VoidField?: Field; VoidWorkbench?: Terminals; VoidShips?: { tell(agents: Assigned[]): void; portrait(c: HTMLCanvasElement, color: string, aside?: boolean): Promise<boolean>; picture(color: string): Promise<string | null> }; VoidFace?: (at: HTMLElement, person: { name: string; picture?: string }) => void; VoidPurposes?: { boxes?: () => Box[]; crew?: CrewHost }; VoidMarkdown?: (el: HTMLElement, text: string | null) => void; VoidPreview?: (el: HTMLElement, text: string | null, options?: PreviewOptions) => void } }
 
 const subscribe = (changed: () => void) => {
   addEventListener("void-chat", changed);
@@ -453,6 +455,7 @@ function App() {
       <Adding place={chat.asks} />
       <Forgetting place={chat.asks} />
       <Questions />
+      <Linked cards={canvas.cards} ready={canvas.ready} />
     </>
   );
 }

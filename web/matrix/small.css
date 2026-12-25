@@ -98,6 +98,7 @@
   .vt-shots { --tall: 210px; grid-template-columns: 1fr; } .vt-shots:has(> :nth-child(2)) { --tall: 190px; }
   .vt-card .vt-happy { gap: 10px; } .vt-happy > span { flex-basis: 100%; }
   .vt-card .vt-happy button { flex: 1; min-height: 48px; border-radius: 24px; } .vt-happy input { flex: 1 1 100%; min-height: 48px; font-size: 16px; } .vt-answer:not(:focus-within) button:disabled { display: none; }
+  .vt-card .vt-choices button { flex: 1 1 auto; } /* short ones share a line, a long one has its own */
   .vt-card :is(.vt-end button, .vt-doors button, .vt-large, .vt-more, .vt-try a) { min-height: 44px; font-size: 15px; } .vt-card .vt-end button { flex: 1; border-radius: 22px; } .vt-card .vt-try a { display: grid; place-items: center; }
   .vt-card .vt-term { width: 44px; height: 44px; margin: -12px -10px -12px 0; } .vt-term svg { width: 22px; height: 22px; }
   .vt-card .vt-links a { display: grid; align-items: center; min-height: 44px; font-size: 15px; }

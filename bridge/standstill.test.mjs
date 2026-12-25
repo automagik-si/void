@@ -1,6 +1,6 @@
 /**
- * What the owner hears while the copilot stands at a question: once, in plain words, in their own chat alone, and never what the terminal says.
- * The terminal and WhatsApp are made up. `bun bridge/standstill.test.mjs`
+ * What the owner hears while the copilot stands at a question: once, what is needed and the link to it, in their own chat alone, and never what
+ * the terminal says. The terminal and WhatsApp are made up. `bun bridge/standstill.test.mjs`
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,84 +12,86 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-standstill-")), T0 = new
 let failed = 0;
 async function part(what, run) { try { await run(); console.log(`ok   ${what}`); } catch (e) { failed++; console.log(`FAIL ${what}: ${e.message.split("\n").slice(0, 12).join(" ")}`); } }
 const SECRET = "curl -H 'Authorization: abc123' https://x.invalid";
-const VOID = { mine: true, keep: true }, FAR = { mine: true, keep: false }, NOT_MINE = { mine: false, keep: true };
+const VOID = { mine: true, keep: true }, FAR = { mine: true, keep: false }, NOT_MINE = { mine: false, keep: false };
+const at = (place) => `https://void.example:8443/matrix?at=${place}`, HERE = { tool: "Bash", here: true, until: null };
+const FIRST = `Claude needs your answer first. Then it reads what you wrote.\n${at("question")}`;
 function world(name, more = {}) {
-  const w = { at: T0, said: [], pt: [], shown: [], held: [], stands: false, asked: null, answer: { ok: true }, reaches: true };
-  w.make = () => { w.s = createStandstill({ file: path.join(dir, `${name}.json`), stands: () => w.stands, asked: () => w.asked, show: (q) => w.shown.push(q?.since ?? null), held: () => w.held, name: () => "Claude", link: () => "https://void.example:8443",
+  const w = { at: T0, said: [], pt: [], held: [], stands: false, asked: null, answer: { ok: true }, reaches: true };
+  w.make = () => { w.s = createStandstill({ file: path.join(dir, `${name}.json`), stands: () => w.stands, asked: () => w.asked, held: () => w.held, name: () => "Claude", link: at,
     reaches: () => w.reaches, send: async ({ en, pt }) => { w.said.push(en); w.pt.push(pt); return w.answer; }, now: () => w.at, ...more }); };
   w.make();
-  w.ask = (msg = `approve Bash: ${SECRET}`, kind = "permission") => { w.stands = { since: w.at, kind, msg }; };
+  w.ask = (msg = `approve Bash: ${SECRET}`, kind = "permission", asked = HERE) => { w.stands = { since: w.at, kind, msg }; w.asked = asked; };
+  w.over = () => { w.stands = false; w.asked = null; w.held = []; };
   /** The beat, every 15 seconds. */
   w.pass = async (seconds) => { for (let s = 0; s < seconds; s += 15) { w.at += 15_000; await w.s.look(); } };
   return w;
 }
 
 try {
-  await part("one that Void can answer: told once after two minutes, and it leads there", async () => {
-    const w = world("here"); w.ask(); w.asked = { tool: "Bash", by: "helper", here: true };
-    await w.pass(105);
-    assert.deepEqual([w.said, w.s.stood()], [[], null], "not before two minutes");
+  await part("told once after three minutes: what is needed, and the link to the question. When it is over nothing is needed, and nothing is said", async () => {
+    const w = world("here"); w.ask(); w.held = [VOID];
+    await w.pass(165);
+    assert.deepEqual([w.said, w.s.stood()], [[], null], "not before its time");
     await w.pass(3600);
-    assert.deepEqual(w.said, ["Claude has stood still since 14:02: one of its helpers asks whether it may run a command.\nNo words of yours are waiting.\nYou can answer in Void: https://void.example:8443"]);
-    assert.deepEqual([w.shown.some(Boolean), w.s.stood()], [false, { since: T0, words: false }], "Void shows it already");
-    w.stands = false; await w.pass(60);
-    assert.equal(w.said.length, 1, "no words had waited, so nothing is said when it is over");
+    assert.deepEqual(w.said, [`Claude needs your yes or no to run a command.\n${at("question")}`]);
+    assert.deepEqual(w.s.stood(), { since: T0, words: true });
+    w.over(); await w.pass(600);
+    assert.equal(w.said.length, 1, "no message that it goes on");
   });
-  await part("one that Void cannot answer: it says so, Void shows it, and the end is told because words had waited", async () => {
-    const w = world("terminal"); w.ask(); w.held = [VOID];
-    await w.pass(300);
-    assert.deepEqual(w.said, ["Claude has stood still since 14:02: it, or one of its helpers, asks whether it may run a command.\nYour words are kept and reach it afterwards.\nVoid cannot answer this one. Only its terminal on the computer helps, or stopping the helper that asks."]);
-    assert.equal(w.shown.at(-1), T0);
-    w.stands = false; await w.s.look();
-    assert.deepEqual([w.said.length, w.shown.at(-1)], [1, null], "they are not in yet");
-    w.held = []; await w.pass(60);
-    assert.deepEqual(w.said.slice(1), ["Claude goes on. Your words have reached it."]);
+  await part("one that Void cannot answer with a button, or does not show, leads to the terminal", async () => {
+    for (const [i, asked] of [{ ...HERE, here: false }, null].entries()) {
+      const w = world(`terminal${i}`); w.ask(undefined, undefined, asked); await w.pass(300);
+      assert.deepEqual([w.said, w.pt], [[`Claude needs your yes or no to run a command.\nAnswer in the terminal, it opens here: ${at("terminal")}`], [`Claude precisa do seu sim ou não para rodar um comando.\nResponda no terminal, ele abre aqui: ${at("terminal")}`]]);
+    }
+  });
+  await part("while Void still looks whether it can show it, as right after a start, it waits with the link", async () => {
+    const w = world("looks"); w.ask(undefined, undefined, undefined); w.asked = undefined; await w.pass(300); assert.deepEqual(w.said, []);
+    w.asked = HERE; await w.pass(15); assert.deepEqual(w.said, [`Claude needs your yes or no to run a command.\n${at("question")}`]);
+  });
+  await part("one that ends by itself is not told, not even to who wrote meanwhile, unless it still stands there afterwards", async () => {
+    const w = world("ends", { minutes: () => 1 }); w.ask(); w.asked = { ...HERE, until: T0 + 120_000 }; w.held = [FAR]; await w.pass(105);
+    assert.deepEqual(w.said, []);
+    w.over(); await w.pass(300); assert.deepEqual(w.said, []);
+    w.ask(); w.asked = { ...HERE, until: w.at + 120_000 }; await w.pass(180); assert.equal(w.said.length, 1);
   });
   await part("nothing the terminal says goes out, whatever it is", async () => {
     for (const [i, [msg, kind]] of [[`approve Bash: ${SECRET}`, "permission"], [`approve ${SECRET}: x`, "permission"], ["approve mcp__bank__pay: x", "permission"], [`answer: ${SECRET}`, "question"], [SECRET, "auth"], [SECRET, null], ["approve constructor: x", "permission"]].entries()) {
-      const w = world(`secret${i}`); w.ask(msg, kind); await w.pass(150);
+      const w = world(`secret${i}`); w.ask(msg, kind, null); await w.pass(195);
       assert.equal(w.said.length, 1);
       for (const text of [w.said[0], w.pt[0]]) assert.doesNotMatch(text, /abc123|curl|x\.invalid|bank|function|undefined/, msg);
       assert.doesNotMatch(fs.readFileSync(path.join(dir, `secret${i}.json`), "utf8"), /abc123|curl/);
     }
   });
-  await part("somebody else's words are not the owner's", async () => {
-    const w = world("others"); w.ask(); w.held = [NOT_MINE]; await w.pass(150);
-    assert.match(w.said[0], /No words of yours are waiting/);
-  });
-  await part("a WhatsApp message that waits is answered within seconds, by the same one notice", async () => {
+  await part("a WhatsApp message that waits is answered within seconds, by the same one notice; somebody else's is not", async () => {
     const w = world("far"); w.ask(); await w.pass(15); w.held = [FAR]; await w.pass(30);
-    assert.equal(w.said.length, 1); assert.match(w.said[0], /Your words are kept/);
+    assert.equal(w.said.length, 1); assert.match(w.said[0], /yes or no/);
     await w.pass(600);
     assert.equal(w.said.length, 1);
+    const o = world("others"); o.ask(); o.held = [NOT_MINE]; await o.pass(150); assert.deepEqual(o.said, []);
   });
   await part("a question answered at once is not told, not even to who wrote meanwhile", async () => {
-    const w = world("short"); w.ask(); w.held = [FAR]; w.at += 5000; await w.s.look(); w.stands = false; w.held = []; await w.pass(60);
+    const w = world("short"); w.ask(); w.held = [FAR]; w.at += 5000; await w.s.look(); w.over(); await w.pass(60);
     assert.deepEqual(w.said, []);
   });
-  await part("words after the notice are said to be kept, once", async () => {
-    const w = world("after"); w.ask(); await w.pass(150); w.held = [FAR]; await w.pass(60); w.held = [FAR, FAR]; await w.pass(600);
-    assert.deepEqual(w.said.slice(1), ["Claude is waiting for an answer, your words are kept."]);
-    w.stands = false; w.held = []; await w.pass(60);
-    assert.deepEqual(w.said.slice(2), ["Claude goes on. Your words have reached it."]);
+  await part("who writes after the notice hears once that the answer comes first, with the link", async () => {
+    const w = world("after"); w.ask(); await w.pass(195); w.held = [FAR]; await w.pass(60); w.held = [FAR, FAR]; await w.pass(600);
+    assert.deepEqual(w.said.slice(1), [FIRST]);
+    w.over(); await w.pass(60); assert.equal(w.said.length, 2);
   });
   await part("a restart tells nothing twice", async () => {
-    const w = world("restart"); w.ask(); w.held = [VOID]; await w.pass(150); w.make(); await w.pass(300);
+    const w = world("restart"); w.ask(); await w.pass(195); w.make(); await w.pass(300);
     assert.equal(w.said.length, 1);
-    w.make(); w.stands = null; w.held = []; await w.pass(60); assert.equal(w.said.length, 1, "hc does not answer: that is not the end");
-    w.stands = false; w.held = []; await w.pass(60); assert.equal(w.said.length, 2);
+    const { stands } = w; w.stands = null; w.make(); await w.pass(60); w.stands = stands; await w.pass(60);
+    assert.equal(w.said.length, 1, "hc does not answer: that is not the end");
   });
-  await part("the next question is told anew, and what waited over both is still known", async () => {
-    const w = world("two"); w.ask(); w.held = [VOID]; await w.pass(150);
-    w.ask("answer: Which?", "question"); await w.pass(150);
-    assert.match(w.said[1], /asks something only you can answer/); assert.equal(w.said.length, 2);
-    w.ask(); w.at += 1000; await w.s.look(); w.stands = false; w.held = []; await w.pass(15);
-    assert.deepEqual(w.said.slice(2), ["Claude goes on. Your words have reached it."]);
+  await part("the next question is told anew, and gets its own seconds before", async () => {
+    const w = world("two"); w.ask(); w.held = [FAR]; await w.pass(30); assert.equal(w.said.length, 1);
+    w.at += 5000; w.ask("answer: Which?", "question", null); await w.s.look(); assert.equal(w.said.length, 1);
+    await w.pass(30); assert.match(w.said[1], /an answer that only you can give\.\nAnswer in the terminal/); assert.equal(w.said.length, 2);
   });
   await part("WhatsApp that does not take it is tried three times, one that may have taken it never again", async () => {
     const w = world("broken"); w.answer = { ok: false, error: "not_sent" }; w.ask(); w.held = [VOID]; await w.pass(1800);
     assert.equal(w.said.length, 3);
-    w.stands = false; w.held = []; await w.pass(60); assert.equal(w.said.length, 3, "who heard nothing hears no end");
     const u = world("unsure"); u.answer = { ok: false, error: "not_sure" }; u.ask(); await u.pass(1800); assert.equal(u.said.length, 1);
   });
   await part("with no chat to say it in yet, because Void is just starting or none was chosen, it is said once there is one", async () => {
@@ -98,28 +100,31 @@ try {
     const was = fs.renameSync; fs.renameSync = (...a) => { writes++; return was(...a); };
     try { await w.pass(1800); } finally { fs.renameSync = was; }
     assert.deepEqual([writes, fs.statSync(file).mtimeMs, fs.readFileSync(file, "utf8")], [0, written, text], "nothing is written at every beat");
-    assert.equal(w.shown.at(-1), w.stands.since, "Void shows it meanwhile");
     w.reaches = true; w.answer = { ok: true }; const before = w.said.length; await w.pass(15);
     assert.equal(w.said.length - before, 1, "told as soon as there is a chat");
     await w.pass(1800); assert.equal(w.said.length - before, 1, "and once");
   });
   await part("a chat that goes in the very moment is no answer either", async () => {
-    const w = world("between"); w.answer = { ok: false, error: "no_chat" }; w.ask(); await w.pass(150); w.answer = { ok: true }; const before = w.said.length; await w.pass(120);
+    const w = world("between"); w.answer = { ok: false, error: "no_chat" }; w.ask(); await w.pass(195); w.answer = { ok: true }; const before = w.said.length; await w.pass(120);
     assert.equal(w.said.length - before, 1);
   });
-  await part("the same in Portuguese, word for word", async () => {
-    const w = world("pt"); w.ask(); w.asked = { tool: "Bash", by: "helper", here: true }; await w.pass(150); w.held = [FAR]; await w.pass(30); w.stands = false; w.held = []; await w.pass(15);
-    assert.deepEqual(w.pt, [
-      "Claude parou às 14:02. Um dos ajudantes está perguntando se pode rodar um comando.\nNada que você escreveu está esperando.\nDá para responder no Void: https://void.example:8443",
-      "Claude está esperando uma resposta. O que você escreveu está guardado.",
-      "Claude voltou a trabalhar. O que você escreveu já chegou lá.",
-    ]);
-    const u = world("pt2"); u.at = new Date(2026, 11, 23, 1, 5).getTime(); u.ask(); u.held = [VOID]; await u.pass(150);
-    assert.deepEqual(u.pt, ["Claude parou à 01:05. Claude ou um dos ajudantes está perguntando se pode rodar um comando.\nO que você escreveu está guardado e chega lá depois.\nO Void não consegue responder essa pergunta. Só dá para resolver no terminal, no computador, ou parando o ajudante que perguntou."]);
-    const v = world("pt3"); v.ask("answer: Which?", "question"); v.asked = { tool: "AskUserQuestion", by: "itself", here: false }; await v.pass(150);
-    assert.deepEqual(v.pt, ["Claude parou às 14:02 e está perguntando algo que só você pode responder.\nNada que você escreveu está esperando.\nO Void não consegue responder essa pergunta. Só dá para resolver no terminal, no computador."]);
+  await part("each kind in both languages, word for word", async () => {
+    for (const [msg, kind, en, pt] of [
+      [undefined, undefined, "Claude needs your yes or no to run a command.", "Claude precisa do seu sim ou não para rodar um comando."],
+      ["approve mcp__a__b: x", "permission", "Claude needs your yes or no to go on.", "Claude precisa do seu sim ou não para continuar."],
+      ["answer: Which?", "question", "Claude needs an answer that only you can give.", "Claude precisa de uma resposta que só você pode dar."],
+      ["x", "auth", "Claude needs you to sign in.", "Claude precisa que você faça login."],
+      ["x", null, "Claude needs you at its terminal.", "Claude precisa de você no terminal."],
+    ]) {
+      const w = world(`words ${kind} ${en.length}`); w.ask(msg, kind, { tool: "", here: true, until: null }); await w.pass(195);
+      assert.deepEqual([w.said, w.pt], [[`${en}\n${at("question")}`], [`${pt}\n${at("question")}`]]);
+    }
+    const w = world("pt"); w.ask(); await w.pass(195); w.held = [FAR]; await w.pass(30);
+    assert.equal(w.pt[1], `Claude precisa da sua resposta primeiro. Depois lê o que você escreveu.\n${at("question")}`);
+    const no = world("nowhere", { link: () => "" }); no.ask(); await no.pass(195); no.at += 1000; no.ask(undefined, undefined, null); await no.pass(195);
+    assert.deepEqual([no.said, no.pt], [["Claude needs your yes or no to run a command.\nAnswer in Void.", "Claude needs your yes or no to run a command.\nAnswer in its terminal, in Void."], ["Claude precisa do seu sim ou não para rodar um comando.\nResponda no Void.", "Claude precisa do seu sim ou não para rodar um comando.\nResponda no terminal, no Void."]]);
   });
-  await part("the two minutes are the owner's to change", async () => {
+  await part("the three minutes are the owner's to change", async () => {
     const w = world("ten", { minutes: () => 10 }); w.ask(); await w.pass(585); assert.equal(w.said.length, 0); await w.pass(15); assert.equal(w.said.length, 1);
   });
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
