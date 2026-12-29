@@ -399,10 +399,11 @@ export function createOverseers({
       for (const e of given) if (fresh.includes(e)) onRead(e);
       return { ok: true, words: given.map(({ id, at, by, where, via, text, card, question, files }) => ({ id, at, by, where, ...(via && { via }), text, card, question, ...(files && { files: files.map((f) => f.words) }), new: fresh.some((e) => e.id === id) })) };
     },
-    async wait(o, { seconds = WAIT }, { gone } = {}) {
+    async wait(o, { seconds = WAIT }, { gone, port } = {}) {
       waiting.get(o.id)?.(); // one at a time: a newer one ends the older
       if (!unread(o).length && !called(o).length) await new Promise((go) => {
         const done = () => { clearTimeout(end); if (waiting.get(o.id) === done) { waiting.delete(o.id); waited.set(o.id, now()); } go(); }, end = setTimeout(done, Math.min(WAIT, Math.max(1, Number(seconds) || WAIT)) * 1000);
+        done.port = port;
         waiting.set(o.id, done);
         gone?.addEventListener("abort", done, { once: true }); // whoever hung up listens no more
         if (gone?.aborted) done();
@@ -563,8 +564,10 @@ export function createOverseers({
     /** Something changed in the terminals: their ships show it at once. */
     look: () => { asked = 0; if (watched()) void look(); },
     ships: () => all().map(ship), colors: () => all().map((o) => ({ color: o.color })),
-    /** All that an overseer's token opens. `local`: it calls from this computer. */
-    async handleMcp(req, o, { local = false } = {}) {
+    /** From which ports of this computer op wait is held open: whose they are, still-runs.mjs finds out. */
+    lines: () => [...waiting.values()].flatMap(({ port }) => port ?? []),
+    /** All that an overseer's token opens. `local`: it calls from this computer, from this `port`. */
+    async handleMcp(req, o, { local = false, port } = {}) {
       if (req.method === "DELETE") return new Response(null, { status: 204 });
       if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } }); // no stream: that one carries everybody's words
       const { id, method, params } = (await req.json().catch(() => null)) ?? {};
@@ -576,7 +579,7 @@ export function createOverseers({
       if (method === "tools/list") return answer(id, { result: { tools: TOOLS } });
       if (method !== "tools/call") return answer(id, { error: { code: -32601, message: "Method not found" } });
       let out;
-      try { out = await call(o, params?.name, params?.arguments, { local, gone: req.signal }); } catch (err) { console.error(`[overseers] ${err.stack}`); out = fail(500, "failed", "Void could not do that."); }
+      try { out = await call(o, params?.name, params?.arguments, { local, gone: req.signal, port: local ? port : undefined }); } catch (err) { console.error(`[overseers] ${err.stack}`); out = fail(500, "failed", "Void could not do that."); }
       return answer(id, { result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: !out.ok } });
     },
     /**

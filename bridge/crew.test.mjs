@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { idleOf } from "../plugins/facts/facts.mjs";
 import { COLORS, colorFor, createCrew, previewOf } from "./crew.mjs";
 
 // ---- The preview address ----
@@ -461,6 +463,83 @@ try {
   assert.equal((await now(`The page ${"is very long ".repeat(30)}now.`)).length, 140);
   its.close();
   fs.rmSync(at, { recursive: true, force: true });
+}
+
+// ---- Its turn is over and a command it started still runs: it is at work until that ends. With real processes, as Claude Code starts them ----
+{
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "void-crew-runs-")), sub = path.join(at, "projects", "-made-up", "s1", "subagents"), tasks = path.join(at, "tasks"), alive = [];
+  for (const d of [sub, tasks]) fs.mkdirSync(d, { recursive: true });
+  let time = T0, look;
+  const crewOf = (more) => createCrew({ session: () => "s1", claudeDir: at, now: () => time, ...more });
+  const its = crewOf(), asked = crewOf({ runs: (ids) => look(ids) });
+  const begins = async (id) => {
+    const out = fs.openSync(path.join(tasks, `${id}.output`), "a"), child = spawn("bash", ["-c", "echo it runs; read -t 60 < <(sleep 60)"], { stdio: ["ignore", out, out], detached: true });
+    fs.closeSync(out); alive.push(child);
+    while (!fs.statSync(path.join(tasks, `${id}.output`)).size) await Bun.sleep(5);
+    return child;
+  };
+  const killed = (child) => new Promise((done) => { child.once("exit", done); process.kill(-child.pid, "SIGKILL"); });
+  const tell = (agent, ...recs) => fs.appendFileSync(path.join(sub, `agent-${agent}.jsonl`), recs.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  const over = (s, text = "I answer when they are well.") => says(s, [{ type: "text", text }], { stop_reason: "end_turn" });
+  /** One that started this command, which got this id, and ended its turn. */
+  const helper = (agent, id, command, { name = "Bash", result = { backgroundTaskId: id } } = {}) => {
+    fs.writeFileSync(path.join(sub, `agent-${agent}.meta.json`), JSON.stringify({ description: agent, finished: true }));
+    tell(agent, hears(0, "Do it."), says(1, [use(name, { command, description: "Paint the fence", run_in_background: true }, `${agent}1`)]), { ...hears(2, [{ type: "tool_result", tool_use_id: `${agent}1`, content: "Command running in background" }]), toolUseResult: result }, over(3));
+  };
+  const how = async (agent, from = its) => { const a = (await from.list()).find((x) => x.id === agent); return a && [a.state, a.ended_at, a.now, idleOf({ data: { agent } }, { agents: [a], terminals: [] })?.why ?? null]; };
+  const DONE = ["done", stamp(3), "I answer when they are well.", "Its agent finished"], TESTS = ["working", null, "Its tests are still running.", null];
+  try {
+    helper("tests", "b1", "cd web/app && bun test src"); const one = await begins("b1");
+    assert.deepEqual(await how("tests"), TESTS, "its tests run, so nobody says that it finished");
+    time += 3 * 3_600_000;
+    assert.deepEqual(await how("tests"), TESTS, "for as long as they run");
+    await killed(one);
+    assert.deepEqual(await how("tests"), DONE, "killed, and it does not go on: it finished, and when that was");
+    helper("build", "b2", "bun run build"); const two = await begins("b2");
+    assert.equal((await how("build"))[2], "Its build is still running.");
+    // Claude Code says that it ended, and wakes the helper. What the command left running is nobody's work
+    tell("build", { ...hears(9, "x"), message: { content: "<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n</task-notification>" } });
+    assert.deepEqual((await how("build")).slice(0, 2), ["quiet", null], "it goes on");
+    tell("build", over(10));
+    assert.deepEqual(await how("build"), ["done", stamp(10), "I answer when they are well.", "Its agent finished"]);
+    await killed(two);
+    // Whatever nobody can name counts as well, and its silence is said as of everybody
+    time = T0 + 5000;
+    helper("other", "b3", "./harbour.sh"); const three = await begins("b3");
+    assert.deepEqual(await how("other"), ["working", null, "Something it started still runs.", null], "the name it gave the command says nothing");
+    time += 6 * 60_000;
+    assert.deepEqual(await how("other"), ["quiet", null, "Something it started still runs.", null]);
+    for (let i = 0; i < 9; i++) { helper(`later${i}`, `c${i}`, "bun test"); fs.utimesSync(path.join(sub, `agent-later${i}.jsonl`), Date.now() / 1000 + 9, Date.now() / 1000 + 9); }
+    assert.equal((await how("other"))?.[0], "quiet", "also when many others finished since");
+    assert.equal((await how("later1"))[3], "Its agent finished", "nothing runs under that name");
+    await killed(three);
+    assert.equal(await how("other"), undefined, "over, and one of the older ones");
+    for (let i = 2; i < 9; i++) for (const end of [".jsonl", ".meta.json"]) fs.rmSync(path.join(sub, `agent-later${i}${end}`));
+    // Somebody stopped it
+    helper("stopped", "b4", "bun test"); const four = await begins("b4");
+    tell("stopped", hears(4, [{ type: "text", text: "[Request interrupted by user]" }]));
+    assert.deepEqual([(await how("stopped"))[0], (await how("stopped"))[3]], ["failed", "Its agent stopped"]);
+    await killed(four);
+    // One that only listens is not at work, and what nobody can know raises no alarm
+    look = async (ids) => new Map(ids.map((id) => [id, { listens: true }]));
+    assert.deepEqual(await how("later1", asked), DONE, "it only listens");
+    look = async (ids) => new Map(ids.map((id) => [id, { listens: false }]));
+    assert.deepEqual(await how("later1", asked), DONE, "between two waits it is still the same listening");
+    const nobody = crewOf({ runs: async () => null });
+    assert.deepEqual(await how("later1", nobody), ["quiet", null, "I answer when they are well.", null], "nobody can tell on this computer");
+    nobody.close();
+    // A watch has no file, but an end: Claude Code ends it then, and wakes the helper
+    helper("watch", "m1", "tail -f log", { name: "Monitor", result: { taskId: "m1", timeoutMs: 1_800_000, persistent: false } });
+    time = T0 + 60_000;
+    tell("watch", { ...hears(4, "x"), message: { content: "<task-notification>\n<task-id>m1</task-id>\n<event>a line</event>\n</task-notification>" } }, over(5));
+    assert.deepEqual((await how("watch")).slice(0, 2), ["quiet", null], "one line of it is not its end");
+    time = T0 + 1_803_000;
+    assert.equal((await how("watch"))[3], "Its agent finished");
+  } finally {
+    for (const c of alive) try { process.kill(-c.pid, "SIGKILL"); } catch {}
+    its.close(); asked.close();
+    fs.rmSync(at, { recursive: true, force: true });
+  }
 }
 
 // ---- The first agent of a session: there is no folder yet, and it is still seen within three seconds ----

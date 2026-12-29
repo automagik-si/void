@@ -75,7 +75,11 @@ async function press(card) {
   const [x, y] = (await button(card)).at;
   await chrome.run(`window.VoidField.pan(${600 - x}, ${400 - y})`);
   await still(card);
-  await chrome.click(...(await button(card)).at);
+  // On a busy computer a card can pause on its way and look still: the press goes only where the button really is.
+  const there = async () => { const at = (await button(card)).at; return (await js(`Boolean(document.elementFromPoint(${at[0]}, ${at[1]})?.closest('.va[data-id="${card}"] .vt-card a'))`)) ? at : null; };
+  const at = await until(there);
+  if (!at) throw new Error(`the button of "${card}" cannot be pressed: something else stands there`);
+  await chrome.click(...at);
 }
 const NAME = new RegExp(`^http://[a-z]+-[a-z]+-\\d{4}\\.localhost:${port}/garden$`), ENDED = "There is no preview at this address, or it has ended.";
 

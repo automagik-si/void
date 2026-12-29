@@ -9,11 +9,9 @@ export function useSmallTop(small: boolean) {
     const moved = ["btn-workbench", "btn-theme"].map((id) => document.getElementById(id)).filter((e) => e !== null), more = document.createElement("div");
     more.className = "pp-more";
     more.append(...moved, ...(version ? [version] : []));
-    if (isWorld()) { // the way back out of it
-      const old = Object.assign(document.createElement("button"), { type: "button", className: "quiet-pill", textContent: "Go back to the list of cards" });
-      old.onclick = () => location.assign("/matrix?phone=list");
-      more.append(old);
-    }
+    const world = isWorld(), other = Object.assign(document.createElement("button"), { type: "button", className: "quiet-pill", textContent: world ? "Go back to the list of cards" : "Show one card at a time" });
+    other.onclick = () => location.assign(`/matrix?phone=${world ? "list" : "world"}`);
+    more.append(other);
     panel.querySelector("header")?.after(more);
     const away = (e: Event) => { if ((e.target as Element).id === "btn-workbench") panel.hidePopover?.(); };
     more.addEventListener("click", away);

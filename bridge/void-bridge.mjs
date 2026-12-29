@@ -95,6 +95,7 @@ import { createAnswers } from "./answers.mjs";
 import { spoken } from "../web/app/src/said.ts";
 import { createCanvas } from "./canvas.mjs";
 import { colorFor, createCrew } from "./crew.mjs";
+import { stillRun } from "./still-runs.mjs";
 import { callsIn } from "../web/app/src/called.ts";
 import { createPreviews } from "./previews.mjs";
 import { createProofs } from "./proofs.mjs";
@@ -211,6 +212,7 @@ const crew = createCrew({
   progress: (agent) => progressOf(things.list("task"), agent),
   ownPorts: OWN_PORTS,
   others: () => overseers.ships(),
+  runs: (ids) => stillRun(ids, { lines: overseers.lines(), to: PORT }),
   onEvent: (evt) => {
     broadcastMatrixEvent(evt);
     void pluginHost?.refresh();
@@ -2703,7 +2705,7 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/mcp") {
         // An overseer's pass opens its own small server, never the one below.
         const overseer = practice ? undefined : overseers.verify(req.headers.get("authorization"));
-        if (overseer) return overseers.handleMcp(req, overseer, { local: outside.here(req, srv) });
+        if (overseer) return overseers.handleMcp(req, overseer, { local: outside.here(req, srv), port: srv.requestIP(req)?.port });
         if (overseer === null) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "This pass has ended." } }, { status: 401, headers: corsHeaders });
         // A practice world accepts only its own logins; every other bridge uses agent bearer tokens.
         const mcpAuth = practice ? { ok: true, auth: null } : await authenticateMcpRequest(req, srv);

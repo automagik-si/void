@@ -15,15 +15,15 @@
   colour();
   new MutationObserver(colour).observe(root, { attributeFilter: ["data-theme"] });
 
-  // ---- The world view, for who asked for it: ?phone=world turns it on in this browser, any other word off (web/app/src/world.tsx) ----
+  // ---- The world view (web/app/src/world.tsx). ?phone=list keeps the list of cards in this browser instead, any other word ends that ----
   const VIEW = "void.phone", asked = new URL(location.href).searchParams.get("phone");
   if (asked !== null) {
-    keep(VIEW, asked === "world" ? asked : null);
+    keep(VIEW, asked === "list" ? asked : null);
     const url = new URL(location.href);
     url.searchParams.delete("phone");
     history.replaceState(history.state, "", url);
   }
-  const world = asked === "world" || (asked === null && read(VIEW) === "world");
+  const world = (asked ?? read(VIEW)) !== "list";
   const view = () => { if (world && small.matches) root.dataset.phone = "world"; else delete root.dataset.phone; };
   view();
   small.addEventListener("change", view);

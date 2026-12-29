@@ -22,7 +22,8 @@ if (import.meta.main) {
   sweep(process.argv[2], process.argv.slice(3));
 }
 
-export async function openChrome({ width = 1200, height = 900, args = [], remove = [] } = {}) {
+/** `view`: what Void shows on a phone. Empty: what everybody gets (world.tsx). Most checks were made for the list of cards. */
+export async function openChrome({ width = 1200, height = 900, args = [], remove = [], view = process.env.PHONE_VIEW ?? "list" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-chrome-"));
   // Another program sweeps: one that is killed or hung up on runs nothing more of its own. Its input closes either way.
   const sweeper = spawn(process.execPath, [import.meta.path, dir, ...remove], { stdio: ["pipe", "ignore", "ignore"], detached: true });
@@ -54,6 +55,7 @@ export async function openChrome({ width = 1200, height = 900, args = [], remove
   const { result: { targetInfos } } = await send("Target.getTargets");
   const { targetId } = targetInfos.find((t) => t.type === "page"), { result: { sessionId } } = await send("Target.attachToTarget", { targetId, flatten: true });
   await send("Page.enable", {}, sessionId);
+  if (view) await send("Page.addScriptToEvaluateOnNewDocument", { source: `try { if (!localStorage.getItem("check.view")) { localStorage.setItem("check.view", "yes"); localStorage.setItem("void.phone", ${JSON.stringify(view)}); } } catch {}` }, sessionId);
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   const run = async (expression, session = sessionId, contextId, ms = 4000) => {
     const r = await Promise.race([send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId && { contextId }) }, session), new Promise((done) => setTimeout(done, ms, null))]);

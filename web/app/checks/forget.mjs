@@ -24,7 +24,7 @@ try {
   const choose = async (data) => (await (await fetch(`http://127.0.0.1:${new URL(ada.near).port}/mcp?actor=copilot-claude&role=copilot`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "void_view", arguments: { op: "thing_put", params: { id: "settings", data } } } }) })).json()).result?.structuredContent;
   const agreed = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, "ada/state/agreed.json"), "utf8")); } catch { return {}; } };
   const day = (days) => { const d = new Date(Date.now() - days * DAY); d.setHours(24, 0, 0, 0); return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
-  hers = await openChrome({ width: 1280, height: 860, args });
+  hers = await openChrome({ width: 1280, height: 860, args, view: "" });
   const js = (page, code) => page.run(code, undefined, undefined, 8000), shot = async (page, name) => process.env.SHOTS && (await Bun.sleep(800), page.shot(path.join(process.env.SHOTS, `${name}.png`)));
   const words = () => js(hers, `(() => { const n = document.querySelector(".va-forget"); return n?.checkVisibility() ? n.innerText.replace(/\\s+/g, " ").trim() : ""; })()`);
   const where = (says) => js(hers, `(() => { const b = [...document.querySelectorAll(".va-forget button")].find((x) => x.textContent === ${JSON.stringify(says)}), r = b?.getBoundingClientRect(); return r?.width && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);

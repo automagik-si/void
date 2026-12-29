@@ -5,7 +5,7 @@
   body .topbar, body.field-open .topbar { background: none; pointer-events: none; }
 
   /* ---- The dock: Claude's ship, what it says, and the one field ---- */
-  body.chat-open:has(.pw-ship:not([hidden])) #copilot-strip.small { padding-left: var(--ship-wide, 82px); }
+  body.chat-open:has(.pw-ship:not([hidden])) #copilot-strip.small:not(:has(.va-ask-arca)) { padding-left: var(--ship-wide, 82px); }
   body.chat-open #copilot-strip.small { padding: 6px 0 0 12px; background: none; box-shadow: none; border-radius: 0; box-sizing: border-box; pointer-events: none; }
   body.chat-open #copilot-strip.small > * { pointer-events: auto; }
   body.chat-open #copilot-strip.small .cs-line { display: flex; min-height: 50px; padding: 2px 14px 2px 6px; line-height: 20px; }
@@ -25,6 +25,7 @@
     &[data-listens] i::before { opacity: 1; transform: scale(1.15); }
     &[data-flat] canvas { width: 40px; height: 40px; margin: 23px; border-radius: 50%; background: var(--ship); }
   }
+  body:has(#copilot-strip.small .va-ask-arca) .pw-ship, /* a question has the whole width: yes and no are both in sight */
   body.chat-open:has(#copilot-strip:not(.small)) .pw-ship, body.room-open .pw-ship, body:has(.va-body :is(input, textarea):focus) .pw-ship { display: none; }
 }
 

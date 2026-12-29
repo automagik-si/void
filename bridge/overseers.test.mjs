@@ -23,7 +23,7 @@ const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelP
 
 const person = (id, role, name) => ({ id, name, role, kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 });
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner", "Ada"), ["b".repeat(32)]: person("visitor", "collaborator", "Vic") }));
-fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [] }));
+fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", conversation_id: "s1", messages: [] }));
 const owner = { ...JSON_, cookie: `void_session=${"a".repeat(32)}` }, visitor = { ...JSON_, cookie: `void_session=${"b".repeat(32)}` };
 // An `hc` that writes down all it is asked to do.
 const bin = path.join(dir, ".local", "bin"), hcLog = path.join(dir, "hc.log");
@@ -48,7 +48,7 @@ function client(token, address = "") {
   let n = 0;
   const ask = (method, params, signal) => fetch(`${here}/mcp${address}`, { method: "POST", signal, headers: { ...JSON_, ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) });
   const call = async (name, args) => (await (await ask("tools/call", { name, arguments: args })).json()).result?.structuredContent;
-  return { ask, call };
+  return { ask, call, pass: `Bearer ${token}` };
 }
 
 try {
@@ -397,6 +397,29 @@ try {
   assert.deepEqual(await until("it works again", async () => { const h = await how(); return !h.idle && h.seen === "working" && h.ship === "works" && h; }, 30_000), { idle: undefined, crew: "working", ship: "works", seen: "working" });
   listening.abort();
   assert.equal(await held, "hung up");
+
+  // ---- A helper of the copilot whose turn is over: what it left running is work, but not if it holds op wait open ----
+  const helpers = path.join(dir, ".claude", "projects", "p", "s1", "subagents"), tasks = path.join(dir, "tasks"), left = [];
+  for (const d of [helpers, tasks]) fs.mkdirSync(d, { recursive: true });
+  const helper = async (id, title, script) => {
+    const out = fs.openSync(path.join(tasks, `${id}.output`), "a"), at = new Date().toISOString(), rec = (type, message, more) => `${JSON.stringify({ type, timestamp: at, message, ...more })}\n`;
+    left.push(spawn("bash", ["-c", script], { stdio: ["ignore", out, out], detached: true }));
+    fs.closeSync(out);
+    fs.writeFileSync(path.join(helpers, `agent-${id}.jsonl`), rec("user", { content: "Do it." }) + rec("assistant", { model: "m", stop_reason: "tool_use", content: [{ type: "tool_use", id: "x", name: "Bash", input: { command: "bun test", run_in_background: true } }] })
+      + rec("user", { content: [{ type: "tool_result", tool_use_id: "x", content: "It runs" }] }, { toolUseResult: { backgroundTaskId: id } }) + rec("assistant", { model: "m", stop_reason: "end_turn", content: [{ type: "text", text: "I answer when they are well." }] }));
+    fs.writeFileSync(path.join(helpers, `agent-${id}.meta.json`), JSON.stringify({ description: title, finished: true }));
+    await copilot("void_view", { op: "thing_put", params: { id: `card-${id}`, kind: "task", data: { title, state: "now", agent: title } } });
+    return async () => { await get("/api/crew", owner); return (await get("/api/things", owner)).live[`card-${id}`]; };
+  };
+  try {
+    const tests = await helper("h1", "Paint the masts", "sleep 60");
+    const ears = await helper("h2", "Hear the harbour", `curl -s ${here}/mcp -H 'Authorization: ${second.pass}' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"void_project","arguments":{"op":"wait"}}}'`);
+    await until("one that listens is not at work", async () => (await ears()).idle?.why === "Its agent finished", 30_000);
+    const { idle, agents: [paints] } = await until("one that tests", async () => { const l = await tests(); return l?.agents?.length && l; }, 30_000);
+    assert.deepEqual([idle, paints.state, paints.now], [undefined, "working", "Its tests are still running."]);
+    process.kill(-left[0].pid, "SIGKILL");
+    await until("the end of its tests", async () => (await tests()).idle?.why === "Its agent finished", 30_000);
+  } finally { for (const c of left) try { process.kill(-c.pid, "SIGKILL"); } catch {} }
 
   // ---- Time, without waiting for it ----
   let time = Date.parse("2030-01-01T10:00:00Z"), told = [], there = false;

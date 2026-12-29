@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { GAP_CAP_MS } from "./estimate.mjs";
 import { settingOf } from "./settings.mjs";
+import { stillRun } from "./still-runs.mjs";
 import PRICES from "./prices.json" with { type: "json" };
 
 const RECENT = 8; // ended agents still listed
@@ -94,6 +95,7 @@ export function humanSentence(text) {
   }
   return null;
 }
+const BUILDS = /\b(?:bun|npm|pnpm|yarn)(?: run)? build\b/;
 // What may stand before the program of a command.
 const BEFORE = /^(?:(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\$\([^)]*\)|\S*)|time|nohup|env|sudo|exec|timeout(?:\s+-\S+)*\s+[\d.]+[smhd]?)(?:\s+|$)|\(\s*)+/;
 
@@ -103,7 +105,7 @@ function commandWords(command) {
     return one ? `Tests ${one[1] || one[2]}` : /pii-check/.test(command) ? "Checks for private data" : /chk\.sh/.test(command) ? "Runs all checks"
       : /\btsc\b|typecheck/.test(command) ? "Checks the types" : "Runs the tests";
   }
-  if (/\b(?:bun|npm|pnpm|yarn)(?: run)? build\b/.test(command)) return "Builds the page";
+  if (BUILDS.test(command)) return "Builds the page";
   if (/\bcargo build\b/.test(command)) return "Builds the program";
   for (const part of command.split(/&&|\|\||[;\n|]/)) {
     const [program = "", ...rest] = part.trim().replace(BEFORE, "").split(/["'<>]/)[0].split(/\s+/); // what is quoted is not repeated
@@ -115,6 +117,8 @@ function commandWords(command) {
   }
   return "Runs a command";
 }
+/** What a command that outlives its agent's turn is, by the command and never by the name the agent gave it. `sure`: its silence is no quiet. */
+const lasting = (command) => (CHECK.test(command) ? { words: "Its tests are still running.", sure: true } : BUILDS.test(command) ? { words: "Its build is still running.", sure: true } : { words: "Something it started still runs." });
 
 /** One tool call: what sort of act it is, and what it is for. */
 function act(name, input) {
@@ -211,7 +215,7 @@ export function workTime(a, { type, timestamp: at, message }) {
   return ms ? { from, ms } : null;
 }
 
-const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, waits: false, folder: null, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, preview_at: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
+const blank = () => ({ offset: 0, partial: Buffer.alloc(0), started_at: null, last_at: null, active: 0, waits: false, folder: null, model: null, doing: "", now: "", now_at: null, own: 0, closing: null, numbers: new Map(), said: 0, tool_calls: 0, steps: [], words: "", report: null, preview_url: null, preview_at: null, heard: [], log: [], count: 0, seq: 0, end: null, reopened: false, checks: { run: 0, failed: 0, last_failed: false }, checking: new Set(), lasts: new Map(), left: null, acts: 0, recent: [], files: new Map(), tests: [], pending: new Map(), replies: new Map() });
 
 /** One line of a transcript. */
 function take(a, record, ownPorts) {
@@ -224,6 +228,9 @@ function take(a, record, ownPorts) {
     if (a.log.push(e) > KEEP) a.log.shift();
     return e;
   };
+  // A command in the background ended: Claude Code says so with a status. A line of a watch comes in the same way, without one.
+  const told = attachment?.type === "queued_command" ? attachment.prompt : type === "user" ? message?.content : null;
+  for (const t of typeof told === "string" ? [told] : (told ?? []).map((b) => b.text ?? "")) for (const [note] of t.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)) if (note.includes("<status>")) a.lasts.delete(/<task-id>([\w-]+)</.exec(note)?.[1]);
   // Sent by SendMessage: while it works as an attachment, and otherwise as a record of its own.
   const sent = type === "attachment" && attachment?.type === "queued_command" && attachment.origin?.kind === "coordinator" ? attachment.prompt
     : type === "user" && record.origin?.kind === "coordinator" ? message?.content : null;
@@ -288,6 +295,9 @@ function take(a, record, ownPorts) {
   if (type === "user") {
     for (const b of blocks) {
       if (b.type === "tool_result") {
+        const { lasts, watch } = a.pending.get(b.tool_use_id) ?? {}, { backgroundTaskId, taskId, timeoutMs } = record.toolUseResult ?? {};
+        if (lasts && backgroundTaskId) a.lasts.set(backgroundTaskId, lasts);
+        else if (watch && taskId) a.lasts.set(taskId, { until: Date.parse(at) + timeoutMs }); // it writes to no file, and Claude Code ends it then
         settle(b.tool_use_id, Boolean(b.is_error), b.content);
         if (a.checking.delete(b.tool_use_id)) {
           a.checks.run++;
@@ -342,7 +352,7 @@ function take(a, record, ownPorts) {
         const file = kind === "write" && (input.file_path || input.notebook_path);
         const line = add({ kind: "tool", tool: b.name.replace(/^mcp__.+?__/, ""), text: what.replace(/^(?:Reads|Edits|Writes) /, ""),
           input: cut(b.name === "Bash" ? input.command : JSON.stringify(input, null, 2), INPUT) });
-        a.pending.set(b.id, { one: did(kind, what), line, check, file, lines: file && changed(b.name, input) });
+        a.pending.set(b.id, { one: did(kind, what), line, check, file, lines: file && changed(b.name, input), ...(b.name === "Bash" && { lasts: lasting(String(input.command ?? "")) }), watch: b.name === "Monitor" });
       }
       if (check) a.checking.add(b.id);
       if (b.name === "TodoWrite" && Array.isArray(input.todos)) a.steps = input.todos.map((t) => ({ title: clip(t.content, 120), state: STATES[t.status] || "todo" }));
@@ -407,6 +417,7 @@ export function createCrew({
   wrote = () => [], // (agent id) => what the person wrote to it: [{ text, ts }]
   progress = () => null, // ({ id, title }) => { ready, of } of the results its tasks have, or null
   others = () => [], // agents that are none of the copilot's own, for the page: the overseers (overseers.mjs)
+  runs = stillRun, // (ids of background commands) => those that run: Map of id -> { listens }, or null when nobody can tell
   onEvent = () => {},
   colorsFile = null, // who has which colour, for after a restart
   setting = (name) => settingOf(null, name),
@@ -448,18 +459,33 @@ export function createCrew({
   /** The agents worth listing: those still open in the last day, and the last few that ended. Older ones are never opened. */
   async function pick(dir) {
     const all = (await agentsIn(dir)).sort((a, b) => b.at - a.at);
-    return [...all.filter((a) => !a.meta.finished && now() - a.at < DAY), ...all.filter((a) => a.meta.finished).slice(0, RECENT)];
+    return [...all.filter((a) => !a.meta.finished && now() - a.at < DAY), ...all.filter((a) => a.meta.finished).filter((a, i) => i < RECENT || current?.records.get(a.id)?.left)];
+  }
+
+  const endOf = (a, meta) => a.end || (meta.finished && !a.reopened ? { state: "done", at: a.last_at || a.started_at } : null);
+  /**
+   * Of agents whose turn is over, what each left running: `a.left` is how that is said, and null when nothing runs or it only listens.
+   * What is seen to be over is not asked for again.
+   */
+  async function leave(those) {
+    for (const a of those) a.left = null;
+    const ids = those.flatMap((a) => [...a.lasts].flatMap(([id, one]) => (one.until || one.listens ? [] : [id]))), found = ids.length ? await runs(ids) : new Map();
+    for (const a of those) for (const [id, one] of a.lasts) {
+      if (one.until ? one.until <= now() : found && !one.listens && !found.has(id)) a.lasts.delete(id);
+      else if (one.until || (!found && !one.listens)) a.left ??= { words: "" };
+      else if (!(one.listens ||= found?.get(id)?.listens) && !a.left?.sure) a.left = one;
+    }
   }
 
   function view(id, meta, a, at) {
     const started_at = a.started_at || new Date(at).toISOString();
     const last_at = a.last_at || started_at;
-    const end = a.end || (meta.finished && !a.reopened ? { state: "done", at: last_at } : null);
-    const state = end?.state || (silent(last_at) ? "quiet" : "working");
+    const over = endOf(a, meta), left = over?.state === "done" ? a.left : null, end = left ? null : over && { ...over, at: over.at || last_at };
+    const state = end?.state || (left && !left.words || !left?.sure && silent(last_at) ? "quiet" : "working");
     const one = {
       id, color: a.color, title: clip(meta.description || meta.name || meta.agentType || "Agent", 120), type: meta.agentType || null, folder: a.folder,
       model: a.model || meta.model || null, state, started_at, ended_at: end?.at || null, last_at, active_ms: a.active,
-      doing: end ? "" : a.doing, now: a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
+      doing: end ? "" : left?.words || a.doing, now: left?.words || a.now, now_at: a.now_at, numbers: [...a.numbers.values()].map(({ value, label }) => ({ value, label })), tool_calls: a.tool_calls, steps: a.steps.map(({ title, state }) => ({ title, state })),
       step: a.steps.find((s) => s.state === "active")?.title ?? null, ...spentBy(a.replies),
       preview_url: a.preview_url, preview_at: a.preview_at, checks: { ...a.checks }, recent: a.recent.map((one) => ({ ...one })), files: [...a.files.values()], tests: [...a.tests], news: `${a.seq} ${wrote(id).at(-1)?.ts ?? ""}`, estimate: null, report: end ? String(a.report ?? a.words).slice(0, MAX_REPORT) || null : null,
     };
@@ -529,7 +555,7 @@ export function createCrew({
       here.dir = await folder(id);
       if (here.dir) try { here.watcher = fs.watch(here.dir, poke); here.watcher.on("error", () => {}); } catch {} // the tick still reads
     }
-    const next = [], picked = here.dir ? await pick(here.dir) : [];
+    const picked = here.dir ? await pick(here.dir) : [];
     const colorOf = ({ id }) => here.records.get(id)?.color ?? kept[id], fresh = picked.some((p) => !here.records.has(p.id));
     for (const { id: agent, file, meta, at } of picked) {
       let a = here.records.get(agent);
@@ -539,8 +565,9 @@ export function createCrew({
         here.records.set(agent, (a = { ...blank(), color: before ?? colorFor(agent, worn) }));
       }
       try { await readAdded(file, a, ownPorts); } catch (err) { if (err.code !== "ENOENT") console.error(`[crew] ${err.message}`); }
-      next.push(view(agent, meta, a, at));
     }
+    await leave(picked.flatMap(({ id, meta }) => { const a = here.records.get(id); return endOf(a, meta) ? [a] : []; }));
+    const next = picked.map(({ id, meta, at }) => view(id, meta, here.records.get(id), at));
     if (fresh && colorsFile) {
       kept = Object.fromEntries(picked.map((p) => [p.id, colorOf(p)]));
       try { fs.writeFileSync(`${colorsFile}.tmp`, JSON.stringify(kept), { mode: 0o600 }); fs.renameSync(`${colorsFile}.tmp`, colorsFile); } catch (err) { console.error(`[crew] ${err.message}`); }

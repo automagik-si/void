@@ -8,7 +8,7 @@ const NO_NETWORK = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
 const NOT_KEPT = "--disable-features=BackForwardCache"; // a page kept for the way back keeps its line, and over plain http a browser has six
 
 /** `answer(url, req)` may take a request before the page's own files and the plain answers below do. `others` are in this Void, too. `terminal`: the copilot has one; `shell` is the other end of it and of every other one; `to` says which were opened. Without a `browser` the page is only served. */
-export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0, browser = true } = {}) {
+export async function openVoid({ width = 1400, height = 900, messages = [], answer = () => null, terminal = false, others = [], port = 0, browser = true, view } = {}) {
   if (!fs.existsSync(path.join(WEB, "dist/chat.js"))) throw new Error("run `bun run build` in web/app first");
   const pages = new Set(), sent = [];
   const push = (e) => { for (const tell of [...pages]) tell(e); };
@@ -50,7 +50,7 @@ export async function openVoid({ width = 1400, height = 900, messages = [], answ
     session.messages = [...session.messages, { id: `m${++n}`, from, author: from === "human" ? "Ada" : "Claude", text, ...more }];
     push({ type: "copilot_message", session });
   }
-  const chrome = browser ? await openChrome({ width, height, args: [NO_NETWORK, NOT_KEPT] }) : null;
+  const chrome = browser ? await openChrome({ width, height, args: [NO_NETWORK, NOT_KEPT], view }) : null;
   const open = async (query = "") => {
     await chrome.go(`${server.url}matrix${query}`);
     await until(() => chrome.run(`Boolean(document.body?.classList.contains("field-open") && document.querySelector(".vc-chat"))`), "the page");

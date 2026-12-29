@@ -1,6 +1,6 @@
 /**
  * The world view of a phone (web/app/src/world.tsx), by finger: a real Chrome that takes itself for a phone, and the made-up day of day.mjs.
- * `bun web/app/checks/phone-world.mjs`, after `bun run build` here. SHOTS=<folder> keeps pictures. phone.mjs checks the view that everybody has.
+ * `bun web/app/checks/phone-world.mjs`, after `bun run build` here. SHOTS=<folder> keeps pictures. phone.mjs checks the list of cards, for who prefers it.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +10,7 @@ import { openDay } from "./day.mjs";
 if (!CHROME) { console.log("skipped: there is no Chrome here"); process.exit(0); }
 const W = 360, H = 700;
 let failed = 0, kept = 0;
-const { chrome, open, until, say, things, sent, close } = await openDay({ width: W, height: H });
+const { chrome, open, until, say, things, sent, close } = await openDay({ width: W, height: H, view: "" });
 const { run, send } = chrome;
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${String(++kept).padStart(2, "0")}-${name}.png`) : null);
 const check = async (what, ok, seen) => { if (!ok) { failed++; await shot(`fail-${failed}`); } console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`); };
@@ -47,14 +47,18 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 2, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
 
-  // ---- The link ----
+  // ---- What a phone shows ----
   const view = () => js(`({ world: Boolean(document.querySelector(".pw")), list: document.querySelector(".pf-viewport").checkVisibility({ visibilityProperty: true }) && document.querySelectorAll(".pf-viewport .va").length, on: document.documentElement.dataset.phone ?? null, address: location.search })`);
   await begin();
-  await check("without the link the page is as it was", !(await view()).world && (await view()).list >= 8 && !(await view()).on && !(await js(`Boolean(document.querySelector(".pw-ship, [data-matter]"))`)), await view());
+  await check("everybody gets this view, without asking", (await view()).world && !(await view()).list, await view());
+  await begin("?phone=list");
+  await check("who asks for the list of cards gets it, and the address is clean", !(await view()).world && (await view()).list >= 8 && !(await view()).on && (await view()).address === "" && !(await js(`Boolean(document.querySelector(".pw-ship, [data-matter]"))`)), await view());
+  await begin();
+  await check("and this browser remembers it", !(await view()).world, await view());
   let here = await begin("?phone=world");
-  await check("the link turns it on, and leaves the address clean", (await view()).world && !(await view()).list && (await view()).address === "", await view());
-  here = await begin();
-  await check("and this browser remembers it", (await view()).world, await view());
+  await check("the other link leads back", (await view()).world && !(await view()).list && (await view()).address === "", await view());
+  await run(`localStorage.setItem("void.phone", "world")`); here = await begin();
+  await check("a browser that asked for this view before has it still", (await view()).world, await view());
 
   // ---- What one sees first ----
   await check("it opens on the card that matters, and the ship says why", here.room === "Family" && here.card === "The photos of the summer" && here.says === "Ready for your yes Then 2 more", here);
@@ -235,6 +239,10 @@ try {
   await run(`document.querySelector("[data-out]").click()`);
   await soon(async () => (await view()).list >= 8, Boolean, 9000);
   await check("it leads there, and that is remembered, too", !(await view()).world && (await view()).address === "" && (await begin(), !(await view()).world), await view());
+  await press("#inspect-author");
+  await run(`[...document.querySelectorAll("#profile-panel button")].find((b) => /one card at a time/i.test(b.innerText)).click()`);
+  await soon(async () => (await view()).world, Boolean, 9000);
+  await check("and from the list the same place leads here again", (await view()).world && (await begin(), (await view()).world), await view());
   await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false });
   await begin("?phone=world");
   await check("on a large screen the link changes nothing", !(await view()).world && !(await view()).on, await view());

@@ -2,7 +2,7 @@
  * Void on a phone as a world to walk through: one card in front, the projects side by side as the home screens of a phone are, the
  * cards of one below each other, and with two fingers all of it from far away. The browser itself moves the pages, so they stay on the
  * finger whatever the page is busy with; this file says what stands where, and which one is in front. What the ship says is matter.ts.
- * main.tsx draws the cards: the same ones, with the same faces. Only for who asked for it (web/matrix/phone-app.js).
+ * main.tsx draws the cards: the same ones, with the same faces. Whoever wants the list of cards back gets it (web/matrix/phone-app.js).
  */
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
