@@ -312,7 +312,14 @@ try {
     assert.deepEqual([(await live()).facts, (await live()).agents.length], [undefined, 1], "turned off, the rest stays");
     // What the card may say is written down, so an agent hears of a mistake when it makes it.
     const { properties } = things.kind("task").schema;
-    assert.deepEqual([properties.facts.items.additionalProperties, properties.waits_for.required], [false, ["kind", "is"]]);
+    assert.deepEqual([properties.facts.items.additionalProperties, properties.waits_for.required], [false, ["is"]]);
+    // A card from a later version names things another way (bridge/overseers.test.mjs writes to one). It says that it does not know them.
+    host.toggle({ id: "facts", enabled: true });
+    const later = { facts: [{ name: "github/garden/shed/pull/12", label: "The door", part: "words" }, { name: "disk/root" }], waits_for: { name: "disk/root", part: "free", is: "12 GB", until: "has room" } };
+    await things.put({ id: "later", kind: "task", data: { title: "Door", state: "waiting", ...later } });
+    await host.refresh();
+    const kept = await things.tool("thing_get", { id: "later" }, "copilot");
+    assert.deepEqual([kept.data.facts, kept.live.facts.map((f) => f.state), kept.live.waits.met], [later.facts, ["unknown", "unknown"], false]);
   }
   console.log("facts.test.mjs: passed");
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

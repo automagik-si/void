@@ -156,11 +156,16 @@ try {
     const real = { facts: [{ kind: "computer", name: "pi", label: "The harbour's computer" }, { kind: "task", id: "given" }], waits_for: { kind: "change", repo: "harbour/boats", number: 12, is: "merged" } };
     const named = await project("put", { data: { title: "Real things", state: "later", ...real } });
     assert.deepEqual([named.ok, named.card?.facts, named.card?.waits_for], [true, real.facts, real.waits_for]);
-    for (const bad of [{ facts: "all" }, { facts: [{ kind: "weather" }] }, { facts: [{ name: "pi" }] }, { facts: [{ kind: "computer", password: "x" }] }, { facts: [{ kind: "change", repo: "a/b", number: "12" }] }, { waits_for: [] }, { waits_for: { kind: "task", id: "given" } }, { waits_for: { kind: "task", id: "given", is: "whatever" } }]) assert.equal((await put(bad, named.card.id)).ok, false, JSON.stringify(bad));
+    for (const bad of [{ facts: "all" }, { facts: [{ kind: "weather" }] }, { facts: [{ kind: "computer", password: "x" }] }, { facts: [{ kind: "change", repo: "a/b", number: "12" }] }, { waits_for: [] }, { waits_for: { kind: "task", id: "given" } }]) assert.equal((await put(bad, named.card.id)).ok, false, JSON.stringify(bad));
     const its = async () => (await copilot("void_view", { op: "thing_get", params: { id: named.card.id } })).live?.facts;
     const facts = await until("the card is read", async () => { const f = await its(); return f?.[0].state !== "unknown" && f; });
     assert.deepEqual([facts[0].label, facts.map((f) => f.state)], ["The harbour's computer", ["online", "now"]]);
     assert.ok(!("live" in (await project("cards")).cards.find((c) => c.id === named.card.id)), "what Void reads with the owner's sign-in is the owner's to see");
+    // A later version of Void names them another way. After a way back such a card is still written to, and keeps what it says.
+    const later = { facts: [{ name: "github/harbour/boats/pull/12", label: "The boats", part: "words" }], waits_for: { name: "disk/root", part: "free", is: "12 GB", until: "has room" } };
+    assert.deepEqual((await put(later, named.card.id)).card?.facts, later.facts);
+    const written = (await put({ note: "Written after the way back" }, named.card.id)).card;
+    assert.deepEqual([written?.note, written?.facts, written?.waits_for], ["Written after the way back", later.facts, later.waits_for]);
     assert.equal((await put({ facts: null, waits_for: null }, named.card.id)).card.facts, undefined);
     assert.equal((await project("remove", { id: named.card.id })).ok, true);
   }
