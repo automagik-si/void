@@ -371,7 +371,7 @@ function connectMatrixSse() {
   const heard = () => { line.heardAt = Date.now(); };
   heard();
   es.onopen = () => { heard(); line.tries = 0; return showVersion(); }; // Also after a landing restarted the server.
-  es.addEventListener?.("beat", () => { heard(); line.beats = true; });
+  es.addEventListener?.("beat", () => { heard(); line.beats = true; window.dispatchEvent(new Event("void-beat")); });
   es.onerror = () => {
     applyActivity([]);
     if (es !== line.es) return;
@@ -388,6 +388,7 @@ function connectMatrixSse() {
     heard();
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
+    if (data.type === "init") window.VoidLine = data.line; // web/app/src/river.ts
     window.dispatchEvent(new CustomEvent("void-sse-event", { detail: data }));
 
     if (data.type === "signed_out") {

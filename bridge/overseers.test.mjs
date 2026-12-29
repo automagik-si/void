@@ -12,6 +12,7 @@ import { byShell } from "./lead-terminal.mjs";
 import { createOverseers } from "./overseers.mjs";
 import { createOwnerWords } from "./owner-words.mjs";
 import { pretendHc } from "./pretend-hc.mjs";
+import { canHold } from "./spring-box.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel");
@@ -30,8 +31,9 @@ const owner = { ...JSON_, cookie: `void_session=${"a".repeat(32)}` }, visitor = 
 // An `hc` that starts nothing and writes down all it is asked to do. Its stream says nothing until there is a file with what it is to
 // say. Nobody ends it when Void is stopped.
 const bin = path.join(dir, ".local", "bin"), hc = pretendHc(dir), stream = path.join(dir, "stream");
-hc.install(bin, { events: `while [ ! -f ${stream} ]; do kill -0 $PPID || exit; sleep 0.1; done; while kill -0 $PPID; do cat ${stream}; sleep 1; done; exit` });
-hc.set((s) => { s.machines = [{ id: "id-mac", name: "mac", state: "lost" }, { id: "id-pi", name: "pi", state: "connected" }]; });
+const machines = [{ id: "id-mac", name: "mac", state: "lost" }, { id: "id-pi", name: "pi", state: "connected" }];
+hc.install(bin, { events: `while [ ! -f ${stream} ]; do kill -0 $PPID || exit; sleep 0.1; done; while kill -0 $PPID; do cat ${stream}; sleep 1; done; exit`, machines });
+hc.set((s) => { s.machines = machines; });
 const typed = () => hc.calls("send", "keys", "interrupt", "attach");
 
 const running = [];
@@ -156,10 +158,12 @@ try {
     const real = { facts: [{ kind: "computer", name: "pi", label: "The harbour's computer" }, { kind: "task", id: "given" }], waits_for: { kind: "change", repo: "harbour/boats", number: 12, is: "merged" } };
     const named = await project("put", { data: { title: "Real things", state: "later", ...real } });
     assert.deepEqual([named.ok, named.card?.facts, named.card?.waits_for], [true, real.facts, real.waits_for]);
-    for (const bad of [{ facts: "all" }, { facts: [{ kind: "weather" }] }, { facts: [{ kind: "computer", password: "x" }] }, { facts: [{ kind: "change", repo: "a/b", number: "12" }] }, { waits_for: [] }, { waits_for: { kind: "task", id: "given" } }]) assert.equal((await put(bad, named.card.id)).ok, false, JSON.stringify(bad));
+    for (const bad of [{ facts: "all" }, { facts: [{ kind: "weather" }] }, { facts: [{ name: "Pi!" }] }, { facts: [{ label: "Boats" }] }, { waits_for: { name: "terminal/t7" } }, { facts: [{ kind: "computer", password: "x" }] }, { facts: [{ kind: "change", repo: "a/b", number: "12" }] }, { waits_for: [] }, { waits_for: { kind: "task", id: "given" } }, { waits_for: { kind: "task", id: "given", is: "whatever" } }]) assert.equal((await put(bad, named.card.id)).ok, false, JSON.stringify(bad));
     const its = async () => (await copilot("void_view", { op: "thing_get", params: { id: named.card.id } })).live?.facts;
-    const facts = await until("the card is read", async () => { const f = await its(); return f?.[0].state !== "unknown" && f; });
-    assert.deepEqual([facts[0].label, facts.map((f) => f.state)], ["The harbour's computer", ["online", "now"]]);
+    // Another computer is asked by a spring. Where nothing holds one (bridge/spring-box.mjs), as where a change is checked before it lands, the card says so.
+    const held = await canHold();
+    const facts = await until("the card is read", async () => { const f = await its(); return (held ? f?.[0].state !== "unknown" : /bwrap/.test(JSON.stringify(f?.[0]))) && f; });
+    assert.deepEqual([facts[0].label, facts.map((f) => f.state)], ["The harbour's computer", [held ? "online" : "unknown", "now"]]);
     assert.ok(!("live" in (await project("cards")).cards.find((c) => c.id === named.card.id)), "what Void reads with the owner's sign-in is the owner's to see");
     // A later version of Void names them another way. After a way back such a card is still written to, and keeps what it says.
     const later = { facts: [{ name: "github/harbour/boats/pull/12", label: "The boats", part: "words" }], waits_for: { name: "disk/root", part: "free", is: "12 GB", until: "has room" } };

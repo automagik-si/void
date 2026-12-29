@@ -5,8 +5,8 @@
  * - Single persisted state file: `<stateDir>/plugins.json`.
  * - Instant hot-toggle per plugin AND per capability (zero service restart!).
  * - A plugin may bring things: `kinds` ({ name: { label, schema, actions, private, ownersWords, cards, face: "file.tsx" } }), `things`
- *   ([{ id, kind, data }], made once), `live({ things, agents, terminals, previews })`, which answers { thingId: now }: what several say of one
- *   thing is laid together,
+ *   ([{ id, kind, data }], made once), `live({ things, agents, terminals, previews, ask })`, which answers { thingId: now }: what several say of one
+ *   thing is laid together; `ask`: the copilot is about to read it,
  *   `cards({ things, agents, now, since, shown })`, which answers what should stand (plugins/work-board/cards.mjs),
  *   `act({ name, args, thing, things, now, owner })`, which hears the actions its kinds declare, also from its own faces, and answers what
  *   changes in that thing's data, or null; `say` in it are words for the copilot, as an answer on the card is,
@@ -156,11 +156,11 @@ export async function createPluginHost({
   /**
    * Gives the world what enabled plugins bring, and keeps it so: a face file that changes is defined again, and `live` is
    * told when things or agents change. Terminals are read at most every `every` ms, while somebody looks or asks. What `known()`
-   * gives of them costs nothing, so it goes before; null: nothing is known without asking.
+   * gives of them costs nothing, so it goes before; null: nothing is known without asking. `own`: what Void itself brings like a plugin, and nobody turns off.
    */
-  async function bring({ things, crew = null, previews = null, terminals = async () => null, known = () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
-    const bringing = [settings, ...[...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep)];
-    const isOn = (p) => p === settings || isEnabled(p.id);
+  async function bring({ things, crew = null, previews = null, own = [], terminals = async () => null, known = () => null, watched = () => false, every = 10_000, retry = 5000, settle = 150, beat = 10_000, now = Date.now }) {
+    const bringing = [settings, ...own, ...[...registry.values()].filter((p) => p.kinds || p.things || p.live || p.cards || p.keep)];
+    const isOn = (p) => p === settings || own.includes(p) || isEnabled(p.id);
     const since = now(); // what was over before now gets no card
     // Private from the first moment, on or off, whether or not the world answers yet.
     for (const p of bringing) for (const [kind, spec] of Object.entries(p.kinds ?? {})) { if (spec.private) things.keepPrivate(kind); if (spec.ownersWords) things.keepForOwner(kind, spec.ownersWords); if (spec.cards) things.keepCard(kind); }
@@ -268,7 +268,7 @@ export async function createPluginHost({
       for (const plugin of on) if (plugin.cards) await arrange(plugin, agents);
       const loaded = previews && (await things.load()).ok; // of a world that does not answer nobody knows which tasks are gone
       const all = new Map();
-      for (const plugin of on) for (const [id, now] of Object.entries((await plugin.live?.({ things: (kind) => things.list(kind), agents, terminals: rows, previews: loaded ? previews : null })) ?? {})) {
+      for (const plugin of on) for (const [id, now] of Object.entries((await plugin.live?.({ things: (kind) => things.list(kind), agents, terminals: rows, previews: loaded ? previews : null, ask })) ?? {})) {
         // What agents and terminals do is the owner's alone, so only a private thing may carry it.
         const t = things.get(id);
         if (now && t && things.isPrivate(t.kind)) all.set(id, { ...all.get(id), ...now });

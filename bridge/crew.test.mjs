@@ -427,6 +427,8 @@ try {
   reply("m1", "claude-opus-5-6", usage(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000)); // the same reply, further on
   let a = await agent();
   assert.deepEqual([a.tokens, a.cost_usd], [{ written: 1_000_000, read: 3_000_000, reused: 1_000_000 }, 4 + 5 + 8 + 0.2 + 20], "one reply counts once, with its last count");
+  const listed = async (role) => (await (await its.handleHttp(new Request("http://x/api/crew"), new URL("http://x/api/crew"), { human: { role } })).json()).agents[0];
+  assert.deepEqual([(await listed("owner")).cost_usd, "cost_usd" in (await listed("admin")), (await listed("admin")).tokens.written], [37.2, false, 1_000_000], "what it cost is the owner's alone");
   reply("m2", "claude-sonnet-5-6", usage(0, 0, 0, 0, 1_000_000)); // it can change model
   assert.equal((await agent()).cost_usd, 37.2 + 10);
   reply("m3", "claude-haiku-5-5-20261001", usage(50_000, 0, 0, 50_000, 1_000_000));

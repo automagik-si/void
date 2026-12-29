@@ -214,7 +214,7 @@ try {
   await holds("the same from inside a visit", async () => {
     const r = await door("POST", "/front", { ...BEN, ...own }, { pass: await fresh() }), cookie = r.h["set-cookie"][0].split(";")[0], open = [];
     for (const route of routes.filter((r) => !r.startsWith("/matrix/"))) for (const method of ["GET", "POST", "PUT", "DELETE"]) { const [code, text] = await seen(route, { ...own, cookie }, method, method === "GET" ? undefined : {}); if (code < 400 || !/"not_for_visitors"|"not_shared"|"only_on_the_computer"/.test(text)) open.push(`${method} ${route}`); }
-    assert.deepEqual(open.sort(), ["GET /api/canvas", "GET /api/copilot", "GET /api/matrix/world", "GET /api/spaces", "GET /api/things", "GET /auth/session", "GET /ws/walk", "POST /api/matrix/walk"].filter((o) => routes.includes(o.split(" ")[1])).sort());
+    assert.deepEqual(open.sort(), ["GET /api/canvas", "GET /api/copilot", "GET /api/matrix/world", "GET /api/spaces", "GET /api/things", "GET /auth/session", "GET /ws/walk", "POST /api/matrix/walk", "POST /api/river"].filter((o) => routes.includes(o.split(" ")[1])).sort());
   });
   await holds("the address opened by hand", async () => {
     for (const route of ["/", "/matrix", "/add", "/auth/invite"]) assert.deepEqual(await seen(route, top), [403, ONLY], route);

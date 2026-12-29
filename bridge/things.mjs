@@ -10,7 +10,7 @@
  *   world  what others write there is read from its record of changes, while a page is open.
  *   past   that record also says what things were (`history`): a face may ask it of what it sees now.
  */
-import { moneyless } from "./guest-view.mjs";
+import { liveFor, moneyless } from "./guest-view.mjs";
 import { isOwner, isVisitor, manages } from "./roles.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { compileFace, hashOf } from "./face-compile.mjs";
@@ -45,6 +45,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const actors = new Map(); // kind, or "kind action" -> (name, args, thing, human) => answer; `answer` does it for the kinds that have none
   const forVisitors = new Set(); // the kinds visitors may act on too
   let wrote = () => {}; // (visitor, thing)
+  const puts = new Map(); // kind -> (thing) => what its answer says besides, for kinds that are nothing to look at
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
   const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
@@ -105,7 +106,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const viewKind = (k) => ({ kind: k.kind, label: k.label, actions: k.actions ?? [], face: faceOf(k.face, byAgent(k) && "agent") });
   /** What is happening now with a thing, as the owner sees it. */
   const nowOf = (id) => (answers.has(id) ? { ...live.get(id), answer: answers.get(id) } : live.get(id) ?? null);
-  const viewLive = (owner) => (owner ? Object.fromEntries([...new Set([...live.keys(), ...answers.keys()])].map((id) => [id, nowOf(id)])) : Object.fromEntries([...live].filter(([id]) => !hidden(id))));
+  const viewLive = (human) => Object.fromEntries((manages(human) ? [...new Set([...live.keys(), ...answers.keys()])].map((id) => [id, nowOf(id)]) : [...live].filter(([id]) => !hidden(id))).map(([id, now]) => [id, liveFor(human, now)]));
 
   function load() {
     return (loaded ??= (async () => {
@@ -390,7 +391,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   /** `live` for a copilot's read: long words and long lists are cut, so that a whole kind stays short to read. */
   const brief = (v) => (typeof v === "string" ? (v.length > 160 ? `${v.slice(0, 159)}…` : v) : Array.isArray(v) ? v.slice(0, 12).map(brief)
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, brief(x)])) : v);
-  const liveOf = (id) => { const now = nowOf(id); return now ? { live: brief(now) } : {}; };
+  const liveOf = (id, by) => { const now = liveFor(by ? { role: "owner" } : null, nowOf(id)); return now ? { live: brief(now) } : {}; }; // `by`: the owner's own copilot
   const shownBy = (kind) => [...things.values()].filter((t) => showsOf(t).includes(kind) && canvas?.showing(t.id));
 
   let writing = Promise.resolve();
@@ -422,7 +423,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     }
     const t = things.get(id), shown = shownBy(t.kind);
     // What something on the canvas already shows needs no card of its own, unless each of its kind has one.
-    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, project: typeof next.project === "string" ? next.project.trim() : undefined, make: place !== undefined || (!old && (!shown.length || carded.has(t.kind))) }) ?? null;
+    const card = canvas?.stand(id, { title: typeof next.title === "string" ? next.title : undefined, place, project: typeof next.project === "string" ? next.project.trim() : undefined, make: place !== undefined || (!old && !puts.has(t.kind) && (!shown.length || carded.has(t.kind))) }) ?? null;
     return { ok: true, id, version: t.version, card, ...(!card && shown.length && { shown_by: shown.map((s) => s.id) }), changes, t };
   }
 
@@ -458,6 +459,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     if (!rest.ok || !changes) return rest;
     const { waits } = waitsOf(t) ?? {};
     if (waits) return { ...rest, note: waits };
+    if (puts.has(t.kind)) return { ...rest, ...(await puts.get(t.kind)(t)) };
     const out = { ...rest, ...(await unproven(t)) };
     // Inside another thing it is drawn by that one's face: only a face of its own is worth waiting for.
     if (out.card || (out.shown_by && params.face?.trim())) return answer(t, out);
@@ -467,12 +469,12 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const OPS = {
     async thing_get({ id, kind }, by) {
       if (by) await readFirst();
-      const sees = (name) => Boolean(by) || !isPrivate(name);
+      const sees = (name) => Boolean(by) || !isPrivate(name), lean = (data) => (by ? data : moneyless(data));
       if (id !== undefined) {
         const t = things.get(id);
         if (!t || !sees(t.kind)) return fail(404, "not_found", "There is no such thing.");
         const { face = null, face_by, ...data } = t.data ?? {};
-        return { ok: true, id, kind: t.kind, version: t.version, data, face, ...waitsOf(t), ...liveOf(id), ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
+        return { ok: true, id, kind: t.kind, version: t.version, data: lean(data), face, ...waitsOf(t), ...liveOf(id, by), ...(troubles.has(id) && { trouble: troubles.get(id).why }) };
       }
       if (kind !== undefined) {
         const k = kinds.get(kind);
@@ -480,10 +482,10 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         if ((!k && !known) || !sees(kind)) return fail(404, "not_found", "There is no such kind.");
         const its = [...things.values()].filter((t) => t.kind === kind).map((t) => {
           const { face, face_by, ...data } = t.data ?? {};
-          return { id: t.id, data, ...liveOf(t.id), ...(face && { face: true }), ...(troubles.has(t.id) && { trouble: troubles.get(t.id).why }) };
+          return { id: t.id, data: lean(data), ...liveOf(t.id, by), ...(face && { face: true }), ...(troubles.has(t.id) && { trouble: troubles.get(t.id).why }) };
         });
         // What shows these may know of what none of them says, so what it has live comes too.
-        const around = [...things.values()].filter((t) => live.has(t.id) && showsOf(t).includes(kind) && sees(t.kind)).map((t) => ({ id: t.id, ...liveOf(t.id) }));
+        const around = [...things.values()].filter((t) => live.has(t.id) && showsOf(t).includes(kind) && sees(t.kind)).map((t) => ({ id: t.id, ...liveOf(t.id, by) }));
         // A face from the owner's side is a file of theirs, and long: it is only said that there is one.
         const face = k?.face && !byAgent(k) ? true : k?.face ?? null;
         return { ok: true, kind, label: k?.label ?? kind, schema: k?.schema ?? {}, actions: k?.actions ?? [], face, things: its, ...(around.length && { shown_by: around }) };
@@ -601,6 +603,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     keepPrivate: (kind) => { declared.add(kind); },
     /** A new thing of this kind gets a card, also when something on the canvas shows it already. */
     keepCard: (kind) => { carded.add(kind); },
+    /** A thing of this kind gets no card by itself; whoever wrote one hears what `run` finds out about it. */
+    onPut: (kind, run) => { puts.set(kind, run); },
     /** These keys of its data are what the owner said, with a press. No tool writes them. */
     keepForOwner: (kind, keys) => { ownersWords.set(kind, keys); },
     list: (kind) => [...things.values()].filter((t) => t.kind === kind).map((t) => ({ id: t.id, updated_at_ms: t.updated_at_ms, data: t.data ?? {} })),
@@ -633,7 +637,7 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
       const theirs = (o) => (isOwner(human) ? o : { ...o, data: moneyless(o.data) }); // money is the owner's alone
       if (route === "list") {
         const there = await sync();
-        out = there.ok ? { ok: true, things: shown().map(view).map(theirs), kinds: [...kinds.values()].filter((k) => sees(k.kind)).map(viewKind), live: viewLive(owner) } : there;
+        out = there.ok ? { ok: true, things: shown().map(view).map(theirs), kinds: [...kinds.values()].filter((k) => sees(k.kind)).map(viewKind), live: viewLive(human) } : there;
       } else if (route === "face") {
         const hash = url.searchParams.get("hash") ?? "";
         const known = owner || shown().some((t) => view(t).face?.hash === hash) || [...kinds.values()].some((k) => sees(k.kind) && viewKind(k).face?.hash === hash);

@@ -86,6 +86,8 @@ import {
   ackUiCommand,
   listConnectedUiClients,
   broadcastMatrixEvent,
+  onPageGone,
+  tellPage,
 } from "./matrix-backend.mjs";
 import { isAside, lookOf, moneyless, shipFor, viewFor } from "./guest-view.mjs";
 import { isOwner as ownsVoid, isVisitor, manages, mayEdit } from "./roles.mjs";
@@ -122,6 +124,9 @@ import { createPluginHost } from "./plugins.mjs";
 import { settingOf, settings } from "./settings.mjs";
 import { createAgreed } from "./agreed.mjs";
 import { createThings } from "./things.mjs";
+import { createRiver } from "./river.mjs";
+import { createRiverTool } from "./river-tool.mjs";
+import { createSprings, SPRING } from "./springs.mjs";
 import { createOverseers, OVERSEER_TOOL } from "./overseers.mjs";
 import { createOwnerWords } from "./owner-words.mjs";
 import { createCardAnswers } from "./card-answers.mjs";
@@ -442,12 +447,39 @@ const NOT_ITSELF = { ok: false, status: 403, error: "not_your_copilot", message:
 /** Two sessions of the copilot stand side by side for a while: only the one that has the chat acts, and the one that comes may look. */
 const IS_OVER = { ok: false, status: 403, error: "session_over", message: "Another session has the chat now, so Void takes nothing from you any more. Nothing was changed. End your turn: start nothing more, and send nothing to anybody." };
 const NOT_YET = { ok: false, status: 403, error: "not_yet", message: "The session before you still has the chat, so you may only read. Nothing was changed. Answer in two or three sentences what you take over: with that the chat is yours." };
-const LOOKS = { void_sense: null, void_talk: ["read", "rooms"], void_view: ["canvas", "thing_get", "history", "whatsapp", "computers", "read_state", "read_draft"], void_overseer: ["list"], void_purpose: ["list"], void_pilot: ["where"], void_script: ["list", "traces"], void_admin: ["people", "spaces", "invite_list", "telemetry"] };
+const LOOKS = { void_sense: null, void_talk: ["read", "rooms"], void_view: ["canvas", "thing_get", "history", "river", "whatsapp", "computers", "read_state", "read_draft"], void_overseer: ["list"], void_purpose: ["list"], void_pilot: ["where"], void_script: ["list", "traces"], void_admin: ["people", "spaces", "invite_list", "telemetry"] };
 const onlyLooks = (name, args) => name in LOOKS && (!LOOKS[name] || LOOKS[name].includes((name === "void_view" ? args.op : args.action) || (name === "void_talk" && !args.text ? "read" : null)));
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
   return !actor.authenticated && ["chat", "coming"].includes(copilotManager.whichCalls(meta ?? {}, actor.agentId)) ? actor.agentId : null;
 }
+
+// Live data: any value under a name, read by springs while somebody looks (docs/RIVER.md).
+let bed = null; // the way to others, over NATS
+const river = practice ? null : createRiver({ onTold: (name) => bed?.send(name) });
+const springs = river && createSprings({ river, stateDir: STATE_DIR, things: () => things.list("spring"), closed: OWN_PORTS });
+if (river) {
+  // Who holds an `op wait` in a terminal only Void knows; the spring of the terminals asks for it.
+  river.own("void", { open(ask, { tell, lost }) {
+    if (ask !== "listening") return lost("Void has nothing under that name");
+    let said = "", at = 0;
+    const look = () => {
+      const now = Object.fromEntries((hcLive?.all() ?? []).flatMap((t) => { const waits = overseers.listening(t.address); return waits ? [[t.address, waits]] : []; })), text = JSON.stringify(now);
+      if (text !== said || Date.now() - at > 10_000) { said = text; at = Date.now(); tell(now, { for: 45_000 }); }
+    };
+    const every = setInterval(look, 1000);
+    look();
+    return () => clearInterval(every);
+  } });
+  if (process.env.VOID_NATS_URL) {
+    const { createBed, keyIn } = await import("./nats-bed.mjs"); // only who has it loads it
+    bed = createBed({ river, stateDir: STATE_DIR, settled, url: process.env.VOID_NATS_URL, key: process.env.VOID_NATS_KEY_FILE ? keyIn(process.env.VOID_NATS_KEY_FILE) : "", reads: (first) => river.owns(first) || springs.has(first) });
+    river.from((first) => bed.source(first));
+  }
+  onPageGone((line) => river.leave(line));
+}
+const riverTool = river && createRiverTool({ river, springs, bed });
+if (river) things.onPut("spring", riverTool.tried);
 
 pluginHost = await createPluginHost({
   pluginsDir: path.join(REPO_ROOT, "plugins"),
@@ -455,12 +487,13 @@ pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, previews, terminals: () => readHcTerminalStates(overseers.listening), watched: isWatched,
+if (!practice) void pluginHost.bring({ things, crew, previews, own: [{ id: "river", kinds: { spring: SPRING }, live: () => { springs.sync(); return {}; } }], terminals: () => readHcTerminalStates(overseers.listening), watched: isWatched,
   known: () => hcLive?.all() && hcTerminalStates({ terminals: hcLive.all().map((t) => ({ ...t, where: t.labels?.where })) }, overseers.listening) });
 
 const ownersName = () => copilotManager.getState()?.owner_name || OWNER_NAME;
 if (!practice) pluginHost.connect({
   ready: () => Boolean(copilotManager.getState()?.conversation_id),
+  river, thing: (id) => things.get(id), world: () => things.sync(), fill: (text, { mine }) => river.fill(text, mine ? { role: "owner" } : null),
   link: links.to,
   hand: (turn, about) => copilotManager.pass(turn, about),
   tell: (text, from) => copilotManager.tell(from, text),
@@ -1143,12 +1176,12 @@ const TOOLS = [
       properties: {
         op: {
           type: "string",
-          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "result", "proof", "thing_remove", "kind_define", "whatsapp", "whatsapp_send", "whatsapp_follow", "computers", "computer_add", "computer_remove", "add_device", "add_person", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
+          enum: ["canvas", "canvas_draw", "canvas_show", "canvas_move", "canvas_remove", "thing_put", "thing_get", "history", "river", "result", "proof", "thing_remove", "kind_define", "whatsapp", "whatsapp_send", "whatsapp_follow", "computers", "computer_add", "computer_remove", "add_device", "add_person", "read_state", "open_dm", "close_dm", "toggle_25d", "set_draft", "read_draft"],
           description: "Viewport / UI operation to execute in the connected Matrix tab.",
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true, about?: the id of a card or an agent, the address of a terminal that waits, or 'question', 'talk', 'terminal': Void adds the link that opens it. Give it whenever your human has to look or do something; the text says in one sentence what, asks?: true when it puts the question of that card in your own words, so that the answer to it closes the question}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), river({}) what live names there are, with examples and the values of now, river({names:['github/ada/harbour/pull/12']}) reads them, result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true, about?: the id of a card or an agent, the address of a terminal that waits, or 'question', 'talk', 'terminal': Void adds the link that opens it. Give it whenever your human has to look or do something; the text says in one sentence what, asks?: true when it puts the question of that card in your own words, so that the answer to it closes the question}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },
@@ -1513,7 +1546,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
 
     case "void_view": {
       const mine = ownCopilot(actor, meta);
-      const drawn = canvas.tool(args.op, args.params, Boolean(mine)) ?? pluginHost.tool(args.op, args.params, Boolean(mine)) ?? things.tool(args.op, args.params, mine);
+      const drawn = canvas.tool(args.op, args.params, Boolean(mine)) ?? (args.op === "river" && riverTool ? riverTool.tool(args.params, Boolean(mine)) : null) ?? pluginHost.tool(args.op, args.params, Boolean(mine)) ?? things.tool(args.op, args.params, mine);
       if (drawn) return await drawn;
       const opMap = { read_state: "read_ui_state" };
       const mappedOp = opMap[args.op] || args.op;
@@ -2400,6 +2433,13 @@ if (process.argv.includes("--stdio")) {
       if (canvasResp) return canvasResp;
       const answerResp = await answers.handleHttp(req, url, { human, onTrouble: answerTrouble });
       if (answerResp) return answerResp;
+      if (url.pathname === "/api/river" && req.method === "POST" && river) {
+        const { line, names } = (await req.json().catch(() => null)) ?? {};
+        // The page's own line has to be there: what changes later goes over it.
+        const out = typeof line === "string" && tellPage(line, human, { type: "river", now: {} }) ? river.watch(line, human, names, (evt) => tellPage(line, human, evt)) : { ok: false, status: 409, error: "no_line", message: "This page has no line to Void." };
+        const { status = 200, ...rest } = out;
+        return Response.json(rest, { status, headers: { "Cache-Control": "no-store" } });
+      }
       const thingResp = await things.handleHttp(req, url, { corsHeaders, human });
       if (thingResp) return thingResp;
       const noteResp = await notes.handleHttp(req, url, { human, headers: corsHeaders });

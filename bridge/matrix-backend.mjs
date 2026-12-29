@@ -11,7 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
-import { workOf } from "./at-work.mjs";
+import { hcTerminalStates } from "./terminal-states.mjs";
+export { hcTerminalStates };
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 import { viewFor } from "./guest-view.mjs";
 import { isOwner, isVisitor, manages } from "./roles.mjs";
@@ -200,6 +201,7 @@ function pageOpens(send, client_id) {
 }
 function pageCloses(send) {
   matrixSseClients.delete(send);
+  for (const f of closes) f(send.line);
   if (pages.has(send)) changePages(send.viewer, () => pages.delete(send));
 }
 
@@ -1206,6 +1208,16 @@ export function subscribeMatrixEvents(fn) {
   return () => matrixEventListeners.delete(fn);
 }
 
+const closes = new Set();
+/** `f(line)` hears when a page's line is gone. */
+export const onPageGone = (f) => { closes.add(f); };
+/** To one page of this person alone, by the line that `init` told it. False when that is gone. A client id would not do: two tabs can have the same. */
+export function tellPage(line, human, evt) {
+  const send = line && [...matrixSseClients].find((s) => s.line === line && s.human?.id === human?.id);
+  if (!send) return false;
+  try { send(`data: ${JSON.stringify(evt)}\n\n`); return true; } catch { pageCloses(send); return false; }
+}
+
 /** Whether anybody has Void open. */
 export const isWatched = () => matrixSseClients.size > 0;
 /** Whether somebody of this Void does: a visitor's page is not asked what it drew, nor believed. */
@@ -1281,6 +1293,7 @@ export function createMatrixSseResponse(req, human = null) {
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
       sendFn.human = human;
       sendFn.client = clientId;
+      sendFn.line = crypto.randomUUID();
       sendFn.viewer = human && canonicalActorId(human.id);
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);
@@ -1301,6 +1314,7 @@ export function createMatrixSseResponse(req, human = null) {
       const init = {
         type: "init",
         client_id: clientId,
+        line: sendFn.line,
         viewer: matrixViewer(human),
         actors: listActors(),
         ...listRoomsSummary(),
@@ -1367,19 +1381,6 @@ export function runningHcTerminals(data, but = []) {
   // Several can be called "bash": then the folder each is in tells them apart.
   const many = (label) => out.filter((t) => t.label === label).length > 1;
   return out.map(({ id, label, folder }) => ({ id, label: folder && many(label) ? `${label} · ${folder}` : label }));
-}
-
-/** For Void's own reading, never for a page: each running terminal's address, name, place and whether it is at work. `waits(address)`: what is known of a listening there (at-work.mjs). */
-export function hcTerminalStates(data, waits = () => null) {
-  const rows = data?.terminals ?? data;
-  return (Array.isArray(rows) ? rows : []).filter((t) => !t?.state || t.state === "live").map((t) => {
-    const id = String(t?.address || t?.id || "");
-    const title = [t?.name, t?.labels?.purpose, t?.label, t?.where].find((v) => typeof v === "string" && v.trim()) || id;
-    const said = t?.status?.state ?? t?.status, work = workOf(t, waits(id)), stands = work && work !== "working" ? work : ["blocked", "error"].includes(said) ? said : null;
-    // While it says "working" after its turn, or does not say whether it is in one, `status_ms` is when it began to work.
-    const since = !work || work === "working" || said !== "working" ? t.status_ms : work === "unsaid" ? null : t.over_ms;
-    return { id, title, state: work === "working" ? work : said === "done" || work === "listens" || work === "background" ? "done" : "idle", ...(stands && { stands }), ...(since && { since }), where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
-  }).filter((t) => t.id);
 }
 
 /** As readRunningHcTerminals, with those states. */

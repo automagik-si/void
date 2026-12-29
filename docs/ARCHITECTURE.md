@@ -30,6 +30,10 @@ To undo, take `payload.object` from an earlier `object.created` or `object.updat
 
 Limits, answered with 413 and `{ error: "too_large", path, reason }`: a kind's `face` 128 KiB, a thing's `data` 512 KiB as JSON, a request 1 MiB. One answer of `/events` reads at most 16 MiB of the log; ask on with `since`.
 
+### Live data
+
+What changes by itself is no thing: it stands in the river under a name, newest value only, with the time for which it may count as true ([RIVER.md](RIVER.md)). `bridge/river.mjs` keeps the names, `bridge/springs.mjs` runs what reads them, each in a process of its own, `bridge/spring-box.mjs` says what such a process may see and use, `bridge/spring-door.mjs` is its only way to a network, for those that say `net`, `bridge/nats-bed.mjs` is the way to others over NATS (only with `VOID_NATS_URL`, and `VOID_NATS_KEY_FILE` for a sign-in), `web/app/src/river.ts` follows what is on the screen, and `web/app/src/lease.ts` decides for all of them whether a value still counts.
+
 ### On disk
 
 With `--state-dir`, every change is one line at the end of `void-kernel-log.jsonl`, on disk before it is answered. `void-kernel-world.json` is the whole world after one of those lines. It is written at the start and whenever the log has grown by 8 MiB, or by the size of the world if that is more. A start reads it and replays the lines after it. An unfinished last line belongs to a change that was never answered and is dropped; any other damage stops the start. Only `POST /history/forget` shortens the log; until then it takes disk space for every version of every face. It writes the world first, with the event that the log may begin with from now on (`log_from`), then puts the shorter log in the place of the long one. Whenever that is interrupted, all of it is there or only what should stay. Earlier versions cannot open a shortened log.

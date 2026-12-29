@@ -4,7 +4,7 @@
  * what the agent said last. A press on it brings the chat there. All of it is what the crew really knows and the results the copilot keeps, drawn by the page outside any
  * face's frame. What is not known is left out.
  */
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { onEnter } from "./enter";
 import { agentsNow } from "./agent-log";
 import { Answer, takeAnswer, useBegun } from "./answer";
@@ -12,11 +12,14 @@ import { CardShips } from "./card-ship";
 import { duration } from "./crew";
 import { stands } from "./stands";
 import { Dash } from "./dash";
-import { asItIs, idleLine, inLine, readAt, realOf, saidOf, waitsLine, type Fact, type Real } from "./facts";
+import { factFrom, named } from "./fact";
+import { asItIs, cutLine, idleLine, inLine, readAt, realOf, saidOf, typedLine, waitsLine, type Fact, type Real } from "./facts";
+import { Live } from "./live";
 import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
 import { Proof } from "./proof";
 import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
+import { useRiver } from "./river";
 import { drawnBare, notShown, isTerminal, liveOf, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
 
 /** How a card stands: in the queue whole, short or as one line, or by itself. `inTab`: at the top of its own tab, on a phone. main.tsx says it. */
@@ -62,7 +65,7 @@ function Results({ all, onLook }: { all: Result[]; onLook?: () => void }) {
           return (
             <li key={all.indexOf(r)} data-state={how ? r.state : "open"}>
               <i role="img" aria-label={how ?? "Not yet"} />
-              <div>{r.state === "shown" && onLook ? <button type="button" onClick={onLook}>{r.text}</button> : r.text}{note && <small>{note}</small>}</div>
+              <div>{r.state === "shown" && onLook ? <button type="button" onClick={onLook}><Live text={r.text} /></button> : <Live text={r.text} />}{note && <small><Live text={note} /></small>}</div>
             </li>
           );
         })}
@@ -91,18 +94,26 @@ function attach(el: Element, thing: ThingData, worker?: Worker) {
   if (!asked.defaultPrevented && worker) open(worker);
 }
 
-/** The real things it names, as Void read them itself, each with the time. */
-function Facts({ facts }: { facts?: Fact[] }) {
-  return !facts?.length ? null : (
-    <section className="vt-facts">
+/** The real things it names, as they are now, followed while `at` is on the screen. */
+function useFacts(data: ThingData["data"], at: RefObject<Element | null>): Fact[] {
+  const all = (Array.isArray(data.facts) ? data.facts : []).map(named), now = useRiver([...new Set(all.flatMap((f) => f?.name ?? []))], at);
+  return all.map((f) => factFrom(f, f ? now(f.name) : { known: false }));
+}
+function Facts({ data }: { data: ThingData["data"] }) {
+  const at = useRef<HTMLElement>(null), facts = useFacts(data, at);
+  return !facts.length ? null : (
+    <section className="vt-facts" ref={at}>
       <h3>How it is now</h3>
       <ul>{facts.map((f, i) => <li key={i}><span>{f.label}</span><b data-tone={f.tone} data-unknown={f.state === "unknown" || undefined}>{saidOf(f)}</b> <small>{readAt(f)}</small></li>)}</ul>
     </section>
   );
 }
-/** Why nobody works on it, or what it waits for. */
-function Standing({ waits, idle }: Real) {
-  return idle ? <p className="vt-now">{idleLine(idle)}.</p> : waits ? <p className="vt-now">{waitsLine(waits)}. <small>{readAt(waits)}</small></p> : null;
+/** Why nobody works on it, or what it waits for; and which typed words are older than what they speak of. */
+function Standing({ typed, ...real }: Real) {
+  return <><Stands {...real} />{typed?.map((x) => <p key={x.field} className="vt-now"><small>{typedLine(x)}.</small></p>)}</>;
+}
+function Stands({ waits, idle, cut }: Real) {
+  return cut ? <p className="vt-now">{cutLine(cut)}.</p> : idle ? <p className="vt-now">{idleLine(idle)}.</p> : waits ? <p className="vt-now">{waitsLine(waits)}. <small>{readAt(waits)}</small></p> : null;
 }
 
 const wordsOf = (v: unknown) => (typeof v === "string" ? v : "");
@@ -151,11 +162,11 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
   return (
     <div className="vt-card vt-report">
       <p className="vt-top"><b data-tone="good">Done</b><span className="vt-numbers">{total(thing.data, workers)}</span></p>
-      <h2>{String(thing.data.title ?? thing.id)}</h2>
+      <h2><Live text={String(thing.data.title ?? thing.id)} /></h2>
       {!thing.data.auto && <Proof thing={thing} />}
-      {words && <p className="vt-words">{words}</p>}
-      {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div>{r.text}</div></li>)}</ul></section>}
-      <Facts facts={realOf(thing.data, liveOf(thing.id)).facts} />
+      {words && <p className="vt-words"><Live text={words} /></p>}
+      {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div><Live text={r.text} /></div></li>)}</ul></section>}
+      <Facts data={thing.data} />
       {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
       <Preview id={thing.id} />
       {!thing.data.auto && <Happy id={thing.id} />}
@@ -167,13 +178,14 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
 /** One of those behind: what it is, why it stands here, what goes on, and how far it is. */
 function Behind({ thing, form, word, tone, now, workers, all, onOpen }: { thing: ThingData; form: Form; word: string; tone?: string; now: Worker["now"]; workers: Worker[]; all: Result[]; onOpen?: () => void }) {
   const real = realOf(thing.data, liveOf(thing.id)), data = asItIs(thing.data, real), done = isFinished(data), ask = wordsOf((data.ask as { text?: unknown } | undefined)?.text);
-  const doing = done ? reportOf(data) : ask || (real.idle ? idleLine(real.idle) : real.waits ? waitsLine(real.waits) : "") || (now && !now.ended_at ? wordsOf(now.now) : "") || inLine(real.facts) || wordsOf(data.note) || wordsOf(data.problem); // what was read goes before what was typed
+  const at = useRef<HTMLDivElement>(null), facts = useFacts(data, at);
+  const doing = done ? reportOf(data) : ask || (real.cut ? cutLine(real.cut) : real.idle ? idleLine(real.idle) : real.waits ? waitsLine(real.waits) : "") || (now && !now.ended_at ? wordsOf(now.now) : "") || inLine(facts) || wordsOf(data.note) || wordsOf(data.problem); // what was read goes before what was typed
   return (
-    <div className="vt-card vt-behind" data-form={form} onClick={onOpen}>
+    <div className="vt-card vt-behind" data-form={form} onClick={onOpen} ref={at}>
       {!done && <CardShips workers={workers} asks={waitsForYou(data)} />}
-      <h2><button type="button" aria-expanded={false}>{String(data.title ?? thing.id)}</button></h2>
+      <h2><button type="button" aria-expanded={false}><Live text={String(data.title ?? thing.id)} /></button></h2>
       <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" && !data.is ? "bad" : undefined}>{tone === "bad" && !data.is ? word : whyOf(data) || word}</b>
-      <p className="vt-doing">{doing}</p>
+      <p className="vt-doing"><Live text={doing} /></p>
       {form === "short" && <Preview id={thing.id} short />}
       {!done && all.length > 0 && <Bar all={all} />}
     </div>
@@ -209,18 +221,18 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
         <b data-tone={tone}>{word}</b>{why && why !== word && <span className="vt-why">{why}</span>}
         {icon && <button type="button" className="vt-term" aria-label={icon} title={icon} onClick={(e) => showWork({ id: e.currentTarget.closest<HTMLElement>("[data-id]")?.dataset.id ?? thing.id, title: name }, who.now?.id ?? who.name)}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.5" /><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4" /></svg></button>}
       </p>
-      <h2>{stand.inTab ? name : <button type="button">{name}</button>}</h2>
-      {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}
-      {question && <p className="vt-ask">{question}</p>}
+      <h2>{stand.inTab ? <Live text={name} /> : <button type="button"><Live text={name} /></button>}</h2>
+      {typeof problem === "string" && problem && <p className="vt-problem"><Live text={problem} /></p>}
+      {question && <p className="vt-ask"><Live text={question} /></p>}
       <Standing {...real} />
       <Answer thing={thing} />
-      {ended && <p>{String(note)}</p>}
+      {ended && <p><Live text={String(note)} /></p>}
       {now?.started_at && <Dash key={now.id} agent={now} />}
       {promised.length > 0 && <Bar all={promised} />}
       <Preview id={thing.id} />
       {page && <div className="vt-page" data-silent={!answers || undefined} inert={!answers}><LivePage url={page.preview_url} title={name} bar={false} onAnswers={setAnswers} /><button type="button" className="vt-large" onClick={() => lookAt(page.id)}>Make it large</button></div>}
       {promised.length > 0 && <Results all={promised} onLook={page && answers ? () => lookAt(page.id) : undefined} />}
-      <Facts facts={real.facts} />
+      <Facts data={thing.data} />
       {face}
       {workers.length > 1 && <p className="vt-doors">
         {workers.map((w) => (!w.now && !isTerminal(w.name)

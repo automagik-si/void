@@ -1,0 +1,30 @@
+{
+  "github": {
+    "title": "GitHub",
+    "says": "How changes and releases stand, read with this computer's own gh, all in one question every 30 seconds. Also anything else that GitHub answers to a reader, under api/.",
+    "examples": ["github/ada/harbour/pull/12", "github/ada/harbour/release", "github/ada/harbour/release/1.4.0", "github/api/repos/ada/harbour"],
+    "uses": ["gh"],
+    "sees": ["~/.config/gh/hosts.yml", "~/.config/gh/config.yml"],
+    "net": true
+  },
+  "terminal": {
+    "title": "Terminals",
+    "says": "What hc tells of each terminal, on this computer and the paired ones, as it happens. The bare name lists them all.",
+    "examples": ["terminal/t7", "terminal/attic/t7", "terminal"],
+    "uses": ["hc"],
+    "sees": ["$RUN/herdr-core"]
+  },
+  "computer": {
+    "title": "Computers",
+    "says": "Whether a computer that is paired in hc is online. The bare name lists them all.",
+    "examples": ["computer/attic", "computer"],
+    "uses": ["hc"],
+    "sees": ["$RUN/herdr-core"]
+  },
+  "page": {
+    "title": "Web pages",
+    "says": "Whether a page of the open internet answers, and says what it must: words that have to stand there (has) or must not (lacks). Looked at every 3 minutes.",
+    "examples": ["page/https://harbour.example/", "page/https://harbour.example/ has \"Book a boat\" lacks \"old-docs.example\""],
+    "net": true
+  }
+}

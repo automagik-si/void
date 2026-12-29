@@ -3,7 +3,7 @@
  * anything: what waits for them, what is worked on, what is stuck, what comes next, what may come later, what got done.
  * A press on a name opens its details, where nothing important is hidden; one on an agent opens that agent in Void.
  */
-import { useThing, act } from "void";
+import { useThing, act, Words } from "void";
 import { useEffect, useRef, useState } from "react";
 
 type Step = { title: string; state: string };
@@ -13,7 +13,7 @@ type Agent = {
   checks?: { run: number; failed: number; last_failed: boolean } | null;
 }; // a subagent, or a terminal, of which only the first five are known
 type Task = { id: string; title: string; state: string; order: number; project?: string; note?: string; ask?: { text: string; options?: string[]; recommend?: string; urgent?: boolean }; agent?: string | string[]; done_at?: string | number; crew: Agent[]; live?: Agent;
-  idle?: { word: string; why: string; since?: string; when?: string }; waits?: { label: string; until: string; met: boolean } }; // as Void read it (plugins/facts)
+  idle?: { word: string; why: string; since?: string; when?: string }; waits?: { label: string; until: string; met: boolean }; cut?: number }; // as Void read it (plugins/facts)
 
 // ---- Words ----
 const MIN = 60_000;
@@ -76,8 +76,8 @@ function Name({ text, size, done = 1, runs = 0 }: { text: string; size: number; 
   const soft = done < 1;
   return (
     <span className="name" style={{ fontSize: size, "--to": `${Math.round(14 + Math.min(1, Math.max(0, done)) * 66)}%` } as object}>
-      <span className={soft ? "sharp" : ""}>{text}</span>
-      {soft && <span className="soft" aria-hidden="true">{text}</span>}
+      <span className={soft ? "sharp" : ""}><Words text={text} /></span>
+      {soft && <span className="soft" aria-hidden="true"><Words text={text} /></span>}
       {band > 0 && <i className="band" key={band} onAnimationEnd={() => setBand(0)} />}
     </span>
   );
@@ -97,7 +97,7 @@ function Details({ t }: { t: Task }) {
   const known = t.crew.filter((a) => a.started_at || a.report);
   return (
     <div className="details">
-      {t.note && <p>{t.note}</p>}
+      {t.note && <p><Words text={t.note} /></p>}
       {known.map((a) => (
         <section key={a.id}>
           <p className="quiet">{[a.as || a.title || t.title, model(a.model), a.started_at && (a.ended_at ? `worked for ${long(new Date(a.ended_at).getTime() - new Date(a.started_at).getTime())}` : `at it for ${since(a.started_at)}`), a.checks?.run ? `${a.checks.run} checks, ${a.checks.failed || "none"} failed` : ""].filter(Boolean).join(", ")}</p>
@@ -112,7 +112,8 @@ function Details({ t }: { t: Task }) {
 }
 
 /** Why it does not go on: as Void read it, else as it was written down. */
-function why({ state, note, live, idle, waits }: Task) {
+function why({ state, note, live, idle, waits, cut }: Task) {
+  if (cut) return `${waits ? `Waits until ${waits.label} ${waits.until}. ` : ""}Not known now: this page has had no line to Void for ${since(cut)}`;
   if (idle) return `${idle.why}${idle.since ? ` for ${since(idle.since)}` : ago(idle.when)}`;
   if (waits) return waits.met ? `${waits.label} ${waits.until}, so this can go on` : `Waits until ${waits.label} ${waits.until}`;
   if (state === "now") return note || `Its agent ${live!.state === "failed" ? "stopped with an error" : "stopped"}${ago(live!.ended_at)}`;
@@ -130,7 +131,7 @@ export default function Face() {
   const [open, setOpen] = useState<string | null>(null), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 20_000); return () => clearInterval(t); }, []); // times grow old; the same words draw nothing
 
-  const all: Task[] = world.filter((o) => o.kind === "task").map((o) => ({ ...o.data, id: o.id, title: String(o.data.title ?? o.id), ...crewOf(live[o.id]), idle: o.data.ask ? undefined : live[o.id]?.idle, waits: live[o.id]?.waits })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const all: Task[] = world.filter((o) => o.kind === "task").map((o) => ({ ...o.data, id: o.id, title: String(o.data.title ?? o.id), ...crewOf(live[o.id]), idle: o.data.ask ? undefined : live[o.id]?.idle, waits: live[o.id]?.waits, cut: live[o.id]?.cut })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const free: Task[] = ((live.work?.agents ?? []) as Agent[]).map((a) => ({ id: a.id, title: a.title, state: "now", order: 0, ...crewOf(a) }));
   const of = (state: string) => all.filter((t) => t.state === state);
   const you = of("you"), hurry = you.some((t) => t.ask?.urgent), first = you.filter((t) => !hurry || t.ask?.urgent), calm = you.filter((t) => !first.includes(t));
@@ -166,7 +167,7 @@ export default function Face() {
         {lead !== undefined && <span className={typeof lead === "string" ? "lead time" : "lead"}>{lead}</span>}
         {many && <b className={above && above.project === t.project ? "project same" : "project"}>{t.project}</b>}
         <div className="words">
-          <button {...press(t)}><span className="title">{t.state === "you" ? t.ask?.text || t.title : t.title}</span></button>
+          <button {...press(t)}><span className="title"><Words text={t.state === "you" ? t.ask?.text || t.title : t.title} /></span></button>
           {under as string}
           {(t.state !== "done" || !t.crew.every(over)) && t.crew.length > 0 && <p className="by"><Crew t={t} /></p>}
           {open === t.id && <Details t={t} />}
@@ -187,7 +188,7 @@ export default function Face() {
         <button {...press(t)}>
           <Name text={t.title} size={sizeOf(t.title, room, most)} done={sharp(a)} runs={c?.run} />
         </button>
-        {doing && <p className="doing">{doing}</p>}
+        {doing && <p className="doing"><Words text={doing} /></p>}
         {a && (time || steps || c?.run) && <p className="facts">{time && <b>{time}</b>}{steps && <span>{steps[0]} of {steps[1]} steps</span>}{Boolean(c?.run) && (c!.last_failed ? <span className="bad">Last check failed</span> : <span>Checks pass</span>)}</p>}
         {open === t.id && <Details t={t} />}
       </li>
@@ -223,7 +224,7 @@ export default function Face() {
           {calm.length > 0 && <><h2 className="calm">No hurry, {calm.length}</h2><ul className={!wall && w >= 1000 ? "list half" : "list"}>{calm.map((t) => row(t, { under: t.ask?.recommend && <em>I would say {t.ask.recommend}</em> }))}</ul></>}
         </section>
       );
-  const held = stuck.length > 0 && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em>{why(t)}</em> }))}</ul></section>;
+  const held = stuck.length > 0 && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em><Words text={why(t)} /></em> }))}</ul></section>;
   const laters = later.length > 0 && <section><h2>Later, {later.length}</h2>{brief ? <p className="brief">{groups.map(([name, some]) => <span key={name} style={{ "--h": hue(name) ?? undefined } as object}><b className="project">{name || "Others"}</b>{some.length}</span>)}</p> : groups.map(([name, some]) => <ul key={name} className="list small">{some.slice(0, few).map((t, i) => row(t, { above: some[i - 1] }))}{some.length > few && <li><span className="row"><b className="project same">{name}</b><span className="more">and {some.length - few} more</span></span></li>}</ul>)}</section>;
   const finished = past.length > 0 && <section><h2>{fresh.length ? `Done today, ${fresh.length}` : "Done before today"}</h2><ul className="list small done">{past.slice(0, dones).map((t, i, some) => row(t, { above: some[i - 1], lead: !t.done_at ? "" : isToday(t) ? clock(t.done_at) : new Date(t.done_at).toLocaleDateString([], { weekday: "short" }) }))}</ul>{more(past.length - dones)}</section>;
 

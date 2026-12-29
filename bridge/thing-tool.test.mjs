@@ -195,8 +195,8 @@ try {
   const next = { slot: "3", term_name: "void-copilot-claude3", conversation_id: null, mark: "third" };
   const over = { ...kept, status: "connected", mark: "second", mcp_url: `${here}/mcp${at("second")}`, renewal: { asked_at: Date.now(), heard: { last: [], left: 0 }, note: "The pier is half built.", next } };
   const acts = [["void_talk", { text: "I am still Claude." }], ["void_talk", { action: "say", text: "Me, too", to: "owner" }], ["void_talk", { action: "read", text: "x", op: "read" }, true], ["void_chat", { text: "And here" }], ["void_pilot", { action: "renew", handoff_note: "A third one." }], ["void_pilot", { action: "eject" }], ["void_pilot", { action: "fly_to", x: 1, y: 1 }],
-    ["void_overseer", { action: "start", name: "Harbour lead" }], ["void_overseer", { action: "end", name: "Harbour lead" }], ["void_purpose", { action: "start", goal: "Dig", ttl_min: 5 }], ["void_view", { op: "thing_put", params: { id: "mine", kind: "note", data: {} } }], ["void_view", { op: "canvas_remove", action: "canvas", params: { id: "tea" } }], ["void_script", { code: "return 1;" }], ["void_admin", { action: "invite_create" }]];
-  const looks = [["void_sense", {}], ["void_talk", {}], ["void_talk", { action: "read" }], ["void_overseer", { action: "list" }], ["void_view", { op: "canvas" }], ["void_view", { op: "thing_get", params: { id: "tea" } }]];
+    ["void_overseer", { action: "start", name: "Harbour lead" }], ["void_overseer", { action: "end", name: "Harbour lead" }], ["void_purpose", { action: "start", goal: "Dig", ttl_min: 5 }], ["void_view", { op: "thing_put", params: { id: "mine", kind: "note", data: {} } }], ["void_view", { op: "canvas_remove", action: "canvas", params: { id: "tea" } }], ["void_view", { op: "thing_put", params: { id: "mine", kind: "spring", data: { code: "export default () => {}" } } }], ["void_script", { code: "return 1;" }], ["void_admin", { action: "invite_create" }]];
+  const looks = [["void_sense", {}], ["void_talk", {}], ["void_talk", { action: "read" }], ["void_overseer", { action: "list" }], ["void_view", { op: "canvas" }], ["void_view", { op: "river" }], ["void_view", { op: "thing_get", params: { id: "tea" } }]];
   for (const restart of [false, true]) {
     fs.writeFileSync(its, JSON.stringify(over));
     if (restart) { await stop(); await start(); }
@@ -219,6 +219,9 @@ try {
     const has = await client(at("second"), {}, { name: "claude-code", known: !restart });
     assert.equal((await has("void_overseer", { action: "list" })).ok, true);
     assert.equal((await has("void_pilot", { action: "renew", handoff_note: "Mine." })).error, "renewing");
+    // What is private in the river is for the session that has the chat, and for nobody who only says the same name.
+    const river = async (call) => (await call("void_view", { op: "river", params: { names: ["nobody/reads-it"] } })).now?.["nobody/reads-it"].unknown;
+    assert.deepEqual([await river(has), await river(await client("?actor=somebody"))], ["Nothing here reads “nobody”", "That is private"]);
     assert.equal((await has("void_talk", { text: "I have the chat." })).ok, true);
     assert.equal(JSON.parse(fs.readFileSync(its, "utf8")).messages.at(-1).text, "I have the chat.");
   }

@@ -3,6 +3,7 @@
  * nothing and asks them for nothing. In <claude config>/projects/<project>/<session>/subagents/ each has
  * agent-<id>.meta.json and a transcript agent-<id>.jsonl, which only grows: only what was added is read.
  */
+import { moneyless } from "./guest-view.mjs";
 import { isOwner, manages } from "./roles.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -623,7 +624,7 @@ export function createCrew({
       if (!manages(human)) return Response.json({ ok: false, error: "owner_only", message: "Only who manages this Void sees the crew." }, { status: 403, headers });
       watch();
       const all = await list();
-      if (!id) return Response.json({ ok: true, agents: [...all, ...others()] }, { headers });
+      if (!id) { const agents = [...all, ...others()]; return Response.json({ ok: true, agents: isOwner(human) ? agents : moneyless(agents) }, { headers }); }
       const a = all.some((one) => one.id === id) ? current?.records.get(id) : null;
       const line = a && entry ? a.log.find((e) => e.n === Number(entry) && e.kind === "tool") : null;
       if (!a || (entry && !line)) return Response.json({ ok: false, error: "not_found", message: "This is not kept any more." }, { status: 404, headers });

@@ -53,10 +53,10 @@ export function pretendHc(dir) {
       const files = [0, 1].map((n) => path.join(home(computer), ".config/void", `${id}-${n}.json`)).filter((f) => fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
       return JSON.parse(fs.readFileSync(files[0], "utf8")).mcpServers.void.headers.Authorization;
     },
-    /** The same as a program, for a bridge that runs by itself. `events` is what `hc events` does, in sh. */
-    install(bin, { events = "exit 0" } = {}) {
+    /** The same as a program, for a bridge that runs by itself. `events` is what `hc events` does, in sh. A spring that asks sees the program and not this folder: `machines` are what it says to that one. */
+    install(bin, { events = "exit 0", machines = null } = {}) {
       fs.mkdirSync(bin, { recursive: true });
-      fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\nif [ "$1" = events ]; then ${events}\nfi\nexec ${process.execPath} ${import.meta.filename} ${dir} "$@"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\nif [ "$1" = events ]; then ${events}\nfi\n${machines ? `[ -e ${at} ] || { echo '${JSON.stringify({ machines })}'; exit; }\n` : ""}exec ${process.execPath} ${import.meta.filename} ${dir} "$@"\n`, { mode: 0o755 });
     },
   };
 }

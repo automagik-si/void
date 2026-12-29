@@ -4,6 +4,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Live } from "./live";
 import { useSaid } from "./matter";
 import { isWorld, small as phone } from "./small";
 import { startOf } from "./start-of";
@@ -107,7 +108,7 @@ export function OneLine({ place, doing, text, more, onOpen }: { place: HTMLEleme
   // In the world view of a phone Claude's ship stands beside it, and it says what matters now while there is nothing new to read, and also while Claude works if something waits for the person. A press leads there.
   if (said && !more && (!doing || said.first)) return createPortal(
     <button type="button" className="cs-line" data-matter data-needs={said.needs || undefined} disabled={!said.to} onClick={said.go}>
-      <span aria-live="polite"><b>{said.says}</b> {said.why}</span>{said.to && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>}
+      <span aria-live="polite"><b>{said.says}</b> <Live text={said.why} /></span>{said.to && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>}
     </button>, place);
   return createPortal(
     <button type="button" className="cs-line" data-more={more || undefined} data-doing={Boolean(doing) || undefined} aria-expanded={false} title="Show the words" onClick={onOpen}>

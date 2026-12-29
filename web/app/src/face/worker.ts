@@ -6,6 +6,7 @@
  */
 import { canvas, connect, flush, happened, root } from "./dom"; // first: Preact looks for `document` when it loads
 import * as React from "preact/compat";
+import { isPlain, LOOKING, namesIn, piecesOf, spoken, unknownWords } from "../lease";
 
 type State = { me: Thing; world: Thing[]; live: unknown; view: Record<string, unknown> };
 type Thing = { id: string; kind: string; version: number; data: Record<string, unknown>; status: string };
@@ -102,6 +103,30 @@ function useHistory(q: Question = {}): Past {
   if (!now.loading) before.current = now;
   return now.loading && before.current !== UNKNOWN ? { ...before.current, loading: true } : now;
 }
+type Seen = { known: boolean; value?: unknown; at?: number; why?: string; less?: boolean };
+const UNREAD: Seen = { known: false, why: LOOKING };
+const river = new Map<string, { now: Seen; watching: Set<() => void> }>();
+let asked = 0;
+const follow = () => { asked ||= setTimeout(() => { asked = 0; send({ t: "river", names: [...river.keys()] }); }, 0) as unknown as number; };
+/**
+ * Live values by their names (docs/RIVER.md): `{ known, value, at, why }` for one, and an object of them for a list. When nobody can say how it is,
+ * `known` is false, there is no value, and `at` is when it was last known. Void sees to that by itself.
+ */
+function useLive(names: string | string[]): Seen | Record<string, Seen> {
+  const all = [names].flat().map(String), key = all.join("\n"), [, again] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const f = () => again((n) => n + 1);
+    for (const n of new Set(all)) { if (!river.has(n)) { river.set(n, { now: UNREAD, watching: new Set() }); follow(); } river.get(n)!.watching.add(f); }
+    return () => { for (const n of new Set(all)) { const one = river.get(n); one?.watching.delete(f); if (one && !one.watching.size) { river.delete(n); follow(); } } };
+  }, [key]);
+  const now = (n: string) => river.get(n)?.now ?? UNREAD;
+  return Array.isArray(names) ? Object.fromEntries(all.map((n) => [n, now(n)])) : now(all[0]!);
+}
+/** A text with `{name}` or `{name | part}` in it, each as it is now. */
+function Words({ text }: { text: string }) {
+  const s = String(text), now = useLive(namesIn(s)) as Record<string, Seen>;
+  return React.createElement(React.Fragment, null, piecesOf(s).map((p) => (typeof p === "string" ? p : isPlain(p.name, now[p.name]!) ? `{${p.name}}` : now[p.name]!.known ? spoken(now[p.name]!, p.part) : unknownWords(now[p.name]!))));
+}
 const act = (name: string, args: Record<string, unknown> = {}) => send({ t: "act", name: String(name), args });
 const Thing = ({ id, ...more }: { id: string }) => React.createElement("void-thing", { ...more, thing: id } as object);
 
@@ -146,6 +171,8 @@ hear("message", ({ data: m }: MessageEvent) => {
       one.now = { ...is, ...m.answer, loading: false };
       one.watching.forEach((f) => f());
     }
+  } else if (m.t === "river") {
+    for (const [n, now] of Object.entries(m.now as Record<string, Seen>)) { const one = river.get(n); if (one) { one.now = now; one.watching.forEach((f) => f()); } }
   } else if (m.t === "event") {
     happened(m.type, m.id, m.said);
     flush();
@@ -156,7 +183,7 @@ hear("message", ({ data: m }: MessageEvent) => {
 const useView = () => { const { w = 0, day = true, still = false } = useThing().view; return { w, day, still }; };
 const say = (text: unknown) => act("say", { text: String(text) });
 
-const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, useHistory, act, Thing, useView, say } };
+const only: Record<string, unknown> = { react: { ...React, default: React }, void: { useThing, useHistory, useLive, Words, act, Thing, useView, say } };
 (globalThis as Record<string, unknown>).__void = {
   /** The compiled face, or nothing for one that has none. bridge/face-compile.mjs writes what is called here. */
   run(code?: (from: (name: string) => unknown, face: object, h: unknown, F: unknown) => void) {

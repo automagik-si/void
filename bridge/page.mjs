@@ -1,12 +1,9 @@
 /**
- * Reads a public web page for a card. An agent writes the address, so it must never be a way into the owner's own networks: only
- * http and https, without a name and password in it, and only where every address of that name is a public one. The connection goes
- * to the very address that was looked at, so a name that changes its mind in between leads nowhere, and each redirect is looked at
- * like the first address. Nothing of the owner's goes along: no cookie, no sign-in, no referrer.
+ * Reads a public web page for a card. An agent writes the address, so it must never be a way into the owner's own networks: only http and
+ * https, without a name and password in it, and only through the door of a spring (spring-door.mjs), which looks at every address of that name
+ * and connects to the very one it looked at. A redirect is another request, and looked at like the first. Nothing of the owner's goes along: no
+ * cookie, no sign-in, no referrer.
  */
-import dns from "node:dns/promises";
-import http from "node:http";
-import https from "node:https";
 import net from "node:net";
 
 const WAIT = 8000, MOST = 1024 * 1024, HOPS = 5;
@@ -27,61 +24,45 @@ const PRIVATE = "Void reads only pages of the open internet";
 /** Our own line, and not that page: then nothing is known of the page. */
 const OURS = new Set(["EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH", "EADDRNOTAVAIL"]);
 
-/** One request to exactly this address. { status, location, type, body, whole }; status 0: nobody answered. */
-export function ask(url, at, left) {
-  return new Promise((done, failed) => {
-    const lookup = (_, options, give) => (options?.all ? give(null, [at]) : give(null, at.address, at.family));
-    const req = (url.protocol === "https:" ? https : http).request(url, { lookup, agent: false, headers: { "User-Agent": "Void", Accept: "text/html, text/*;q=0.9, */*;q=0.1", "Accept-Encoding": "identity" } });
-    let over = false;
-    const end = (out, err) => { if (over) return; over = true; clearTimeout(timer); req.destroy(); if (err) failed(err); else done(out); };
-    const timer = setTimeout(() => end({ status: 0 }), left);
-    req.on("error", (err) => (OURS.has(err.code) ? end(null, new Unknown("this Void has no way to the internet now")) : end({ status: 0 })));
-    req.on("response", (res) => {
-      const { statusCode: status, headers } = res, parts = [];
-      const body = (whole) => end({ status, location: headers.location, type: headers["content-type"] ?? "", coded: Boolean(headers["content-encoding"] && headers["content-encoding"] !== "identity"), body: Buffer.concat(parts), whole });
+/** One request through the door. { status, location, type, body, whole }; status 0: nobody answered. */
+export async function ask(url, left, door = process.env.HTTPS_PROXY) {
+  if (!door) throw new Unknown("this Void has no way to the internet now");
+  const end = new AbortController(), timer = setTimeout(() => end.abort(), left), parts = [];
+  let code;
+  try {
+    const res = await fetch(url, { proxy: door, redirect: "manual", signal: end.signal, headers: { "User-Agent": "Void", Accept: "text/html, text/*;q=0.9, */*;q=0.1", "Accept-Encoding": "identity" } });
+    code = url.protocol === "http:" && res.headers.get("x-void-door");
+    if (!code) {
+      const out = { status: res.status, location: res.headers.get("location"), type: res.headers.get("content-type") ?? "" }, body = (whole) => ({ ...out, body: Buffer.concat(parts), whole });
       let size = 0;
-      res.on("data", (part) => {
-        const room = MOST - size;
-        parts.push(part.subarray(0, room));
-        size += Math.min(room, part.length);
-        if (part.length > room) body(false);
-      });
-      res.on("end", () => body(true));
-      res.on("error", () => body(false));
-      res.on("aborted", () => body(false));
-    });
-    req.end();
-  });
+      try {
+        for await (const part of res.body ?? []) {
+          parts.push(part.subarray(0, MOST - size));
+          size += part.length;
+          if (size > MOST) return body(false);
+        }
+      } catch { return end.signal.aborted ? { status: 0 } : body(false); }
+      return body(true);
+    }
+  } catch (err) { code = err.code === "ERR_PROXY_TUNNEL" ? /\b502 (\w+)/.exec(err.message)?.[1] : null; } finally { clearTimeout(timer); end.abort(); }
+  if (code === "PRIVATE") throw new Unknown(PRIVATE);
+  if (OURS.has(code)) throw new Unknown("this Void has no way to the internet now");
+  return { status: 0 };
 }
 
-/** `resolve(name)`: the addresses of a name, [{ address, family }]; `request` is `ask`. Both are for tests. */
-export function createPages({ resolve = (name) => dns.lookup(name, { all: true }), request = ask, wait = WAIT, now = Date.now } = {}) {
-  /** The one address it is asked at. All of a name's have to be public, or it is not asked at all. */
-  async function addressOf(url, left) {
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Unknown("Void reads only a plain web address");
-    const name = url.hostname.replace(/^\[|\]$/g, ""), kind = net.isIP(name);
-    let all;
-    try {
-      const late = Promise.withResolvers(), timer = setTimeout(() => late.reject(Object.assign(new Error("late"), { code: "EAI_AGAIN" })), left);
-      try { all = kind ? [{ address: name, family: kind }] : await Promise.race([resolve(name), late.promise]); } finally { clearTimeout(timer); }
-    } catch (err) {
-      if (err.code === "ENOTFOUND") return null; // nobody has this name
-      throw new Unknown("this Void has no way to the internet now");
-    }
-    if (!all.length) return null;
-    if (!all.every((a) => isPublic(a.address))) throw new Unknown(PRIVATE);
-    return all.find((a) => a.family === 4) ?? all[0];
-  }
+/** `request` is `ask`, which tests replace. */
+export function createPages({ request = ask, wait = WAIT, now = Date.now } = {}) {
   /** { status, text, whole }: how it answers, after all redirects. `text` is null when it is no text; status 0: it does not answer. */
   return async function read(address) {
     const until = now() + wait;
     let url = URL.parse(address);
     for (let hop = 0; hop <= HOPS; hop++) {
       if (!url) throw new Unknown("this is no web address");
-      const left = () => Math.max(1, until - now()), at = await addressOf(url, left()), r = at ? await request(url, at, left()) : { status: 0 };
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Unknown("Void reads only a plain web address");
+      const r = await request(url, Math.max(1, until - now()));
       if ([301, 302, 303, 307, 308].includes(r.status) && r.location) { url = URL.parse(r.location, url); continue; }
       if (!r.status) return { status: 0, text: null, whole: true };
-      const isText = !r.coded && /^(text\/|application\/(json|xhtml|xml|[\w.-]+\+(json|xml)))/i.test(r.type);
+      const isText = /^(text\/|application\/(json|xhtml|xml|[\w.-]+\+(json|xml)))/i.test(r.type);
       return { status: r.status, text: isText ? textOf(r) : null, whole: r.whole };
     }
     return { status: 0, text: null, whole: true }; // it leads round and round

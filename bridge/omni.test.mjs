@@ -91,7 +91,7 @@ const olive = { ...OWNER, name: "Olive" }, ana = { ...ANA, name: "Ana" };
 let turns = [], news = [], takes = true, on = true, wrote = null;
 const start = (stateDir, more = {}) => createWhatsApp({
   stateDir, on: () => on, hand: async (t) => { if (takes) turns.push(t); return takes; }, tell: (t) => { news.push(t); return true; }, ownerName: () => "Olive",
-  transcribe: async (...a) => wrote?.(...a) ?? null, server: createServer({ dir: cli }), longPoll: 200, settle: 60, together: 600, voice: 20, rest: [20, 40], look: 20, patience: 60, sure: 50, ...more,
+  transcribe: async (...a) => wrote?.(...a) ?? null, server: createServer({ dir: cli }), longPoll: 200, settle: 60, together: 600, voice: 20, rest: [20, 40], look: 20, patience: 60, sure: 50, fill: async (text, { mine }) => ({ text: text.replace("{boats}", mine ? "4 boats" : "(private)"), left_out: mine || !text.includes("{boats}") ? [] : ["boats"] }), ...more,
 });
 
 try {
@@ -259,6 +259,10 @@ try {
   omni.sent.length = 0; news = [];
   assert.deepEqual(await wa.send({ chat: "olive", text: "Done.\nAnything else?" }), { ok: true, state: "delivered" });
   assert.deepEqual(omni.sent.at(-1), { at: "/messages/send", instanceId: LINE, to: OWNER.lid, text: "Done.\nAnything else?" });
+  assert.equal((await wa.send({ chat: OWN, text: "There are {boats}" })).ok, true);
+  assert.equal(omni.sent.at(-1).text, "There are 4 boats", "a live name goes as what it is now");
+  const others = await wa.send({ chat: "The garden club", text: "There are {boats}" });
+  assert.deepEqual([omni.sent.at(-1).text, others.ok], ["There are (private)", true], "to others only what is for everybody"); assert.match(others.note, /not for everybody: boats/, "and who sends it hears that");
   assert.deepEqual(await wa.send({ chat: "The garden club", text: "Really?", answer: "NEVER" }), { ok: true, state: "delivered" });
   assert.deepEqual([omni.sent.at(-1).to, omni.records.get(omni.sent.at(-1).replyTo).textContent], ["333@g.us", "never"]);
   assert.equal((await wa.send({ chat: OWN, react: "👍" })).ok, true);

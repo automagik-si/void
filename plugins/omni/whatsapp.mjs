@@ -33,9 +33,10 @@ export function writerOf(raw) {
 /**
  * `hand(turn, { mine })` answers whether the copilot's terminal took it, which can be long after when that asks something; `mine`: the owner wrote in it. `ready()` whether there is a copilot, `tell(text)` is a note of
  * Void's own, `ownerName()` what the owner is called, `transcribe(bytes, type)` gives the words of a voice message or null, and `link(about)` the
- * address of a place in Void: { ok, link }, "" when a phone has no way to this Void, or why there is no such place.
+ * address of a place in Void: { ok, link }, "" when a phone has no way to this Void, or why there is no such place. `fill(text, { mine })` puts live
+ * values into words, for the owner (`mine`) or for others: { text, left_out }.
  */
-export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, link = async () => ({ ok: true, link: "" }), answered = async () => null, server = createServer(),
+export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, link = async () => ({ ok: true, link: "" }), answered = async () => null, fill = async (text) => ({ text, left_out: [] }), server = createServer(),
   now = Date.now, longPoll = 25_000, settle = 1200, together = 5000, voice = 4000, rest = [2000, 30_000], look = 30_000, patience = 90_000, sure = 4000 }) {
   const dir = path.join(stateDir, "omni"), file = path.join(dir, "chats.json"), files = path.join(dir, "files");
   let stopped = false;
@@ -252,6 +253,10 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       else if (!place.link) note = "No link was added: this Void has no address that a phone can open.";
       else words = [words, place.link].filter(Boolean).join("\n");
     }
+    // A live name says there how it is now. To anybody but the owner only what is for everybody.
+    const live = await fill(words, { mine: isMine(chat) });
+    words = live.text;
+    if (live.left_out.length) note = [note, `Left out, because others read this chat and it is not for everybody: ${live.left_out.join(", ")}. “(private)” stands there instead.`].filter(Boolean).join(" ");
     const closing = question ? { asks: "When your human answers this very message, that closes the question on the card." } : {};
     if (unasked) note = [note, "That card asks something. An answer to this message does not close it: if it puts that question, send it with asks: true."].filter(Boolean).join(" ");
     if (asks === true && !question) return no("no_question", "Not sent: about has to be a card that asks something now.");

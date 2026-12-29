@@ -38,12 +38,11 @@ fs.writeFileSync(
   }, null, 2)
 );
 
-const testPort = 27000 + Math.floor(Math.random() * 10000);
 const childEnv = {
   ...process.env,
   VOID_STATE_DIR: stateDir,
   VOID_BEINGS_DIR: beingsDir,
-  VOID_PORT: String(testPort),
+  VOID_PORT: "0", // the system gives one that is free, and the bridge says which
   VOID_HTTPS_PORT: "0",
   VOID_HOST: "127.0.0.1",
   VOID_KERNEL_URL: "http://127.0.0.1:1", // no world
@@ -72,23 +71,22 @@ const tokensDisk = fs.readFileSync(path.join(stateDir, "agent_tokens.json"), "ut
 assert.equal(tokensDisk.includes(minted.token), false, "raw token leaked to disk!");
 assert.ok(tokensDisk.includes("token_sha256"));
 
+const bridgeLog = path.join(tmpRoot, "bridge.log");
 const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "void-bridge.mjs")], {
   env: childEnv,
-  stdout: "pipe",
-  stderr: "pipe",
+  stdout: "ignore",
+  stderr: Bun.file(bridgeLog),
 });
 
-const baseUrl = `http://127.0.0.1:${testPort}`;
+let baseUrl = "";
 
 async function waitReady() {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`${baseUrl}/health`);
-      if (r.ok) return;
-    } catch {}
-    await Bun.sleep(100);
+  const said = () => fs.readFileSync(bridgeLog, "utf8");
+  for (const end = Date.now() + 60_000; ; await Bun.sleep(50)) {
+    baseUrl = / on (http:\/\/127\.0\.0\.1:\d+)\/matrix/.exec(said())?.[1] ?? "";
+    if (baseUrl) return;
+    if (proc.exitCode !== null || Date.now() > end) throw new Error(`void-bridge did not start: ${said()}`);
   }
-  throw new Error("void-bridge failed to start in time");
 }
 
 async function mcpPost(qs, headers, body) {

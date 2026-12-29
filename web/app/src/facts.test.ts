@@ -36,7 +36,7 @@ test("in plain words, with the time", () => {
   expect(saidOf(fact({ words: "Offline", since: at(7, 9) }), NOW)).toBe("Offline since 09:00");
   expect(saidOf(fact({ words: "Offline", since: at(5, 9) }), NOW)).toBe("Offline since Monday at 09:00");
   expect(saidOf(fact({ words: "Released", when: at(5, 9) }), NOW)).toBe("Released on Monday at 09:00");
-  expect([readAt(fact(), NOW), readAt(fact({ state: "unknown" }), NOW), readAt(fact({ at: undefined }), NOW)]).toEqual(["read at 14:42", "tried at 14:42", ""]);
+  expect([readAt(fact(), NOW), readAt(fact({ state: "unknown" }), NOW), readAt(fact({ at: undefined }), NOW)]).toEqual(["read at 14:42", "last known at 14:42", ""]);
   expect(idleLine(idle, NOW)).toBe("Its agent finished yesterday at 14:00");
   expect(idleLine({ word: "Not known", why: "Its computer has not answered", since: at(6, 17) }, NOW)).toBe("Its computer has not answered since yesterday at 17:00");
   expect(waitsLine(waits(), NOW)).toBe("Waits until Server move is done. Now: comes next");

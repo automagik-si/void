@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { callsIn } from "../web/app/src/called.ts";
+import { wrongFact } from "../web/app/src/fact.ts";
 import { isDone } from "../web/app/src/queue.ts";
 import { colorFor, NO_WORDS } from "./crew.mjs";
 import { byShell, createLeadTerminals, HANDOVER_FORM, howOf, LEADS, passName, wrongWith } from "./lead-terminal.mjs";
@@ -82,7 +83,7 @@ const TOOLS = [
       properties: {
         op: { type: "string", enum: ["cards", "put", "result", "proof", "remove", "ask", "withdraw", "report", "words", "wait", "handover", "take_over"] },
         id: str("The card."),
-        data: { type: "object", description: "put: title and problem in plain words for somebody who does not code; state: now, waiting, next or later; results: three to five { text, state: 'open' | 'shown', note? }, each something the owner will see or can do; note; report: what the owner has now that it is finished; links: { label, url }; facts: the real things it is about, a list of { kind, … }, which Void reads itself and shows on the card, so do not type how they stand: { kind: 'change', repo: 'owner/name', number } on GitHub, { kind: 'release', repo, version? }, { kind: 'page', url, has?, lacks? } with words that must or must not stand there, { kind: 'computer', name }, { kind: 'terminal', name }, { kind: 'task', id }, each with a label in plain words; waits_for: with state waiting, one such thing and is: ready, merged or closed (change), released, answers (page), online or offline, working, resting or closed (terminal), done (task). A key set to null goes away." },
+        data: { type: "object", description: "put: title and problem in plain words for somebody who does not code; state: now, waiting, next or later; results: three to five { text, state: 'open' | 'shown', note? }, each something the owner will see or can do; note; report: what the owner has now that it is finished; links: { label, url }; facts: the real things it is about, a list of { name, label?, part? }: a live name that Void reads itself and shows on the card, so do not type how they stand: github/<owner>/<project>/pull/<n>, github/<owner>/<project>/release, page/<address> (and after it has \"words\" or lacks \"words\"), computer/<name>, terminal/<address>, card/<id>, or any other that void_view op river lists; problem, note, report and the texts of results may hold one, as {name} or {name | part}, but not a title, which also stands in lists; waits_for: with state waiting, { name, is, until?, label?, part? }: its value or its state has to be is, as ready or merged, released, answers, online, resting (terminal), done (card), and until says it for a person. A key set to null goes away." },
         n: { type: "integer" }, state: { type: "string", enum: ["open", "shown"] }, note: { type: "string" },
         label: str("proof: what one sees, at most 60 letters."), file: str("proof: the whole path of a picture or video, only on Void's own computer."), url: str("proof: an https page."),
         text: str(`ask: one question that can be answered as it stands, at most ${QUESTION} letters. report: what the copilot has to know. handover: all of it. take_over: what you take over, what you do first, and what you could not confirm.`),
@@ -335,8 +336,10 @@ export function createOverseers({
         if (key === "title" || (key === "results" && old?.results?.some((r) => r.state === "checked"))) return { wrong: `${key} can not go away.` };
         out[key] = null;
       } else if (key === "facts" || key === "waits_for") {
-        if (key === "facts" ? !Array.isArray(value) : typeof value !== "object" || Array.isArray(value)) return { wrong: key === "facts" ? "facts is a list of { kind, … }." : "waits_for is one { kind, …, is }." };
-        out[key] = value; // the world knows what may stand in it
+        if (key === "facts" ? !Array.isArray(value) : typeof value !== "object" || Array.isArray(value)) return { wrong: key === "facts" ? "facts is a list of { name, label? }." : "waits_for is one { name, is }." };
+        const wrong = [value].flat().map((f) => wrongFact(f, key === "waits_for")).find(Boolean);
+        if (wrong) return { wrong: `${key}: ${wrong}` };
+        out[key] = value; // the world knows what else may stand in it
       } else if (key === "links") {
         if (!Array.isArray(value)) return { wrong: "links is a list of { label, url }." };
         out.links = value.map((l) => ({ label: line(l?.label), url: String(l?.url ?? "") }));

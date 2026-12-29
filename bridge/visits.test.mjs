@@ -127,7 +127,7 @@ try {
     const r = await inside.ask(method, route, method === "GET" ? undefined : {});
     if (r.error !== "not_for_visitors") open.push(`${method} ${route}`);
   }
-  assert.deepEqual(open, ["GET /api/canvas", "POST /api/canvas/move", "GET /api/copilot", "POST /api/matrix/say", "POST /api/matrix/walk", "GET /api/matrix/world", "POST /api/notes", "GET /api/spaces", "GET /api/things", "POST /api/things/act", "GET /auth/session", "GET /ws/walk"].sort((a, b) => a.split(" ")[1].localeCompare(b.split(" ")[1])), "a visitor reaches this and nothing else");
+  assert.deepEqual(open, ["GET /api/canvas", "POST /api/canvas/move", "GET /api/copilot", "POST /api/matrix/say", "POST /api/matrix/walk", "GET /api/matrix/world", "POST /api/notes", "POST /api/river", "GET /api/spaces", "GET /api/things", "POST /api/things/act", "GET /auth/session", "GET /ws/walk"].sort((a, b) => a.split(" ")[1].localeCompare(b.split(" ")[1])), "a visitor reaches this and nothing else");
   // The owner's own sign-in beside a visit does not make the visitor more.
   for (const cookie of [`${ada.cookie}; ${inside.cookie}`, `${inside.cookie}; ${ada.cookie}`]) {
     assert.equal((await inside.ask("GET", "/api/doors/", undefined, { cookie })).error, "not_for_visitors");

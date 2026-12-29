@@ -68,6 +68,8 @@ try {
   t = await open("rest");
   const said = await inside(`JSON.stringify([...document.querySelectorAll(".agent")].map((b) => [b.innerText.trim(), b.getAttribute("aria-label")]))`);
   check("a terminal is called by its short name and rests; only a subagent finishes", /Installer resting/.test(said) && !/infra/.test(said + t) && /Notes of the install finished/.test(said) && (said.match(/finished/g) ?? []).length === 2 && !/Its agent finished/.test(t), [said, t]);
+  t = await open("full&as=guest");
+  check("a guest does not learn what a card waits for, only what was written down", t.includes("Take the old address down") && t.includes("Waits for the move") && !t.includes("The server move"), t);
   t = await open("empty");
   check("with nothing on it, it says so", t.includes("Nothing on the board"), t);
   t = await open("idle");

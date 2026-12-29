@@ -4,6 +4,7 @@
  */
 import type { Agent } from "./crew";
 import { isHere } from "./live-page";
+import { cutSince, look as follow, seenNow } from "./river";
 
 export type Face = { hash: string; by?: string } | null;
 export type ThingData = { id: string; kind: string; version: number; status: string; owner: string | null; data: Record<string, unknown>; face: Face };
@@ -17,6 +18,7 @@ type Drawn = {
   bad: Map<string, string>; good: string; // faces that failed here and why, and the last one that worked
   said: string; // which face and version Void last heard of as drawn
   pasts: Map<string, Past>; // what it asked about the past
+  river: Map<string, () => void>; // the live names it follows, and how to let go of each
   acts: number[]; at: number; asked: number; // when it was last given something, and pings it has not answered
 };
 
@@ -37,7 +39,7 @@ let ready = false;
 const watchers = new Set<() => void>();
 export const watchThings = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
 export const thingOf = (id: string) => things.get(id) ?? null;
-export const liveOf = (id: string) => live.get(id);
+export const liveOf = (id: string) => { const cut = cutSince(); return cut === null ? live.get(id) : { ...(live.get(id) as object), cut }; };
 export const allThings = () => [...things.values()];
 export const thingsKnown = () => ready;
 
@@ -201,7 +203,7 @@ async function tell(f: Drawn) {
   if (frames.get(f.win) !== f || things.get(f.id) !== t) return; // it changed while the face was fetched: that has its own turn
   const shows = showsOf(t);
   const world = shows.length ? [...things.values()].filter((o) => o !== t && shows.includes(o.kind)) : [];
-  const now = shows.length ? Object.fromEntries([t, ...world].filter((o) => live.has(o.id)).map((o) => [o.id, live.get(o.id)])) : live.get(t.id) ?? {};
+  const now = shows.length ? Object.fromEntries([t, ...world].map((o) => [o.id, liveOf(o.id)]).filter(([, its]) => its)) : liveOf(t.id) ?? {};
   const message = {
     t: "show", trouble, vars: look((live.get(t.id) as { color?: unknown } | undefined)?.color ?? t.data.color),
     state: { me: plain(t), world: world.map(plain), live: now, view: { day: document.documentElement.dataset.theme === "day", still: still.matches, open: f.open, edits: edits() } },
@@ -242,11 +244,13 @@ function greet(win: Window, token: string) {
   }
   for (const token of [...f.inside.keys()]) drop(f, token); // it starts again
   f.pasts.clear();
+  for (const end of f.river.values()) end();
+  f.river.clear();
   Object.assign(f, { told: "", face: null, asked: 0 });
   void tell(f);
 }
 function frame(win: Window, el: HTMLIFrameElement | null, id: string, above: Drawn | null, token = "") {
-  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", said: "", pasts: new Map(), acts: [], at: 0, asked: 0 };
+  const f: Drawn = { win, el, id, token, above, depth: above ? above.depth + 1 : 0, inside: new Map(), held: 0, full: false, open: false, told: "", face: null, bad: new Map(), good: "", said: "", pasts: new Map(), river: new Map(), acts: [], at: 0, asked: 0 };
   frames.set(win, f);
   return f;
 }
@@ -256,7 +260,7 @@ function drop(f: Drawn, token?: string) {
     if (place.ok) cardOf(f).held--;
     f.inside.delete(t);
   }
-  if (token === undefined) frames.delete(f.win);
+  if (token === undefined) { frames.delete(f.win); for (const end of f.river.values()) end(); f.river.clear(); }
 }
 
 /** The page's own frame for a thing. Returns how to take it away. */
@@ -303,6 +307,7 @@ addEventListener("message", (e: MessageEvent & { userActivation?: UserActivation
     f.pasts.set(m.n, p);
     void lookBack(f, m.n, p);
   }
+  else if (m.t === "river" && Array.isArray(m.names)) flow(f, m.names);
   else if (m.t === "good" && typeof m.face === "string") {
     if (m.face) f.good = m.face;
     const drawn = `${m.face} ${m.v}`;
@@ -313,6 +318,14 @@ addEventListener("message", (e: MessageEvent & { userActivation?: UserActivation
     if (!m.kept) void tell(f); // it shows nothing yet; otherwise the last picture stays until something changes
   } else if (m.t === "act") void act(f, m, e.userActivation);
 });
+
+/** The live names a face follows, while it is in sight. Void decides which of them who looks at it may read. */
+function flow(f: Drawn, wanted: unknown[]) {
+  const names = new Set(wanted.filter((n): n is string => typeof n === "string" && n.length <= 450).slice(0, 60));
+  const say = (n: string) => { if (frames.get(f.win) === f) f.win.postMessage({ t: "river", now: { [n]: seenNow(n) } }, "*"); };
+  for (const [n, end] of f.river) if (!names.has(n)) { end(); f.river.delete(n); }
+  for (const n of names) if (!f.river.has(n)) { f.river.set(n, follow(n, () => say(n))); say(n); }
+}
 
 async function act(f: Drawn, m: { name: string; args: Record<string, unknown>; how: string }, person?: UserActivation) {
   // The frame saw a press. The browser says so too, where it can; it does not count a drop.
@@ -407,5 +420,6 @@ addEventListener("void-sse-event", (e) => {
 });
 new MutationObserver(changed).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 still.addEventListener("change", changed);
+addEventListener("void-line", changed); // the line is cut, or there again: how work stands is another now
 void load();
 export const FRAME_URL = FRAME;

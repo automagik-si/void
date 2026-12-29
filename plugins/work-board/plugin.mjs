@@ -22,8 +22,7 @@ const results = {
     properties: { text: { type: "string", maxLength: 140 }, state: { enum: ["open", "shown", "checked"] }, note: { type: "string", maxLength: 200 }, shown_at: text, checked_at: text },
   },
 };
-// The real things a card is about. Void reads them itself (plugins/facts), so nobody types how they stand. A later version names each with one
-// `name`, and `part` and `until` beside it: such a card is kept as it is here, and says "Not known" of them, so that a way back loses nothing.
+// The real things a card is about: names in the river (docs/RIVER.md), so nobody types how they stand. Older cards say a kind and its parts instead.
 const FACT = {
   part: { type: "string", maxLength: 80 }, until: { type: "string", maxLength: 60 },
   kind: { enum: ["change", "release", "page", "computer", "terminal", "task"] }, label: { type: "string", maxLength: 60 },
@@ -131,7 +130,7 @@ export default {
           problem: { type: "string", maxLength: WORDS }, // what it solves, as the person would say it
           // What the person said of it, oldest first. `by` is an admin (bridge/roles.mjs); without it, it was the owner.
           verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS }, by: { type: "object" } } } },
-          facts: { type: "array", items: { type: "object", additionalProperties: false, properties: FACT } },
+          facts: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, properties: FACT } },
           waits_for: { type: "object", required: ["is"], additionalProperties: false, properties: { ...FACT, is: { type: "string", maxLength: 200 } } },
           links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" }, from: text } }, // from: the overseer who asks

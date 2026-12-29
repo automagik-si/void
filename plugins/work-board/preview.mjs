@@ -139,7 +139,8 @@ const server = Bun.serve({
     if (!url.pathname.startsWith(`${base}/api/`)) return new Response("no", { status: 404 });
     const inner = new URL(url);
     inner.pathname = url.pathname.slice(base.length);
-    return (await (await r()).things.handleHttp(req, inner)) ?? new Response("no", { status: 404 });
+    // Who looks at it: the owner, or with `as=guest` somebody who does not manage this Void.
+    return (await (await r()).things.handleHttp(req, inner, { human: from.searchParams.get("as") === "guest" ? null : { role: "owner", id: "owner" } })) ?? new Response("no", { status: 404 });
   },
 });
 console.log(`http://127.0.0.1:${server.port}${base}/`);

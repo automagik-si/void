@@ -48,7 +48,7 @@ type Run = {
   asked: number; sent: number; second: { at: number; messages: number; changes: number; characters: number };
   owes: number; // the ping after which the page hears that the latest state was drawn
   canvases: Set<HTMLCanvasElement>; seen: boolean;
-  no: number; pasts: Set<number>; // its own number, and its open questions about the past
+  river: string[]; no: number; pasts: Set<number>; // its own number, and its open questions about the past
 };
 let runs = 0;
 let shown: Run | null = null; // the one on the screen
@@ -68,7 +68,12 @@ function end(run: Run | null) {
   for (const c of run.canvases) { sight.unobserve(c); inSight.delete(c); }
   for (const n of run.pasts) toPage({ t: "past", n: `${run.no} ${n}` });
   if (run === next) next = null;
+  if (run.river.length) tellRiver();
 }
+/** What this face follows, and only while somebody can see it. */
+function tellRiver() { toPage({ t: "river", names: inView ? [...new Set([shown, next].flatMap((run) => (run && !run.dead ? run.river : [])))] : [] }); }
+let inView = true;
+new IntersectionObserver((all) => { const now = all.at(-1)!.isIntersecting; if (now !== inView) { inView = now; tellRiver(); } }).observe(document.documentElement);
 
 /** It failed: what was drawn last stays, and the person and the page are told. */
 function failed(run: Run, why: string) {
@@ -86,7 +91,7 @@ function start(face: string, code: string, trouble: string) {
   const root = document.createElement("div");
   root.className = "face";
   const run: Run = { worker, root, drawn: false, dead: false, face, trouble, nodes: new Map([[0, root]]), ids: new WeakMap([[root as Node, 0]]), held: new Map(), text: 0, ears: new WeakMap(), types: new Set(),
-    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 }, owes: 0, canvases: new Set(), seen: true, no: ++runs, pasts: new Set() };
+    styles: 0, css: "", sheet: new CSSStyleSheet(), asked: 0, sent: 0, second: { at: 0, messages: 0, changes: 0, characters: 0 }, owes: 0, canvases: new Set(), seen: true, no: ++runs, river: [], pasts: new Set() };
   next = run;
   worker.onmessage = (e) => { if (!run.dead) try { heard(run, e.data); } catch (err) { failed(run, String((err as Error).message)); } };
   worker.onerror = (e) => { e.preventDefault(); if (!run.drawn) failed(run, e.message || "It cannot be read."); };
@@ -126,6 +131,10 @@ function heard(run: Run, m: Record<string, unknown>) {
     if (q.length > 4000) throw new Error("Its question about the past is too long.");
     if (m.q) run.pasts.add(m.n); else run.pasts.delete(m.n);
     toPage({ t: "past", n: `${run.no} ${m.n}`, q: JSON.parse(q) });
+  }
+  else if (m.t === "river" && Array.isArray(m.names)) { // the live names it follows now
+    run.river = m.names.filter((n): n is string => typeof n === "string" && n.length <= 450).slice(0, 60);
+    tellRiver();
   }
   else if (m.t === "bad") failed(run, String(m.why).slice(0, 500));
   else if (m.t === "ops" && Array.isArray(m.ops)) {
@@ -439,6 +448,10 @@ addEventListener("message", (e) => {
   if (e.source === page && m.t === "past") {
     const [no, n] = String(m.n).split(" ").map(Number);
     for (const run of [shown, next]) if (run?.no === no && !run.dead) { run.worker.postMessage({ t: "past", n, answer: m.answer }); ask(run); }
+    return;
+  }
+  if (e.source === page && m.t === "river" && m.now) {
+    for (const run of [shown, next]) if (run && !run.dead && run.river.some((n) => Object.hasOwn(m.now, n))) { run.worker.postMessage({ t: "river", now: m.now }); ask(run); }
     return;
   }
   if (e.source === page && m.t === "ping") return toPage({ t: "pong" });

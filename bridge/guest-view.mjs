@@ -32,27 +32,46 @@ export function forAdmin(evt, id) {
   if ((evt.type === "message" && !hears(evt.message)) || (evt.type === "delivery" && !isIn(evt.thread, id))) return null;
   const { active_conversation, ...rest } = evt; // who talks with whom
   const quiet = ({ speech, speech_at, ...actor }) => actor; // a person's last words, also those to one other person
-  if (rest.type === "things") rest.changed = poor(rest.changed);
   if (rest.actors) rest.actors = rest.actors.map(quiet);
   if (rest.type === "actor") rest.actor = quiet(rest.actor);
   if (rest.messages) rest.messages = rest.messages.filter(hears);
   if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id)).map(({ last, ...t }) => (last && hears(last) ? { ...t, last } : t));
-  return rest;
+  return moneyless(livesFor({ role: "admin" }, rest));
 }
 
-/** What a thing says without its sums of money, which are the owner's alone: no key that ends in `_usd`, and no figure of what is counted in money. */
-const FIGURES = new Set(["now", "before", "after"]);
-export function moneyless(v) {
-  if (Array.isArray(v)) return v.map(moneyless);
+/**
+ * What anything says without its sums of money, which are the owner's alone. A sum is what stands under a key that ends in `_usd`, and everything
+ * that stands beside `unit: "money"`. Of a thing, as a chart, stays what it is called and how it is drawn (`DRAWN`); of a value of the river nothing.
+ * docs/RIVER.md and the skill say this to who writes one: a sum in plain words nobody can find.
+ */
+const DRAWN = new Set("unit title note as field kind by name from to add where days shows order wide hide of why number lever state at ready_at offered_at asked_at on_at ends_at ended_at".split(" "));
+export function moneyless(v, stays = DRAWN) {
+  if (Array.isArray(v)) return v.map((x) => moneyless(x, stays));
   if (!v || typeof v !== "object") return v;
-  return Object.fromEntries(Object.entries(v).filter(([k]) => !k.endsWith("_usd") && !(v.unit === "money" && FIGURES.has(k))).map(([k, x]) => [k, moneyless(x)]));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !k.endsWith("_usd") && !(v.unit === "money" && !stays.has(k))).map(([k, x]) => [k, moneyless(x, stays)]));
 }
+const ONLY = new Set(["unit"]);
+/** The same of a value of the river (river.mjs `seenBy`). */
+export const withoutSums = (value) => moneyless(value, ONLY);
 
-const poor = (things) => things?.map((t) => ({ ...t, data: moneyless(t.data) }));
+/**
+ * What is live of a thing, as this reader may have it: the one place where that is decided, for pages, faces and agents alike. `others` is what the
+ * plugin says instead to who is not the owner, where a value was already made into words (plugins/facts). What a card names is only for who manages this Void.
+ */
+export function liveFor(human, now) {
+  if (!now) return now ?? null;
+  const { others, ...mine } = now;
+  if (isOwner(human)) return others ? mine : now;
+  if (manages(human)) return moneyless({ ...mine, ...others });
+  const { facts, waits, typed, ...rest } = mine;
+  return moneyless(rest);
+}
+const livesFor = (human, evt) => (evt?.live ? { ...evt, live: Object.fromEntries(Object.entries(evt.live).map(([id, now]) => [id, liveFor(human, now)])) } : evt);
 
 /** `evt` as `human` may have it. `others` is what it is for people who do not manage. */
 export function viewFor(human, id, evt, others = evt) {
-  return isOwner(human) ? evt : manages(human) ? forAdmin(evt, id) : isVisitor(human) ? forVisitor(forGuest(others, id)) : forGuest(others, id);
+  if (isOwner(human)) return evt?.live && Object.values(evt.live).some((now) => now?.others) ? livesFor(human, evt) : evt;
+  return manages(human) ? forAdmin(evt, id) : isVisitor(human) ? forVisitor(forGuest(others, id)) : forGuest(others, id);
 }
 
 /** What the page of somebody from another space hears of: what stands here, who is here, and what is said to everybody. Nothing else, also of what comes to be later. */
@@ -75,9 +94,8 @@ export function forGuest(evt, id) {
   if (evt.type === "message" && !hears(evt.message)) return null;
   if (evt.type === "delivery" && !isIn(evt.thread, id)) return null;
   const { active_conversation, paired_agents, ...rest } = evt;
-  if (rest.type === "things") rest.changed = poor(rest.changed);
   if (rest.actors) rest.actors = rest.actors.filter(isPerson).map(person);
   if (rest.messages) rest.messages = rest.messages.filter(hears);
   if (rest.threads) rest.threads = rest.threads.filter((t) => isIn(t.id, id)).map(({ last, ...t }) => t);
-  return rest;
+  return moneyless(livesFor(null, rest));
 }
