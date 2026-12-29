@@ -73,6 +73,7 @@ import {
   createMatrixSseResponse,
   isWatched,
   isAtHome,
+  homePages,
   readHcTerminalStates,
   hcTerminalStates,
   HC_ENV,
@@ -309,7 +310,7 @@ const agreed = createAgreed({
   tell: (text) => copilotManager.tell("settings", text),
   changed: (yes) => { broadcastMatrixEvent({ type: "agreed" }, null); if (yes) void settings.keep({ things }).catch((err) => console.error(`[void-bridge] ${err.message}`)); },
 });
-const things = createThings({ proofs, agreed, first: settings.keep, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome });
+const things = createThings({ proofs, agreed, first: settings.keep, kernelUrl: KERNEL_URL, fetch: world.fetch, onEvent: (evt, others) => broadcastMatrixEvent(evt, others), canvas, onAnswer: cardAnswers.act, watched: isWatched, drawn: isAtHome, pages: homePages });
 const notes = createNotes({ things, spot: (w, h, near) => canvas.spot(w, h, near), wrote: (human, thing) => doors?.wrote(human, thing) });
 // This space in the world, and the doors to others. On the owner's own computer others know it by its private address.
 const AWAY_ONLY = Boolean(away.origin) && !addressOf(PUBLIC_ORIGIN, true);
@@ -1103,6 +1104,7 @@ const TOOLS = [
         handoff_note: { type: "string", description: "Concise, honest lessons/mistakes/context for your next fresh successor session (for action='eject'); the whole handover for action='renew'." },
         helpers: { type: "string", description: "For action='renew' while helpers of yours are at work: what becomes of their work, which ends with your session." },
         not_yet: { type: "string", description: "For action='renew': what must not be cut now." },
+        asked: { type: "boolean", description: "For action='renew': true only when your human's last message asked for this fresh session and for nothing else. Else your successor gets that message, as one that may still wait." },
         sender_id: { type: "string", description: "Optional canonical actor ID override (defaults to your MCP session identity)." },
       },
     },
@@ -1312,7 +1314,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
 
       if (inferredAction === "eject" || inferredAction === "renew") {
         if (!ownCopilot(actor, meta)) return NOT_ITSELF;
-        if (inferredAction === "renew") return copilotManager.renew({ handoff_note: args.handoff_note, helpers: args.helpers, not_yet: args.not_yet });
+        if (inferredAction === "renew") return copilotManager.renew({ handoff_note: args.handoff_note, helpers: args.helpers, not_yet: args.not_yet, asked: args.asked });
         return copilotManager.eject({
           reason: args.reason || "user_requested_switch",
           handoffNote: args.handoff_note || null,
@@ -1833,6 +1835,7 @@ async function dispatchJsonRpc(msg, sid = null, meta = {}) {
         : await handleToolCall(params?.name, params?.arguments || {}, sid, meta);
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload, isError: payload?.ok === false } };
     }
+    if (/^resources\/(read|subscribe)$/.test(method) && copilotManager.whichCalls(meta ?? {}) === "over") throw new Error(IS_OVER.message);
     if (method === "resources/list") return { jsonrpc: "2.0", id, result: { resources: practice ? [] : RESOURCES } };
     if (method === "prompts/list") return { jsonrpc: "2.0", id, result: { prompts: [] } };
     if (method === "resources/read") {
@@ -2438,7 +2441,7 @@ if (process.argv.includes("--stdio")) {
       if (url.pathname === "/api/copilot" && req.method === "GET") {
         return Response.json({
           ok: true,
-          paired: copilotManager.getState(),
+          paired: copilotManager.shown(),
           activity: copilotManager.getActivity(),
           options: copilotManager.catalog,
           history: copilotManager.getHistory(null, 12),
@@ -2801,7 +2804,7 @@ if (process.argv.includes("--stdio")) {
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
           const meta = {
             role: url.searchParams.get("role"),
-            session: url.searchParams.get("session"), // the mark of the copilot's own session (copilot.mjs)
+            session: url.searchParams.get("session") ?? req.headers.get("x-void-session"), // the mark of the copilot's own session (copilot.mjs)
             actor: practiceActor || authIdentity?.agent_id || url.searchParams.get("actor") || req.headers.get("x-void-actor") || null,
             auth: authIdentity,
           };

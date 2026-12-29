@@ -137,8 +137,8 @@ export function createCopilotRenewal({ stateDir, read, write, open, adopt, tell,
 
   return {
     on, beat: step,
-    /** What the copilot says of it: { handoff_note }, or { not_yet }. */
-    async ask({ handoff_note, helpers: theirs, not_yet } = {}) {
+    /** What the copilot says of it: { handoff_note }, or { not_yet }. `asked`: what its human said last asked for this and for nothing else. */
+    async ask({ handoff_note, helpers: theirs, not_yet, asked } = {}) {
       const cur = read(), note = String(handoff_note ?? "").trim(), why = String(not_yet ?? "").replace(/\s+/g, " ").trim().slice(0, 200).replace(/[.\s]+$/, "");
       if (!cur) return { ok: false, status: 404, error: "no_paired_copilot" };
       if (on()) return { ok: false, error: "renewing", message: "You have handed over already. End your turn: your successor takes over." };
@@ -154,9 +154,9 @@ export function createCopilotRenewal({ stateDir, read, write, open, adopt, tell,
       const says = String(theirs ?? "").trim();
       if (helpers && !says) return { ok: false, error: "helpers_at_work", message: `${helpers === 1 ? "One helper or command of yours is" : `${helpers} helpers or commands of yours are`} still at work, and would end with you. Wait for them, or write in \`helpers\` what becomes of their work.` };
       const was = read();
-      // Nobody asked it but its human: then those words are done with this. Of several nobody knows which they are.
-      const its = said(), asked = !was.renewal?.heard && its.last.filter((x) => x.mine).length === 1, heard = was.renewal?.heard ?? (asked ? { ...its, last: its.last.filter((x) => !x.mine) } : its);
-      write({ ...was, renewal: { asked_at: now(), ...(was.renewal?.self && !was.renewal.stopped && { self: true }), heard: keepLast(heard, now()), note: `${note}${says ? `\n\n## Helpers that were still at work\n${says}` : ""}${asked ? `\n\n## What your human said when they asked for this\n${its.last.find((x) => x.mine).turn}` : ""}`, ...(says && { gives_up: true }) } });
+      // A renewal alone makes nothing of the owner's done. Only the copilot can say that their words asked for this; and where two of them stand, it may not have read the last.
+      const heard = keepLast(was.renewal?.heard ?? said(), now()), its = heard.last.filter((x) => x.mine), done = asked === true && its.length === 1 ? its[0] : null;
+      write({ ...was, renewal: { asked_at: now(), ...(was.renewal?.self && !was.renewal.stopped && { self: true }), heard: { ...heard, last: heard.last.filter((x) => x !== done) }, note: `${note}${says ? `\n\n## Helpers that were still at work\n${says}` : ""}${done ? `\n\n## What your human said last\nThe session before you took it as the request for a fresh session, and for nothing else. Look whether it says more.\n${done.turn}` : ""}`, ...(says && { gives_up: true }) } });
       await step();
       return { ok: true, message: `Your successor starts now, and reads your handover. What people say waits for it. End your turn: do nothing more. Should it not come up within ${UP_MS / 60_000} minutes, you hear of it and go on.` };
     },

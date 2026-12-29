@@ -17,7 +17,7 @@ import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
 import { Proof } from "./proof";
 import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
-import { drawnBare, isTerminal, liveOf, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
+import { drawnBare, notShown, isTerminal, liveOf, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
 
 /** How a card stands: in the queue whole, short or as one line, or by itself. `inTab`: at the top of its own tab, on a phone. main.tsx says it. */
 export const Stand = createContext<{ form?: Form; inTab?: boolean; open?: () => void; close?: () => void; back?: () => void }>({});
@@ -192,13 +192,14 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   // How an automatic card says its agent ended, unless the dashboard has it already as its last words.
   const last = now?.now ?? "", ended = Boolean(auto && now?.ended_at && typeof note === "string" && note.length > last.length && !(last && note.endsWith(last)));
   const who = lead ?? workers.find((w) => isTerminal(w.name)), icon = who && (isTerminal(who.name) ? "Open its terminal" : "Watch it in a terminal");
-  useEffect(() => (face ? undefined : drawnBare(thing)), [thing.id, thing.version, Boolean(face)]);
   // The title is a button for the keyboard; the rest of the ground does the same.
   const attached = (e: React.MouseEvent) => {
     const at = e.target as Element;
     if (at.closest("h2 button") || (!at.closest("button, a, .vt-page") && getSelection()?.isCollapsed !== false)) attach(at, thing, lead);
   };
   const stand = useContext(Stand), why = stand.form ? whyOf(thing.data) : "";
+  const faceless = Boolean(face) && ((stand.form !== undefined && stand.form !== "whole") || isFinished(thing.data));
+  useEffect(() => (face ? (faceless ? notShown(thing) : undefined) : drawnBare(thing)), [thing.id, thing.version, Boolean(face), faceless]);
   if (stand.form && stand.form !== "whole") return <Behind thing={thing} form={stand.form} word={word} tone={tone} now={now} workers={workers} all={promised} onOpen={stand.open} />;
   if (isFinished(thing.data)) return <Report thing={thing} workers={workers} />;
   return (

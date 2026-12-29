@@ -139,6 +139,48 @@ for (const text of [`import a from "react"; import b from "react";\nx`, `/* impo
   await get("/api/things/said", { id: "mine", face: mine.face.hash });
   assert.equal(things.trouble("mine"), null);
 }
+// ---- A page that is open and will not draw it: the agent does not sit out the whole wait ----
+{
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-thing-"));
+  let open = ["phone"];
+  const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), canvas: createCanvas({ stateDir }), watched: () => true, pages: () => open, patience: 3000, glance: 150, settle: 20 });
+  const say = (body, human = { id: "o", role: "owner" }) => things.handleHttp(new Request("http://void/api/things/said", { method: "POST", body: JSON.stringify(body) }), new URL("http://void/api/things/said"), { human });
+  let version = 0;
+  const put = async (then) => {
+    const from = performance.now();
+    const answer = things.tool("thing_put", { id: "tea", kind: "note", data: { title: "Tea", cups: ++version }, ...(version === 1 && { place: { x: 0, y: 0 } }) }, "copilot-claude");
+    then?.();
+    return { ...(await answer), ms: performance.now() - from };
+  };
+  const reports = (body) => () => setTimeout(async () => say({ id: "tea", face: "", version: things.get("tea").version, ...body }), 40);
+  // In the background: a phone that is put away says so, and can say nothing more.
+  await say({ page: "phone", away: true });
+  const away = await put();
+  assert.deepEqual([away.ok, away.drawn], [true, false]);
+  assert.match(away.note, /in the background/);
+  assert.ok(away.ms < 1500, `answered after ${away.ms} ms`);
+  // A tab behind another still draws, and what it finds is still told to who wrote the face.
+  const hidden = await put(reports({ why: "items is not defined" }));
+  assert.deepEqual([hidden.drawn, hidden.error], [false, "face_does_not_work"]);
+  // In front again: the full wait, until it says that it drew it.
+  await say({ page: "phone", away: false });
+  assert.equal((await put(reports({}))).drawn, true);
+  const silent = await put();
+  assert.match(silent.note, /has not said/);
+  assert.ok(silent.ms >= 2900);
+  // It shows something else: its card waits behind another one.
+  const behind = await put(reports({ page: "phone", unseen: true }));
+  assert.match(behind.note, /shows something else/);
+  assert.ok(behind.ms < 1500, `answered after ${behind.ms} ms`);
+  // One page that cannot draw does not speak for another that can.
+  open = ["phone", "desk"];
+  const both = await put(() => { reports({ page: "phone", unseen: true })(); setTimeout(() => say({ id: "tea", face: "", version: things.get("tea").version, why: "It broke." }), 500); });
+  assert.equal(both.error, "face_does_not_work");
+  // And only a page of this Void is believed about itself.
+  open = ["desk"];
+  await say({ page: "desk", away: true }, { id: "v", role: "collaborator" });
+  assert.match((await put()).note, /has not said/);
+}
 // ---- A copilot makes and changes things ----
 {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "void-thing-"));

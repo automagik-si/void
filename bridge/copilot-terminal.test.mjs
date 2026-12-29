@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -212,6 +212,15 @@ try {
     const codex = argv("codex", { sessionId: "c1", prompt: "hi" });
     assert.deepEqual(codex.slice(-3), ["resume", "c1", "hi"]);
     assert.deepEqual(codex.filter((x) => /approv|bypass/.test(x)), ['mcp_servers.void.default_tools_approval_mode="approve"']);
+    // The mark of a session stands in no list of processes: Codex gets it from the file, through its environment.
+    const mcpPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "void-codex-")), "it's mcp.json"), url = "http://127.0.0.1:7777/mcp?actor=copilot-codex&role=copilot&session=5e55-10n";
+    fs.writeFileSync(mcpPath, JSON.stringify({ mcpServers: { void: { type: "http", url } } }, null, 2));
+    fs.writeFileSync(path.join(path.dirname(mcpPath), "codex"), '#!/bin/sh\nprintf "%s\\n" "$VOID_SESSION" "$@"\n', { mode: 0o755 });
+    const run = COPILOT_PROGRAMS.codex.argv({ mcpUrl: url, mcpPath, settingsPath: "/s" }, { sessionId: "c1", prompt: "say $HOME" });
+    assert.ok(!run.join(" ").includes("5e55-10n"), run.join(" "));
+    const [session, ...given] = spawnSync(run[0], run.slice(1), { encoding: "utf8", env: { ...process.env, PATH: `${path.dirname(mcpPath)}:${process.env.PATH}` } }).stdout.trim().split("\n");
+    assert.deepEqual([session, given[0], given[2], given[4], given.slice(-3)], ["5e55-10n", "--no-daemon", 'mcp_servers.void.url="http://127.0.0.1:7777/mcp?actor=copilot-codex&role=copilot"', 'mcp_servers.void.env_http_headers={"X-Void-Session"="VOID_SESSION"}', ["resume", "c1", "say $HOME"]]);
+    fs.rmSync(path.dirname(mcpPath), { recursive: true });
     assert.deepEqual(argv("antigravity", { sessionId: "a1", prompt: "hi" }).slice(-4), ["--conversation", "a1", "-i", "hi"]);
     assert.deepEqual(argv("claude", { sessionId: "k1", prompt: "hi" }).slice(-5), ["--resume", "k1", "--settings", "/s", "hi"]);
     assert.deepEqual(argv("alex", {}), ["alex", "tui"]);

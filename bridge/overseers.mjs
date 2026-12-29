@@ -16,7 +16,7 @@ import path from "node:path";
 import { callsIn } from "../web/app/src/called.ts";
 import { isDone } from "../web/app/src/queue.ts";
 import { colorFor, NO_WORDS } from "./crew.mjs";
-import { byShell, createLeadTerminals, HANDOVER_FORM, LEADS, passName } from "./lead-terminal.mjs";
+import { byShell, createLeadTerminals, HANDOVER_FORM, howOf, LEADS, passName, wrongWith } from "./lead-terminal.mjs";
 import { isDue, lately, QUIET, tooOften } from "./session-age.mjs";
 import { timed } from "./things.mjs";
 
@@ -43,9 +43,10 @@ const quoted = (text) => `“${line(text).replace(/\[\s*Void/gi, "(Void").slice(
 const slug = (name) => line(name).normalize("NFKD").replace(/[^\w\s-]/g, "").toLowerCase().replace(/[\s_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
 
 const str = (description) => ({ type: "string", description });
+const HOW = ["model", "effort", "mode"]; // how a lead runs: given at the start, and the same for all its sessions
 export const OVERSEER_TOOL = {
   name: "void_overseer",
-  description: "The overseers: coding agents that each lead one project, in a terminal that Void starts itself. action='start' starts one: name, project, purpose (one sentence that nobody can change afterwards), folder, and if your human wants, computer, agent and model. It is connected to Void from the start: nothing has to be handed to it. The name of one that Void did not start gives that one a successor of Void's own, after its handover. Each hands over to a fresh session by itself, at the latest after the hours in the setting session_hours; 'renew' asks for that now, and brings one back whose terminal is closed. 'list' says who there is, how old each session is, what holds a renewal back, and what they asked. 'bring' puts an overseer's question on its card in its exact words, for your human to answer. 'end' ends one at once, and its terminal when it rests. Only the paired copilot itself may use it, from the session that Void started for it: no other agent, whatever its name.",
+  description: "The overseers: coding agents that each lead one project, in a terminal that Void starts itself. action='start' starts one: name, project, purpose (one sentence that nobody can change afterwards), folder, and if your human wants, computer, agent, model, effort and mode. Say mode 'auto' when nobody is there to answer its questions: else it may stand at its first command. It is connected to Void from the start: nothing has to be handed to it. The name of one that Void did not start gives that one a successor of Void's own, after its handover. Each hands over to a fresh session by itself, at the latest after the hours in the setting session_hours; 'renew' asks for that now, and brings one back whose terminal is closed. 'list' says who there is, how old each session is, what holds a renewal back, and what they asked. 'bring' puts an overseer's question on its card in its exact words, for your human to answer. 'end' ends one at once, and its terminal when it rests. Only the paired copilot itself may use it, from the session that Void started for it: no other agent, whatever its name.",
   inputSchema: {
     type: "object",
     properties: {
@@ -57,6 +58,8 @@ export const OVERSEER_TOOL = {
       computer: str("start: the name of a computer that is paired in hc. Nothing said: this one."),
       agent: { type: "string", enum: Object.keys(LEADS), description: "start: the program (usual: claude)." },
       model: str("start: the model, in that program's own word. Nothing said: what your human's setup there says."),
+      effort: str("start: how hard it thinks, in that program's own word, as high. Nothing said: what your human's setup there says."),
+      mode: { type: "string", enum: ["auto"], description: "start: 'auto' lets it do harmless steps by itself and ask your human for the rest (claude, antigravity). Nothing said: your human's setup there decides. Model, effort and mode hold for every session of the lead. For one that Void started, start with its name and what changes gives it a fresh session that runs so; null takes one back." },
       handover: str("start, renew: what an earlier session wrote for this one, when it cannot hand over to Void itself. It is given on as an agent's words, and that session is not asked."),
       address: str("start: where another computer reaches this Void, when it is not by its usual address."),
       question: str("bring: the question's id, from list."),
@@ -190,7 +193,7 @@ export function createOverseers({
   /** As the crew gives its agents to the page. `leads` says that it is an overseer, `hc` where its cards name it. */
   const ship = (o) => {
     const { mood, word, now: is } = stands(o), its = words.to(o);
-    return { id: o.id, title: o.name, color: o.color, leads: o.project, hc: o.terminal, ends_at: isOwn(o) ? null : o.ends_at, joined: Boolean(o.token_sha256), own: isOwn(o), purpose: o.purpose, since: o.since, holds: holdsNow(o), late: isLate(o), day: dayOf(o), mood, word, on: worksOn(o), called: isCalled(o), now: isCalled(o) ? `${is} It was called in the Void chat and has not read that yet.` : is, state: mood === "works" ? "working" : "quiet",
+    return { id: o.id, title: o.name, color: o.color, leads: o.project, hc: o.terminal, ends_at: isOwn(o) ? null : o.ends_at, joined: Boolean(o.token_sha256), own: isOwn(o), ...(isOwn(o) && { how: howOf(o.seat) }), purpose: o.purpose, since: o.since, holds: holdsNow(o), late: isLate(o), day: dayOf(o), mood, word, on: worksOn(o), called: isCalled(o), now: isCalled(o) ? `${is} It was called in the Void chat and has not read that yet.` : is, state: mood === "works" ? "working" : "quiet",
       started_at: o.since ?? o.invited_at, ended_at: null, last_at: o.seen_at, news: `${its.length} ${o.read_to ?? ""} ${o.n ?? ""}`, type: null, model: null, doing: "", tool_calls: o.did?.n ?? 0, steps: [], preview_url: null, estimate: null, report: null };
   };
   async function look() {
@@ -469,6 +472,8 @@ export function createOverseers({
 
   // ---- Its session: one terminal and one pass ----
   const busy = new Set(); // those whose session is being changed just now
+  /** Its seat with the computer it is on: the pass of its next session counts from there. */
+  const seatOf = (o) => ({ ...o.seat, ...(o.computer && { computer_id: o.computer }) });
   const endOf = (o) => Date.parse(o.since) + hours() * HOUR, ahead = () => (hours() * HOUR) / 24; // an hour before a day is over, and between two times that it is asked
   /** How many tokens its session holds, where Void can read that: on its own computer. */
   const holdsNow = (o) => (isOwn(o) && o.seat.agent === "claude" && !o.seat.computer ? heldBy(o.session) : null);
@@ -534,7 +539,7 @@ export function createOverseers({
     busy.add(o.id);
     try {
       if (o.renewal.self) o.renewed = [...lately(o.renewed, now()), now()];
-      const to = o.renewal.to ?? o.seat, n = o.n === undefined ? 1 : o.n + 1, token = PREFIX + crypto.randomBytes(24).toString("hex");
+      const to = o.renewal.to ?? seatOf(o), n = o.n === undefined ? 1 : o.n + 1, token = PREFIX + crypto.randomBytes(24).toString("hex");
       const ready = await sessions.prepare(to, passName(o.id, n), { mcpServers: { void: { type: "http", url: `${to.at}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
       if (!live(o)) return;
       if (!ready.ok) return failed(o, ready.message);
@@ -560,7 +565,7 @@ export function createOverseers({
   }
   /** Now it leads: in one write it has the terminal, the pass and all that belongs to the seat, and the one before has none of it. */
   function sits(o, says) {
-    const { next, to = o.seat, handover } = o.renewal, was = o.terminal, own = isOwn(o), at = iso();
+    const { next, to = seatOf(o), handover } = o.renewal, was = o.terminal, own = isOwn(o), at = iso();
     if (was) {
       wasThere(o, { n: o.n ?? 0, terminal: was, agent: o.seat?.agent, session: o.session, since: o.since ?? o.invited_at, until: at, handover, words: says });
       o.moved = [...(o.moved ?? []), was];
@@ -641,15 +646,18 @@ export function createOverseers({
     save();
     if (!isOwn(o)) { waiting.get(o.id)?.(); onEvent(); }
   }
+  /** What kind of question it is. Its words stay in the terminal: they can hold a secret. */
+  const ASKS = { permission: "it asks for permission to do something", question: "it wants to know something", auth: "it wants somebody to sign in", other: "it waits for a choice" };
+  const kindOf = ({ kind, msg } = {}) => (msg === "trust this folder" ? "it asks whether to trust its folder" : Object.hasOwn(ASKS, kind) ? ASKS[kind] : ASKS.other);
   async function awaitIt(o) {
     const { next, to = o.seat } = o.renewal, t = await sessions.look(next.terminal ?? onIts(to.computer, next.name));
     if (!t || o.renewal?.next !== next) return;
     // Void stopped before it heard the address.
     if (!next.terminal) { if (t.gone) { delete o.renewal.next; save(); return succeed(o); } return came(o, next, to.computer ? onIts(to.computer, t.address.split("/").at(-1)) : t.address); }
     if (t.gone) return failed(o, "its terminal ended");
-    const asks = t.status?.state === "blocked";
-    if (now() > Date.parse(next.started_at) + COME) return failed(o, asks ? "it stands at a question in its terminal, and nobody answered in 20 minutes" : "it did not say within 20 minutes what it takes over");
-    if (asks && !o.renewal.why) note(`The successor of ${o.name} (overseer of ${o.project}) stands at a question that only the owner answers, in ${next.terminal}. ${o.name} goes on meanwhile, and stays if nobody answers in time.`);
+    const asks = t.status?.state === "blocked", what = kindOf(t.status);
+    if (now() > Date.parse(next.started_at) + COME) return failed(o, asks ? `it stands at a question in its terminal (${what}), and nobody answered in 20 minutes` : "it did not say within 20 minutes what it takes over");
+    if (asks && !o.renewal.why) note(`The successor of ${o.name} (overseer of ${o.project}) stands at a question that only the owner answers, in ${next.terminal}: ${what}. ${o.name} goes on meanwhile, and stays if nobody answers in time.`);
     because(o, asks ? "its successor waits at a question that only the owner can answer" : null);
   }
   /** Its terminal is closed, and nobody there hears anything any more: the copilot is told at once, and how to bring it back. */
@@ -740,7 +748,7 @@ export function createOverseers({
     const mine = passOf(header);
     return mine && (all().find((o) => opens(o.token_sha256, mine) || opens(o.renewal?.next?.token_sha256, mine)) ?? null);
   }
-  const outward = (o) => ({ id: o.id, name: o.name, project: o.project, purpose: o.purpose, terminal: o.terminal, agent: o.seat?.agent, folder: o.seat?.folder, computer: o.seat?.computer ?? undefined, color: o.color, invited_at: o.invited_at, ends_at: isOwn(o) ? undefined : o.ends_at ?? undefined, seen_at: o.seen_at,
+  const outward = (o) => ({ id: o.id, name: o.name, project: o.project, purpose: o.purpose, terminal: o.terminal, agent: o.seat?.agent, ...(isOwn(o) && { model: o.seat.model, effort: o.seat.effort, mode: o.seat.mode, how: howOf(o.seat) }), folder: o.seat?.folder, computer: o.seat?.computer ?? undefined, color: o.color, invited_at: o.invited_at, ends_at: isOwn(o) ? undefined : o.ends_at ?? undefined, seen_at: o.seen_at,
     joined: Boolean(o.token_sha256), started_by_void: isOwn(o), ...(o.since && { session_since: o.since, renewed_by: iso(endOf(o)), late: isLate(o) }), ...(dayOf(o) && { renewal: dayOf(o) }) });
 
   /** Where a computer reaches this Void: { at }, or what is wrong. */
@@ -751,7 +759,24 @@ export function createOverseers({
     if (computer && /^(localhost|127\.|\[::1\])/.test(url.hostname)) return { wrong: `${computer} cannot reach this Void at ${url.origin}. Say with address where it can.` };
     return { at: url.origin };
   }
-  async function start({ name, project, purpose, folder, computer, agent = "claude", model, handover, address }) {
+  /** A fresh session on the same seat, which runs differently from then on. All else about the seat stays. */
+  async function runOtherwise(o, { project, purpose, folder, computer, agent, address, handover, ...given }) {
+    const { seat } = o, other = [project !== undefined && !ofProject(line(project), o.project), purpose !== undefined && line(purpose) !== o.purpose, folder !== undefined && folder !== seat.folder, computer !== undefined && computer !== seat.computer, agent !== undefined && agent !== seat.agent, address !== undefined].some(Boolean);
+    if (other) return fail(409, "there_already", `${o.name} is there already, for this purpose: ${o.purpose}. Only model, effort and mode can change; for something else end it, and start another.`);
+    const to = Object.fromEntries(Object.entries({ ...seatOf(o), ...given }).filter(([, v]) => v !== null)), wrong = wrongWith(seat.agent, to);
+    if (wrong) return fail(400, ...wrong);
+    if (HOW.every((k) => to[k] === seat[k]) && !o.renewal?.to) return fail(409, "there_already", `${o.name} runs like that already. ${howOf(seat)}`);
+    if (o.renewal?.next || busy.has(o.id)) return fail(409, "there_already", "Its successor is on the way. Say it again when that one leads.");
+    await afresh(o, { to, handover: handover ?? o.renewal?.handover });
+    return { ok: true, overseer: outward(o), note: `Its next session, and all after that: ${howOf(to)} ${o.renewal ? `Until then it goes on as it is. ${dayOf(o)}` : ""}`.trim() };
+  }
+  async function start({ name, project, purpose, folder, computer, agent: said, handover, address, ...more }) {
+    const agent = said ?? "claude";
+    const strange = Object.keys(more).find((k) => !HOW.includes(k)), how = Object.fromEntries(HOW.filter((k) => more[k] !== undefined).map((k) => [k, more[k]]));
+    if (strange) return fail(400, "unknown_word", `start knows no "${line(strange).slice(0, 40)}". How a lead runs is said with model, effort and mode alone, and Void starts none that skips the permission questions.`);
+    if (handover !== undefined && (typeof handover !== "string" || !handover.trim() || handover.length > HANDOVER)) return fail(400, "bad_handover", `handover is a text of at most ${HANDOVER} letters.`);
+    const there = get(slug(name));
+    if (isOwn(there) && Object.keys(how).length) return runOtherwise(there, { project, purpose, folder, computer, agent: said, address, handover, ...how });
     const id = slug(name), was = kept.overseers.find((o) => o.id === id), old = get(id), of = line(project) || old?.project, why = line(purpose);
     if (id.length < 2 || (!was && isTaken(id))) return fail(400, "bad_name", "name is a short name that nobody else in this Void has.");
     if (isOwn(old)) return fail(409, "there_already", `${old.name} is there already, for this purpose: ${old.purpose}. That never changes. A fresh session comes with renew; something else needs another lead, or this one's end first.`);
@@ -759,13 +784,14 @@ export function createOverseers({
     if (!why || why.length > PURPOSE) return fail(400, "bad_purpose", `purpose is one sentence of at most ${PURPOSE} letters: what it is there for, and when that is reached.`);
     if (!Object.hasOwn(LEADS, agent)) return fail(400, "bad_agent", `Void can start ${Object.keys(LEADS).join(", ")} as a lead.`);
     if (typeof folder !== "string" || !/^(~|\/)[^\n\0]*$/.test(folder)) return fail(400, "bad_folder", "folder is a whole path on its computer, and may begin with ~/.");
-    if (model !== undefined && !/^\w[\w.:/[\]-]{0,60}$/.test(model)) return fail(400, "bad_model", "model is the name of one model.");
-    if (handover !== undefined && (typeof handover !== "string" || !handover.trim() || handover.length > HANDOVER)) return fail(400, "bad_handover", `handover is a text of at most ${HANDOVER} letters.`);
+    for (const k of HOW) if (how[k] === null) delete how[k];
+    const bad = wrongWith(agent, how);
+    if (bad) return fail(400, ...bad);
     const machine = computer ? await computers.find(computer) : null;
     if (computer && !machine) return fail(409, "not_paired", `hc knows no computer called ${line(computer).slice(0, 40)}. hc machine ls says which there are.`);
     const { at, wrong } = reach(computer, address);
     if (wrong) return fail(400, "bad_address", wrong);
-    const to = { agent, folder, at, ...(computer && { computer, computer_id: machine.id }), ...(model && { model }) }, others = await worn();
+    const to = { agent, folder, at, ...(computer && { computer, computer_id: machine.id }), ...how }, others = await worn();
     if (get(id) !== old) return fail(409, "there_already", "It is being started just now.");
     if (old) {
       if (old.renewal?.next || busy.has(id)) return fail(409, "there_already", "Its successor is on the way.");
@@ -783,18 +809,20 @@ export function createOverseers({
     await succeed(o);
     return o.terminal ? { ok: true, overseer: outward(o) } : fail(502, "not_started", o.failed ?? "It could not be started.");
   }
+  /** Asks for its handover, or takes the one that is given, and starts its successor. */
+  async function afresh(o, { to, handover }) {
+    o.renewal = { ...(to && { to }) };
+    if (handover !== undefined) o.renewal.handover = handover;
+    else if ((await sessions.look(o.terminal))?.gone) o.renewal.handover = ""; // there is nobody to ask any more
+    save();
+    await step(o);
+  }
   async function renew({ name, handover }) {
     const o = get(slug(name));
     if (!o) return fail(404, "not_found", "There is no such overseer.");
     if (!isOwn(o) && !o.renewal) return fail(409, "not_ours", "Void did not start this one. Use start with its name and a purpose: its successor is Void's own.");
     if (handover !== undefined && (typeof handover !== "string" || !handover.trim() || handover.length > HANDOVER)) return fail(400, "bad_handover", `handover is a text of at most ${HANDOVER} letters.`);
-    if (!o.renewal?.next && !busy.has(o.id)) {
-      o.renewal = { ...(o.renewal?.to && { to: o.renewal.to }) };
-      if (handover) o.renewal.handover = handover;
-      else if ((await sessions.look(o.terminal))?.gone) o.renewal.handover = ""; // there is nobody to ask any more
-      save();
-      await step(o);
-    }
+    if (!o.renewal?.next && !busy.has(o.id)) await afresh(o, { to: o.renewal?.to, handover });
     return { ok: true, overseer: outward(o) };
   }
   function end(name) {

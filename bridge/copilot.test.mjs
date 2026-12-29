@@ -181,14 +181,14 @@ try {
   assert.equal(l3.session.conversation_id, null, "successor must start as a fresh session");
   assert.equal(fake.starts.at(-1).conversationId, null, "stream.start must not resume old conversation");
   assert.equal(l3.session.previous_session_id, "agy-session-001");
-  assert.equal(l3.session.previous_session.handoff_note, "Remember to avoid suggesting DevTools when user wants in-tool eject.");
+  assert.equal(mgr.getState().previous_session.handoff_note, "Remember to avoid suggesting DevTools when user wants in-tool eject.");
 
   const successorKickoff = fake.turns.at(-1);
   assert.match(successorKickoff, /agy-session-001/);
   assert.match(successorKickoff, /transcript\.jsonl/);
   assert.match(successorKickoff, /avoid suggesting DevTools/);
 
-  const briefText = fs.readFileSync(l3.session.brief_path, "utf8");
+  const briefText = fs.readFileSync(mgr.getState().brief_path, "utf8");
   assert.match(briefText, /Successor Session Lineage/);
   assert.match(briefText, /agy-session-001/);
   assert.match(briefText, /avoid suggesting DevTools/);

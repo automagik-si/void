@@ -37,7 +37,7 @@ export function timed(list, before, at) {
   });
 }
 
-export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, onAnswer = null, proofs = null, first = null, agreed = null, every = 2000, patience = 10_000, settle = 400, now: clock = Date.now }) {
+export function createThings({ kernelUrl, onEvent = () => {}, compile = compileFace, fetch: ask = fetch, canvas = null, watched = () => false, drawn: draws = watched, pages = () => [], onAnswer = null, proofs = null, first = null, agreed = null, every = 2000, patience = 10_000, glance = 2000, settle = 400, now: clock = Date.now }) {
   const things = new Map(), kinds = new Map(), live = new Map();
   const sources = new Map(); // hash -> TSX
   const compiled = new Map(); // hash -> Promise<{ code } | { error }>
@@ -48,6 +48,8 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
   const answers = new Map(); // thing id -> what the owner answered on its card, for the owner's pages only
   const awaited = new Set(); // who waits to hear what a page made of a face
   const lastSaid = new Map(); // thing id -> what a page said of it last: it may have drawn before anybody waits
+  const away = new Set(); // pages that said they are in the background
+  const unseen = new Map(); // page -> thing id -> the version it has and shows no face of
   const declared = new Set(); // kinds said to be private here: they stay so whatever the world answers
   let changedThen = () => {}, readFirst = async () => {}; // for who keeps `live` up to date
   const isPrivate = (kind) => declared.has(kind) || kinds.get(kind)?.private === true;
@@ -326,19 +328,44 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
     awaited.forEach((f) => f(said));
   }
 
+  /** What a page says of itself: whether it is in the background, or that it shows no face of a thing it has. */
+  function heardOf({ page, away: gone, unseen: id, version }) {
+    // Each load of a page has a name of its own: what the closed ones said goes now and then, or it would grow for as long as Void runs.
+    if (away.size + unseen.size > 40) { const open = new Set([page, ...pages()]); for (const said of [away, unseen]) for (const p of said.keys()) if (!open.has(p)) said.delete(p); }
+    if (id !== undefined) { if (!unseen.has(page)) unseen.set(page, new Map()); unseen.get(page).set(id, version); }
+    else if (gone) away.add(page); else away.delete(page);
+    awaited.forEach((f) => f(null));
+  }
+
+  /** Why no open page is going to draw this, as far as they said, and how long one is given to do it all the same. Null: one of them may. */
+  function wontDraw(id, version) {
+    const open = pages(), why = open.map((p) => (unseen.get(p)?.get(id) >= version ? "shows something else" : away.has(p) ? "is in the background" : null));
+    if (!open.length || why.includes(null)) return null;
+    // A tab behind another one still draws, so it has a moment to: what it finds wrong is still told.
+    return { why: why.includes("shows something else") ? "shows something else" : "is in the background", wait: open.some((p) => away.has(p)) ? glance : settle };
+  }
+
   /** Waits for a page to say that it drew this version of a thing with this face, or why it could not. */
   function drawing(id, face, version) {
     return new Promise((done) => {
-      const end = (out) => { clearTimeout(timer); awaited.delete(hear); done(out); };
+      let short = 0, drew = false;
+      const end = (out) => { clearTimeout(timer); clearTimeout(short); awaited.delete(hear); done(out); };
       let timer = setTimeout(() => end({ drawn: false, note: "A page is open but has not said that it drew it." }), patience);
+      const look = () => {
+        const not = !drew && wontDraw(id, version);
+        clearTimeout(short);
+        if (not) short = setTimeout(() => end({ drawn: false, note: `A page is open but ${not.why}, so nothing has drawn it yet.` }), not.wait);
+      };
       const hear = (said) => {
+        if (!said) return look();
         if (said.id !== id || said.face !== face) return;
         if (said.why) return end({ drawn: false, why: said.why });
-        if (said.version >= version) { clearTimeout(timer); timer = setTimeout(() => end({ drawn: true }), settle); } // what runs after the drawing may still fail
+        if (said.version >= version) { drew = true; clearTimeout(short); clearTimeout(timer); timer = setTimeout(() => end({ drawn: true }), settle); } // what runs after the drawing may still fail
       };
       awaited.add(hear);
       const early = lastSaid.get(id);
       if (early?.version >= version) hear(early);
+      look();
     });
   }
 
@@ -629,7 +656,10 @@ export function createThings({ kernelUrl, onEvent = () => {}, compile = compileF
         if (!there.ok) out = there;
         else if (secret) out = route === "act" ? fail(404, "not_found", "There is no such thing.") : { ok: true };
         else if (route === "act") out = await act(body, human);
-        else {
+        else if (typeof body.page === "string") { // of itself: only a page of this Void is believed
+          if (owner) heardOf({ page: body.page.slice(0, 64), away: Boolean(body.away), ...(body.unseen && { unseen: String(body.id), version: Number(body.version) || 0 }) });
+          out = { ok: true };
+        } else {
           heard({ id: body.id, face: String(body.face ?? "").slice(0, 64), why: body.why ? String(body.why).slice(0, 600) : null, version: Number(body.version) || 0 });
           out = { ok: true };
         }

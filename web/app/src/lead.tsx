@@ -62,7 +62,7 @@ function Before({ id, sessions }: { id: string; sessions: Past[] }) {
 export function LeadWords({ agent }: { agent: Agent }) {
   const owner = window.VoidViewer?.()?.role === "owner";
   const log = useLog(owner ? agent.id : "", agent.news ?? ""), [asks, setAsks] = useState(false), [wrong, setWrong] = useState("");
-  const state = <p className="ac-quiet">Leads {agent.leads}. {agent.own && <>It is there for this: {agent.purpose} </>}{nowOf(agent)} {agent.own ? "" : agent.joined ? `It may keep its cards here until ${day(agent.ends_at)}.` : "It has not joined yet: what the owner writes waits until it does."}</p>;
+  const state = <p className="ac-quiet">Leads {agent.leads}. {agent.own && <>It is there for this: {agent.purpose} {agent.how} </>}{nowOf(agent)} {agent.own ? "" : agent.joined ? `It may keep its cards here until ${day(agent.ends_at)}.` : "It has not joined yet: what the owner writes waits until it does."}</p>;
   if (!owner) return <div className="ac un-talk un-lead">{state}<p className="ac-quiet">Only the owner writes to it here.</p></div>;
   async function end() {
     setWrong("");

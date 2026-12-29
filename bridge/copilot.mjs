@@ -139,12 +139,16 @@ function checkAuth(id, binPath) {
   return { ok: false, detail: "Unknown copilot" };
 }
 
+const SHOWN = ["id", "name", "subtitle", "profile", "role", "color", "owner_id", "owner_name", "status", "conversation_id", "previous_session_id", "hc_id", "term_name", "space_slug", "paired_at", "connected_at", "closed_at", "messages"];
+/** What a page gets of copilot.json. Who has the mark or the address of a session acts as the copilot, so they stay here, with all that only Void needs. */
+const outward = (cur) => cur && { ...Object.fromEntries(SHOWN.filter((k) => cur[k] !== undefined).map((k) => [k, cur[k]])), ...(cur.renewal?.note !== undefined && { renewal: { note: "" } }) };
+
 export function createCopilotManager({
   stateDir,
   repoRoot,
   kernelUrl,
   ask = fetch, // how the world is asked (kernel.mjs)
-  onEvent = () => {},
+  onEvent: told = () => {},
   onSay = () => {}, // every finished reply, with what it draws on the canvas
   onHook = () => {},
   onHeld = () => {}, // ({ came, arrived, lost }): which messages began to wait while its program asks something, and which do no longer
@@ -159,6 +163,9 @@ export function createCopilotManager({
   now = Date.now,
 }) {
   const stateFile = path.join(stateDir, "copilot.json");
+  const onEvent = (e) => told(e.session ? { ...e, session: outward(e.session) } : e);
+  /** Only its user may read it: the mark of a session stands in some of them, and what people said in others. */
+  const writeOwn = (file, text) => { fs.writeFileSync(`${file}.half`, text, { mode: 0o600 }); fs.chmodSync(`${file}.half`, 0o600); fs.renameSync(`${file}.half`, file); };
   const stats = createCopilotStats({ stateDir });
   const historyFile = path.join(stateDir, "copilot-history.json");
 
@@ -394,6 +401,7 @@ export function createCopilotManager({
     }
     useTerminal(cur);
     writeState(cur);
+    try { fs.chmodSync(cur.mcp_path, 0o600); } catch { /* it has none, or it is gone */ } // a Void before this one let others read it
     const waiting = heldBefore(cur.conversation_id), changing = renewal.on();
     if (changing) parked = waiting.map((h) => ({ ...h, done() {} }));
     else ofStream = waiting;
@@ -427,8 +435,7 @@ export function createCopilotManager({
       if (!rec) {
         if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
       } else {
-        fs.writeFileSync(`${stateFile}.half`, JSON.stringify(rec, null, 2));
-        fs.renameSync(`${stateFile}.half`, stateFile);
+        writeOwn(stateFile, JSON.stringify(rec, null, 2));
       }
     } catch {}
   }
@@ -457,7 +464,7 @@ export function createCopilotManager({
   function writeHistory(hist) {
     try {
       fs.mkdirSync(stateDir, { recursive: true });
-      fs.writeFileSync(historyFile, JSON.stringify(hist, null, 2));
+      writeOwn(historyFile, JSON.stringify(hist, null, 2));
     } catch {}
   }
 
@@ -680,11 +687,8 @@ export function createCopilotManager({
       ...(canvas ? [``, canvas] : []),
     ].join("\n");
 
-    fs.writeFileSync(briefPath, brief);
-    fs.writeFileSync(
-      mcpPath,
-      JSON.stringify({ mcpServers: { void: { type: "http", url: mcpUrl } } }, null, 2),
-    );
+    writeOwn(briefPath, brief);
+    writeOwn(mcpPath, JSON.stringify({ mcpServers: { void: { type: "http", url: mcpUrl } } }, null, 2));
     return { briefPath, mcpPath };
   }
 
@@ -778,7 +782,7 @@ export function createCopilotManager({
     }).catch(() => {});
 
     onEvent({ type: "copilot_state", session });
-    return { ok: true, session, activity: stream.getActivity() };
+    return { ok: true, session: outward(session), activity: stream.getActivity() };
   }
 
   function matchesActor(cur, rawActorId) {
@@ -868,7 +872,7 @@ export function createCopilotManager({
     writeState(cur);
     try { onSay(clean, cur, { own: !fromMcp }); } catch (err) { console.error(`canvas: ${err.message}`); } // the words must still arrive
     onEvent({ type: "copilot_message", message: msg, session: cur });
-    return { ok: true, message: msg, session: cur };
+    return { ok: true, message: msg, session: outward(cur) };
   }
 
   /** Puts a file beside the copilot's terminal (attached.mjs). `sendHumanMessage` then names it. */
@@ -898,7 +902,7 @@ export function createCopilotManager({
     // The config lets a restarted bridge attach to, or resume, this conversation.
     const r = deliver(isCommand ? clean : `[Void · ${who}]: ${clean || NO_WORDS}${agent ? `\n${SHORT}` : ""}`, streamConfig(cur), { ids: [id, room].filter(Boolean), mine: true });
     void r.sent?.then((t) => sent(Boolean(t.ok)));
-    return { ok: true, message: msg, delivered: Boolean(r.ok), session: readState(), activity: stream.getActivity() };
+    return { ok: true, message: msg, delivered: Boolean(r.ok), session: outward(readState()), activity: stream.getActivity() };
   }
 
   /** A turn with a header of its own. It starts work like a message does, but the chat does not show it as the person's. */
@@ -982,7 +986,7 @@ export function createCopilotManager({
     const blocked = hcStatus === "blocked";
     return {
       ok: true,
-      session: cur,
+      session: outward(cur),
       activity: stream.getActivity(),
       hc: info ? { id: cur.hc_id, state: info.state, status: hcStatus, blocked } : null,
     };
@@ -991,6 +995,8 @@ export function createCopilotManager({
   return {
     catalog: COPILOT_CATALOG,
     getState: readState,
+    /** The same for a page. */
+    shown: () => outward(readState()),
     held: () => held,
     getHistory,
     sessions,

@@ -2,7 +2,8 @@
  * The program of a lead, in an `hc` terminal that Void starts itself, on this computer or on a paired one. When, and what it means for
  * the lead, is in overseers.mjs.
  *
- * Nothing here says a word about permissions: the owner's own setup on that computer decides what the program may do without asking.
+ * What the program may do without asking is the owner's own setup on that computer, unless the copilot said mode "auto" at the start: then it
+ * does by itself what its program holds for harmless, and asks for the rest. Nothing else about permissions can come through here.
  * Only Void's own two tools are allowed beforehand. The pass goes there through a pipe into a file that only its user can read, so it
  * stands in no list of processes.
  */
@@ -12,23 +13,44 @@ const OURS = ["void_talk", "void_project"];
 /** The header of a pass, out of its file, for a program that has to call Void from its shell. */
 const HEADER = (file) => `sed -n 's/.*"\\(Bearer [^"]*\\)".*/Authorization: \\1/p' '${file}'`;
 
-/** What Void can start as a lead. `shell`: it cannot be given Void's tools for one session alone, so it calls them from its shell. */
+/**
+ * What Void can start as a lead. `shell`: it cannot be given Void's tools for one session alone, so it calls them from its shell. `efforts`: the
+ * words its program has for that. `auto`: how it is told to do harmless steps by itself and to ask for the rest. Codex has no such thing: its
+ * --approve-for-me gives every question to another program, and none to the owner.
+ */
 export const LEADS = {
   claude: {
-    binary: "claude",
+    binary: "claude", efforts: ["low", "medium", "high", "xhigh", "max"], auto: ["--permission-mode", "auto"],
     // The two lists take all that follows them, so neither may stand last.
-    argv: ({ pass, model, session, words }) => ["claude", "--mcp-config", pass, "--allowedTools", ...OURS.map((t) => `mcp__void__${t}`), ...(model ? ["--model", model] : []), "--session-id", session, words],
+    argv: ({ pass, model, effort, mode, session, words }) => ["claude", "--mcp-config", pass, "--allowedTools", ...OURS.map((t) => `mcp__void__${t}`), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...autoOf("claude", mode), "--session-id", session, words],
   },
   codex: {
-    binary: "codex",
-    argv: ({ pass, at, model, words }) => ["sh", "-c", `VOID_PASS=$(sed -n 's/.*Bearer \\([^"]*\\)".*/\\1/p' "$0"); export VOID_PASS; exec codex "$@"`, pass, "--no-daemon",
-      "-c", `mcp_servers.void.url=${JSON.stringify(`${at}/mcp`)}`, "-c", 'mcp_servers.void.bearer_token_env_var="VOID_PASS"', "-c", 'mcp_servers.void.default_tools_approval_mode="approve"', ...(model ? ["-m", model] : []), words],
+    binary: "codex", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    argv: ({ pass, at, model, effort, words }) => ["sh", "-c", `VOID_PASS=$(sed -n 's/.*Bearer \\([^"]*\\)".*/\\1/p' "$0"); export VOID_PASS; exec codex "$@"`, pass, "--no-daemon",
+      "-c", `mcp_servers.void.url=${JSON.stringify(`${at}/mcp`)}`, "-c", 'mcp_servers.void.bearer_token_env_var="VOID_PASS"', "-c", 'mcp_servers.void.default_tools_approval_mode="approve"', ...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), words],
   },
   antigravity: {
-    binary: "agy", shell: true,
-    argv: ({ model, words }) => ["agy", "--no-server", ...(model ? ["--model", model] : []), "-i", words],
+    binary: "agy", shell: true, efforts: ["none", "low", "medium", "high", "xhigh", "max"], auto: ["--mode", "auto"],
+    argv: ({ model, effort, mode, words }) => ["agy", "--no-server", ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...autoOf("antigravity", mode), "-i", words],
   },
 };
+const autoOf = (agent, mode) => (mode === "auto" ? LEADS[agent].auto : []);
+const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+/** What is wrong with how a lead is to run, as [error, sentence], or null. Only these words ever reach a command line. */
+export function wrongWith(agent, { model, effort, mode }) {
+  const { efforts, auto } = LEADS[agent], name = NAMES[agent];
+  if (mode !== undefined && mode !== "auto") return ["bad_mode", `mode is "auto", or it is left out, and then your human's own setup decides. Void starts no lead that skips the permission questions, and has no other mode.`];
+  if (mode && !auto) return ["bad_mode", `${name} has nothing that does harmless steps by itself and asks your human for the rest. Leave mode out: your human's own setup decides then.`];
+  if (model !== undefined && (typeof model !== "string" || !/^[A-Za-z0-9][\w.:/[\]-]{0,60}$/.test(model))) return ["bad_model", "model is the name of one model."];
+  if (effort !== undefined && !efforts.includes(effort)) return ["bad_effort", `effort for ${name} is ${efforts.join(", ")}.`];
+  return null;
+}
+/** How a lead runs, for people. `seat`: { model, effort, mode }. */
+export const howOf = ({ model, effort, mode }) => [
+  mode === "auto" ? "It works by itself on harmless steps, asks for the rest." : "What it does without asking is the owner's own setup on its computer.",
+  [model && `Model ${model}`, effort && `effort ${effort}`].filter(Boolean).join(", ").replace(/^e/, "E").replace(/(.)$/, "$1."),
+].filter(Boolean).join(" ");
+
 /** What a session writes for the one after it. It is said wherever a handover is asked for. */
 export const HANDOVER_FORM = `At most 120 lines, plain words, in this order: 1. Purpose: the one sentence. 2. What is live now, each with the command or page that shows it. 3. Open work: its state, the exact commit or number, the very next step, who waits for whom. 4. What the owner decided and still holds: their words, the date, where they stand; and what they did NOT decide. 5. Traps: what went wrong, and how not to repeat it. 6. What still runs in the background, and what becomes of it when this session ends: finish or hand over each one, leave none without an owner. 7. Files worth reading, and those that are out of date. No secrets, no customers' names. Check each statement now, and write "not checked" where you did not.`;
 

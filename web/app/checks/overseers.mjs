@@ -30,7 +30,7 @@ const overseers = createOverseers({ hc: pretend.ask, now: () => Date.now() + lat
   onRead: ({ to, at, text, card }) => card && things.setAnswer(card.id, { to: overseers.get(to).name, at, text, state: "delivered" }) });
 await things.define({ kind: "task", actions: ["answer"] });
 pretend.set((s) => { s.next = ["t8", "t7", "t9"]; });
-for (const name of ["Harbour night", "Harbour lead"]) await overseers.tool({ action: "start", name, project: "Harbour", purpose: "Boats can be booked from home.", folder: dir }, true);
+for (const name of ["Harbour night", "Harbour lead"]) await overseers.tool({ action: "start", name, project: "Harbour", purpose: "Boats can be booked from home.", folder: dir, ...(name === "Harbour lead" && { model: "claude-opus-5-6", effort: "high", mode: "auto" }) }, true);
 const pass = () => pretend.pass("harbour-lead");
 let me = overseers.verify(pass());
 const project = async (op, more) => (await (await overseers.handleMcp(new Request("http://void/mcp", { method: "POST", headers: { authorization: pass() }, body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_project", arguments: { op, ...more } } }) }), me)).json()).result.structuredContent;
@@ -123,7 +123,7 @@ try {
   await run(`document.querySelector('.ld-ship[aria-label^="Harbour lead"]').click()`);
   await until(() => run(`Boolean(document.querySelector(".un-lead"))`), "its tab");
   const chat = () => run(`document.querySelector(".un-lead")?.innerText ?? ""`);
-  check("a press on a ship opens its tab, for words to it", (await run(`document.querySelector("#cs-input").placeholder`)) === "Talk to Harbour lead…" && (await chat()).includes("It is there for this: Boats can be booked from home."), await chat());
+  check("a press on a ship opens its tab, for words to it", (await run(`document.querySelector("#cs-input").placeholder`)) === "Talk to Harbour lead…" && (await chat()).includes("It is there for this: Boats can be booked from home. It works by itself on harmless steps, asks for the rest. Model claude-opus-5-6, effort high."), await chat());
   await click(...await middle("#cs-input"));
   await type("The blue boats first");
   await key("Enter", "Enter", "\r");

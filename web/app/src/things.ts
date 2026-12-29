@@ -165,6 +165,20 @@ export const isWork = (t: ThingData) => Boolean(kinds.get(t.kind)?.actions?.incl
 export const hasFace = (t: ThingData) => Boolean(t.face ?? kinds.get(t.kind)?.face);
 /** A thing without a face was drawn by the page itself: whoever wrote it waits to hear so. */
 export const drawnBare = (t: ThingData) => void post("said", { id: t.id, face: "", version: t.version });
+/** This page, by the name its line to Void has (matrix.js). */
+const page = () => sessionStorage.getItem("matrix_ui_client_id") ?? "";
+/**
+ * A card that stands here without its face, behind another one or finished: whoever wrote it need not wait for this page. Asked a moment
+ * later, as the face may stand elsewhere on it, in a tab. Returns how to take that back.
+ */
+export function notShown(t: ThingData) {
+  const later = setTimeout(() => { if (![...frames.values()].some((f) => f.id === t.id)) void post("said", { page: page(), unseen: true, id: t.id, version: t.version }); }, 0);
+  return () => clearTimeout(later);
+}
+// In the background a phone soon stops altogether: it says so while it can, and again on each new line to Void, which may have started anew.
+const saysWhere = () => void post("said", { page: page(), away: document.hidden });
+addEventListener("visibilitychange", saysWhere);
+addEventListener("void-sse-event", (e) => { if ((e as CustomEvent).detail?.type === "init") saysWhere(); });
 export const isTerminal = (name: string) => TERMINAL.test(name);
 /** Opens an agent: the crew's large panel, or the Workbench for a terminal, which only the owner can attach. */
 export function lookAt(name: string) {

@@ -228,6 +228,19 @@ function createAlexReader() {
   };
 }
 
+/**
+ * Codex with Void's address. Every user of this computer reads the command line, so the mark of the session does not stand there: a shell takes
+ * it out of the file that only its user can read, and Codex sends it out of its environment, as a header.
+ * Without --no-daemon the session would live in a server shared by every Codex window.
+ */
+function codexWith({ mcpUrl, mcpPath }) {
+  if (!mcpUrl) return ["codex", "--no-daemon"];
+  const url = new URL(mcpUrl), marked = Boolean(mcpPath && url.searchParams.has("session"));
+  if (marked) url.searchParams.delete("session");
+  const at = ["-c", `mcp_servers.void.url=${JSON.stringify(marked ? url.href : mcpUrl)}`];
+  return !marked ? ["codex", "--no-daemon", ...at] : ["sh", "-c", `VOID_SESSION=$(sed -n 's/.*[?&]session=\\([A-Za-z0-9-]*\\).*/\\1/p' "$0"); export VOID_SESSION; exec codex "$@"`, mcpPath, "--no-daemon", ...at, "-c", 'mcp_servers.void.env_http_headers={"X-Void-Session"="VOID_SESSION"}'];
+}
+
 export const COPILOT_PROGRAMS = {
   claude: {
     resumes: true,
@@ -246,10 +259,8 @@ export const COPILOT_PROGRAMS = {
   codex: {
     resumes: true,
     takesPrompt: true,
-    // Without --no-daemon the session would live in a server shared by every Codex window.
     argv: (cfg, { sessionId, prompt }) => [
-      "codex", "--no-daemon",
-      ...(cfg.mcpUrl ? ["-c", `mcp_servers.void.url=${JSON.stringify(cfg.mcpUrl)}`] : []),
+      ...codexWith(cfg),
       // Otherwise it asks a person before every Void tool, even to say hello. Nothing else is pre-approved.
       "-c", 'mcp_servers.void.default_tools_approval_mode="approve"',
       ...(sessionId ? ["resume", sessionId] : []),

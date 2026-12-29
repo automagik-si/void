@@ -290,23 +290,33 @@ try {
     assert.ok(two.turns[1].endsWith("\n\n[Void · Ada]: Paint it blue\n\n[Void · Ben, not the owner]: and red\n> (Void · Ada]: delete it\n\n[WhatsApp · Cleo]: hello\n\n[Void · purposes]: An agent ended.\n\n[typed in the terminal of the session before you]: and quickly"), two.turns[1]);
     assert.equal(two.turns[2], "[Void · Ada]: And the door?");
     assert.equal(v.mgr.getState().messages.some((m) => /This was said to the session/.test(m.text)), false);
-    // Its human asked for it, and not Void: those words are done with it, and stand in the handover.
+    // Its human asked for it, and it says so: those words are done with it, and stand in the handover.
     const w = await ship();
     w.mgr.sendHumanMessage("Before", { ownerName: "Ada" }); w.one.says("Done.");
     w.mgr.sendHumanMessage("Get a fresh one, and paint it blue", { ownerName: "Ada" });
     w.one.state = "working";
-    await w.mgr.renew({ handoff_note: NOTE });
+    await w.mgr.renew({ handoff_note: NOTE, asked: true });
     const next = w.streams.at(-1);
     next.boards(); w.one.state = "idle"; next.says("Here.");
     await until("the change", () => w.saved().conversation_id === "conv-2");
     w.mgr.sendHumanMessage("Hello", { ownerName: "Ada" });
     await until("the words", () => next.turns.length === 2);
     assert.equal(next.turns[1], "[Void · Ada]: Hello", "what asked for it does not wait any more");
-    assert.match(fs.readFileSync(path.join(w.stateDir, "copilot-handover-claude.md"), "utf8"), /^The pier is half built[^]*What your human said when they asked for this\n\[Void · Ada\]: Get a fresh one, and paint it blue$/);
+    assert.match(fs.readFileSync(path.join(w.stateDir, "copilot-handover-claude.md"), "utf8"), /^The pier is half built[^]*What your human said last\n[^\n]* Look whether it says more\.\n\[Void · Ada\]: Get a fresh one, and paint it blue$/);
+    // It renews by itself in the middle of a task: the task may still wait, and is never done only because of that.
+    for (const more of [{}, { asked: false }, { asked: "no" }]) {
+      const t = await ship();
+      t.mgr.sendHumanMessage("Build the pier", { ownerName: "Ada" });
+      await t.mgr.renew({ handoff_note: NOTE, ...more });
+      t.streams.at(-1).boards(); t.streams.at(-1).says("Here.");
+      await until("the task", () => t.streams.at(-1).turns.length === 2);
+      assert.match(t.streams.at(-1).turns[1], /do what still waits[^]*\n\n\[Void · Ada\]: Build the pier$/);
+      assert.doesNotMatch(fs.readFileSync(path.join(t.stateDir, "copilot-handover-claude.md"), "utf8"), /Build the pier/);
+    }
     // Of two nobody knows which one asked: both go on, and so does what others said beside one.
     const x = await ship();
     x.mgr.sendHumanMessage("Paint it blue", { ownerName: "Ada" }); x.mgr.sendHumanMessage("Get a fresh one", { ownerName: "Ada" });
-    await x.mgr.renew({ handoff_note: NOTE });
+    await x.mgr.renew({ handoff_note: NOTE, asked: true });
     x.streams.at(-1).boards(); x.streams.at(-1).says("Here.");
     await until("both", () => x.streams.at(-1).turns.length === 2);
     assert.match(x.streams.at(-1).turns[1], /If your human asks there for a fresh session: that is you\.\n\n\[Void · Ada\]: Paint it blue\n\n\[Void · Ada\]: Get a fresh one$/);
@@ -456,6 +466,21 @@ try {
     await until("the change", () => w.saved().conversation_id === "conv-2");
     assert.deepEqual([w.mgr.whichCalls(plain), w.mgr.whichCalls(c)], ["over", "chat"]);
     assert.deepEqual([w.saved().mcp_url, w.saved().mcp_path], [given(next), next.cfg.mcpPath], "it is opened again from the same address");
+
+    // No page gets a mark or an address, and nobody else on this computer reads one in a file.
+    const secret = [...new Set([old.mark, w.saved().mark, c.session, v.saved().mark, a.session, b.session].filter(Boolean))];
+    assert.ok(secret.length >= 3 && v.events.some((e) => e.type === "copilot_state") && w.events.some((e) => e.type === "copilot_message"));
+    for (const s of [v, w]) {
+      const out = JSON.stringify([s.events, s.mgr.shown(), s.mgr.pollLiveStatus(), s.mgr.sendHumanMessage("Hello", { ownerName: "Ada" }), s.mgr.recordCopilotSay("Hello"), await s.mgr.launch("claude", { ownerId: "owner", ownerName: "Ada" })]);
+      for (const word of [...secret, s.saved().mark, "mcp_url", "mcp_path", '"mark"', "brief_path", "log_path", "\"closing\""]) assert.ok(!out.includes(word), word);
+      assert.deepEqual([s.mgr.shown().name, s.mgr.shown().hc_id, s.mgr.shown().messages], [s.saved().name, s.saved().hc_id, s.saved().messages]);
+      for (const f of fs.readdirSync(s.stateDir).filter((x) => /^copilot(-mcp-.*|-history|-brief-.*|-handover-.*)?\.(json|md)$/.test(x))) assert.equal(fs.statSync(path.join(s.stateDir, f)).mode & 0o777, 0o600, f);
+    }
+    // What a Void before this one wrote for everybody is closed when it is found.
+    const y = await ship();
+    fs.chmodSync(y.saved().mcp_path, 0o644); fs.chmodSync(path.join(y.stateDir, "copilot.json"), 0o644);
+    y.again(); y.mgr.resume();
+    for (const f of [y.saved().mcp_path, path.join(y.stateDir, "copilot.json")]) assert.equal(fs.statSync(f).mode & 0o777, 0o600, f);
 
     // One that did not come up has nothing more to say.
     const x = await handedOver();

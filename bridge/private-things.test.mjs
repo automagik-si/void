@@ -63,11 +63,21 @@ async function client(address) {
   return async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid)).json()).result.structuredContent;
 }
 
-/** A page of somebody: everything its stream of events said. */
-async function page(headers) {
-  const heard = { text: "" }, end = new AbortController();
+/** A page of somebody: everything its stream of events said. With `draws`, it says of each thing it is told of that it drew it, as a real page does. */
+async function page(headers, draws = false) {
+  const heard = { text: "" }, end = new AbortController(), faces = new Map(); // kind -> its face
   const stream = await fetch(`${here}/api/matrix/events`, { headers, signal: end.signal });
-  void (async () => { for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) heard.text += chunk; })().catch(() => {});
+  let line = "";
+  const drew = (chunk) => {
+    const lines = (line + chunk).split("\n");
+    line = lines.pop();
+    for (const event of lines.filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6))).filter((e) => e.type === "things")) {
+      for (const k of event.kinds ?? []) faces.set(k.kind, k.face?.hash);
+      for (const t of event.changed) void fetch(`${here}/api/things/said`, { method: "POST", headers, body: JSON.stringify({ id: t.id, version: t.version, face: t.face?.hash ?? faces.get(t.kind) ?? "" }) }).catch(() => {});
+    }
+  };
+  if (draws) for (const k of (await (await fetch(`${here}/api/things`, { headers })).json()).kinds) faces.set(k.kind, k.face?.hash);
+  void (async () => { for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) { heard.text += chunk; if (draws) drew(chunk); } })().catch(() => {});
   heard.things = () => heard.text.split("\n").filter((l) => /"type":"(things|canvas)"/.test(l)).join("\n");
   heard.close = () => end.abort();
   return heard;
@@ -92,7 +102,7 @@ try {
   };
   await until("the board", async () => (await get("/api/things", owner)).things.some((t) => t.id === "work"));
 
-  const mine = await page(owner), theirs = await page(visitor);
+  const mine = await page(owner, true), theirs = await page(visitor);
   const copilot = await client("?actor=copilot-claude&role=copilot"), guest = await client("?actor=somebody");
   await copilot("void_view", { op: "thing_put", params: { id: "work", place: { x: 0, y: 0 } } });
   const put = await copilot("void_view", { op: "thing_put", params: { things: [

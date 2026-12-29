@@ -19,7 +19,7 @@ export type Agent = {
   news?: string; // moves when its transcript does
   now?: string; // what it is at, in its own words
   leads?: string; hc?: string; ends_at?: string; joined?: boolean; mood?: string; word?: string; on?: string | null; called?: boolean; // an overseer (bridge/overseers.mjs): its project, its terminal, how long its pass holds. Its last_at is its last call to Void
-  own?: boolean; purpose?: string; since?: string; holds?: number | null; late?: boolean; day?: string; // and when Void started it: what it is there for, since when this session lasts, how many tokens it holds where Void knows that, whether that is longer than a day, and how far its renewal is
+  own?: boolean; purpose?: string; how?: string; since?: string; holds?: number | null; late?: boolean; day?: string; // and when Void started it: what it is there for, how it runs, since when this session lasts, how many tokens it holds where Void knows that, whether that is longer than a day, and how far its renewal is
 };
 type More = { input?: string; output?: string | null; note?: string };
 export type Purpose = {

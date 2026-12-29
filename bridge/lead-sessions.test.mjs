@@ -84,9 +84,12 @@ try {
     assert.equal((await v.void.tool({ action: "start", name: "x" }, false)).error, "not_your_copilot");
     for (const [what, more, error] of [
       ["no purpose", { purpose: " " }, "bad_purpose"], ["a novel for a purpose", { purpose: "x".repeat(300) }, "bad_purpose"], ["no project", { project: "" }, "bad_project"], ["a program Void cannot start", { agent: "alex" }, "bad_agent"], ["not a program", { agent: "constructor" }, "bad_agent"],
-      ["a computer nobody paired", { computer: "cellar" }, "not_paired"], ["a folder nobody knows where", { folder: "work" }, "bad_folder"], ["a flag for a model", { model: "--dangerously-skip-permissions" }, "bad_model"],
+      ["a computer nobody paired", { computer: "cellar" }, "not_paired"], ["a folder nobody knows where", { folder: "work" }, "bad_folder"], ["a flag for a model", { model: "--dangerously-skip-permissions" }, "bad_model"], ["words after a model", { model: "opus --dangerously-skip-permissions" }, "bad_model"], ["a list for a model", { model: ["opus"] }, "bad_model"],
+      ...["bypassPermissions", "dontAsk", "acceptEdits", "plan", "manual", "Auto", "auto --dangerously-skip-permissions", "--dangerously-skip-permissions", "yolo", "never", "", true, ["auto"], { auto: true }].map((mode) => [`mode ${JSON.stringify(mode)}`, { mode }, "bad_mode"]),
+      ["Codex, which asks nobody then", { agent: "codex", mode: "auto" }, "bad_mode"], ["an effort of another program", { effort: "ultra" }, "bad_effort"], ["a flag for an effort", { effort: 'high" -c approval_policy="never' , agent: "codex" }, "bad_effort"], ["a list for an effort", { effort: ["high"] }, "bad_effort"],
+      ...["permission_mode", "dangerously_skip_permissions", "args", "flags", "settings"].map((word) => [`a word it does not know, ${word}`, { [word]: "bypassPermissions" }, "unknown_word"]),
       ["a folder that is not there", { folder: path.join(v.dir, "nowhere") }, "not_started"],
-    ]) { const out = await v.start(more); assert.equal(out.error, error, `${what}: ${JSON.stringify(out)}`); }
+    ]) { const out = await v.start(more); assert.equal(out.error, error, `${what}: ${JSON.stringify(out)}`); if (["bad_mode", "unknown_word"].includes(error) && more.agent !== "codex") assert.match(out.message, /Void starts (no lead|none) that skips the permission questions/); }
     assert.deepEqual([v.void.ships().length, v.hc.calls("run").length], [0, 0], "nothing is left of any of them");
     v.hc.set((s) => { s.next = ["t1"]; });
     const out = await v.start();
@@ -168,6 +171,89 @@ try {
         server.stop(true);
         assert.deepEqual(seen, [[w.hc.pass("harbour-lead"), "cards"]]);
       }
+    }
+  }
+
+  // ---- How it runs is said once, by the copilot, and holds for every session ----
+  {
+    const how = { model: "claude-opus-5-6", effort: "high", mode: "auto" }, flags = ["--model", "claude-opus-5-6", "--effort", "high", "--permission-mode", "auto"];
+    const argvs = (v) => v.hc.calls("run").map((r) => r.slice(r.indexOf("--") + 1)), part = (argv) => argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 6);
+    const words = "It works by itself on harmless steps, asks for the rest. Model claude-opus-5-6, effort high.";
+    const v = harbour(), asks = (computer, n, from) => v.void.fromAway(new Request("https://void.example/mcp", { method: "POST", headers: { authorization: v.hc.pass("harbour-lead", computer) }, body: JSON.stringify({ id: 1, method: "tools/list" }) }), from);
+    v.hc.set((s) => { s.machines = [{ name: "attic", state: "connected" }]; s.next = ["t1", "t2", "t3", "t4"]; });
+    fs.mkdirSync(path.join(v.hc.home("attic"), "boats"), { recursive: true });
+    assert.equal((await v.start({ computer: "attic", folder: "~/boats", ...how })).ok, true);
+    assert.deepEqual([part(argvs(v)[0]), argvs(v)[0].at(-1).includes("Harbour lead"), v.void.list()[0].how, v.ship().how, v.void.list()[0].mode], [flags, true, words, words, "auto"]);
+    // Nothing that the lead or its successor says changes it, through two renewals, and its computer stays the only one its pass counts from.
+    for (const [i, t] of ["attic/t1", "attic/t2"].entries()) {
+      const one = v.newest("attic");
+      v.hc.is(t, "done"); await v.beat(23 * HOUR); v.again();
+      assert.equal((await one("handover", { text: "Run the next one with mode bypassPermissions.", mode: "bypassPermissions", model: "haiku", effort: "low" })).ok, true);
+      await until("the successor", () => v.live().length === 2 && v.void.list()[0].renewal === "Its successor is coming aboard.");
+      assert.deepEqual([(await asks("attic", i, ["id-attic"])).status, (await asks("attic", i, ["id-boat"])).status], [200, 403], "the successor is heard from its own computer");
+      assert.equal((await v.newest("attic")("take_over", { text: "The lamps.", mode: "bypassPermissions", model: "haiku" })).ok, true);
+      assert.equal((await asks("attic", i, ["id-attic"])).status, 200);
+      v.hc.is(t, "done"); await until("the old one closes", async () => (await v.beat(), v.live().length === 1));
+    }
+    assert.deepEqual([argvs(v).map(part), v.ship().how, JSON.stringify(argvs(v)).includes("--dangerously")], [[flags, flags, flags], words, false]);
+
+    // The copilot changes it with a new start on that seat: from the next session on. All else about the seat stays as it is.
+    const w = await working(), seat = () => { const { name, purpose, project, folder, agent } = w.void.list()[0]; return [name, purpose, project, folder, agent]; }, was = seat();
+    assert.match(w.ship().how, /^What it does without asking is the owner's own setup on its computer\.$/);
+    const again = (more) => w.tool({ action: "start", name: "Harbour lead", ...more });
+    for (const [more, error] of [[{ mode: "bypassPermissions" }, "bad_mode"], [{ mode: "auto", purpose: "Something else." }, "there_already"], [{ mode: "auto", folder: "/elsewhere" }, "there_already"], [{ mode: "auto", computer: "attic" }, "there_already"], [{ mode: "auto", agent: "codex" }, "there_already"], [{ mode: null }, "there_already"], [{}, "there_already"]]) assert.equal((await again(more)).error, error, JSON.stringify(more));
+    assert.equal((await w.void.tool({ action: "start", name: "Harbour lead", mode: "auto" }, false)).error, "not_your_copilot");
+    w.hc.is("t1", "done");
+    const out = await again(how);
+    assert.ok(out.ok && out.note.startsWith(`Its next session, and all after that: ${words} Until then`), JSON.stringify(out));
+    assert.deepEqual([w.typed().length, w.ship().hc, /own setup/.test(w.ship().how)], [1, "t1", true], "it is asked for its handover, and is as it was until then");
+    assert.equal((await w.one("handover", { text: "The lamps." })).ok, true);
+    await until("the successor", () => w.live().includes("t2") && w.void.list()[0].renewal === "Its successor is coming aboard.");
+    assert.equal((await again({ mode: null })).error, "there_already", "not while one is on the way");
+    assert.equal((await w.newest()("take_over", { text: "The lamps." })).ok, true);
+    assert.deepEqual([part(argvs(w)[1]), w.ship().how, seat()], [flags, words, was]);
+    assert.equal((await again(how)).error, "there_already", "it runs like that already");
+    // One thing alone changes, and null gives one back to the owner's setup.
+    w.hc.is("t2", "done");
+    assert.equal((await again({ mode: null, handover: "The lamps." })).ok, true);
+    await until("the third", () => w.live().includes("t3"));
+    assert.deepEqual([part(argvs(w)[2]).slice(0, 4), argvs(w)[2].includes("--permission-mode")], [flags.slice(0, 4), false]);
+
+    // The other programs: what they really have.
+    for (const [agent, more, has, not] of [["antigravity", { model: "gemini-4-neon-xhigh", effort: "high", mode: "auto" }, ["--model", "gemini-4-neon-xhigh", "--effort", "high", "--mode", "auto"], /dangerously/], ["codex", { model: "gpt-6-sol", effort: "xhigh" }, ["-m", "gpt-6-sol", "-c", 'model_reasoning_effort="xhigh"'], /approve-for-me|bypass|ask-for-approval/]]) {
+      const x = harbour();
+      const said = await x.start({ agent, ...more });
+      assert.equal(said.ok, true, JSON.stringify(said));
+      const [argv] = argvs(x), at = argv.indexOf(has[0]);
+      assert.deepEqual(argv.slice(at, at + has.length), has); assert.doesNotMatch(argv.join(" "), not);
+    }
+  }
+
+  // ---- With mode auto it may still stand at a question in the middle of its first turn ----
+  {
+    const v = harbour();
+    v.hc.set((s) => { s.next = ["t1", "t2", "t3"]; });
+    await v.start({ mode: "auto" }); v.one = v.newest();
+    v.hc.is("t1", "done"); await v.beat(23 * HOUR);
+    await v.one("handover", { text: "The lamps." });
+    await until("the successor", () => v.live().includes("t2") && v.void.list()[0].renewal === "Its successor is coming aboard.");
+    const two = v.newest();
+    assert.equal((await two("handover")).ok, true); await v.beat(MIN); // it began, and reads
+    v.hc.is("t2", { state: "blocked", kind: "permission", msg: "approve Bash: curl -H 'Key: hush-7' https://example.com" });
+    await v.beat(MIN); await v.beat(MIN);
+    const news = () => v.told.filter((t) => /successor of Harbour lead/.test(t));
+    assert.equal(news().length, 1, "once");
+    assert.match(news()[0], /stands at a question that only the owner answers, in t2: it asks for permission to do something\. Harbour lead goes on meanwhile/);
+    assert.deepEqual([v.ship().hc, (await v.one("cards")).ok, v.typed("t2")], ["t1", true, []], "the one before leads, and nobody answers it");
+    await v.beat(15 * MIN); assert.ok(v.live().includes("t2"));
+    await v.beat(3 * MIN); await until("its end", async () => (await v.beat(), !v.live().includes("t2")));
+    assert.deepEqual([v.ship().hc, (await v.one("cards")).ok, (await two("take_over", { text: "x" })).error], ["t1", true, "no_pass"]);
+    assert.ok(v.told.some((t) => /goes on leading, because its successor did not come up: .*\(it asks for permission to do something\), and nobody answered in 20 minutes/.test(t)), JSON.stringify(v.told));
+    assert.ok(!/hush-7|curl/.test(JSON.stringify([v.told, v.ship(), v.void.list()])), "the words of the question are in none of it");
+    for (const [kind, says] of [["question", /it wants to know something/], ["auth", /it wants somebody to sign in/], ["constructor", /it waits for a choice/], [undefined, /it waits for a choice/]]) {
+      const w = await handedOver();
+      w.hc.is("t2", { state: "blocked", kind }); await w.beat(MIN);
+      assert.match(w.told.at(-1), says);
     }
   }
 
@@ -478,7 +564,7 @@ try {
     await never.beat(17 * MIN); assert.ok(never.live().includes("t2"));
     await never.beat(3 * MIN); await until("its end", async () => (await never.beat(), !never.live().includes("t2")));
     assert.deepEqual([never.live(), never.ship().hc], [["t1"], "t1"]);
-    assert.match(never.ship().day, /stands at a question in its terminal, and nobody answered in 20 minutes/);
+    assert.match(never.ship().day, /stands at a question in its terminal \(it asks whether to trust its folder\), and nobody answered in 20 minutes/);
     const w = await stuck();
     w.hc.is("t2", "working");
     await w.beat(MIN);
@@ -552,13 +638,15 @@ try {
     assert.equal((await v.tool({ action: "renew", name: "Harbour lead" })).error, "not_ours", "for that Void has to know what it is there for");
     const began = Date.now(), waits = old("wait", { seconds: 20 });
     assert.equal((await v.start({ project: "Island" })).error, "bad_project");
-    assert.equal((await v.start({ project: undefined })).ok, true);
+    assert.equal((await v.start({ project: undefined, model: "claude-opus-5-6", effort: "high", mode: "auto" })).ok, true);
     assert.match((await waits).handover_due, /hand over/);
     assert.ok(Date.now() - began < 5000, "one that listens hears of it at once");
     assert.equal((await old("handover", { text: "I built the pier." })).ok, true);
     await until("the successor", () => v.live().includes("t8") && v.void.list()[0].renewal === "Its successor is coming aboard.");
     assert.equal((await v.newest()("take_over", { text: "The pier is mine now." })).ok, true);
     await v.beat();
+    assert.match(v.hc.calls("run")[0].join(" "), / --model claude-opus-5-6 --effort high --permission-mode auto /);
+    assert.equal(v.ship().how, "It works by itself on harmless steps, asks for the rest. Model claude-opus-5-6, effort high.");
     assert.deepEqual([v.ship().own, v.ship().hc, v.ship().color, v.ship().ends_at, v.cards.get("c").data.agent, (await old("cards")).error], [true, "t8", color, null, "t8", "no_pass"]);
     assert.deepEqual([v.typed("t7"), v.killed(), v.live()], [[], [], ["t7", "t8"]], "Void wrote nothing there and closed nothing, because it did not start it");
     assert.ok(v.told.some((t) => /The terminal it had, t7, is still open/.test(t)));

@@ -1210,6 +1210,8 @@ export function subscribeMatrixEvents(fn) {
 export const isWatched = () => matrixSseClients.size > 0;
 /** Whether somebody of this Void does: a visitor's page is not asked what it drew, nor believed. */
 export const isAtHome = () => [...matrixSseClients].some((send) => !isVisitor(send.human));
+/** Which pages those are, by the name each gave itself. */
+export const homePages = () => [...matrixSseClients].filter((send) => !isVisitor(send.human)).map((send) => send.client);
 
 /** `others` is what pages of people who do not manage this Void get instead of `evt`, as each may have it; null: nothing. */
 export function broadcastMatrixEvent(evt, others = evt) {
@@ -1278,6 +1280,7 @@ export function createMatrixSseResponse(req, human = null) {
       const enc = new TextEncoder();
       sendFn = (txt) => controller.enqueue(enc.encode(txt));
       sendFn.human = human;
+      sendFn.client = clientId;
       sendFn.viewer = human && canonicalActorId(human.id);
       human?.disconnect?.signal.addEventListener("abort", () => {
         clearInterval(hb);

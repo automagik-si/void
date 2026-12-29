@@ -20,19 +20,23 @@ const human = { id: "ada", role: "owner", name: "Ada" }, claude = { id: "claude"
 const push = (e) => { for (const tell of listeners) tell(e); };
 const canvas = createCanvas({ stateDir: dir, onEvent: push, author: () => claude, onBack: () => void host.refresh() });
 const gone = new Set(), proofs = createProofs({ dir: path.join(dir, "proofs"), fetch: async (url) => new Response("", { status: gone.has(url) ? 404 : 200 }) });
-const things = createThings({ proofs, kernelUrl: "http://world", fetch: createWorld(), onEvent: push, canvas, onAnswer: async () => ({ ok: true }) });
+let asks = false; // whether a write waits to hear that it was drawn, as with a copilot: only the last part does
+const open_ = new Set(), whereabouts = []; // the pages, by the name each gave itself, and what they said of where they are
+const things = createThings({ proofs, kernelUrl: "http://world", fetch: createWorld(), onEvent: push, canvas, onAnswer: async () => ({ ok: true }), drawn: () => asks, pages: () => [...open_].slice(-1) });
 const host = await createPluginHost({ pluginsDir: path.join(root, "plugins"), stateDir: dir });
 await host.bring({ things, crew: { list: async () => [], copilot: async () => null, past: async function* () {} }, watched: () => true });
 let agents = []; // who the page is told of
-const types = { js: "text/javascript", css: "text/css", woff2: "font/woff2" };
+const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2" };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req) {
   const url = new URL(req.url), at = url.pathname, json = (o) => Response.json(o);
   if (at === "/api/canvas/measure") measured.push(await req.clone().json());
+  if (at === "/api/things/said") { const body = await req.clone().json(); if ("away" in body) whereabouts.push(body); }
   const answer = (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human }));
   if (answer) return answer;
   if (at === "/matrix") return new Response(Bun.file(path.join(web, "matrix/index.html")), { headers: { "Content-Type": "text/html" } });
   if (at === "/api/matrix/events") {
     let tell;
+    open_.add(url.searchParams.get("client_id"));
     return new Response(new ReadableStream({
       start(c) { tell = (e) => { try { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)); } catch { listeners.delete(tell); } }; listeners.add(tell); tell({ type: "init", client_id: "c1", viewer: { id: "ada", name: "Ada", authenticated: true }, actors: [], rooms: [], messages: [] }); },
       cancel() { listeners.delete(tell); },
@@ -404,6 +408,21 @@ try {
   await check("dragged by its name a project goes with its cards, the others stay, and the view does too", Math.abs(by2("bread") - 240 / z2) < 3 && by2("oven") === by2("bread") && by2("song") === 0 && by2("bills") === 0 && (await js("VoidField.camera().z")) === z2, [by2("bread"), by2("oven"), by2("song"), z2]);
   for (const id of ["bread", "oven"]) await things.tool("canvas_remove", { id: canvas.showing(id).id }, "copilot") ?? canvas.tool("canvas_remove", { id: canvas.showing(id).id });
   await check("a project without cards leaves", (await until(signs, (left) => left.length === 2)).map((p) => p.name).join() === "Other,Choir", await signs());
+  // ---- Who writes a face need not wait for a card that does not show it ----
+  await still();
+  asks = true;
+  const write = async (id) => { const from = performance.now(); const out = await things.tool("thing_put", { id, face: "export default function Face() { return <p>Seen.</p>; }" }, "copilot"); return { drawn: out.drawn, note: out.note, ms: Math.round(performance.now() - from) }; };
+  const cards = await line(), front = cards.find((c) => c.form === "whole"), behind = cards.findLast((c) => c.form !== "whole");
+  const drew = await write(front.id), hidden = await write(behind.id);
+  await check("a face on the card in front is drawn, and its writer hears so", drew.drawn === true, [front, drew]);
+  await check("one behind another says that it shows something else, at once", hidden.drawn === false && /shows something else/.test(hidden.note) && hidden.ms < 4000, [behind, hidden]);
+  asks = false;
+  await chrome.run(`Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))`);
+  const gone_ = await until(() => whereabouts.find((w) => w.away && open_.has(w.page)));
+  await check("a page that goes to the background says so, by its name", Boolean(gone_), whereabouts);
+  await chrome.run(`delete document.hidden; document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))`);
+  await check("and says when it is back", Boolean(await until(() => whereabouts.at(-1)?.away === false)), whereabouts);
+
   const errors = chrome.errors.filter((e) => !/WebGL|jsdelivr/.test(e));
   await check("the page had no errors", !errors.length, errors);
 } finally {

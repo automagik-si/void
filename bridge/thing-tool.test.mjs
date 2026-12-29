@@ -73,7 +73,8 @@ async function client(address, headers = {}, { name: called = "check", known = t
   const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: called } } });
   assert.equal(init.status, 200);
   const sid = { "Mcp-Session-Id": known ? init.headers.get("mcp-session-id") : crypto.randomUUID() };
-  return async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid)).json()).result.structuredContent;
+  const ask = async (method, params) => (await (await post({ jsonrpc: "2.0", id: 3, method, params }, sid)).json());
+  return Object.assign(async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid)).json()).result.structuredContent, { ask });
 }
 const view = (call) => (op, params) => call("void_view", { op, params });
 
@@ -206,7 +207,15 @@ try {
       for (const [name, args, mayLook] of acts) if (!mayLook || error === "session_over") assert.equal((await call(name, args)).error, error, `${who}: ${name} ${JSON.stringify(args)}`);
       for (const [name, args] of looks) { const out = await call(name, args); assert.deepEqual([out.ok, out.error], error === "not_yet" ? [true, undefined] : [false, error], `${who}: ${name} ${JSON.stringify(args)}`); }
     }
+    // Nor does one that is over read on by another way, by the address or by the header that Codex sends.
+    for (const uri of ["void://messenger", "void://people", "void://state", "void://telemetry"]) for (const [query, headers, reads] of [["?actor=copilot-claude&role=copilot", {}, false], [at("first"), {}, false], ["?actor=copilot-claude&role=copilot", { "X-Void-Session": "first" }, false], ["?actor=copilot-claude&role=copilot", { "X-Void-Session": "third" }, true], ["?actor=copilot-claude&role=copilot", { "X-Void-Session": "second" }, true]]) {
+      const { ask } = await client(query, headers, { known: !restart }), out = await ask("resources/read", { uri });
+      assert.deepEqual([Boolean(out.result), /Another session has the chat now/.test(out.error?.message)], [reads, !reads], `${uri} ${query} ${JSON.stringify(headers)}`);
+      if (!reads) assert.ok((await ask("resources/subscribe", { uri })).error);
+    }
     assert.deepEqual([fs.readFileSync(its, "utf8"), await room()], [is, before], "nothing came of it");
+    const shown = await (await fetch(`${here}/api/copilot`, { headers: owner })).text();
+    assert.ok(/"paired":\{"id":"claude"/.test(shown) && !/second|third|mcp_url|"mark"/.test(shown), shown);
     const has = await client(at("second"), {}, { name: "claude-code", known: !restart });
     assert.equal((await has("void_overseer", { action: "list" })).ok, true);
     assert.equal((await has("void_pilot", { action: "renew", handoff_note: "Mine." })).error, "renewing");
