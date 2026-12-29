@@ -180,7 +180,7 @@ for (const [size, width, height, theme] of [["computer", 1400, 900, "day"], ["co
     if (process.env.SHOTS) await chrome.shot(`${process.env.SHOTS}/attach-${size.replaceAll(" ", "-")}-on-the-way.png`);
     await run(`document.querySelector("#cs-input").focus()`);
     await type("And this comes after");
-    await key("Enter", "Enter", "\r");
+    if (phone) await press(".cs-send-btn"); else await key("Enter", "Enter", "\r"); // a phone's Enter adds a line
     await rest();
     same("what is written meanwhile does not overtake it", messages.length, 2);
     await until(() => messages.length === 4, "both", 15_000);

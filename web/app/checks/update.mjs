@@ -206,6 +206,15 @@ try {
     await later(1800);
     await check("a page in which somebody writes waits, says so, and is still the old one", (await born()) === page_ && (await number()) === next && (await js(`document.getElementById("void-version").dataset.is`)) === "waits", await js("seen.words"));
     await shot(`${size}-waits`);
+    // The same for words to everybody: they alone keep the page.
+    const put = (to, words) => js(`(() => { const f = document.querySelector(${JSON.stringify(to)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f), "value").set.call(f, ${JSON.stringify(words)}); f.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
+    await put("#void-room form textarea, #void-room form input", "Half a word to everybody");
+    await put("#cs-input", "");
+    await later(4000);
+    await check("words begun in the Void chat keep the page as well", (await born()) === page_ && (await js(`document.getElementById("void-version")?.dataset.is`)) === "waits", await js("seen.words"));
+    await put("#cs-input", "Could the bench stand under");
+    await chrome.run(`document.getElementById("cs-input").setSelectionRange(10, 10)`);
+    await put("#void-room form textarea, #void-room form input", "");
     if (small) { // the chat fills a phone: nothing disturbs the words, and the line is there once one goes back
       await chrome.run("history.back()");
       await check("the line waits behind the chat, and is there when one goes back", await until(() => reach(".uv-line")) && (await line()) === "new version waits", await line());

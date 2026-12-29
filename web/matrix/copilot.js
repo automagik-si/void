@@ -345,17 +345,18 @@
   function putWords(rec, sure, unsure = "") {
     const inp = stripEl?.querySelector("#cs-input"), old = rec.unsure;
     if (!inp) return;
-    const all = inp.value.trimEnd(), untouched = all.endsWith(old);
+    const all = inp.value.replace(/[^\S\n]+$/, ""), untouched = all.endsWith(old);
     if (!untouched) { // somebody changed them by hand: that stays, and only what was said since is added
       if (!sure) return;
       sure = sure.split(" ").slice(old.split(" ").length).join(" ");
     }
     const here = document.activeElement === inp && inp.selectionStart < inp.value.length ? [inp.selectionStart, inp.selectionEnd] : null;
-    inp.value = [untouched ? all.slice(0, all.length - old.length).trimEnd() : all, sure, unsure].filter(Boolean).join(" ");
+    const before = untouched ? all.slice(0, all.length - old.length).replace(/[^\S\n]+$/, "") : all, said = [sure, unsure].filter(Boolean).join(" ");
+    inp.value = before + (before && said && !before.endsWith("\n") ? " " : "") + said; // a line that was begun stays one
     rec.unsure = unsure;
     inp.dispatchEvent(new Event("input", { bubbles: true }));
     inp.setSelectionRange(...(here || [inp.value.length, inp.value.length]));
-    if (!here) { inp.scrollLeft = inp.scrollWidth; inp.scrollTop = inp.scrollHeight; } // the newest words are in sight
+    if (!here) inp.scrollTop = inp.scrollHeight; // the newest words are in sight
     showTone();
   }
   /** A field has one colour. So while words are unsure, the same text is drawn over it in two. */
@@ -364,8 +365,8 @@
     if (!inp || !el) return;
     el.hidden = !unsure || !inp.value.endsWith(unsure);
     if (el.hidden) return;
-    const { font, lineHeight, padding, letterSpacing } = getComputedStyle(inp), line = inp.tagName === "INPUT";
-    Object.assign(el.style, { font, lineHeight: line ? `${inp.clientHeight}px` : lineHeight, padding: line ? "0" : padding, letterSpacing, whiteSpace: line ? "pre" : "pre-wrap", left: `${inp.offsetLeft}px`, top: `${inp.offsetTop}px`, width: `${inp.clientWidth}px`, height: `${inp.clientHeight}px` });
+    const { font, lineHeight, padding, letterSpacing } = getComputedStyle(inp);
+    Object.assign(el.style, { font, lineHeight, padding, letterSpacing, whiteSpace: "pre-wrap", left: `${inp.offsetLeft}px`, top: `${inp.offsetTop}px`, width: `${inp.clientWidth}px`, height: `${inp.clientHeight}px` });
     el.replaceChildren(inp.value.slice(0, -unsure.length), Object.assign(document.createElement("span"), { textContent: unsure }));
     el.scrollLeft = inp.scrollLeft; el.scrollTop = inp.scrollTop;
   }
@@ -1262,6 +1263,12 @@
 
   const phone = matchMedia("(max-width: 780px), (max-height: 500px) and (pointer: coarse)"); // as in small.css
   const byFinger = matchMedia("(pointer: coarse)"); // there the keyboard comes only when somebody asks for it, and stays while they write
+  /**
+   * Whether this Enter sends what is written, in every field for a message. With a keyboard it does, and Shift+Enter adds a line. Where one writes
+   * by finger the keyboard's Enter adds a line and only the button sends: nothing tells a page that a keyboard is plugged in there, so from one it
+   * is Ctrl or Cmd with Enter. Never while an input method composes: then Enter chooses its letters.
+   */
+  window.VoidEnterSends = (e) => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey || e.metaKey || (!byFinger.matches && !e.shiftKey && !e.altKey));
   function focusChatBar() {
     if (byFinger.matches) return;
     if (document.body.classList.contains("chat-terminal")) { if (inTerminal()) chatTerm.focus(); return; }
@@ -1320,7 +1327,7 @@
       <div class="cs-live-slot" id="cs-live-slot" hidden></div>
       <p class="cs-voice-note" id="cs-voice-note" role="status" hidden></p>
       <form class="cs-unfold-bar" id="cs-form">
-        ${phone.matches ? `<textarea id="cs-input" rows="1" enterkeyhint="send" autocomplete="off"></textarea>` : `<input id="cs-input" type="text" enterkeyhint="send" autocomplete="off" />`}
+        <textarea id="cs-input" rows="1" enterkeyhint="enter" autocomplete="off"></textarea>
         <div class="cs-tone" id="cs-tone" aria-hidden="true" hidden></div>
         ${sess.hc_id ? `
           <button type="button" class="cs-mic-btn" id="cs-term-btn" data-voice="" title="Terminal (Ctrl+\`)" aria-label="Show the terminal" aria-keyshortcuts="Control+Backquote">
@@ -1369,8 +1376,8 @@
     showTone();
     form.dataset.look = look;
     form.onmousedown = (e) => { if (byFinger.matches && e.target.closest(".cs-send-btn")) e.preventDefault(); }; // the field keeps the keyboard
-    // On a phone the field grows with a long message (small.css). Its Enter sends, as the one of a line does.
-    inp.onbeforeinput = (e) => { if (/^insert(LineBreak|Paragraph)$/.test(e.inputType)) { e.preventDefault(); form.requestSubmit(); } };
+    // On the form, so that the list of names that may be open at the field takes its Enter first (web/app/src/picker.tsx).
+    form.onkeydown = (e) => { if (e.target === inp && !e.defaultPrevented && window.VoidEnterSends(e)) { e.preventDefault(); if (!e.repeat) form.requestSubmit(); } };
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (!(await stopVoiceTyping())) return;

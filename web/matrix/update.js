@@ -251,7 +251,7 @@
   });
 
   // ---- What one was doing stays ----
-  const fields = "#cs-input, #void-room input";
+  const fields = "#cs-input, #void-room textarea";
   let left = false;
   window.VoidUpdate = {
     /** Before the page loads again. Where the browser can hold the picture of this page until the next is drawn, it goes there itself and answers true. */
@@ -269,7 +269,7 @@
   };
   addEventListener("pageswap", (e) => { e.viewTransition?.ready.catch(() => {}); if (!left) e.viewTransition?.skipTransition(); });
   if (kept?.typed) drawn.then(() => {
-    const { room, from, to } = kept.typed, field = document.querySelector(room ? "#void-room input" : "#cs-input"), at = document.activeElement;
+    const { room, from, to } = kept.typed, field = document.querySelector(room ? "#void-room textarea" : "#cs-input"), at = document.activeElement;
     if (!field || (at !== document.body && !at?.matches(fields))) return; // they went on elsewhere
     if (at !== field && field.closest(".small")) return; // to go there would open the small chat
     if (at !== field) field.focus({ preventScroll: true });

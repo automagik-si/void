@@ -71,7 +71,9 @@ if (!CHECKS) {
       const first = await there("Start the album");
       await check("it stands there while one writes: who asks, what for, the command itself, why, two buttons", first?.text.includes("Claude wants to:") && first.text.includes(CALM.command) && first.text.includes(CALM.why) && first.buttons.map((b) => b.says).join() === "Don’t allow,Allow", first);
       await check("the field keeps the keyboard, and the title says that something waits", !first?.focus && /question waits/.test(first?.title) && !first.title.includes("album"), first);
-      await enter(); await stands(); await field(); await chrome.type("and then the hills"); await enter(); await Bun.sleep(300);
+      // With a keyboard Enter sends. A phone's Enter adds a line, and only the button sends: neither allows anything.
+      const sends = async () => { await enter(); if (!phone) return; const [x, y] = await js(`(() => { const r = document.querySelector(".cs-send-btn").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); for (const [type, touchPoints] of [["touchStart", [{ x, y }]], ["touchEnd", []]]) await send("Input.dispatchTouchEvent", { type, touchPoints }); };
+      await sends(); await stands(); await field(); await chrome.type("and then the hills"); await sends(); await Bun.sleep(300);
       await check("Enter in the field sends the words and allows nothing", pressed() === "" && page.sent.length >= 1 && (await notice()) !== null, [pressed(), page.sent]);
       await shot("while-writing");
       if (phone) {

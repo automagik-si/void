@@ -308,7 +308,7 @@ function handleUiCommand(cmd) {
 }
 
 // A reload would take away what somebody is writing, here or to the copilot.
-const writing = () => Boolean($("cs-input")?.value.trim() || document.querySelector("#void-room input")?.value.trim()) || Boolean(window.VoidPurposes?.writing());
+const writing = () => Boolean($("cs-input")?.value.trim() || document.querySelector("#void-room textarea")?.value.trim()) || Boolean(window.VoidPurposes?.writing());
 
 function leavePage() {
   if (state.openTermHcId) sessionStorage.setItem("void_reopen_hc", state.openTermHcId);

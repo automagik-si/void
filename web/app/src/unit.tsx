@@ -42,7 +42,7 @@ function set(next: Partial<State>) {
 const useUnit = () => useSyncExternalStore((f) => { watchers.add(f); return () => watchers.delete(f); }, () => state);
 export const useOpenTab = () => useUnit().tabs.at;
 
-const field = () => document.getElementById("cs-input") as HTMLInputElement | null;
+const field = () => document.getElementById("cs-input") as HTMLTextAreaElement | null;
 const draftOf = (key: string) => { try { return sessionStorage.getItem(DRAFT + key) ?? ""; } catch { return ""; } };
 function keep(key: string, words: string) {
   try { if (words) sessionStorage.setItem(DRAFT + key, words); else sessionStorage.removeItem(DRAFT + key); } catch { /* private window */ }

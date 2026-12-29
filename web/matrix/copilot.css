@@ -239,10 +239,10 @@
 .cs-unfold-bar {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: end; /* with several lines the buttons stay beside the last one */
   gap: 8px;
   padding: 8px 10px 8px 20px;
-  border-radius: 999px;
+  border-radius: 26px;
   background: var(--glass, rgba(255, 255, 255, 0.78));
   border: 0;
   box-shadow: var(--lift, 0 14px 40px rgba(0, 0, 0, 0.10));
@@ -263,6 +263,9 @@
   font: 400 15.5px/1.4 "DM Sans", sans-serif;
   padding: 6px 0;
 }
+/* It grows with what is written, up to six lines, and then the words in it move. */
+.cs-unfold-bar textarea { box-sizing: border-box; resize: none; field-sizing: content; max-height: 144px; line-height: 22px; overscroll-behavior: contain; }
+.cs-unfold-bar textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cs-unfold-bar :is(input, textarea)::placeholder {
   color: var(--space-muted, #8a8294);
   opacity: 0.8;

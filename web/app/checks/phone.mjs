@@ -216,9 +216,11 @@ try {
   await chrome.type("And say that we come at one, not at half past twelve. ".repeat(5));
   now = await chat();
   await check("a long message makes the field grow, up to five lines, and it stays over the keyboard", low === 44 && three.h > 80 && (await box("#cs-input")).h === 132 && now.field && now.foot === 0 && (await reach(".cs-send-btn")).ok && now.top === 0, [low, three, await box("#cs-input"), now]);
-  await chrome.key("Enter", "Enter", "\r");
+  await chrome.key("Enter", "Enter", "\r"); await Bun.sleep(300);
+  await check("the phone's Enter adds a line and sends nothing", sent.length === 1 && (await js(`document.querySelector("#cs-input").value.endsWith("\\n")`)), [sent.length, await chat()]);
+  await press(".cs-send-btn");
   await soon(() => sent.length > 1);
-  await check("Enter sends it, and the field is one line again", /^We are eight.*half past twelve\.$/.test(sent.at(-1)?.text) && (await box("#cs-input")).h === 44, [sent.at(-1), await box("#cs-input")]);
+  await check("the button sends it, and the field is one line again", /^We are eight.*half past twelve\.$/.test(sent.at(-1)?.text) && (await box("#cs-input")).h === 44, [sent.at(-1), await box("#cs-input")]);
   say("copilot", "At the window it is. I book it now.\n\n".repeat(24));
   await still();
   await check("the answer is in sight when it comes", (await chat()).left < 3, await chat());
@@ -292,8 +294,8 @@ try {
   await press("dialog.vt-big .cr-close");
   await press(`${PHOTOS} .vt-happy button`, "Not yet");
   await size(TYPING); await still();
-  const missing = `${PHOTOS} .vt-happy input`;
-  await check("not yet: what is missing is written in sight, over the keyboard and the chat", (await reach(missing)).ok && (await reach(`${PHOTOS} .vt-yes`)).ok && (await js(`document.activeElement.matches(".vt-happy input")`)), [await reach(missing), await reach(`${PHOTOS} .vt-yes`)]);
+  const missing = `${PHOTOS} .vt-happy textarea`;
+  await check("not yet: what is missing is written in sight, over the keyboard and the chat", (await reach(missing)).ok && (await reach(`${PHOTOS} .vt-yes`)).ok && (await js(`document.activeElement.matches(".vt-happy textarea")`)), [await reach(missing), await reach(`${PHOTOS} .vt-yes`)]);
   await shot("not-yet");
   await run("document.activeElement.blur()"); await size(H);
   await chrome.key("Escape", "Escape");
@@ -357,13 +359,13 @@ try {
 
   await put("table", { ask: { text: "Red wine, or white?", from: "Marina", id: "q1" } });
   await press(".cs-fold"); await press(`${TABLE} .vt-card h2`);
-  await soon(() => box(".ow-card .vt-answer input"));
-  await press(".ow-card .vt-answer input"); await size(TYPING); await still();
+  await soon(() => box(".ow-card .vt-answer textarea"));
+  await press(".ow-card .vt-answer textarea"); await size(TYPING); await still();
   await chrome.type("White");
-  await check("a question of who leads the project is answered right there, with one field on the screen", (await reach(".ow-card .vt-answer input")).ok && (await reach(".ow-card .vt-answer .vt-yes")).ok && !(await box("#cs-input")), [await reach(".ow-card .vt-answer input"), await reach(".ow-card .vt-answer .vt-yes"), await box("#cs-input")]);
+  await check("a question of who leads the project is answered right there, with one field on the screen", (await reach(".ow-card .vt-answer textarea")).ok && (await reach(".ow-card .vt-answer .vt-yes")).ok && !(await box("#cs-input")), [await reach(".ow-card .vt-answer textarea"), await reach(".ow-card .vt-answer .vt-yes"), await box("#cs-input")]);
   await shot("card-tab-question");
-  await run("VoidUnit.home()"); await go("table"); await run(`document.querySelector(".ow-card .vt-answer").scrollIntoView({ block: "center" })`); await press(".ow-card .vt-answer input");
-  await check("half an answer is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-answer input").value`)) === "White");
+  await run("VoidUnit.home()"); await go("table"); await run(`document.querySelector(".ow-card .vt-answer").scrollIntoView({ block: "center" })`); await press(".ow-card .vt-answer textarea");
+  await check("half an answer is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-answer textarea").value`)) === "White");
   await press(".ow-card .vt-answer .vt-yes"); await soon(() => acts.at(-1)?.id === "table");
   await check("the same way as on the card", JSON.stringify(acts.at(-1)) === JSON.stringify({ id: "table", name: "answer", args: { text: "White", question: "Red wine, or white?", asked: "q1" } }), acts.at(-1));
   await run("document.activeElement.blur()"); await size(H); await still();
@@ -394,7 +396,7 @@ try {
   await run(`VoidUnit.draft({ to: "claude" }, "")`); await run("document.activeElement.blur()"); await size(H); await still();
   await put("roses", { title: "The roses", state: "you", ask: { text: "Red, or white?", from: "Marina", id: "q2" } });
   await soon(() => js(`Boolean(document.querySelector('.va[data-id="roses"]'))`));
-  await go("roses"); await press(".ow-card .vt-answer input"); await chrome.type("Red");
+  await go("roses"); await press(".ow-card .vt-answer textarea"); await chrome.type("Red");
   canvas.tool("canvas_remove", { id: "roses" });
   now = await soon(chat, (c) => c?.to === "claude");
   await check("and so does an answer they had begun on the card", now.value === "About “The roses”: Red", now);
@@ -407,8 +409,8 @@ try {
   await check("a finished one shows its proof and asks there, too", inOrder((await page()).card, "Done", "The album", "The cover", "It is printed.", "Are you happy with it?"), await page());
   await run(`document.querySelector(".ow-card .vt-happy").scrollIntoView({ block: "end" })`);
   await press(".ow-card .vt-happy button", "Not yet"); await chrome.type("The back page"); await run("VoidUnit.home()"); await go("album");
-  await check("and what is missing, half written, is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-happy input").value`)) === "The back page");
-  await press(".ow-card .vt-happy input"); await chrome.key("Escape", "Escape");
+  await check("and what is missing, half written, is still there after a look at another tab", (await js(`document.querySelector(".ow-card .vt-happy textarea").value`)) === "The back page");
+  await press(".ow-card .vt-happy textarea"); await chrome.key("Escape", "Escape");
   await run(`document.querySelector(".ow-card .vt-happy").scrollIntoView({ block: "end" })`);
   await shot("finished");
   await press(".ow-card .vt-yes");

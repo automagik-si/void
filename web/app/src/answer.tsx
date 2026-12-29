@@ -4,6 +4,7 @@
  */
 import { useId, useState } from "react";
 import { liveOf, press, type ThingData } from "./things";
+import { onEnter } from "./enter";
 
 /** What is half written on a card, with the question it is for: the tab it stands in may close before it is sent. */
 const begun = new Map<string, { of: string; words: string }>();
@@ -50,16 +51,16 @@ function Line({ id, question, asked, from }: { id: string; question: string; ask
   const own = useId(), [words, setWords] = useBegun(id, asked ?? question), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("");
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!words.trim()) return;
+    if (busy || !words.trim()) return;
     setBusy(true); setWrong("");
     const d = await press(id, "answer", { text: words.trim(), question, asked });
     setBusy(false);
     if (d.ok) takeAnswer(id); else setWrong(d.message ?? "That did not work.");
   };
   return (
-    <form className="vt-happy vt-answer" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onSubmit={(e) => void send(e)}>
+    <form className="vt-happy vt-answer" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); onEnter(e); }} onSubmit={(e) => void send(e)}>
       <label htmlFor={own}>Your answer to {from}</label>
-      <input id={own} maxLength={4000} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />
+      <textarea id={own} rows={1} enterKeyHint="enter" maxLength={4000} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />
       <button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button>
       {wrong && <p role="alert">{wrong}</p>}
     </form>

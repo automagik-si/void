@@ -5,6 +5,7 @@
  * face's frame. What is not known is left out.
  */
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { onEnter } from "./enter";
 import { agentsNow } from "./agent-log";
 import { Answer, takeAnswer, useBegun } from "./answer";
 import { CardShips } from "./card-ship";
@@ -123,9 +124,9 @@ function Happy({ id }: { id: string }) {
     if (d.ok) takeAnswer(id); else { if (card) undo(card); setBusy(false); setWrong(d.message ?? "That did not work."); }
   };
   return (
-    <form className="vt-happy" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setAsks(false); }} onSubmit={(e) => { e.preventDefault(); if (words.trim()) void say({ happy: false, words: words.trim() }); }}>
+    <form className="vt-happy" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setAsks(false); else onEnter(e); }} onSubmit={(e) => { e.preventDefault(); if (!busy && words.trim()) void say({ happy: false, words: words.trim() }); }}>
       {asks
-        ? <><label htmlFor={own}>What is missing?</label><input id={own} autoFocus maxLength={400} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" /><button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button></>
+        ? <><label htmlFor={own}>What is missing?</label><textarea id={own} rows={1} enterKeyHint="enter" autoFocus maxLength={400} value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" /><button type="submit" className="vt-yes" disabled={busy || !words.trim()}>Send</button></>
         : <><span id={own}>Are you happy with it?</span><button type="button" className="vt-yes vt-got" aria-describedby={own} disabled={busy} onPointerEnter={(e) => prepare(cardOf(e))} onPointerDown={(e) => prepare(cardOf(e))} onFocus={(e) => prepare(cardOf(e))} onClick={(e) => void say({ happy: true }, cardOf(e))}>Yes</button><button type="button" disabled={busy} onClick={() => setAsks(true)}>Not yet</button></>}
       {wrong && <p role="status">{wrong}</p>}
     </form>

@@ -181,6 +181,18 @@ try {
     await check(`a ${name} voice: the button moves with it, and rests between the words`, Math.max(...light) > 0.25 && Math.min(...light) === 0, light);
   }
 
+  // ---- After a line that was begun ----
+  const resumes = speak(10), resumed = await begin();
+  await phone.run(`(() => { const f = document.querySelector("#cs-input"); f.value = "Shopping:\\n"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await until(() => js(`!document.querySelector("#cs-tone").hidden`), Boolean, 8000);
+  const over = await js(`["#cs-input", "#cs-tone"].map((s) => { const e = document.querySelector(s), r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height, e.scrollTop].map(Math.round).join(); })`);
+  await check("with several lines, the lighter words lie exactly over the field's own", over[0] === over[1], over);
+  await later(resumed, resumes);
+  await tap(MIC);
+  const heardWords = await given(10), there = await until(field, (t) => t === `Shopping:\n${heardWords}`, 10_000);
+  await check("what is said after a new line stays on its own line", there === `Shopping:\n${heardWords}`, [there, heardWords]);
+  await until(says, (v) => v === "", 4000);
+
   // ---- Long ----
   const COUNT = Number(process.env.WORDS || 120), ends = speak(COUNT), since = await begin();
   await watch();

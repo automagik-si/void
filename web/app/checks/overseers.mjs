@@ -43,7 +43,7 @@ const words = async (url, req) => { // what the bridge does with them (void-brid
 };
 let pressed = null; // what the page sent with its last answer
 page = await openVoid({ others: [{ id: "harbour-lead", name: "Harbour lead", kind: "agent" }], answer: async (url, req) => (url.pathname === "/api/things/act" && (pressed = await req.clone().json()), null) || (await overseers.handleHttp(req, url, { human })) || (await words(url, req)) || (await canvas.handleHttp(req, url, { human })) || (await things.handleHttp(req, url, { human })) });
-const { chrome, open, until, close } = page, { run, click, type, key } = chrome;
+const { chrome, open, until, close } = page, { run, click, type, key, send } = chrome;
 const box = `.va[data-id="${card.id}"]`, text = () => run(`document.querySelector(${JSON.stringify(box)})?.innerText ?? ""`);
 const shot = (name) => (process.env.SHOTS ? chrome.shot(`${process.env.SHOTS}/${name}.png`) : null);
 try {
@@ -59,18 +59,21 @@ try {
   await shot("question");
   const middle = (what) => run(`(() => { const r = document.querySelector(${JSON.stringify(what)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   check("the page opens far away", await run(`Boolean(document.querySelector(".far"))`));
-  await click(...await middle(`${box} .vt-answer input`)); // from there a press on a card that asks brings the person to it
+  await click(...await middle(`${box} .vt-answer textarea`)); // from there a press on a card that asks brings the person to it
   let was = "";
-  await until(async () => { const at = String(await middle(`${box} .vt-answer input`)), still = at === was; was = at; return still && !(await run(`Boolean(document.querySelector(".far"))`)); }, "the card up close");
-  await click(...await middle(`${box} .vt-answer input`));
+  await until(async () => { const at = String(await middle(`${box} .vt-answer textarea`)), still = at === was; was = at; return still && !(await run(`Boolean(document.querySelector(".far"))`)); }, "the card up close");
+  await click(...await middle(`${box} .vt-answer textarea`));
   await type("Yes, at ten");
+  for (const t of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type: t, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8, ...(t === "keyDown" && { text: "\r" }) });
+  await type("and not before");
+  check("Shift+Enter adds a line to an answer, and sends nothing", !pressed && (await run(`document.querySelector(${JSON.stringify(`${box} .vt-answer textarea`)}).value`)) === "Yes, at ten\nand not before", pressed);
   await key("Enter", "Enter", "\r");
   await until(async () => (await text()).includes("It waits until they read it."), "that the answer waits");
   check("the page says which question it answers, not only its words", pressed?.args?.asked === question, pressed);
   check("the question is gone, and the card says that the answer waits", !(await text()).includes("Your answer to"), await text());
   await shot("waits");
   const { words } = await project("words");
-  check("the overseer reads it from the record, with the question it answers", words.length === 1 && words[0].text === "Yes, at ten" && words[0].question.id === question && words[0].question.text === "May I open it to everybody on Friday?", words);
+  check("the overseer reads it from the record, with the question it answers", words.length === 1 && words[0].text === "Yes, at ten\nand not before" && words[0].question.id === question && words[0].question.text === "May I open it to everybody on Friday?", words);
   await until(async () => (await text()).includes("They have read it."), "that it was read");
   check("and the card says so", true);
 

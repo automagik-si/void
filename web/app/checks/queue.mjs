@@ -211,7 +211,7 @@ try {
 
   // ---- Not yet ----
   await js(`[...document.querySelectorAll('${card("train")} .vt-happy button')].find((b) => b.innerText === "Not yet").click()`);
-  await until(() => js(`document.activeElement.matches(".vt-happy input")`));
+  await until(() => js(`document.activeElement.matches(".vt-happy textarea")`));
   await chrome.type("The seat is by the door");
   await shot("not-yet");
   await chrome.key("Enter", "Enter", "\r");

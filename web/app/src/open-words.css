@@ -17,7 +17,7 @@
 .ow-turns, .ow-turn, .ow-body { display: flex; flex-direction: column; min-width: 0; }
 .ow-turns { gap: 30px; } .ow-turn { gap: 10px; } .ow-body { gap: 16px; }
 .ow-turn + .ow-turn { margin-top: 0; }
-.ow-asked { margin: 0; padding-right: 60px; color: var(--space-muted); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ow-asked { margin: 0; padding-right: 60px; color: var(--space-muted); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
 .ow-body .vc-prose { max-width: 66ch; }
 .ow-body [data-streamdown="table-wrapper"], .ow-body [data-streamdown="table-wrapper"] > div { padding: 0; background: none; } .ow-body thead { background: var(--vc-soft); }
 .ow-body a { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
@@ -72,7 +72,7 @@ body.chat-open #copilot-strip[data-open-words]:not(.small, [data-away]) .cs-line
 body.chat-open #copilot-strip[data-open-words][data-away] .cs-line { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 22px 2px; border: 0; background: none; color: var(--space-muted); font: 400 14px/1.4 "DM Sans", system-ui, sans-serif; text-align: left; cursor: pointer; }
 body.chat-open:not(.chat-terminal) #copilot-strip[data-open-words] { border-radius: 24px; }
 body.chat-open:not(.chat-terminal) #copilot-strip[data-open-words] :is(.un-tabs, .cs-unfold-bar) { grid-row: 9; }
-body.chat-open:not(.chat-terminal) #copilot-strip[data-open-words] .un-tabs { display: flex; grid-column: 1; max-width: 300px; padding: 0 0 0 10px; }
+body.chat-open:not(.chat-terminal) #copilot-strip[data-open-words] .un-tabs { display: flex; grid-column: 1; align-self: end; align-items: center; min-height: 42px; max-width: 300px; padding: 0 0 0 10px; }
 #copilot-strip[data-open-words]:has(.un-tabs) .cs-unfold-bar { grid-column: 2; padding-left: 10px !important; }
 body.chat-open:not(.chat-terminal) #copilot-strip[data-open-words] .cs-unfold-bar { margin: 0; padding: 3px 6px 3px 20px; background: none; }
 /* Those not talked to are only a point, with their name for who asks. */
@@ -88,7 +88,7 @@ body:not(.chat-terminal) #copilot-strip[data-open-words] .un-tab:not([data-open]
 .ow-page .ow-tools { margin-left: -14px; opacity: 1; } .ow-page .ow-notes button { margin-left: -14px; }
 /* The card itself is the top of its tab: on the ground of the page, and not a paper on it. */
 .ow-card { flex: none; } .ow-card .vt-card { padding: 4px 0 14px; border-radius: 0; background: none; box-shadow: none; cursor: auto; } .ow-card :is(.vt-ask, form) { scroll-margin: 8px; }
-#copilot-strip:has(.ow-card form :is(input, input ~ button):focus) :is(.cs-live-slot, .cs-unfold-bar) { display: none; } /* one field on the screen; a mere button must not move under the finger */
+#copilot-strip:has(.ow-card form :is(input, textarea, :is(input, textarea) ~ button):focus) :is(.cs-live-slot, .cs-unfold-bar) { display: none; } /* one field on the screen; a mere button must not move under the finger */
 body.chat-terminal .ow-page { display: none; }
 @media (max-width: 780px), (max-height: 500px) and (pointer: coarse) { #cs-term-btn { display: none; } } /* that line has it, too */
 @media (prefers-reduced-motion: reduce) { .ow { animation: none; } .ow-tools { transition: none; } }

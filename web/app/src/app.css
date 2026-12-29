@@ -319,7 +319,7 @@ button.cr-words[aria-expanded="false"] { display: -webkit-box; -webkit-box-orien
 .vt-card .vt-end button { min-height: 32px; padding: 4px 16px; border: 0; border-radius: 12px; background: var(--vc-soft); color: var(--space-ink); font: inherit; font-size: 14px; cursor: pointer; user-select: none; } .vt-card .vt-end button:hover { background: var(--vc-soft); }
 .vt-happy { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 2px; font-size: 16px; cursor: default; } .vt-happy > :is(span, label) { margin-right: 6px; font-weight: 560; } .vt-happy p { flex-basis: 100%; font-size: 14px; color: var(--bad); }
 .vt-card .vt-happy button { min-height: 42px; padding: 6px 20px; border: 0; border-radius: 21px; background: var(--vc-soft); color: var(--space-ink); font: inherit; font-weight: 560; cursor: pointer; user-select: none; } .vt-card .vt-happy button:not(.vt-yes):hover { background: var(--vc-soft); } .vt-card .vt-happy .vt-yes { padding: 6px 28px; border: 0; background: var(--space-ink); color: var(--vc-page); } .vt-card .vt-happy .vt-yes:disabled { opacity: .5; cursor: default; } .vt-card .vt-choices .vt-yes { padding: 6px 20px; } /* their words begin in one line */
-.vt-happy label { flex-basis: 100%; } .vt-happy input { flex: 1; min-width: 0; min-height: 42px; padding: 6px 16px; border: 0; border-radius: 21px; background: var(--vc-soft); color: var(--space-ink); font: inherit; } .vt-happy input:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--space-accent) 24%, transparent), 0 0 18px 2px color-mix(in srgb, var(--space-accent) 46%, transparent); }
+.vt-happy label { flex-basis: 100%; } .vt-happy textarea { flex: 1; min-width: 0; box-sizing: border-box; min-height: 42px; max-height: 142px; padding: 10px 16px; line-height: 22px; resize: none; field-sizing: content; overscroll-behavior: contain; border: 0; border-radius: 21px; background: var(--vc-soft); color: var(--space-ink); font: inherit; } .vt-given { white-space: pre-line; } .vt-happy textarea:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--space-accent) 24%, transparent), 0 0 18px 2px color-mix(in srgb, var(--space-accent) 46%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .vt-got { transition: scale .3s linear(0, .8 30%, 1.06 52%, .99 76%, 1); } .vt-got:is(:active, :disabled) { scale: 1.03 .93; transition: scale .08s ease-out; }
 }
@@ -466,6 +466,9 @@ body.chat-open.chat-terminal #copilot-strip:has(.un-tabs) { gap: 8px; background
 .rm .un-picker { left: 0; right: 0; bottom: calc(100% + 6px); }
 .rm form p { flex: 1 0 100%; margin: 6px 0 0; }
 .rm :is(input, textarea) { flex: 1; min-width: 0; padding: 7px 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+.rm textarea { box-sizing: border-box; max-height: 144px; line-height: 22px; resize: none; field-sizing: content; overscroll-behavior: contain; }
+.rm form { align-items: end; } .rm textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-words li[data-person] p { white-space: pre-line; } .rm-words li[data-person] p + p { margin-top: .75em; } /* a person's lines are read as written */
 .rm :is(input, textarea)::placeholder { color: var(--space-muted); opacity: 1; }
 .rm form:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--space-accent) 24%, transparent), 0 0 18px 2px color-mix(in srgb, var(--space-accent) 46%, transparent); }
 .rm form button { flex: none; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--space-ink); color: var(--vc-panel); cursor: pointer; }

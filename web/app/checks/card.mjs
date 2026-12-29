@@ -309,7 +309,7 @@ try {
   await check("nobody but the person may answer", (await view("thing_put", { id: "key", data: { verdicts: [{ happy: true, at: new Date().toISOString() }] } })).ok === false && !(await verdicts()));
   const before = told().length;
   await js(`[...document.querySelectorAll('.va[data-id="key"] .vt-happy button')].find((b) => b.innerText === "Not yet").click()`);
-  await until(() => js(`document.activeElement.matches(".vt-happy input")`));
+  await until(() => js(`document.activeElement.matches(".vt-happy textarea")`));
   await chrome.type("Which door is it for?");
   await chrome.key("Enter", "Enter", "\r");
   const asked = await until(() => told().slice(before).trim());

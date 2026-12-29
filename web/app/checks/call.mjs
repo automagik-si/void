@@ -1,5 +1,6 @@
 /**
- * Calling somebody with @ in the Void chat, on a large screen and on a phone, also with its keyboard open, in a real Chrome:
+ * Calling somebody with @ in the Void chat, and words of several lines there and in the line to Claude, on a large screen and on a phone, also with its
+ * keyboard open, in a real Chrome:
  * `bun web/app/checks/call.mjs`, after `bun run build`. Without Chrome on this computer it says so and checks nothing. SHOTS=<folder> keeps pictures.
  */
 import { CHROME } from "./chrome.mjs";
@@ -18,18 +19,21 @@ const ben = { id: "ben", name: "Ben Stone", kind: "human", color: "#C58BF2", her
 
 for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], ["phone with its keyboard", 360, 330]]) {
   console.log(`-- ${size}`);
-  const phone = size !== "large", said = [];
+  const phone = size !== "large", said = [], history = [];
   let n = 0, receipt = {};
   const page = await openVoid({ width, height, others: [ben, cleo], answer: async (url, req) => {
     if (url.pathname === "/api/crew") return Response.json({ ok: true, agents });
     if (url.pathname.endsWith("/log")) return Response.json({ ok: true, at: 0, waiting: [], entries: [] });
+    if (url.pathname === "/api/matrix/world") return Response.json({ ok: true, actors: [me, ben, cleo], rooms: [], threads: [], messages: history });
     if (url.pathname !== "/api/matrix/say") return null;
     const { text } = await req.json();
     said.push(text);
-    return Response.json({ ok: true, message: { ...word({ id: "ada", name: "Ada" }, text), ...receipt } });
+    const message = { ...word({ id: "ada", name: "Ada" }, text), ...receipt };
+    history.push(message);
+    return Response.json({ ok: true, message });
   } });
   const word = (from, text) => ({ id: `w${++n}`, room: "void", thread: "room:void", sender_id: from.id, sender_name: from.name, text, ts: Date.now() + n });
-  const { chrome: { run, click, shot, send, type, key }, open, until, push, me, close } = page;
+  const { chrome: { run, click, shot, send, type, key }, open, until, push, me, sent, close } = page;
   me.here = true;
   if (phone) await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const rest = () => Bun.sleep(400), keep = (name) => (process.env.SHOTS ? shot(`${process.env.SHOTS}/call-${size.replaceAll(" ", "-")}-${name}.png`) : null);
@@ -43,6 +47,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
   const option = (name) => `[...document.querySelectorAll("#un-picker [role=option]")].find((o) => o.innerText.includes(${JSON.stringify(name)}))`;
   const field = () => run(`[${FIELD}.value, ${FIELD}.selectionStart, document.activeElement === ${FIELD}]`), empty = () => run(`(() => { const f = ${FIELD}; Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f), "value").set.call(f, ""); f.dispatchEvent(new Event("input", { bubbles: true })); f.focus(); })()`);
   const show = async (is) => { if ((await run(`document.querySelector("#void-room").dataset.open !== undefined`)) !== is) { await run(`document.querySelector(".rm-handle").click()`); await rest(); } };
+  const post = () => (phone ? press(`document.querySelector("#void-room form [aria-label=Send]")`) : key("Enter", "Enter", "\r"));
   const handle = () => run(`document.querySelector(".rm-handle").getAttribute("aria-label")`);
   try {
     await open();
@@ -98,7 +103,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
     receipt = { away: ["cleo"] };
     await empty();
     await type("@Cleo and @sign-in, see `@Cleo` <b>x</b>");
-    await key("Enter", "Enter", "\r");
+    await post();
     await until(() => said.length, "the words");
     await rest();
     same("the words go out as they are written", said, ["@Cleo and @sign-in, see `@Cleo` <b>x</b>"]);
@@ -113,7 +118,7 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
     same("once they were back it is not said any more", await run(`Boolean(${last}.querySelector("small"))`), false);
     receipt = { delivery: "waiting" };
     await type("@Garden lead when can we open?");
-    await key("Enter", "Enter", "\r");
+    await post();
     await until(() => said.length === 2, "the words");
     await rest();
     same("an overseer that is away, too", await run(`${last}.querySelector("small").innerText`), "Garden lead reads it when back");
@@ -134,6 +139,58 @@ for (const [size, width, height] of [["large", 1400, 900], ["phone", 360, 635], 
     await keep("log");
     await show(false);
     same("read, it is over", await handle(), "Open the Void chat, 5 here");
+
+    // ---- Words of several lines ----
+    receipt = {};
+    const enter = async (modifiers = 0) => { for (const t of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type: t, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers, ...(t === "keyDown" && !(modifiers & 2) && { text: "\r" }) }); await rest(); };
+    const CTRL = 2, SHIFT = 8, newLine = () => enter(phone ? 0 : SHIFT); // a phone's keyboard has only Enter
+    const sendIt = (form) => (phone ? press(`document.querySelector('${form} [aria-label=Send]')`) : enter());
+    for (const [where, form, sel, out, shown] of [
+      ["the Void chat", "#void-room form", "#void-room form :is(input, textarea)", () => said, `[...document.querySelectorAll(".rm-words li .vc")].map((e) => e.innerText.trim())`],
+      ["the line to Claude", "#cs-form", "#cs-input", () => sent.map((m) => m.text), `[...document.querySelectorAll(".ow-asked")].map((e) => e.innerText.trim())`],
+    ]) {
+      const F = `document.querySelector('${sel}')`, value = () => run(`${F}.value`), high = () => run(`Math.round(${F}.getBoundingClientRect().height)`), many = () => out().length;
+      const go = async () => {
+        await open();
+        await until(() => run(`Boolean(window.VoidUnit && document.querySelector(".rm-handle") && document.querySelector("#cs-input"))`), "the page and its fields");
+        await rest();
+        if (form === "#cs-form") { await show(false); await run("window.VoidUnit.home()"); } else await show(true);
+        await run(`${F}.focus()`); await rest();
+      };
+      await go();
+      const before = many(), low = await high();
+      same(`${where}: the keyboard says what its Enter does`, await run(`${F}.getAttribute("enterkeyhint")`), "enter");
+      await type("Milk");
+      await newLine();
+      await type("Bread");
+      same(`${where}: ${phone ? "a phone's Enter" : "Shift+Enter"} adds a line and sends nothing`, [await value(), many() - before], ["Milk\nBread", 0]);
+      same(`${where}: the field grows with it`, (await high()) > low + 15, true);
+      for (const composing of [{ isComposing: true }, { keyCode: 229 }]) await run(`${F}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...${JSON.stringify(composing)} }))`);
+      await rest();
+      same(`${where}: an Enter that chooses letters of an input method sends nothing`, [await value(), many() - before], ["Milk\nBread", 0]);
+      for (let i = 0; i < 12; i++) await newLine();
+      await type("Eggs");
+      const tall = await high();
+      same(`${where}: it grows only so far, and then the words move in it`, [tall <= 150, await run(`${F}.scrollHeight > ${F}.clientHeight + 40`)], [true, true]);
+      await run(`(() => { const f = ${F}; f.setSelectionRange(0, f.value.length); })()`);
+      await type("Milk"); await newLine(); await type("  two litres"); await newLine(); await newLine(); await type("Bread");
+      await keep(`lines-${form === "#cs-form" ? "claude" : "room"}`);
+      await sendIt(form);
+      await until(() => many() > before, "the words of several lines");
+      await rest();
+      same(`${where}: ${phone ? "the send button" : "Enter"} sends them as they were written`, out().slice(before), ["Milk\n  two litres\n\nBread"]);
+      same(`${where}: and the field is one line again`, [await value(), await high()], ["", low]);
+      const lines = async () => (await run(shown)).at(-1)?.split("\n").map((l) => l.trim()).filter(Boolean);
+      same(`${where}: they are read with their lines`, await lines(), ["Milk", "two litres", "Bread"]);
+      if (form === "#cs-form") same(`${where}: and none of them is cut away`, await run(`(() => { const e = [...document.querySelectorAll(".ow-asked")].at(-1); return e.scrollHeight <= e.clientHeight + 1; })()`), true);
+      await go();
+      same(`${where}: and after a reload, too`, await lines(), ["Milk", "two litres", "Bread"]);
+      await type("With a keyboard");
+      const had = many();
+      await enter(phone ? CTRL : 0);
+      await rest();
+      same(`${where}: ${phone ? "Ctrl+Enter, from a keyboard that is plugged in," : "Enter"} sends`, [many() - had, await value()], [1, ""]);
+    }
 
     me.role = "admin";
     await open();
