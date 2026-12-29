@@ -10,7 +10,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createAgreed } from "./agreed.mjs";
-import { CHOICES, settings } from "./settings.mjs";
+import { CHOICES, settingOf, settings } from "./settings.mjs";
 import { createThings } from "./things.mjs";
 
 const root = path.resolve(import.meta.dirname, ".."), kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel"), DAY = 86_400_000;
@@ -107,6 +107,12 @@ const press = (sid, more, headers) => call(sid, "POST", "/api/agree", { name: "h
 try {
   await up();
   await until("the settings are there", async () => (await op("thing_get", { id: "settings" })).ok);
+  // What is chosen by asking: one word of two, or a number within its limits. Anything else is refused, and changes nothing.
+  assert.equal((await choose({ copilot_renews: "when asked", session_tokens: 300_000 })).ok, true);
+  for (const wrong of [{ copilot_renews: "never" }, { session_tokens: 50_000 }]) assert.equal((await choose(wrong)).ok, false, JSON.stringify(wrong));
+  assert.deepEqual([undefined, "never", "when asked"].map((copilot_renews) => settingOf({ copilot_renews }, "copilot_renews")), ["by itself", "by itself", "when asked"]);
+  assert.equal((await choose({ copilot_renews: null, session_tokens: null })).ok, true);
+  assert.deepEqual(Object.keys((await op("thing_get", { id: "settings" })).data), ["title"], "and back to how it was");
   assert.equal((await op("thing_put", { id: "old-note", kind: "note", data: { text: "from forty days ago" } })).ok, true);
   await stop();
   const log = path.join(state, "kernel/void-kernel-log.jsonl");

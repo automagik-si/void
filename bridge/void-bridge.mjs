@@ -108,12 +108,12 @@ import { askedFor } from "./asked.mjs";
 import { workOf } from "./at-work.mjs";
 import { createAttention, machineSays } from "./attention.mjs";
 import { createLinks } from "./links.mjs";
-import { createStandstill } from "./standstill.mjs";
+import { createStandstill, standsAt } from "./standstill.mjs";
 import { isPlace } from "../web/app/src/address.ts";
 import { isDone } from "../web/app/src/queue.ts";
 import { createHcLive, pressIn, putBeside, screenOf } from "./hc-live.mjs";
 import { createAway } from "./away.mjs";
-import { createComputers } from "./computers.mjs";
+import { askHc, createComputers } from "./computers.mjs";
 import { createPeople } from "./people.mjs";
 import { createFleetWatch } from "./fleet-watch.mjs";
 import { createPurposeManager, PURPOSE_TOOL } from "./purposes.mjs";
@@ -166,6 +166,8 @@ const practice = PRACTICE
     })
   : null;
 
+/** Whether the owner's settings are known. Before that nobody is asked by itself for anything they may have turned off. */
+const settled = () => { const known = Boolean(things.get("settings")); if (!known) void things.sync(); return known; };
 const copilotManager = createCopilotManager({
   stateDir: STATE_DIR,
   repoRoot: REPO_ROOT,
@@ -186,6 +188,12 @@ const copilotManager = createCopilotManager({
     void standstill?.look();
   },
   onHook: (rec, terminal) => (rec ? questions.heard(rec, terminal) : questions.clear()),
+  hc: askHc,
+  hours: () => things.setting("session_hours"),
+  tokens: () => things.setting("session_tokens"),
+  itself: () => things.setting("copilot_renews") === "by itself",
+  settled,
+  busy: async () => (await crew.list()).filter((a) => !a.ended_at).length,
 });
 const answerTrouble = (line) => copilotManager.tell("your answer", line);
 /** What stands in the copilot's answers besides words. Only its own replies are read for it. */
@@ -253,7 +261,7 @@ const away = createAway({
   origin: PRACTICE ? "" : process.env.VOID_AWAY_ORIGIN, login: process.env.VOID_AWAY_LOGIN, devices: process.env.VOID_AWAY_DEVICES, host: HOST, publicOrigin: PUBLIC_ORIGIN,
   visits: () => doors,
   onEvent: (evt) => { broadcastMatrixEvent(evt, null); if (evt.type === "people") doors?.ends(away.invitation); refreshHumanPresence(); },
-  leads: async (req, path, address) => (PRACTICE ? null : overseers.fromAway(req, path, await computers.at(address))),
+  leads: async (req, address) => (PRACTICE ? null : overseers.fromAway(req, await computers.at(address))),
 });
 const computers = createComputers();
 setInterval(() => away.tick(), 15_000).unref();
@@ -322,6 +330,12 @@ const overseers = createOverseers({
   origin: away.origin || PUBLIC_ORIGIN,
   gate: away.origin,
   computers,
+  hc: askHc,
+  hours: () => things.setting("session_hours"),
+  tokens: () => things.setting("session_tokens"),
+  settled,
+  heldBy: (session) => copilotManager.heldBy(session),
+  there: (address) => (hcLive?.all() ? Boolean(hcLive.get(address)) : null),
   tell: (text) => copilotManager.tell("overseers", text),
   words: ownerWords,
   onRead({ to, at, text, card, message }) {
@@ -354,20 +368,20 @@ function whoseTerminal(address) {
   return { name: `${called.trim().slice(0, 60)}${far}`, color: colorFor(address, []) };
 }
 /** The copilot's own terminal says itself what it asks, unless its program is older than the hooks. Those of Void's own agents ask nobody. */
-const isOwnTerminal = (address) => address === copilotManager.getState()?.hc_id, asksHere = (t) => isOwnTerminal(t.address) || !/^void-(copilot|purpose)-/.test(t.name ?? "");
+const isOwnTerminal = (address) => address === copilotManager.getState()?.hc_id, asksHere = (t) => isOwnTerminal(t.address) || copilotManager.isComing(t.address) || !/^void-(copilot|purpose)-/.test(t.name ?? "");
 const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : createHcLive({
   env: HC_ENV,
   onAll: (all) => attention?.all(all),
   onChange: (t, before, how) => {
     const { address } = t ?? before;
     attention?.change(t, before, how);
-    if (isOwnTerminal(address)) void standstill?.look();
+    if (isOwnTerminal(address) || copilotManager.isComing(address)) void standstill?.look();
     if (t?.status?.state !== before?.status?.state) overseers.look();
     const own = isOwnTerminal(address), session = own ? copilotManager.getState().conversation_id : t?.labels?.["revive.session"];
     questions.waits(address, t && asksHere(t) ? t : null, { own, screen: () => screenOf(address, HC_ENV), press: (key, may) => pressIn(address, key, may, { env: HC_ENV }),
       ...(!address.includes("/") && session && { record: () => askedFor(CLAUDE_DIR, session) }) });
   },
-  onBeat: () => { void questions.beat(); attention?.look(); void standstill?.look(); },
+  onBeat: () => { void questions.beat(); attention?.look(); void standstill?.look(); void overseers.beat(); void copilotManager.beat(); },
   onAway: () => questions.away(),
 });
 /** What the copilot sees of them all, and what wakes it. */
@@ -392,11 +406,7 @@ const links = createLinks({
 /** While the copilot stands at a question it can say nothing: then its owner hears of it. */
 const standstill = hcLive && createStandstill({
   file: path.join(STATE_DIR, "standstill.json"),
-  stands() {
-    const address = copilotManager.getState()?.hc_id, t = address && hcLive.get(address);
-    if (address && !hcLive.all()) return null;
-    return t?.status?.state === "blocked" && { since: t.status_ms, kind: t.status.kind, msg: t.status.msg };
-  },
+  stands: () => standsAt(copilotManager.terminals(), hcLive),
   asked: questions.mine, held: copilotManager.held,
   name: () => copilotManager.getState()?.name ?? "Your copilot", link: links.at, minutes: () => things.setting("question_after_minutes"),
   reaches: () => Boolean(pluginHost?.isEnabled("omni") && pluginHost.get("omni").reachesOwner()),
@@ -426,10 +436,16 @@ subscribeMatrixEvents(({ type, message: m }) => { if (type === "message" && m.th
 setOverseers((id) => Boolean(overseers.get(id)));
 /** Where somebody and the copilot of this Void talk to each other, and nobody else. */
 const askingThread = (id) => { const s = copilotManager.getState(); return s && resolveDmThread(id, shipFor(s).asks); };
+/** What another agent is told that wants to change who sits on the ship, or leads a project. */
+const NOT_ITSELF = { ok: false, status: 403, error: "not_your_copilot", message: "Only the paired copilot does this, from the session that Void started for it. Nothing was changed. Another agent asks the copilot in the Void chat, or its human. If you are the copilot and read this, your session does not use the address that Void gave it: ask your human to choose you again in Void." };
+/** Two sessions of the copilot stand side by side for a while: only the one that has the chat acts, and the one that comes may look. */
+const IS_OVER = { ok: false, status: 403, error: "session_over", message: "Another session has the chat now, so Void takes nothing from you any more. Nothing was changed. End your turn: start nothing more, and send nothing to anybody." };
+const NOT_YET = { ok: false, status: 403, error: "not_yet", message: "The session before you still has the chat, so you may only read. Nothing was changed. Answer in two or three sentences what you take over: with that the chat is yours." };
+const LOOKS = { void_sense: null, void_talk: ["read", "rooms"], void_view: ["canvas", "thing_get", "history", "whatsapp", "computers", "read_state", "read_draft"], void_overseer: ["list"], void_purpose: ["list"], void_pilot: ["where"], void_script: ["list", "traces"], void_admin: ["people", "spaces", "invite_list", "telemetry"] };
+const onlyLooks = (name, args) => name in LOOKS && (!LOOKS[name] || LOOKS[name].includes((name === "void_view" ? args.op : args.action) || (name === "void_talk" && !args.text ? "read" : null)));
 /** The owner's own copilot, on this computer and without a token: the only agent that may make things. */
 function ownCopilot(actor, meta) {
-  const copilot = copilotManager.getState();
-  return !meta?.auth && !actor.authenticated && copilot && copilotManager.matchesActor(copilot, actor.agentId) ? actor.agentId : null;
+  return !actor.authenticated && ["chat", "coming"].includes(copilotManager.whichCalls(meta ?? {}, actor.agentId)) ? actor.agentId : null;
 }
 
 pluginHost = await createPluginHost({
@@ -1066,14 +1082,14 @@ const TOOLS = [
   {
     name: "void_pilot",
     description:
-      "Fly your ship / move your avatar in the Void Matrix, or eject from the active Ship Copilot seat to return the human to ship selection. x/y are DESTINATION world coordinates — the ship animates smoothly client-side with server dead-reckoning (pass teleport=true to snap instantly). Use action='eject' when the human asks to switch ships/copilots: it archives your current session ID + handoff_note so your next fresh successor session can learn from it, then returns the human to the hangar ship selector.",
+      "Fly your ship / move your avatar in the Void Matrix, or eject from the active Ship Copilot seat to return the human to ship selection. x/y are DESTINATION world coordinates — the ship animates smoothly client-side with server dead-reckoning (pass teleport=true to snap instantly). Use action='eject' when the human asks to switch ships/copilots: it archives your current session ID + handoff_note so your next fresh successor session can learn from it, then returns the human to the hangar ship selector. Only the paired copilot itself may eject or renew: any other agent is refused.",
     inputSchema: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["fly_to", "follow", "dock", "emote", "where", "eject"],
-          description: "fly_to(x,y), follow(target_actor), dock(room anchor), emote(pose/status/speech), where() for instant position readback, or eject(reason?, handoff_note?) to return the human to ship selection and archive this session ID for the successor. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
+          enum: ["fly_to", "follow", "dock", "emote", "where", "eject", "renew"],
+          description: "fly_to(x,y), follow(target_actor), dock(room anchor), emote(pose/status/speech), where() for instant position readback, eject(reason?, handoff_note?) to return the human to ship selection and archive this session ID for the successor, or renew(handoff_note, helpers?) to hand over to a fresh session of yourself: the chat goes on with it. renew without a note says how to write one; renew(not_yet) says why it must wait. Default: 'fly_to' if x/y given, 'follow' if target_actor given, 'dock' if room given, else 'where'.",
         },
         x: { type: "number", description: "Destination X world coordinate (for action='fly_to')." },
         y: { type: "number", description: "Destination Y world coordinate (for action='fly_to')." },
@@ -1084,7 +1100,9 @@ const TOOLS = [
         status: { type: "string", description: "Short status line displayed under your nameplate." },
         speech: { type: "string", description: "Optional short speech bubble shown above your ship/avatar." },
         reason: { type: "string", description: "Why you are ejecting (for action='eject', e.g. 'user_requested_switch_to_claude')." },
-        handoff_note: { type: "string", description: "Concise, honest lessons/mistakes/context for your next fresh successor session (for action='eject')." },
+        handoff_note: { type: "string", description: "Concise, honest lessons/mistakes/context for your next fresh successor session (for action='eject'); the whole handover for action='renew'." },
+        helpers: { type: "string", description: "For action='renew' while helpers of yours are at work: what becomes of their work, which ends with your session." },
+        not_yet: { type: "string", description: "For action='renew': what must not be cut now." },
         sender_id: { type: "string", description: "Optional canonical actor ID override (defaults to your MCP session identity)." },
       },
     },
@@ -1206,15 +1224,15 @@ function resolveDmThread(senderId, targetActor) {
 }
 
 async function handleToolCall(name, args = {}, sid = null, meta = null) {
-  if (name && name.startsWith("void_")) {
-    copilotManager.noteMcpTool(name, args);
-  }
-  const actor = sessionActor(sid, meta);
+  const actor = sessionActor(sid, meta), its = copilotManager.whichCalls(meta ?? {}, actor.agentId);
+  if (its === "over") return IS_OVER;
+  if (its === "coming" && !onlyLooks(name, args)) return NOT_YET;
+  if (its === "chat" && name?.startsWith("void_")) copilotManager.noteMcpTool(name, args);
   switch (name) {
     case "void_purpose":
       return purposeManager.tool(args);
     case "void_overseer":
-      return await overseers.tool(args, Boolean(ownCopilot(actor, meta)));
+      return ownCopilot(actor, meta) ? await overseers.tool(args, true) : NOT_ITSELF;
     /* ---- v2 Zero-Shot Pilot Tools ---- */
     case "void_sense": {
       const scope = args.scope || "world";
@@ -1292,14 +1310,10 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
                 ? "emote"
                 : "where");
 
-      if (inferredAction === "eject") {
-        const activeCopilot = copilotManager.getState();
-        const actorMatches = activeCopilot && (
-          copilotManager.matchesActor(activeCopilot, canonId) ||
-          copilotManager.matchesActor(activeCopilot, actor.pet)
-        );
+      if (inferredAction === "eject" || inferredAction === "renew") {
+        if (!ownCopilot(actor, meta)) return NOT_ITSELF;
+        if (inferredAction === "renew") return copilotManager.renew({ handoff_note: args.handoff_note, helpers: args.helpers, not_yet: args.not_yet });
         return copilotManager.eject({
-          actorId: actorMatches ? activeCopilot.id : canonId,
           reason: args.reason || "user_requested_switch",
           handoffNote: args.handoff_note || null,
           deferStopMs: 1200,
@@ -1453,7 +1467,7 @@ async function handleToolCall(name, args = {}, sid = null, meta = null) {
           const { ok, message, error } = postMatrixMessage({ room: "void", thread: askingThread(asker), sender_id: shipFor(activeCopilot).asks, sender_name: activeCopilot.name, sender_kind: "agent", text: args.text || "", aside: false });
           return ok ? { ok, message, note: `Only ${getActor(asker).name} got this.` } : { ok, error };
         }
-        const toItsPerson = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, canonId));
+        const toItsPerson = Boolean(ownCopilot(actor, meta) && copilotManager.matchesActor(activeCopilot, canonId));
         if (toItsPerson) {
           copilotManager.recordCopilotSay(args.text || "", canonId, { fromMcp: true });
         }
@@ -1970,7 +1984,7 @@ if (process.argv.includes("--stdio")) {
   const OPEN_ROUTES = new Set([
     "/health", "/signin", "/favicon.ico", "/api/sdk/void.d.ts",
     // These check who is asking themselves:
-    "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim", "/api/overseers/join",
+    "/mcp", "/messenger", "/api/agent/mint-claim", "/api/agent/claim",
     "/api/matrix/world", "/api/matrix/walk", "/api/matrix/say",
   ]);
   // The files of the sign-in page and the app, and the ways to sign in.
@@ -2786,6 +2800,8 @@ if (process.argv.includes("--stdio")) {
           const outHeaders = { ...corsHeaders, "Content-Type": "application/json" };
           if (sid) outHeaders["Mcp-Session-Id"] = sid;
           const meta = {
+            role: url.searchParams.get("role"),
+            session: url.searchParams.get("session"), // the mark of the copilot's own session (copilot.mjs)
             actor: practiceActor || authIdentity?.agent_id || url.searchParams.get("actor") || req.headers.get("x-void-actor") || null,
             auth: authIdentity,
           };
@@ -2793,11 +2809,11 @@ if (process.argv.includes("--stdio")) {
             try { await practice.join(practiceActor, body.params?.clientInfo?.name || practiceActor); } catch (err) {
               return Response.json({ jsonrpc: "2.0", id: body.id ?? null, error: { code: -32000, message: err.message } }, { status: 503 });
             }
-          } else if (isInit && meta.actor) {
+          } else if (isInit && meta.actor && !["coming", "over"].includes(copilotManager.whichCalls(meta))) {
             const rawActor = String(meta.actor);
             const beingCard = findBeingCard(rawActor)?.card || null;
             const activeCopilot = copilotManager.getState();
-            const isCopilot = Boolean(activeCopilot && copilotManager.matchesActor(activeCopilot, rawActor));
+            const isCopilot = copilotManager.whichCalls(meta) === "chat";
             if (isCopilot) copilotManager.markConnected(rawActor);
             const display = isCopilot
               ? activeCopilot.name

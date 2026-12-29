@@ -9,6 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createComputers } from "./computers.mjs";
+import { pretendHc } from "./pretend-hc.mjs";
 
 // ---- Whose address it is ----
 {
@@ -62,13 +63,15 @@ fs.mkdirSync(state, { recursive: true });
 fs.mkdirSync(bin, { recursive: true });
 fs.writeFileSync(path.join(state, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: { id: "owner", name: "Ada", role: "owner", kind: "human", auth: "automagik-id", expiresAt: Date.now() + 600_000 } }));
 fs.writeFileSync(path.join(state, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", messages: [] }));
+const hc = pretendHc(dir);
 const pair = (...names) => fs.writeFileSync(machinesFile, JSON.stringify({ machines: names.map((n) => { const [name, id = `id-${name}`] = n.split("="); return { id, name, state: "connected" }; }) }));
 pair("attic", "boat", "tagged");
 fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh
 case "$1" in
   machine) cat ${machinesFile} ;;
   ls) echo '{"machines":[],"terminals":[]}' ;;
-  exec) case "$*" in ${Object.entries(ADDRESS).map(([n, a]) => `*--on=${n}*) echo ${a} ;;`).join(" ")} *) exit 1 ;; esac ;;
+  run|get|send|kill|read) exec ${process.execPath} ${path.join(import.meta.dirname, "pretend-hc.mjs")} ${dir} "$@" ;;
+  exec) case "$*" in "exec -i "*) exec ${process.execPath} ${path.join(import.meta.dirname, "pretend-hc.mjs")} ${dir} "$@" ;; ${Object.entries(ADDRESS).map(([n, a]) => `*--on=${n}*) echo ${a} ;;`).join(" ")} *) exit 1 ;; esac ;;
   *) exit 0 ;;
 esac\n`, { mode: 0o755 });
 
@@ -88,44 +91,27 @@ try {
 
   const mcp = (headers, name, args, more = {}) => fetch(`${here}${more.route ?? "/mcp"}`, { method: more.method ?? "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: (more.method ?? "POST") === "POST" ? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) : undefined });
   const copilot = async (args) => (await (await mcp({}, "void_overseer", args, { route: "/mcp?actor=copilot-claude&role=copilot" })).json()).result.structuredContent;
-  const join = (headers, code) => fetch(`${here}/api/overseers/join`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: `code=${code}` });
   /** What `tailscale serve` adds for a program on that computer. */
   const from = (name, more) => ({ host: HOST, "x-forwarded-host": HOST, "x-forwarded-proto": "https", "x-forwarded-for": ADDRESS[name] ?? name, "tailscale-user-login": LOGIN, "tailscale-user-name": "Ada", ...more });
   const without = (headers, ...names) => Object.fromEntries(Object.entries(headers).filter(([k]) => !names.includes(k)));
-  const inviteTo = async (terminal, name = "Far lead", more = {}) => { const d = await copilot({ action: "invite", name, project: "Harbour", terminal, ...more }); return { ...d, code: /code=([0-9a-f]+)/.exec(d.invitation ?? "")?.[1] }; };
+  /** Starts a lead there: { its answer, `pass`: what its program sends }. */
+  const startOn = async (computer, name = "Far lead", more = {}) => { const d = await copilot({ action: "start", name, project: "Harbour", purpose: "The harbour is found.", folder: "~", ...(computer && { computer }), ...more }); return { ...d, ...(d.ok && { pass: { authorization: hc.pass(d.overseer.id, computer) } }) }; };
+  const urlOf = (id, computer) => JSON.parse(fs.readFileSync(path.join(hc.home(computer), `.config/void/${id}-1.json`), "utf8")).mcpServers.void.url;
   const shut = async (what, r) => assert.ok([401, 403, 404].includes(r.status), `${what}: ${r.status} ${await r.text()}`);
 
   // Somebody the owner invited, who may use Void in a browser: from here on Tailscale's login of theirs is one Void knows.
   const guest = await fetch(`${here}/api/people`, { method: "POST", headers: { ...atHome, origin: here }, body: JSON.stringify({ login: GUEST, name: "Bob", role: "admin", days: 1 }) });
   assert.equal(guest.status, 200, await guest.text());
 
-  // ---- An invitation for another computer leads to the private address ----
-  const nowhere = await inviteTo("cellar/t9");
-  assert.equal(nowhere.error, "not_paired", "a computer hc does not know");
-  const invited = await inviteTo("attic/t9");
-  assert.ok(invited.invitation.includes(`${AWAY}/api/overseers/join`), "the usual address");
-  assert.ok(!JSON.stringify(invited.overseer).includes("id-attic"));
-  assert.equal((await inviteTo("cellar/t9", "Tunnel lead", { address: "http://localhost:9000" })).ok, true, "by a way of its own, as before");
-
-  // ---- To join, everything has to be right at once ----
-  const code = invited.code;
-  await shut("an invited person's login", await join(from("attic", { "tailscale-user-login": GUEST }), code));
-  await shut("an unknown person's login", await join(from("attic", { "tailscale-user-login": "eve@example.test" }), code));
-  await shut("no login, and an address of nobody", await join(without(from("attic"), "tailscale-user-login"), code));
-  await shut("the open internet", await join(from("attic", { "tailscale-funnel-request": "?1" }), code));
-  await shut("another host", await join(from("attic", { host: here.slice(7) }), code));
-  await shut("the owner's device that is not paired", await join(from("100.64.0.99"), code));
-  await shut("two addresses", await join(from(`${ADDRESS.attic}, 100.64.0.99`), code));
-  for (const [what, more] of [["a neighbour's page", { origin: "https://other.example.test", "sec-fetch-site": "same-site" }], ["its own page", { origin: AWAY, "sec-fetch-site": "same-origin" }], ["a page that hides its origin", { origin: "null" }], ["a browser by its marks alone", { "sec-fetch-mode": "no-cors" }], ["something with a cookie", { cookie: "a=b" }]]) await shut(what, await join(from("attic", more), code));
-  await shut("a wrong code", await join(from("attic"), "0".repeat(36)));
-  const joined = await join(from("attic"), code);
-  assert.equal(joined.status, 200, "none of those used the code up");
-  const { url, headers: { Authorization } } = (await joined.json()).mcpServers.void, pass = { authorization: Authorization };
-  assert.equal(url, `${AWAY}/mcp`);
-  await shut("the code again", await join(from("attic"), code));
-  const other = await inviteTo("boat/t3", "Boat lead");
-  await shut("a code for another computer", await join(from("attic"), other.code));
-  await shut("and it is spent", await join(from("boat"), other.code));
+  // ---- A lead on another computer finds this Void at the private address ----
+  assert.equal((await startOn("cellar")).error, "not_paired", "a computer hc does not know");
+  const begun = await startOn("attic"), { pass } = begun;
+  assert.equal(begun.ok, true, JSON.stringify(begun));
+  assert.equal(urlOf("far-lead", "attic"), `${AWAY}/mcp`);
+  assert.ok(!JSON.stringify(begun).includes("id-attic"));
+  assert.equal((await startOn("attic", "Tunnel lead", { address: "https://tunnel.example.test/x" })).ok, true);
+  assert.equal(urlOf("tunnel-lead", "attic"), "https://tunnel.example.test/mcp", "or by a way of its own");
+  await shut("nobody joins with a code any more", await fetch(`${here}/api/overseers/join`, { method: "POST", headers: from("attic"), body: "code=1" }));
 
   // ---- The pass opens the lead's two tools from its own computer, and nothing else ----
   const read = ["void_talk", { action: "read" }];
@@ -139,7 +125,7 @@ try {
     ["the open internet", from("attic", { ...pass, "tailscale-funnel-request": "?1" })], ["without https", from("attic", { ...pass, "x-forwarded-proto": "http" })],
   ]) await shut(what, await mcp(headers, ...read));
   for (const route of ["/mcp?actor=copilot-claude&role=copilot"]) assert.equal((await (await mcp(from("attic", pass), "void_overseer", { action: "list" }, { route })).json()).result.structuredContent.error, "not_for_overseers", "never the copilot's tools");
-  for (const route of ["/", "/matrix", "/mcp/", "/mcp/x", "/api/overseers", "/api/overseers/end", "/api/overseers/join/", "/api/crew", "/api/things", "/api/matrix/say", "/api/agent/claim", "/api/people", "/api/phone", "/ws/hc/t01", "/auth/session"]) for (const method of ["GET", "POST"]) {
+  for (const route of ["/", "/matrix", "/mcp/", "/mcp/x", "/api/overseers", "/api/overseers/end", "/api/overseers/join", "/api/crew", "/api/things", "/api/matrix/say", "/api/agent/claim", "/api/people", "/api/phone", "/ws/hc/t01", "/auth/session"]) for (const method of ["GET", "POST"]) {
     const r = await mcp(from("attic", pass), ...read, { route, method }), text = await r.text();
     assert.ok([401, 403, 404].includes(r.status) || (method === "GET" && text.includes("not signed in")), `${method} ${route}: ${r.status}`);
   }
@@ -151,8 +137,7 @@ try {
   assert.match((await (await mcp(from("attic", pass), "void_project", { op: "proof", id: card.id, label: "x", file: "/etc/hostname" })).json()).result.structuredContent.message, /own computer/);
 
   // A device without a person that the owner listed is one of theirs.
-  const third = await inviteTo("tagged/t1", "Tagged lead"), tagged = without(from("tagged"), "tailscale-user-login");
-  const its = { authorization: (await (await join(tagged, third.code)).json()).mcpServers.void.headers.Authorization };
+  const { pass: its } = await startOn("tagged", "Tagged lead"), tagged = without(from("tagged"), "tailscale-user-login");
   assert.ok(await works({ ...tagged, ...its }));
 
   // ---- Removed in hc: out at once, also when another computer gets its name ----
@@ -170,8 +155,8 @@ try {
   assert.deepEqual([ended.status, (await ended.json()).error.message], [401, "This pass has ended."]);
 
   // ---- On this computer all is as it was ----
-  const home = await inviteTo("t4", "Home lead"), atHere = { authorization: (await (await join({}, home.code)).json()).mcpServers.void.headers.Authorization };
-  assert.ok(home.invitation.includes(`${here}/mcp`) && (await works(atHere)));
+  const { pass: atHere } = await startOn(null, "Home lead");
+  assert.ok(urlOf("home-lead") === `${here}/mcp` && (await works(atHere)));
   await shut("a pass of this computer from another one", await mcp(from("attic", atHere), ...read));
   assert.ok(await works(its), "a pass that comes by a tunnel");
   console.log("computers.test.mjs: ok");

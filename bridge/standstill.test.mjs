@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createStandstill } from "./standstill.mjs";
+import { placeOf } from "../web/app/src/address.ts";
+import { createStandstill, standsAt } from "./standstill.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-standstill-")), T0 = new Date(2026, 11, 23, 14, 2).getTime();
 let failed = 0;
@@ -28,6 +29,15 @@ function world(name, more = {}) {
 }
 
 try {
+  await part("the session that is to come stands at a question: words wait for it, so it is told like the copilot's own, with the link to that terminal", async () => {
+    const t = (address, state) => ({ address, status: { state, kind: "auth", msg: "Sign in" }, status_ms: T0 }), live = (...all) => ({ all: () => all, get: (a) => all.find((x) => x.address === a) });
+    const its = standsAt({ own: "t1", coming: "t2" }, live(t("t1", "idle"), t("t2", "blocked")));
+    assert.deepEqual(its, { since: T0, kind: "auth", msg: "Sign in", address: "t2" });
+    assert.deepEqual([standsAt({ own: "t1", coming: "t2" }, live(t("t1", "blocked"), t("t2", "working"))).address, standsAt({ own: "t1", coming: null }, live(t("t1", "idle"))), standsAt({ own: "t1", coming: null }, { all: () => null }), standsAt({ own: null, coming: null }, live())], [undefined, false, null, false]);
+    const w = world("coming"); w.stands = its; w.asked = undefined; w.held = [VOID];
+    await w.pass(200);
+    assert.deepEqual(w.said, [`Claude needs you to sign in.\nAnswer in the terminal, it opens here: ${at(placeOf("terminal", "t2"))}`]);
+  });
   await part("told once after three minutes: what is needed, and the link to the question. When it is over nothing is needed, and nothing is said", async () => {
     const w = world("here"); w.ask(); w.held = [VOID];
     await w.pass(165);

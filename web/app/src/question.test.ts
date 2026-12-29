@@ -30,6 +30,7 @@ test("a short command is in sight whole, a longer one says how much more there i
 });
 test("who wrote meanwhile is told that the words are kept, and the owner since when nothing goes on", () => {
   expect(keptFor("Claude")).toBe("Claude is waiting for an answer, your words are kept");
+  expect(keptFor("Claude", true)).toBe("Claude hands over to a fresh session, your words are kept for it");
   const since = new Date(2026, 11, 23, 14, 2).getTime();
   expect(stoodStill({ since, words: false })).toMatch(/^Nothing goes on since \d\d:02.*\.$/);
   expect(stoodStill({ since, words: true })).toEndWith(". Your words are kept and go in afterwards.");

@@ -27,6 +27,9 @@ export const CHOICES = {
   run_every_minutes: choice(5, 1, 60, "How often the cost of an agent at work is noted down, in minutes. More often makes finer charts."),
   quiet_after_minutes: choice(5, 1, 60, "After how many minutes without a word an agent counts as quiet."),
   question_after_minutes: choice(3, 1, 60, "After how many minutes that your copilot stands still at a question you hear of it, in Void and in your own WhatsApp chat."),
+  copilot_renews: { type: "string", enum: ["by itself", "when asked"], default: "by itself", description: "Whether your copilot hands over to a fresh session by itself, when its time is over or it is full, or only when you ask it to. The leads always do it by themselves." },
+  session_hours: choice(24, 1, 8760, "After how many hours at most each ship, your copilot's and every lead's, hands over to a fresh session."),
+  session_tokens: choice(250_000, 100_000, 100_000_000, "How full a session may get, in tokens, before its ship hands over at its next stop, also when its time is not over. It counts once a session is an hour old, and not for one that began as full as that. Void knows it for a ship on its own computer that runs Claude Code, and for your copilot also with Codex."),
   projects: { type: "object", default: {}, description: "Projects that no card names, and folders that belong to a project under another name: { project: [folder names] }. Work in any other folder counts as Other." },
   worthit: { type: "object", default: {}, description: "worthit reads the other AI tools on this computer and what each plan is worth. Only the owner decides that: { on: true } fetches the public commit Void was tested with (plugins/history/worthit.json), once, by git, and runs it. With { on: true, folder } or { on: true, repository, commit } it is another one. Nothing said: only Claude Code is counted." },
 };
@@ -36,8 +39,9 @@ const NO_LONGER = { finished_card_minutes: { description: "No longer used." } };
 
 /** What the thing `settings` says, from its data. Of one that deletes, things.setting() says what counts. */
 export function settingOf(data, name) {
-  const { type, minimum, maximum, default: standard } = CHOICES[name], value = data?.[name];
+  const { type, minimum, maximum, enum: words, default: standard } = CHOICES[name], value = data?.[name];
   if (type === "object") return value && typeof value === "object" ? value : standard;
+  if (words) return words.includes(value) ? value : standard;
   return Number.isInteger(value) && value >= minimum && value <= maximum ? value : standard;
 }
 

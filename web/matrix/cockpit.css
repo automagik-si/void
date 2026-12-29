@@ -130,6 +130,7 @@ body.ship-flat .dk-ship::after { content: ""; position: absolute; inset: 18px 24
 .dk-bar { height: 6px; margin: 3px 0 4px; border-radius: 6px; background: var(--vc-soft); overflow: hidden; }
 .dk-bar i { display: block; height: 100%; border-radius: 6px; background: #4f9d7c; }
 [data-level="warm"] .dk-bar i { background: #e0a63f; } [data-level="high"] .dk-bar i { background: #dc3f52; }
+.dk-past summary { padding: 3px 0; color: var(--space-muted); cursor: pointer; } #ship-stats .dk-left { max-height: 40vh; margin: 6px 0 0; overflow: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #ship-stats .dk-note { margin: 0; font-size: 13px; color: var(--space-muted); }
 
 #ship-lifeline { position: fixed; z-index: 60; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .35s ease; }

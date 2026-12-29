@@ -24,12 +24,13 @@ if (import.meta.main) {
 
 /** `view`: what Void shows on a phone. Empty: what everybody gets (world.tsx). Most checks were made for the list of cards. */
 export async function openChrome({ width = 1200, height = 900, args = [], remove = [], view = process.env.PHONE_VIEW ?? "list" } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-chrome-"));
+  // Chrome leaves folders behind in TMPDIR, so that is this one, too. The name is short: there is a socket in them, whose whole path has 107 letters at most.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vc-"));
   // Another program sweeps: one that is killed or hung up on runs nothing more of its own. Its input closes either way.
   const sweeper = spawn(process.execPath, [import.meta.path, dir, ...remove], { stdio: ["pipe", "ignore", "ignore"], detached: true });
   sweeper.unref();
   sweeper.stdin.unref?.();
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars", `--window-size=${width},${height}`, ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--hide-scrollbars", `--window-size=${width},${height}`, ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, TMPDIR: dir } });
   const address = await new Promise((done, failed) => {
     let said = "";
     chrome.stderr.on("data", (d) => { const m = /ws:\/\/\S+/.exec((said += d)); if (m) done(m[0]); });

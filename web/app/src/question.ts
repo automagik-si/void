@@ -15,7 +15,7 @@ export const plainly = (text: string) => text.replace(HIDDEN, (c) => `⟨${c.cod
 export const says = (kind: string) => (({ permission: "wants to:", question: "asks you:", auth: "needs you to sign in:" }) as Record<string, string>)[kind] ?? "waits for you:";
 
 /** At the words of whoever wrote while the copilot's program asks something. */
-export const keptFor = (name = "Your copilot") => `${name} is waiting for an answer, your words are kept`;
+export const keptFor = (name = "Your copilot", renews = false) => (renews ? `${name} hands over to a fresh session, your words are kept for it` : `${name} is waiting for an answer, your words are kept`);
 /** Since when it stands still, for the owner. */
 export const stoodStill = ({ since, words }: { since: number; words: boolean }) => `Nothing goes on since ${new Date(since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.${words ? " Your words are kept and go in afterwards." : ""}`;
 

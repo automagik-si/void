@@ -21,6 +21,11 @@ const freePort = () => new Promise((resolve) => {
 const [port, kernelPort] = [await freePort(), await freePort()];
 const here = `http://127.0.0.1:${port}`, kernelUrl = `http://127.0.0.1:${kernelPort}`;
 
+// No terminal of this computer is touched: there is an `hc` that only fails.
+const bin = path.join(dir, ".local/bin");
+fs.mkdirSync(bin, { recursive: true });
+fs.writeFileSync(path.join(bin, "hc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
 const expiresAt = Date.now() + 600_000;
 const person = (id, role) => ({ id, name: id, role, kind: "human", auth: "automagik-id", expiresAt });
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner"), ["b".repeat(32)]: person("visitor", "collaborator") }));
@@ -43,7 +48,7 @@ async function start() {
   await until("the kernel", async () => (await fetch(`${kernelUrl}/health`)).ok);
   running.push(spawn(process.execPath, [path.join(import.meta.dirname, "void-bridge.mjs")], {
     env: {
-      ...process.env, HOME: dir, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, HC_TERMINAL_SOCKET: path.join(dir, "no.sock"), HOME: dir, VOID_STATE_DIR: dir, VOID_BEINGS_DIR: path.join(dir, "beings"), VOID_PORT: String(port), VOID_HTTPS_PORT: "0",
       VOID_HOST: "127.0.0.1", VOID_KERNEL_URL: kernelUrl, VOID_EMPTY: "1", ARCA_VOID_DISABLE_WATCH: "1", VOID_MCP_REQUIRE_AUTH: "0",
     },
     stdio: "ignore",
@@ -63,11 +68,11 @@ async function stop() {
 }
 
 /** An MCP client. Returns how to call a tool. */
-async function client(address, headers = {}) {
+async function client(address, headers = {}, { name: called = "check", known = true } = {}) {
   const post = (body, more = {}) => fetch(`${here}/mcp${address}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers, ...more }, body: JSON.stringify(body) });
-  const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "check" } } });
+  const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: called } } });
   assert.equal(init.status, 200);
-  const sid = { "Mcp-Session-Id": init.headers.get("mcp-session-id") };
+  const sid = { "Mcp-Session-Id": known ? init.headers.get("mcp-session-id") : crypto.randomUUID() };
   return async (name, args) => (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid)).json()).result.structuredContent;
 }
 const view = (call) => (op, params) => call("void_view", { op, params });
@@ -169,6 +174,49 @@ try {
 
   await stop();
   await start();
+  // Another session of the same program, by whatever name it calls itself, touches neither the copilot's seat nor the leads.
+  const its = path.join(dir, "copilot.json"), seat = fs.readFileSync(its, "utf8");
+  for (const query of ["", "?actor=claude", "?actor=claude-code&role=copilot", "?actor=copilot-claude"]) {
+    const other = await client(query, {}, { name: "claude-code" });
+    for (const [name, args] of [["void_pilot", { action: "eject", sender_id: "copilot-claude" }], ["void_pilot", { action: "renew", handoff_note: "Mine now.", sender_id: "copilot-claude" }], ["void_overseer", { action: "list" }], ["void_overseer", { action: "end", name: "Harbour lead" }]]) {
+      const out = await other(name, args);
+      assert.deepEqual([out.error, /Only the paired copilot[^]*Nothing was changed/.test(out.message)], ["not_your_copilot", true], `${query} ${name} ${args.action}`);
+    }
+  }
+  assert.equal(fs.readFileSync(its, "utf8"), seat);
+  // The copilot itself, on the address it was given, also with a session that Void has forgotten since it began again.
+  const itself = await client("?actor=copilot-claude&role=copilot", {}, { name: "claude-code", known: false });
+  assert.equal((await itself("void_overseer", { action: "list" })).ok, true);
+  assert.equal((await itself("void_pilot", { action: "renew" })).error, "no_handover");
+
+  // The next session took the chat over while this one still worked: from now on only the next one is the copilot, and a third may only look.
+  const kept = JSON.parse(seat), at = (mark) => `?actor=copilot-claude&role=copilot&session=${mark}`;
+  const next = { slot: "3", term_name: "void-copilot-claude3", conversation_id: null, mark: "third" };
+  const over = { ...kept, status: "connected", mark: "second", mcp_url: `${here}/mcp${at("second")}`, renewal: { asked_at: Date.now(), heard: { last: [], left: 0 }, note: "The pier is half built.", next } };
+  const acts = [["void_talk", { text: "I am still Claude." }], ["void_talk", { action: "say", text: "Me, too", to: "owner" }], ["void_talk", { action: "read", text: "x", op: "read" }, true], ["void_chat", { text: "And here" }], ["void_pilot", { action: "renew", handoff_note: "A third one." }], ["void_pilot", { action: "eject" }], ["void_pilot", { action: "fly_to", x: 1, y: 1 }],
+    ["void_overseer", { action: "start", name: "Harbour lead" }], ["void_overseer", { action: "end", name: "Harbour lead" }], ["void_purpose", { action: "start", goal: "Dig", ttl_min: 5 }], ["void_view", { op: "thing_put", params: { id: "mine", kind: "note", data: {} } }], ["void_view", { op: "canvas_remove", action: "canvas", params: { id: "tea" } }], ["void_script", { code: "return 1;" }], ["void_admin", { action: "invite_create" }]];
+  const looks = [["void_sense", {}], ["void_talk", {}], ["void_talk", { action: "read" }], ["void_overseer", { action: "list" }], ["void_view", { op: "canvas" }], ["void_view", { op: "thing_get", params: { id: "tea" } }]];
+  for (const restart of [false, true]) {
+    fs.writeFileSync(its, JSON.stringify(over));
+    if (restart) { await stop(); await start(); }
+    const room = async () => JSON.stringify((await (await client(at("second")))("void_talk", { action: "read" })).messages);
+    const before = await room(), is = fs.readFileSync(its, "utf8");
+    for (const [who, query, error] of [["the one before", "?actor=copilot-claude&role=copilot", "session_over"], ["one more", at("first"), "session_over"], ["the one that comes", at("third"), "not_yet"]]) {
+      const call = await client(query, {}, { name: "claude-code", known: !restart });
+      for (const [name, args, mayLook] of acts) if (!mayLook || error === "session_over") assert.equal((await call(name, args)).error, error, `${who}: ${name} ${JSON.stringify(args)}`);
+      for (const [name, args] of looks) { const out = await call(name, args); assert.deepEqual([out.ok, out.error], error === "not_yet" ? [true, undefined] : [false, error], `${who}: ${name} ${JSON.stringify(args)}`); }
+    }
+    assert.deepEqual([fs.readFileSync(its, "utf8"), await room()], [is, before], "nothing came of it");
+    const has = await client(at("second"), {}, { name: "claude-code", known: !restart });
+    assert.equal((await has("void_overseer", { action: "list" })).ok, true);
+    assert.equal((await has("void_pilot", { action: "renew", handoff_note: "Mine." })).error, "renewing");
+    assert.equal((await has("void_talk", { text: "I have the chat." })).ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(its, "utf8")).messages.at(-1).text, "I have the chat.");
+  }
+  await stop();
+  fs.writeFileSync(its, seat);
+  await start();
+
   const again = view(await client("?actor=copilot-claude&role=copilot"));
   const tea = await again("thing_get", { id: "tea" });
   assert.deepEqual([tea.data, tea.face], [{ title: "Tea" }, face("steep it")]);

@@ -10,6 +10,7 @@ import { createCanvas } from "../../../bridge/canvas.mjs";
 import { createCardAnswers } from "../../../bridge/card-answers.mjs";
 import { createOverseers } from "../../../bridge/overseers.mjs";
 import { createOwnerWords } from "../../../bridge/owner-words.mjs";
+import { pretendHc } from "../../../bridge/pretend-hc.mjs";
 import { createThings } from "../../../bridge/things.mjs";
 import { CHROME } from "./chrome.mjs";
 import { openVoid } from "./void.mjs";
@@ -24,15 +25,15 @@ let later = 0; // ms that the clock of the rules is ahead
 const canvas = createCanvas({ stateDir: dir, onEvent: tell, author: () => ({ id: "claude", name: "Claude" }) });
 const answers = createCardAnswers({ agents: async () => [], waiting: () => null, send: () => ({ ok: false }), show: (id, a) => things.setAnswer(id, a), overseer: (...a) => overseers.answered(...a) });
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onEvent: tell, canvas, onAnswer: answers.act });
-const overseers = createOverseers({ now: () => Date.now() + later, terminals: async () => structuredClone(hc), onEvent: () => tell({ type: "crew" }), stateDir: dir, things, here: "http://void", room: { read: () => said }, tell: (t) => heard.push(t), words: createOwnerWords({ file: path.join(dir, "words.jsonl") }),
+const pretend = pretendHc(dir);
+const overseers = createOverseers({ hc: pretend.ask, now: () => Date.now() + later, terminals: async () => structuredClone(hc), onEvent: () => tell({ type: "crew" }), stateDir: dir, things, here: "http://void", room: { read: () => said }, tell: (t) => heard.push(t), words: createOwnerWords({ file: path.join(dir, "words.jsonl") }),
   onRead: ({ to, at, text, card }) => card && things.setAnswer(card.id, { to: overseers.get(to).name, at, text, state: "delivered" }) });
 await things.define({ kind: "task", actions: ["answer"] });
-await overseers.tool({ action: "invite", name: "Harbour night", project: "Harbour", terminal: "t8" }, true);
-const { invitation } = await overseers.tool({ action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7" }, true);
-const at = new URL("http://void/api/overseers/join");
-const pass = await (await overseers.handleHttp(new Request(at, { method: "POST", body: `code=${/code=(\w+)/.exec(invitation)[1]}` }), at)).json();
-const me = overseers.verify(pass.mcpServers.void.headers.Authorization);
-const project = async (op, more) => (await (await overseers.handleMcp(new Request("http://void/mcp", { method: "POST", body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_project", arguments: { op, ...more } } }) }), me)).json()).result.structuredContent;
+pretend.set((s) => { s.next = ["t8", "t7", "t9"]; });
+for (const name of ["Harbour night", "Harbour lead"]) await overseers.tool({ action: "start", name, project: "Harbour", purpose: "Boats can be booked from home.", folder: dir }, true);
+const pass = () => pretend.pass("harbour-lead");
+let me = overseers.verify(pass());
+const project = async (op, more) => (await (await overseers.handleMcp(new Request("http://void/mcp", { method: "POST", headers: { authorization: pass() }, body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_project", arguments: { op, ...more } } }) }), me)).json()).result.structuredContent;
 const { card } = await project("put", { data: { title: "Boats can be booked", problem: "People stand in line for a boat.", results: [{ text: "You can book a boat from home" }] } });
 things.cards.line({ line: [card.id], projects: { [card.id]: "Harbour" } });
 
@@ -81,7 +82,7 @@ try {
   const ships = () => run(`[...document.querySelectorAll('.vq[data-project="Harbour"] .ld-ship')].map((b) => ({ name: b.getAttribute("aria-label"), mood: b.dataset.mood, color: b.style.getPropertyValue("--light"), pixels: b.querySelector("canvas").getContext("2d").getImageData(0, 0, 144, 144).data.some(Boolean) }))`);
   await until(async () => (await ships()).length === 2 && (await ships()).some((s) => s.mood === "works"), "two ships");
   const two = await ships();
-  check("each overseer has a ship at its project, in its own colour, that says how its terminal is and when it called last", two[0].color !== two[1].color && two.some((s) => /Harbour lead: Its terminal waits for somebody.* Its last call was at \d/.test(s.name) && s.mood === "rests") && two.some((s) => /Harbour night: It is at work. It has not called yet/.test(s.name)), two);
+  check("each overseer has a ship at its project, in its own colour, that says how its terminal is and how old its session is", two[0].color !== two[1].color && two.some((s) => /Harbour lead: Its terminal waits for somebody.* This session is \d+ min old/.test(s.name) && s.mood === "rests") && two.some((s) => /Harbour night: It is at work. This session is \d+ min old/.test(s.name)), two);
   check("and none of them is a second time in the berth", !(await run(`[...document.querySelectorAll(".fl-berth")].filter((b) => b.getClientRects().length).length`)));
   await shot("ships");
 
@@ -122,7 +123,7 @@ try {
   await run(`document.querySelector('.ld-ship[aria-label^="Harbour lead"]').click()`);
   await until(() => run(`Boolean(document.querySelector(".un-lead"))`), "its tab");
   const chat = () => run(`document.querySelector(".un-lead")?.innerText ?? ""`);
-  check("a press on a ship opens its tab, for words to it", (await run(`document.querySelector("#cs-input").placeholder`)) === "Talk to Harbour lead…" && (await chat()).includes("Its last call was at "), await chat());
+  check("a press on a ship opens its tab, for words to it", (await run(`document.querySelector("#cs-input").placeholder`)) === "Talk to Harbour lead…" && (await chat()).includes("It is there for this: Boats can be booked from home."), await chat());
   await click(...await middle("#cs-input"));
   await type("The blue boats first");
   await key("Enter", "Enter", "\r");
@@ -132,6 +133,25 @@ try {
   await project("words");
   await until(async () => /The blue boats first\s+delivered/.test(await chat()), "that they were read");
   check("once it read them the tab says that, too", true);
+  // Its day is over, and something holds it: one sees that. Then its successor, and what the one before left.
+  const under = () => run(`document.querySelector('.ld-ship[aria-label^="Harbour lead"] small')?.innerText`);
+  check("under its name stands how old its session is", /^\d+ min$/.test(await under()), await under());
+  later += 25 * 3_600_000; await overseers.beat();
+  await project("handover", { not_yet: "A release is running" });
+  await news();
+  await until(async () => (await under())?.startsWith("late"), "that it is late");
+  check("one that cannot be renewed yet is visibly late, and its tab says why", (await chat()).includes("Its day is over, and it goes on: it says “A release is running”."), await chat());
+  await shot("late");
+  await project("handover", { text: "The jetty is half built. **Next:** the lamps." });
+  await until(() => pretend.state().terminals.t9 && overseers.list().some((o) => /coming aboard/.test(o.renewal ?? "")), "its successor");
+  await project("take_over", { text: "I take over the jetty, and begin with the lamps." });
+  hc.terminals.t9 = "working"; me = overseers.verify(pass()); later += 11_000;
+  await news();
+  await until(async () => (await chat()).includes("Session from"), "the session before");
+  await run(`document.querySelector(".ld-past summary").click()`);
+  const left = await chat();
+  check("its tab keeps what the session before handed over, and what its successor said", ["I take over the jetty", "The jetty is half built.", "The blue boats first"].every((t) => left.includes(t)) && !left.includes("**"), left);
+  await shot("before");
   delete hc.terminals.t8;
   await Bun.sleep(5200); // Void looks at the terminals again after that long
   await run(`fetch("/api/crew")`);
@@ -142,7 +162,7 @@ try {
   await until(() => run(`document.querySelectorAll(".un-away button").length === 2`), "the question");
   await run(`document.querySelector(".un-away button").click()`);
   await until(async () => (await ships()).length === 1, "one ship less");
-  check("the owner sends it away in its tab: its ship leaves and its pass is dead", overseers.verify(pass.mcpServers.void.headers.Authorization) === null);
+  check("the owner sends it away in its tab: its ship leaves and its pass is dead", overseers.verify(pass()) === null);
   check("the page made no mistakes", !chrome.errors.length, chrome.errors);
 } catch (err) { failed++; console.log(`FAIL ${err.message}`, await text().catch(() => "")); }
 await close();

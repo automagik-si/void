@@ -10,7 +10,9 @@ export type By = { id: string; name: string };
 export const otherName = (by?: By) => (by && by.id !== window.VoidViewer?.()?.id ? by.name : undefined);
 /** `files`: what went along with the owner's words. */
 export type Entry = { n: number; at: string; kind: "say" | "tool" | "heard" | "note"; text: string; tool?: string; failed?: boolean; from?: "you" | "copilot"; by?: By; files?: Sent[]; command?: string; out?: string[]; more?: number };
-export type Log = { entries: Entry[]; waiting: { at: string; words: string; by?: By; files?: Sent[] }[]; note?: string };
+/** An earlier session of a lead: what it handed over, what its successor said, and whether what its terminal showed is kept (`screen`). */
+export type Past = { n: number; since: string; until: string; handover?: string; words?: string; screen: boolean };
+export type Log = { sessions?: Past[]; entries: Entry[]; waiting: { at: string; words: string; by?: By; files?: Sent[] }[]; note?: string };
 export const empty: Log = { entries: [], waiting: [] };
 
 /** Void has said who there is, or why not. */
@@ -60,7 +62,7 @@ export function useLog(id: string, news: string, printed = false) {
         for (const e of d.entries as Entry[]) r.entries.set(e.n, e);
         for (const n of r.entries.keys()) { if (r.entries.size <= 600) break; r.entries.delete(n); }
         r.at = d.at;
-        if (read.current === r) setLog({ entries: [...r.entries.values()].sort((a, b) => a.n - b.n), waiting: d.waiting });
+        if (read.current === r) setLog({ entries: [...r.entries.values()].sort((a, b) => a.n - b.n), waiting: d.waiting, sessions: d.sessions });
       } catch { setLog((old) => ({ ...old, note: "Void cannot read this agent right now." })); }
       r.busy = false;
       if (r.again) { r.again = false; void next(); }

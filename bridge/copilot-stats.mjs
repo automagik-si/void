@@ -50,18 +50,19 @@ export function createCopilotStats({ stateDir, home = os.homedir(), env = proces
   const accountFile = env.CLAUDE_CONFIG_DIR ? path.join(claudeDir, ".claude.json") : path.join(home, ".claude.json");
   const meterLog = path.join(env.METER_STATE_DIR || path.join(env.XDG_STATE_HOME || path.join(home, ".local/state"), "automagik"), "claude-limits.jsonl");
   const statusFile = (id) => path.join(stateDir, `copilot-status-${id}.json`);
-  let reading = null; // { session, file, offset, partial, messages }: the transcript, read once
+  const readings = new Map(); // session: { file, offset, partial, messages }, the transcripts, each read once
 
   function transcript(session) {
-    if (reading?.session !== session) {
+    if (!readings.has(session)) {
       const root = path.join(claudeDir, "projects");
       let dirs = [];
       try { dirs = fs.readdirSync(root); } catch {}
       const file = dirs.map((d) => path.join(root, d, `${session}.jsonl`)).find((f) => fs.existsSync(f));
       if (!file) return null;
-      reading = { session, file, offset: 0, partial: Buffer.alloc(0), messages: new Map(), last: null };
+      if (readings.size > 20) readings.delete(readings.keys().next().value);
+      readings.set(session, { file, offset: 0, partial: Buffer.alloc(0), messages: new Map(), last: null });
     }
-    const r = reading;
+    const r = readings.get(session);
     let fd;
     try { fd = fs.openSync(r.file, "r"); } catch { return null; }
     try {
@@ -111,7 +112,7 @@ export function createCopilotStats({ stateDir, home = os.homedir(), env = proces
     const log = cur.conversation_id ? transcript(cur.conversation_id) : null;
     const hook = status || !cur.log_path ? null : lastWith(tail(cur.log_path), "context_window_size", (r) => !r.agent_id);
     const u = log?.last?.usage;
-    const used = num(status?.context_window?.total_input_tokens) || (u ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null);
+    const used = num(status?.context_window?.total_input_tokens) || heldIn(u);
     const size = num(status?.context_window?.context_window_size) ?? num(hook?.context_window?.context_window_size);
     const sum = (k) => [...(log?.messages.values() || [])].reduce((n, m) => n + (m[k] || 0), 0);
     return {
@@ -145,10 +146,13 @@ export function createCopilotStats({ stateDir, home = os.homedir(), env = proces
     };
   }
 
+  const heldIn = (u) => (u ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null);
   const nothing = { model: null, effort: null, context: null, limits: [], tokens: null, cost_usd: null, account: null };
 
   return {
     statusFile,
+    /** How many tokens a session of Claude Code on this computer holds, or null. */
+    heldBy: (session) => heldIn(transcript(session)?.last?.usage),
     /** `mine`: the reader owns this Void. Anyone else does not see the account, its quota or its cost. */
     read(cur, { mine = false } = {}) {
       if (!cur) return null;

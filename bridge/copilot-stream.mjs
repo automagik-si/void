@@ -34,6 +34,7 @@ export function formatToolLabel(rawName, params = {}) {
   if (name === "void_talk") return { label: "Speaking in Void", detail: truncate(p.text || p.action || "", 40) };
   if (name === "void_sense") return { label: "Sensing Void", detail: truncate(p.query || p.focus || "", 36) };
   if (name === "void_pilot") {
+    if (p.action === "renew") return { label: "Handing over to a fresh session", detail: "" };
     if (p.action === "eject") return { label: "Ejecting to ship selection", detail: truncate(p.reason || "", 36) };
     return { label: "Piloting ship", detail: truncate(p.action || p.target || "", 36) };
   }
@@ -526,6 +527,12 @@ export function createCopilotStream({
   }
 
   function start(cfg) {
+    // It follows this very terminal and conversation already: to begin again would close it, with all that runs beneath it.
+    if (active && cfg.conversationId && active.termName === cfg.termName && active.conversationId === cfg.conversationId) {
+      const more = (cfg.held ?? []).filter((h) => !active.held.some((x) => x.turn === h.turn));
+      if (more.length) { active.held.unshift(...more.map((h) => ({ ...h, done() {} }))); again(active); }
+      return snapshot();
+    }
     stop();
     active = { ...cfg, saidViaMcp: false, deltaTimer: null };
     attachTerminal(active);
@@ -606,6 +613,7 @@ export function createCopilotStream({
     if (!terminal) return;
     onHook(null);
     terminal.close();
+    if (deferMs === null) return;
     if (deferMs > 0) setTimeout(() => terminal.close({ kill: true }), deferMs);
     else terminal.close({ kill: true });
   }
@@ -623,6 +631,7 @@ export function createCopilotStream({
     cancel,
     detach,
     stop,
+    leave: () => detach(null), // it goes on by itself, and nobody follows it any more
     getActivity: snapshot,
     getConversationId: () => active?.conversationId || activity?.conversation_id || null,
     isRunning: () => Boolean(active),

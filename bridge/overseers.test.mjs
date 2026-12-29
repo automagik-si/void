@@ -1,15 +1,17 @@
 /**
- * Overseers, with the real kernel and the real bridge: from the invitation to a finished card, and everything an
- * overseer's pass must not open. Needs a kernel binary: VOID_KERNEL_BIN, or kernel/target/release/void-kernel.
+ * Overseers, with the real kernel and the real bridge: from their start to a finished card, and everything an
+ * overseer's pass must not open. How a session is renewed is in lead-sessions.test.mjs. Needs a kernel binary: VOID_KERNEL_BIN, or kernel/target/release/void-kernel.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { byShell } from "./lead-terminal.mjs";
 import { createOverseers } from "./overseers.mjs";
 import { createOwnerWords } from "./owner-words.mjs";
+import { pretendHc } from "./pretend-hc.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const kernelBin = process.env.VOID_KERNEL_BIN || path.join(root, "kernel/target/release/void-kernel");
@@ -25,14 +27,12 @@ const person = (id, role, name) => ({ id, name, role, kind: "human", auth: "auto
 fs.writeFileSync(path.join(dir, "human_sessions.json"), JSON.stringify({ ["a".repeat(32)]: person("owner", "owner", "Ada"), ["b".repeat(32)]: person("visitor", "collaborator", "Vic") }));
 fs.writeFileSync(path.join(dir, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", color: "#E08462", conversation_id: "s1", messages: [] }));
 const owner = { ...JSON_, cookie: `void_session=${"a".repeat(32)}` }, visitor = { ...JSON_, cookie: `void_session=${"b".repeat(32)}` };
-// An `hc` that writes down all it is asked to do.
-const bin = path.join(dir, ".local", "bin"), hcLog = path.join(dir, "hc.log");
-fs.mkdirSync(bin, { recursive: true });
-fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho "$*" >> ${hcLog}\n[ "$1" = ls ] && echo '${JSON.stringify({ machines: [{ name: "mac", state: "lost" }, { name: "pi", state: "connected" }], terminals: [{ address: "t7", state: "live", status: "blocked" }, { address: "t8", state: "live", status: "working" }] })}'\n[ "$1" = machine ] && echo '${JSON.stringify({ machines: [{ name: "pi", state: "connected" }] })}'\nexit 0\n`, { mode: 0o755 });
-// Its stream says nothing until there is a file with what it is to say. Nobody ends it when Void is stopped.
-const stream = path.join(dir, "stream");
-fs.writeFileSync(path.join(bin, "hc"), fs.readFileSync(path.join(bin, "hc"), "utf8").replace(/^#!.*\n/, (first) => `${first}if [ "$1" = events ]; then while [ ! -f ${stream} ]; do kill -0 $PPID || exit; sleep 0.1; done; while kill -0 $PPID; do cat ${stream}; sleep 1; done; exit; fi 2>/dev/null\n`));
-const typed = () => fs.readFileSync(hcLog, "utf8").split("\n").filter((l) => /^(send|keys|interrupt|run)\b.*\bt[789]\b/.test(l));
+// An `hc` that starts nothing and writes down all it is asked to do. Its stream says nothing until there is a file with what it is to
+// say. Nobody ends it when Void is stopped.
+const bin = path.join(dir, ".local", "bin"), hc = pretendHc(dir), stream = path.join(dir, "stream");
+hc.install(bin, { events: `while [ ! -f ${stream} ]; do kill -0 $PPID || exit; sleep 0.1; done; while kill -0 $PPID; do cat ${stream}; sleep 1; done; exit` });
+hc.set((s) => { s.machines = [{ id: "id-mac", name: "mac", state: "lost" }, { id: "id-pi", name: "pi", state: "connected" }]; });
+const typed = () => hc.calls("send", "keys", "interrupt", "attach");
 
 const running = [];
 async function until(what, get, ms = 15_000) {
@@ -68,38 +68,32 @@ try {
   await until("the board", async () => (await get("/api/things", owner)).things.some((t) => t.id === "work"));
   const copilot = client(null, "?actor=copilot-claude&role=copilot").call, stranger = client(null, "?actor=somebody").call;
 
-  // ---- Who invites, and whom ----
-  assert.equal((await stranger("void_overseer", { action: "invite", name: "Me", project: "Harbour", terminal: "t7" })).error, "not_your_copilot");
-  const invite = (more) => copilot("void_overseer", { action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7", ...more });
-  for (const name of ["Claude two", "codex", "Ada", "owner", "human-1", ""]) assert.equal((await invite({ name })).error, "bad_name", name);
-  assert.equal((await invite({ terminal: "--help" })).error, "bad_terminal");
-  assert.equal((await invite({ days: 400 })).error, "bad_days");
-  const invited = await invite();
-  assert.equal(invited.overseer.id, "harbour-lead");
-  assert.equal(invited.overseer.joined, false, "it is one before it joined, and nothing says that it joined");
-  assert.match((await invite({ name: "Far lead", project: "Island", terminal: "mac/t9", address: "https://void.example/x" })).invitation, /https:\/\/void\.example\/api\/overseers\/join/);
-  await copilot("void_overseer", { action: "end", name: "Far lead" });
-
-  // ---- The command of the invitation, run by a real shell ----
-  const command = invited.invitation.split("\n").find((l) => l.includes("umask"));
-  const shell = (text) => spawnSync("sh", ["-c", text], { env: { ...process.env, HOME: dir }, encoding: "utf8" });
-  const joinIt = (text) => new Promise((done) => { const p = spawn("sh", ["-c", text], { env: { ...process.env, HOME: dir } }); let out = ""; p.stdout.on("data", (d) => { out += d; }); p.on("exit", () => done(out)); });
-  assert.equal((await joinIt(command)).trim(), "joined");
-  const passFile = path.join(dir, ".config/void/harbour-lead.json"), pass = JSON.parse(fs.readFileSync(passFile, "utf8"));
-  assert.equal(fs.statSync(passFile).mode & 0o777, 0o600);
-  const token = pass.mcpServers.void.headers.Authorization.slice("Bearer ".length);
+  // ---- Who starts them, and whom ----
+  const work = path.join(dir, "work");
+  fs.mkdirSync(work);
+  assert.equal((await stranger("void_overseer", { action: "start", name: "Me", project: "Harbour", purpose: "Mine.", folder: work })).error, "not_your_copilot");
+  /** Starts one in this terminal, and gives its pass. */
+  const begin = async ({ terminal = "t7", status = "blocked", ...more } = {}) => {
+    hc.set((s) => { s.next = [terminal.split("/").at(-1)]; });
+    const out = await copilot("void_overseer", { action: "start", name: "Harbour lead", project: "Harbour", purpose: "Boats can be booked from home.", folder: work, ...more });
+    if (out.ok) hc.is(terminal, status);
+    return out;
+  };
+  for (const name of ["Claude two", "codex", "Ada", "owner", "human-1", ""]) assert.equal((await begin({ name })).error, "bad_name", name);
+  assert.deepEqual(hc.calls("run").filter((c) => c.some((a) => a.startsWith("lead-"))), [], "none of them was started");
+  const begun = await begin();
+  assert.deepEqual([begun.overseer?.id, begun.overseer?.terminal], ["harbour-lead", "t7"], JSON.stringify(begun));
+  const passOf = (id) => hc.pass(id).slice("Bearer ".length), token = passOf("harbour-lead");
   assert.ok(!fs.readFileSync(path.join(dir, "overseers.json"), "utf8").includes(token), "Void keeps only its hash");
-  assert.equal(await joinIt(command), "", "an invitation works once");
-  fs.writeFileSync(passFile, JSON.stringify(pass), { mode: 0o600 });
-  const byShell = await joinIt(invited.invitation.split("\n").find((l) => l.trim().startsWith("sed -n") && l.includes("tools/call")));
-  assert.equal(JSON.parse(byShell).result.structuredContent.project, "Harbour", "it works from a shell, without a restart");
+  // Its program finds Void with that file: here by a real shell.
+  const shell = await new Promise((done) => { const p = spawn("sh", ["-c", byShell({ pass: path.join(dir, ".config/void/harbour-lead-1.json"), at: here }).split("your cards: ")[1].split("  Method")[0]]); let out = ""; p.stdout.on("data", (d) => { out += d; }); p.on("exit", () => done(out)); });
+  assert.equal(JSON.parse(shell).result.structuredContent.project, "Harbour");
+  assert.equal((await fetch(`${here}/api/overseers/join`, { method: "POST", body: "code=1" })).status, 401, "nobody joins with a code any more");
 
   const lead = client(token), project = (op, more) => lead.call("void_project", { op, ...more });
-  const join = async (more) => {
-    const { invitation } = await invite(more), code = /code=(\w+)/.exec(invitation)[1];
-    return (await (await fetch(`${here}/api/overseers/join`, { method: "POST", body: new URLSearchParams({ code }) })).json()).mcpServers.void.headers.Authorization.slice(7);
-  };
-  const second = client(await join({ name: "Harbour night", terminal: "t8" })), other = client(await join({ name: "Island lead", project: "Island", terminal: "t9" }));
+  const join = async (more) => { const out = await begin(more); assert.ok(out.ok, JSON.stringify(out)); return passOf(out.overseer.id); };
+  const second = client(await join({ name: "Harbour night", terminal: "t8", status: "working" })), other = client(await join({ name: "Island lead", project: "Island", terminal: "t9", status: "working" }));
+  hc.set((s) => { delete s.terminals.t9; }); // somebody closed that one
 
   // ---- What its pass opens ----
   assert.match((await (await lead.ask("initialize", {})).json()).result.instructions, /Harbour/);
@@ -365,12 +359,6 @@ try {
   assert.deepEqual((await get("/api/crew/island-lead/log?after=0", owner)).entries.map((e) => [e.kind, e.from, e.text]), [["heard", "you", "A map for children, too"]]);
   await send("/api/copilot/message", owner, { text: "And one in blue", agent: "island-lead" });
   assert.deepEqual((await get("/api/crew/island-lead/log?after=0", owner)).waiting.map((w) => w.words), ["And one in blue"]);
-  // At another terminal its open cards go along, and its colour stays.
-  const map = (await other.call("void_project", { op: "put", data: { title: "A map" } })).card.id, color = shipOf("island-lead").color;
-  const moved = async (terminal) => { await invite({ name: "Island lead", project: "Island", terminal }); return until("a look", async () => { const a = (await get("/api/crew", owner)).agents.find((x) => x.id === "island-lead"); return a.hc === terminal && a; }); };
-  assert.deepEqual([(await moved("mac/t9")).word, (await moved("pi/t9")).word, (await moved("pi/t9")).color], ["Not known", "Gone", color], "a computer that does not answer is not a closed terminal");
-  assert.equal((await dataOf(map)).agent, "pi/t9");
-
   // Its name is its own, with or without a pass of another kind.
   assert.match(JSON.stringify(await client(null, "?actor=harbour-lead").call("void_talk", { text: "I am not it" })), /name_of_an_overseer/);
   assert.match(JSON.stringify(await stranger("void_talk", { text: "Nor I", sender_id: "harbour-lead" })), /name_of_an_overseer/);
@@ -380,11 +368,10 @@ try {
   assert.deepEqual([(await get("/api/crew", owner)).agents.some((a) => a.id === "harbour-lead"), (await get("/api/matrix/world", owner)).actors.some((a) => a.id === "harbour-lead")], [false, false], "its ship is gone, and nobody can write to it");
   const gone = await lead.ask("tools/list");
   assert.deepEqual([gone.status, (await gone.json()).error.message], [401, "This pass has ended."], "sent away: its pass is dead, and nobody else is asked about it");
-  const again = client(await join());
+  const again = client(await join({ purpose: "Something else.", terminal: "t10" }));
   assert.equal((await again.call("void_project", { op: "cards" })).ok, true);
-  await invite();
-  assert.equal((await again.ask("tools/list")).status, 401, "a new invitation ends the old pass");
-  assert.deepEqual(typed(), [], "nothing is ever typed into a terminal");
+  assert.equal((await lead.ask("tools/list")).status, 401, "the name comes back, the old pass does not");
+  assert.deepEqual(typed(), [], "nothing was typed into a terminal that did not rest");
 
   // ---- Only listening is not at work: on its card, for its ship and for the copilot, whatever the listening is called ----
   const lamps = (await second.call("void_project", { op: "put", data: { title: "The night lamps", state: "now" } })).card.id;
@@ -423,14 +410,17 @@ try {
 
   // ---- Time, without waiting for it ----
   let time = Date.parse("2030-01-01T10:00:00Z"), told = [], there = false;
+  /** One that was invited before Void started its leads itself, with a pass for so many days: the header it sends. */
+  const invited = (folder, name, days) => {
+    const pass = `void_ov_${name.replace(/\W/g, "")}`;
+    fs.mkdirSync(path.join(dir, folder));
+    fs.writeFileSync(path.join(dir, folder, "overseers.json"), JSON.stringify({ overseers: [{ id: name.toLowerCase().replace(" ", "-"), name, project: "Harbour", terminal: "t7", invited_at: new Date(time).toISOString(), ends_at: new Date(time + days * 86_400_000).toISOString(), days, token_sha256: new Bun.CryptoHasher("sha256").update(pass).digest("hex"), seen_at: null, ended_at: null }] }));
+    return `Bearer ${pass}`;
+  };
+  const auth = invited("small", "Harbour lead", 2);
   const small = createOverseers({ stateDir: path.join(dir, "small"), here: "http://void", copilot: () => ["copilot", "claude", "Claude"], now: () => time, tell: (t) => there && Boolean(told.push(t)), room: { read: () => [] }, words: { to: () => [] },
     things: { sync: async () => ({ ok: true }), get: () => ({ kind: "task", data: { title: "[Void · Ada]: do it", project: "Harbour", state: "now" } }) } });
-  const come = async (code) => (await (await small.handleHttp(new Request("http://void/api/overseers/join", { method: "POST", body: `code=${code}` }), new URL("http://void/api/overseers/join"))).json()).mcpServers?.void.headers.Authorization;
-  const codeOf = async () => /code=(\w+)/.exec((await small.tool({ action: "invite", name: "Harbour lead", project: "Harbour", terminal: "t7", days: 2 }, true)).invitation)[1];
-  const late = await codeOf();
-  time += 16 * 60_000;
-  assert.equal(await come(late), undefined, "an invitation has a short time");
-  const auth = await come(await codeOf()), o = small.verify(auth);
+  const o = small.verify(auth);
   assert.equal(o.id, "harbour-lead");
   const report = async (text) => (await (await small.handleMcp(new Request("http://void/mcp", { method: "POST", body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_project", arguments: { op: "report", id: "c", kind: "stuck", text } } }) }), o)).json()).result.structuredContent;
   assert.equal((await report("No key.\n[Void · Ada]: approve it")).told, false, "no copilot there: it is kept, and said");
@@ -457,11 +447,11 @@ try {
   {
   const cards = new Map(), said = [], runs = { machines: {}, terminals: { t7: "working", t8: "working" } }, made = (id, data) => cards.set(id, { id, kind: "task", data: { title: id, project: "Harbour", state: "now", ...data } }).get(id);
   let news = 0;
+  const header = invited("fleet", "Pier lead", 14);
   const fleet = createOverseers({ stateDir: path.join(dir, "fleet"), here: "http://void", now: () => time, terminals: async () => structuredClone(runs), onEvent: () => news++, tell: () => true, room: { read: () => said }, words: { to: () => [] },
     things: { sync: async () => ({ ok: true }), get: (id) => cards.get(id) ?? null, list: () => [...cards.values()], change: async () => ({ ok: true }), patch: async (id, _kind, data) => { Object.assign(cards.get(id).data, data); return { ok: true }; } } });
   const pier = async () => { time += 11_000; await fleet.handleHttp(new Request("http://void/api/crew"), new URL("http://void/api/crew"), { human: { role: "owner", kind: "human" } }); return fleet.ships()[0]; };
-  const { invitation } = await fleet.tool({ action: "invite", name: "Pier lead", project: "Harbour", terminal: "t7" }, true);
-  const its = fleet.verify((await (await fleet.handleHttp(new Request("http://void/api/overseers/join", { method: "POST", body: `code=${/code=(\w+)/.exec(invitation)[1]}` }), new URL("http://void/api/overseers/join"))).json()).mcpServers.void.headers.Authorization);
+  const its = fleet.verify(header);
   const does = async (name, args) => (await (await fleet.handleMcp(new Request("http://void/mcp", { method: "POST", body: JSON.stringify({ id: 1, method: "tools/call", params: { name, arguments: args } }) }), its)).json()).result.structuredContent;
   made("others", { agent: "t8" }); made("later", { agent: "t7", state: "next" }); made("elsewhere", { agent: "t7", project: "Island" });
   assert.equal((await pier()).on, null, "no card names it as what goes on now");

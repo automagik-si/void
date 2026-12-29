@@ -10,6 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { placeOf } from "../web/app/src/address.ts";
 
 const SOON = 15_000; // words from WhatsApp that wait so long are answered with the notice, also before its time
 const TRIES = 3, REST = 60_000; // a notice WhatsApp did not take
@@ -40,9 +41,17 @@ export function noticeOf({ name, kind, tool, here, link, first = false }) {
   return { en: say(SAYS.en), pt: say(SAYS.pt) };
 }
 
+/** Where the copilot stands still: in the terminal that has the chat, or in the one of its next session, for which words wait, too. */
+export function standsAt({ own, coming }, live) {
+  if (!own && !coming) return false;
+  if (!live.all()) return null;
+  const [t] = [own, coming].map((a) => a && live.get(a)).filter((one) => one?.status?.state === "blocked");
+  return Boolean(t) && { since: t.status_ms, kind: t.status.kind, msg: t.status.msg, ...(t.address !== own && { address: t.address }) };
+}
+
 export function createStandstill({
   file, // which question was told, so that a restart does not tell it again
-  stands, // () => { since, kind, msg } while a question is open in the copilot's terminal, false when none is, null when nothing is known
+  stands, // () => { since, kind, msg, address? } while a question is open in the copilot's terminal (or in the one of its next session, `address`), false when none is, null when nothing is known
   asked, // () => { tool, here, until } when Void itself shows that question, null when it cannot, undefined while it still looks
   held, // () => the words that wait: [{ mine, keep }]
   name, // () => what the copilot is called
@@ -70,13 +79,13 @@ export function createStandstill({
     if (s === null) return; // `hc` does not answer: neither open nor over
     if (!s) { first = is = null; return save(); }
     if (is?.since !== s.since) { is = { since: s.since, notice: null, tries: 0, at: 0, replied: false }; first = null; }
-    const far = waits().some((h) => !h.keep), seen = asked();
+    const far = waits().some((h) => !h.keep), seen = s.address ? null : asked();
     if (far) first ??= now();
     const tell = !is.notice && (isDue(s) || (far && now() - first >= SOON)) && now() - is.at >= REST, again = far && is.notice === "sent" && !is.replied; // they wrote after it
     let text = null;
     if (reaches() && seen !== undefined && !(seen?.until > now()) && (tell || again)) {
       const here = Boolean(seen?.here), tool = seen?.tool || /^approve ([\w-]{1,80}): /.exec(s.msg ?? "")?.[1];
-      text = noticeOf({ name: name(), kind: s.kind, tool, here, link: link(here ? "question" : "terminal"), first: again });
+      text = noticeOf({ name: name(), kind: s.kind, tool, here, link: link(here ? "question" : s.address ? placeOf("terminal", s.address) : "terminal"), first: again });
       Object.assign(is, { replied: far }, tell && { notice: "sent", tries: is.tries + 1, at: now() });
     }
     save();

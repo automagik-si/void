@@ -61,3 +61,47 @@ World scripts use the kernel directly through their bindings. Signed-in clients 
 ## 4. Messages and presence
 
 Agents can send room messages and DMs with `void_talk`, the `void_chat` compatibility tool or `POST /api/matrix/say`. Replies use `reply_to` to identify the original message. Messenger uses `/chat` for channels and shared tasks and `/people` for authenticated humans and connected MCP agents.
+
+## 5. Leads, and a fresh session every day
+
+A lead is a **seat**: name, project, purpose, colour, cards, questions, the owner's words. Whoever sits in it is a **session**: one terminal and one pass. The seat stays, the session changes at least once in 24 hours (`session_hours` in the settings, changed by asking), and earlier when it holds more than 250,000 tokens (`session_tokens`). Fullness counts once a session is an hour old, and not for one that began as full. Four times within a day at most Void begins a fresh session for a seat by itself; then it stops and says why (`session-age.mjs`). Void reads that from the record of Claude Code on its own computer; for a session elsewhere it knows only the age. So nothing has to be moved but the terminal and the pass, and the old pass ends in the same write.
+
+**Start.** The copilot says `void_overseer({ action: "start", name, project, purpose, folder, computer?, agent? })`. Void checks computer, folder and program, puts a pass into a file there that only its user can read, and runs the program with `hc`. The purpose is written once; nothing changes it.
+
+**Renewal.** Each step is written to disk before it is done, so Void may stop between any two of them.
+
+| Step | Who | If it does not work |
+|---|---|---|
+| 1. An hour before the time is over, or when the session is full, the seat is asked for its handover: in every answer of Void, and typed once its turn is over | Void | It says `not_yet` and why, or Void sees why itself: words of the owner it has not read, helpers, commands or terminals of its own that still run and would end with it. The ship says that it is late, and it is asked again. In the first 15 minutes after a start, and while it cannot read the settings, Void asks nobody |
+| 2. `handover` with the text | the old session | |
+| 3. A successor starts. Until it has taken over, its pass opens only the handover and the cards | Void | The old session goes on, the copilot hears of it once, and it is tried again |
+| 4. `take_over`, with what it takes over in its own words | the new session | As in 3, after 20 minutes, also when it stands at a question. Meanwhile the old session leads, and is woken for the owner's words |
+| 5. The seat gets the new terminal and pass, then the cards name the new terminal | Void | Done at the next beat |
+| 6. The old terminal is closed when it rests, by its exact address, if Void started it | Void | It stays |
+
+What a session handed over, what its successor said, and what its terminal showed at the end stay in the ship's tab.
+
+The **copilot** does the same with `void_pilot({ action: "renew", handoff_note })` (`copilot-renewal.mjs`). Its helpers end with its session, so Void refuses while one works, unless it says what becomes of their work. From then until the successor has spoken, words for the copilot wait, marked as such, and the successor gets them, after what was said in the last hour since the old session was asked, at most 32 kB of it, with a word when something is missing; the chat is the same one. That takes five minutes at most: then the successor has the chat, whether the old session rests or not, or, if it has not spoken, could not be started or stands at a question, the old session goes on and gets the words. With `copilot_renews: "when asked"` Void does not ask the copilot by itself.
+
+**Who may.** Each session of the copilot has a mark of its own in the address that Void gives it (`…/mcp?actor=copilot-<id>&role=copilot&session=<mark>`, without a token, on this computer). Void takes something from the copilot only when the mark is the one of the session that has the chat, never by a name. The one that comes may read, and nothing else, until it has spoken. One that is over gets nothing done any more and may not even read; if it is still at work when it loses the chat, Void tells it so once in its terminal. The mark stands in `copilot.json`, so it holds when Void starts again. A session that was paired before there were marks has none and goes on as it is until it hands over. Antigravity and Alex take no address for one session, so there the exact name counts, and Void cannot tell the one before from the one after.
+
+**A lead whose terminal is gone** hears nothing, so the copilot is told at once. `void_overseer renew` starts a fresh session on the same seat.
+
+**Safety.** A lead's pass opens what it always did: the Void chat and its project's cards. The handover is quoted to the successor as the words of an agent: a yes of the owner counts only from the owner's own record. A program is started without any word about permissions, so the owner's own setup on that computer decides; only Void's two tools are allowed beforehand. Void types nothing unless the turn is over and nothing runs beneath it, because words could answer a question.
+
+**Beat.** `hc events` already beats every 15 seconds (`hc-live.mjs`). There is no other clock.
+
+**Rejected.** A seat for each session, with a move of cards, questions and chat: much to lose half way. `claude --resume` or `/clear` in the same terminal: not fresh, or no way back when it fails. A list of releases and trials that Void watches: only the lead knows what must not be cut. Taking over the permission flags of the old terminal: it could be weaker than the owner's setup. Invitations: with native leads nobody carries a code any more, so they are gone; passes that were given stay good until they end.
+
+**Going back** to the version before this one, in this order. That version knows only the copilot's terminal without a number at its end, and none of the new settings.
+
+1. Ask the copilot to set `copilot_renews` to "when asked". Nothing begins by itself then.
+2. Look at the ship's clock for the name of the copilot's terminal. If it ends in a number, ask the copilot to hand over once more, wait until the next session has spoken, and look again: it has the name without a number, unless an older terminal still holds that. Then let that one come to rest, and do it again.
+3. Ask the copilot to set `session_hours`, `session_tokens` and `copilot_renews` to null, so that they are gone from the settings. While one of them stands there, the version before refuses every change of a setting.
+4. Start the version before at once: from now on the copilot may be asked again. It finds the copilot in its terminal, and the leads with their passes, which it takes for 14 days from the start of each session. It does not wake or renew them: write in their terminal that words wait.
+
+If there is no time for step 2: stop Void, end the terminal with the number by its exact name (`hc kill void-copilot-claude2`), and only then start the version before. It opens the same conversation again in a terminal of its own; helpers that still ran are lost. Without that, two programs would write one conversation. If step 3 was forgotten, start this version again, do it, and go back.
+
+Coming forward again needs nothing: seats, sessions and handovers are still in the files. The version before may have opened the copilot's conversation in the terminal without a number; this one sees that and goes on there, so leave that terminal open.
+
+**The owner decides:** which permission mode Claude Code has on each computer, and whether the copilot goes on without permission questions, as it does today.

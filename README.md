@@ -67,6 +67,8 @@ Every copilot (Claude, Codex, Antigravity, Alex) runs as a normal interactive se
 hc attach void-copilot-claude   # or -codex, -antigravity, -alex: take it over; ctrl+\ detaches
 ```
 
+Its session is renewed every day, and then the name ends in a `2` every other time: the clock of the ship says which one it is.
+
 Open the details line under the last message and press `Terminal` to put that terminal in the chat's place; a click outside it brings the chat back. A slash command typed in the chat (`/context`, `/model`) runs in the terminal and shows it.
 
 **Files and pictures** go along with what you write, to your copilot and to every agent: press the paperclip, drop them on the page, or paste a picture. `hc put` places each one beside the terminal it is for, also on another computer, and it stays there as long as that terminal. One file can have 8 MB, which is the limit of `hc`; a larger photo is made smaller first.

@@ -15,14 +15,16 @@ const env = {
   PATH: `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH || ""}`,
   HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET || `/run/user/${process.getuid?.() ?? 1000}/herdr-core/default.sock`,
 };
-/** What `hc` answers: { ok, out }, or what it says is wrong, { ok: false, kind, message }. It is never asked by a shell, and asks nothing back. */
-export const askHc = (args, timeout = 8000) => new Promise((done) => {
-  execFile("hc", args, { env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, out, bad) => {
+/** What `hc` answers: { ok, out }, or what it says is wrong, { ok: false, kind, message }. It is never asked by a shell, and asks nothing back. `input` is what it reads. */
+export const askHc = (args, timeout = 8000, input) => new Promise((done) => {
+  const its = execFile("hc", args, { env, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, out, bad) => {
     if (!err) return done({ ok: true, out });
     let said = {};
     try { said = JSON.parse(bad).error ?? {}; } catch {}
     done({ ok: false, kind: said.kind ?? (err.killed ? "too_long" : err.code === "ENOENT" ? "no_hc" : "failed"), message: String(said.message ?? "") });
-  }).stdin?.end();
+  }).stdin;
+  its?.on("error", () => {}); // it ended before it read everything
+  its?.end(input);
 });
 const ask = async (args) => (await askHc(args)).out ?? null;
 

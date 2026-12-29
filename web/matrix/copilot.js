@@ -69,6 +69,7 @@
       doing: activity?.state === "working" ? "Working…" : "",
       since: activity?.state === "working" ? activity.started_at : null,
       stuck: stuckLabel(),
+      renews: session?.renewal?.note !== undefined, // it has handed over, and its next session comes on board
     } : null;
     document.body.classList.toggle("chat-open", Boolean(window.VoidChatState));
     window.dispatchEvent(new Event("void-chat"));

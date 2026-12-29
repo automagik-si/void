@@ -209,7 +209,7 @@ try {
 
   // 7. void_pilot MCP schema includes eject, reason, handoff_note
   const bridgeSrc = fs.readFileSync(path.join(process.cwd(), "bridge", "void-bridge.mjs"), "utf8");
-  assert.match(bridgeSrc, /enum:\s*\["fly_to", "follow", "dock", "emote", "where", "eject"\]/);
+  assert.match(bridgeSrc, /enum:\s*\["fly_to", "follow", "dock", "emote", "where", "eject", "renew"\]/);
   assert.match(bridgeSrc, /handoff_note:\s*\{/);
 
   // 8. News from Void reaches the copilot, and the chat does not show it as something its human said

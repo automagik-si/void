@@ -119,6 +119,17 @@
     if (detail) n.append(note(detail));
     return n;
   }
+  /** A session before this one: what it left, and what the one after it said. It stays open while the numbers change. */
+  const opened = new Set();
+  function earlier({ since, until, handover, words }) {
+    const n = el("details", "dk-past"), [head, said, left] = [el("summary"), note(words), note(handover)];
+    head.textContent = `Session of ${when(Date.parse(since))} to ${when(Date.parse(until))}`;
+    left.className = "dk-left";
+    n.append(head, said, left);
+    n.open = opened.has(since);
+    n.ontoggle = () => { if (n.isConnected) opened[n.open ? "add" : "delete"](since); };
+    return n;
+  }
   const when = (ms) => new Date(ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
   const PARTS = {
     account: (s) => (s.account
@@ -138,6 +149,7 @@
     session: (s) => [
       ...(s.session.since ? [row("On board for", until(Date.now() - Date.parse(s.session.since)))] : []),
       ...(s.session.id ? [row("Session", s.session.id.slice(0, 8))] : []), ...(s.session.terminal ? [row("Terminal", s.session.terminal)] : []),
+      ...(s.session.day ? [note(s.session.day)] : []), ...(s.session.before ?? []).map(earlier),
     ],
   };
   let open = null, pinned = false, closing = null;

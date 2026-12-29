@@ -46,6 +46,20 @@ try {
     assert.deepEqual(t.typed, ["one", "two"]);
   });
 
+  await part("beginning again on the terminal it follows already does not close it, and keeps what waits", async () => {
+    let made = 0; const closed = [], t = terminal(), one = t.factory;
+    t.factory = (...a) => { made++; return { ...one(...a), close: (how) => closed.push(how) }; };
+    const s = createCopilotStream({ terminalFactory: t.factory, retryMs: 60 }), cfg = { ...CFG, termName: "void-copilot-claude" };
+    s.start(cfg); t.asks(true); s.sendTurn("two");
+    s.start({ ...cfg, held: [{ turn: "one", ids: [] }, { turn: "two", ids: [] }] });
+    assert.deepEqual([made, closed], [1, []]);
+    t.asks(false); await pause(150);
+    assert.deepEqual(t.typed, ["one", "two"]);
+    s.start({ ...cfg, conversationId: "s2" });
+    assert.deepEqual([made, closed.at(-1)], [2, { kill: true }], "another conversation is another matter");
+    s.leave();
+  });
+
   // The manager: what the person sees at their words, and a restart of the bridge in between
   const boot = (t, name, events = [], onHeld) => createCopilotManager({ onHeld, stateDir: path.join(dir, name), repoRoot: dir, kernelUrl: "http://127.0.0.1:1", ask: async () => { throw new Error("no kernel"); }, onEvent: (e) => events.push(e), streamFactory: (on) => t.stream(on) });
   const state = (name, s) => { fs.mkdirSync(path.join(dir, name), { recursive: true }); fs.writeFileSync(path.join(dir, name, "copilot.json"), JSON.stringify({ id: "claude", name: "Claude", owner_name: "Ada", status: "connected", conversation_id: "s1", messages: [], ...s })); };

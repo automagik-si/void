@@ -43,7 +43,7 @@ type Message = { id: string; from: "human" | "copilot"; author?: string; author_
 /** `head` stands above the words, `line` takes their place while the chat is small, `asks` stands below, and `files` in the line above what is typed. While it
  * works `doing` is one plain word; `stuck` says why it does not go on. A `guest` has the chat of this Void and no copilot; an
  * admin asks it something in a `talk` of their own. */
-type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; files?: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; breaks?: number[]; doing: string; since?: number | null; stuck: string; guest?: boolean; talk?: string } | null;
+type ChatState = { host: HTMLElement; head: HTMLElement; line: HTMLElement; term: HTMLElement; asks: HTMLElement; files?: HTMLElement; name: string; color?: string; messages: Message[]; streaming: string; breaks?: number[]; doing: string; since?: number | null; stuck: string; renews?: boolean; guest?: boolean; talk?: string } | null;
 /** `queue`: its number in the queue of work. `loose`: somebody took it out of there. */
 type Stored = Card & { by?: { name?: string; color?: string } | null; queue?: number; project?: string; loose?: boolean };
 type Placed = Box & { el: HTMLElement; title: string };

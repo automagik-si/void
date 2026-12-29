@@ -28,8 +28,8 @@
  * Who fails 1 or 2 always gets the same short refusal, for pages and files, too.
  *
  * One way is for programs: agents on the owner's other computers that lead a project (overseers.mjs). They sign in nowhere, so
- * 1 and 2 hold for them, never as an invited person, and in place of 3 and 4: no browser sends it, it asks for one of LEADS, and
- * `leads` knows the computer at that address and takes the code or the pass.
+ * 1 and 2 hold for them, never as an invited person, and in place of 3 and 4: no browser sends it, it asks for /mcp, and
+ * `leads` knows the computer at that address and takes the pass.
  *
  * A program on this computer can write those headers itself. It gains nothing: that way is narrower than the one it has.
  */
@@ -62,8 +62,6 @@ const BY_ITSELF = /^(\/ws\/walk|\/api\/(canvas\/(view|measure)|things\/said|matr
 const FACE = "/matrix/dist/face.html";
 /** Void's icon. A phone that installs the app asks for it without its cookies, so a device that may come in gets it before it signed in. */
 const ICONS = /^\/matrix\/app\/[a-z]+-\d+\.png$/;
-/** All that a program may ask for. */
-const LEADS = ["/api/overseers/join", "/mcp"];
 /** The agents' ways in, and every sign-in but the code. They stay on the computer. */
 const CLOSED = /^\/(mcp|signin|join|\.well-known|auth|api\/(agent|mcp|phone))(\/|$)/;
 
@@ -277,7 +275,7 @@ export function createAway({ origin = "", login = "", devices = "", host = "", p
       const path = url.pathname;
       if (path === FACE && req.method === "GET") return closeUp(await next(req, srv), path);
       const invited = invitedBy(req), badge = invited ? BADGE : COOKIE, world = invited && visits();
-      const lead = LEADS.includes(path) && invited === null && byProgram(req) ? await leads(req, path, req.headers.get("x-forwarded-for")) : null;
+      const lead = path === "/mcp" && invited === null && byProgram(req) ? await leads(req, req.headers.get("x-forwarded-for")) : null;
       if (lead) return closeUp(lead, path);
       if (world) came.set(req, invitation(invited));
       // The empty page at the door is opened from where the visitor is at home. All the rest its own page asks for.

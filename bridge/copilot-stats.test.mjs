@@ -34,6 +34,11 @@ try {
   fs.appendFileSync(log, '{"input_tokens":0,"cache_read_input_tokens":200,"output_tokens":5}}}\n');
   assert.deepEqual(stats.read(cur, { mine: true }).tokens, { written: 55, read: 10, reused: 300, replies: 2 });
 
+  // The same for any session on this computer, one beside the other.
+  fs.writeFileSync(path.join(projects, "s9.jsonl"), says("n1", { input_tokens: 7, output_tokens: 1 }));
+  assert.deepEqual([stats.heldBy("s1"), stats.heldBy("s9"), stats.heldBy("s1"), stats.heldBy("nobody")], [200, 7, 200, null]);
+  assert.equal(stats.read(cur, { mine: true }).tokens.replies, 2, "each is read once");
+
   // The status line's own numbers win; a reading of another session gives only the quota.
   fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { displayName: "Ada", emailAddress: "ada@example.com", planDisplayName: "Max", organizationRateLimitTier: "default_claude_max_20x" } }));
   const status = { session_id: "s1", model: { display_name: "Test 1" }, cost: { total_cost_usd: 1.5 }, context_window: { total_input_tokens: 400, context_window_size: 1000, used_percentage: 50 }, rate_limits: { seven_day: { used_percentage: 80, resets_at: soon } } };
