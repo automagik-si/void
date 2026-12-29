@@ -4,6 +4,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import readline from "node:readline";
+import { shellsAfter } from "./at-work.mjs";
 
 const SILENT_MS = 40_000, AGAIN_MS = 30_000;
 const KEPT = ["address", "name", "labels", "title", "turn", "status", "status_ms", "cols", "parent", "notify", "records", "cwd"];
@@ -32,6 +33,8 @@ export function createHcLive({ env = process.env, start = () => spawn("hc", ["ev
     const told = { created: data, restarted: { ...data, state: null }, status: data, title: data, labels: data, size: data, turn: { turn: data?.turn } }[type];
     if (!told || (!before && !["created", "restarted"].includes(type))) return;
     const now = { ...(before ?? pick({ address })), ...Object.fromEntries(KEPT.filter((k) => told[k] !== undefined && k !== "address").map((k) => [k, told[k]])) };
+    // Since when its turn is over while it still says "working". Of one that said so before Void listened, nobody knows.
+    now.over_ms = !shellsAfter(now) ? null : before && shellsAfter(before) ? before.over_ms : Date.now();
     all.set(address, now);
     onChange(now, before);
   }

@@ -12,7 +12,8 @@ type Agent = {
   steps?: Step[]; estimate?: { low_ms: number | null; high_ms: number | null; words: string; why?: string } | null; report?: string | null; preview_url?: string | null;
   checks?: { run: number; failed: number; last_failed: boolean } | null;
 }; // a subagent, or a terminal, of which only the first five are known
-type Task = { id: string; title: string; state: string; order: number; project?: string; note?: string; ask?: { text: string; options?: string[]; recommend?: string; urgent?: boolean }; agent?: string | string[]; done_at?: string | number; crew: Agent[]; live?: Agent };
+type Task = { id: string; title: string; state: string; order: number; project?: string; note?: string; ask?: { text: string; options?: string[]; recommend?: string; urgent?: boolean }; agent?: string | string[]; done_at?: string | number; crew: Agent[]; live?: Agent;
+  idle?: { word: string; why: string; since?: string; when?: string }; waits?: { label: string; until: string; met: boolean } }; // as Void read it (plugins/facts)
 
 // ---- Words ----
 const MIN = 60_000;
@@ -24,7 +25,7 @@ const model = (m?: string | null) => (m ?? "").replace(/^claude-([a-z]+)-(\d+)(?
 /** What is said after an agent's name. A terminal that ended its turn has not finished: it rests. */
 const stands = (a: Agent) => (a.state === "working" ? "" : a.terminal ? (a.state === "closed" ? "closed" : "resting") : a.state === "done" ? "finished" : a.state);
 const over = (a: Agent) => a.state !== "working" && a.state !== "quiet";
-const broken = (t: Task) => t.crew.length > 0 && t.crew.every((a) => a.state === "failed" || a.state === "stopped");
+const broken = (t: Task) => Boolean(t.idle) || t.crew.length > 0 && t.crew.every((a) => a.state === "failed" || a.state === "stopped");
 
 /** How long it still takes, only as exactly as it is known. */
 function left(a: Agent) {
@@ -110,6 +111,14 @@ function Details({ t }: { t: Task }) {
   );
 }
 
+/** Why it does not go on: as Void read it, else as it was written down. */
+function why({ state, note, live, idle, waits }: Task) {
+  if (idle) return `${idle.why}${idle.since ? ` for ${since(idle.since)}` : ago(idle.when)}`;
+  if (waits) return waits.met ? `${waits.label} ${waits.until}, so this can go on` : `Waits until ${waits.label} ${waits.until}`;
+  if (state === "now") return note || `Its agent ${live!.state === "failed" ? "stopped with an error" : "stopped"}${ago(live!.ended_at)}`;
+  return note ? `Waits for ${note.replace(/^(waits?|waiting) for /i, "")}` : "Waits, and nobody wrote down for what";
+}
+
 /** Its agents, those at work first. The first one speaks for the task. */
 function crewOf(now?: Agent & { agents?: Agent[] }) {
   const crew = [...(now?.agents ?? (now?.state ? [now] : []))].sort((a, b) => Number(over(a)) - Number(over(b)));
@@ -121,7 +130,7 @@ export default function Face() {
   const [open, setOpen] = useState<string | null>(null), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 20_000); return () => clearInterval(t); }, []); // times grow old; the same words draw nothing
 
-  const all: Task[] = world.filter((o) => o.kind === "task").map((o) => ({ ...o.data, id: o.id, title: String(o.data.title ?? o.id), ...crewOf(live[o.id]) })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const all: Task[] = world.filter((o) => o.kind === "task").map((o) => ({ ...o.data, id: o.id, title: String(o.data.title ?? o.id), ...crewOf(live[o.id]), idle: o.data.ask ? undefined : live[o.id]?.idle, waits: live[o.id]?.waits })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const free: Task[] = ((live.work?.agents ?? []) as Agent[]).map((a) => ({ id: a.id, title: a.title, state: "now", order: 0, ...crewOf(a) }));
   const of = (state: string) => all.filter((t) => t.state === state);
   const you = of("you"), hurry = you.some((t) => t.ask?.urgent), first = you.filter((t) => !hurry || t.ask?.urgent), calm = you.filter((t) => !first.includes(t));
@@ -214,7 +223,7 @@ export default function Face() {
           {calm.length > 0 && <><h2 className="calm">No hurry, {calm.length}</h2><ul className={!wall && w >= 1000 ? "list half" : "list"}>{calm.map((t) => row(t, { under: t.ask?.recommend && <em>I would say {t.ask.recommend}</em> }))}</ul></>}
         </section>
       );
-  const held = stuck.length > 0 && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em>{t.state === "now" ? t.note || `Its agent ${t.live!.state === "failed" ? "stopped with an error" : "stopped"}${ago(t.live!.ended_at)}` : t.note ? `Waits for ${t.note.replace(/^(waits?|waiting) for /i, "")}` : "Waits, and nobody wrote down for what"}</em> }))}</ul></section>;
+  const held = stuck.length > 0 && <section><h2>Stuck</h2><ul className="list">{stuck.map((t) => row(t, { under: <em>{why(t)}</em> }))}</ul></section>;
   const laters = later.length > 0 && <section><h2>Later, {later.length}</h2>{brief ? <p className="brief">{groups.map(([name, some]) => <span key={name} style={{ "--h": hue(name) ?? undefined } as object}><b className="project">{name || "Others"}</b>{some.length}</span>)}</p> : groups.map(([name, some]) => <ul key={name} className="list small">{some.slice(0, few).map((t, i) => row(t, { above: some[i - 1] }))}{some.length > few && <li><span className="row"><b className="project same">{name}</b><span className="more">and {some.length - few} more</span></span></li>}</ul>)}</section>;
   const finished = past.length > 0 && <section><h2>{fresh.length ? `Done today, ${fresh.length}` : "Done before today"}</h2><ul className="list small done">{past.slice(0, dones).map((t, i, some) => row(t, { above: some[i - 1], lead: !t.done_at ? "" : isToday(t) ? clock(t.done_at) : new Date(t.done_at).toLocaleDateString([], { weekday: "short" }) }))}</ul>{more(past.length - dones)}</section>;
 

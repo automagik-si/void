@@ -8,12 +8,12 @@ import { createAttention, machineSays, quote } from "./attention.mjs";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "void-attention-")), MIN = 60_000;
 const status = (state, more = {}) => ({ state, kind: null, msg: null, ...more });
 /** A world with a clock of its own. `say(address, status)` is what `hc` tells; `pass(ms)` lets time go by. */
-function world(name, { fresh = false } = {}) {
+function world(name, { fresh = false, waits } = {}) {
   const file = path.join(dir, `${name}.json`);
   if (!fresh && !fs.existsSync(file)) fs.writeFileSync(file, "{}"); // not its very first day
   const w = { time: 1_800_000_000_000, hc: new Map(), up: true, told: [], machine: [], took: true, wakes: () => true, leads: [{ id: "akasha", name: "Akasha lead", project: "Akasha", terminal: "t7" }], tasks: [] };
   const live = { get: (a) => (w.up ? w.hc.get(a) ?? null : null), all: () => (w.up ? [...w.hc.values()] : null) };
-  const make = () => createAttention({ file, live, mine: () => "t1", leads: () => w.leads, cards: () => w.tasks, machine: () => w.machine, mayWake: (id) => w.wakes(id), tell: (text) => { if (w.took) w.told.push(text); return w.took; }, now: () => w.time, together: 1e6 });
+  const make = () => createAttention({ file, live, waits, mine: () => "t1", leads: () => w.leads, cards: () => w.tasks, machine: () => w.machine, mayWake: (id) => w.wakes(id), tell: (text) => { if (w.took) w.told.push(text); return w.took; }, now: () => w.time, together: 1e6 });
   w.a = make();
   w.say = (address, s, more = {}) => { const before = w.hc.get(address) ?? null, t = { address, name: null, labels: {}, records: null, parent: null, notify: true, turn: 1, ...before, status: s, status_ms: w.time, ...more }; w.hc.set(address, t); w.a.change(t, before); };
   w.gone = (address, how) => { const before = w.hc.get(address); w.hc.delete(address); w.a.change(null, before, how); };
@@ -56,6 +56,17 @@ try {
     w.pass(MIN); w.say("t7", status("working")); w.say("t1", status("idle"));
     assert.deepEqual(w.pass(1), []);
   }
+  // Somebody else who would say that nobody works on a card (plugins/facts) hears whether it is said here already
+  {
+    const w = world("tells");
+    w.tasks = [card("a", ["open"], { agent: "t7" }), card("b", ["open"], { agent: "Some subagent" }), card("c", ["open"], { agent: "t9" })];
+    w.say("t9", status("working"), { parent: "t1" });
+    assert.deepEqual(["a", "b", "c", "nope"].map((id) => w.a.tells(id)), [false, false, true, false], "what the copilot itself started tells it by itself");
+    w.say("t7", status("idle"));
+    assert.equal(w.a.tells("a"), true);
+    w.up = false;
+    assert.equal(w.a.tells("a"), false);
+  }
   // An error counts after a minute, a permission after five and without what it is for; a terminal that nobody ended at once
   {
     const w = world("waits");
@@ -92,6 +103,20 @@ try {
     assert.equal(w.pass(2 * MIN).length, 1, "after twenty minutes of work it is");
     w.tasks = [card("a", ["checked", "shown"], { lead: "akasha" })]; stop();
     assert.deepEqual([w.pass(5 * MIN), w.a.picture().agents[0].state], [[], "resting"]);
+  }
+  // One that only listens is not said to work, and nobody is told of it: not while it listens, nor when a listening ends and the next begins
+  {
+    const w = world("listens", { waits: (a) => (a === "t7" ? "open" : null) }), its = () => { const { state, since, helpers } = w.a.picture().agents[0]; return [state, since, helpers]; };
+    w.tasks = [card("a", ["checked", "open"], { lead: "akasha", agent: "t7" })];
+    const records = { x: { state: "working", title: "Paint" } }, shell = (n) => status("working", { app: "claude-code", msg: `${n} shell${n > 1 ? "s" : ""} still running` });
+    w.time += MIN; w.say("t7", status("done", { app: "claude-code" }), { records });
+    const since = new Date(w.time).toISOString();
+    assert.deepEqual([w.pass(3 * 24 * 60 * MIN), its()], [[], ["listening", since, undefined]]);
+    for (let i = 0; i < 3; i++) { w.say("t7", status("working"), { records: {} }); w.pass(5000); w.say("t7", shell(1), { records, over_ms: w.time, status_ms: 5 }); assert.deepEqual([w.pass(10 * MIN), w.pass(10 * MIN)], [[], []]); }
+    assert.deepEqual(its(), ["listening", new Date(w.time - 20 * MIN).toISOString(), undefined], "since its last turn, and not since it began to say working");
+    w.restart(); assert.deepEqual(w.pass(10 * MIN), []);
+    w.say("t7", shell(2), { records: { ...records, y: { state: "working" } } });
+    assert.deepEqual([its()[0], its()[2], w.pass(10 * MIN)], ["working", 2, []], "it listens, and its tests run");
   }
   // Whom it is about: the leads and whoever an open card names. Not others, not its own terminal, not one of whom hc tells it itself
   {

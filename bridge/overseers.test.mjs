@@ -28,7 +28,10 @@ const owner = { ...JSON_, cookie: `void_session=${"a".repeat(32)}` }, visitor = 
 // An `hc` that writes down all it is asked to do.
 const bin = path.join(dir, ".local", "bin"), hcLog = path.join(dir, "hc.log");
 fs.mkdirSync(bin, { recursive: true });
-fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho "$*" >> ${hcLog}\n[ "$1" = ls ] && echo '${JSON.stringify({ machines: [{ name: "mac", state: "lost" }, { name: "pi", state: "connected" }], terminals: [{ address: "t7", state: "live", status: "blocked" }, { address: "t8", state: "live", status: "working" }] })}'\nexit 0\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(bin, "hc"), `#!/bin/sh\necho "$*" >> ${hcLog}\n[ "$1" = ls ] && echo '${JSON.stringify({ machines: [{ name: "mac", state: "lost" }, { name: "pi", state: "connected" }], terminals: [{ address: "t7", state: "live", status: "blocked" }, { address: "t8", state: "live", status: "working" }] })}'\n[ "$1" = machine ] && echo '${JSON.stringify({ machines: [{ name: "pi", state: "connected" }] })}'\nexit 0\n`, { mode: 0o755 });
+// Its stream says nothing until there is a file with what it is to say. Nobody ends it when Void is stopped.
+const stream = path.join(dir, "stream");
+fs.writeFileSync(path.join(bin, "hc"), fs.readFileSync(path.join(bin, "hc"), "utf8").replace(/^#!.*\n/, (first) => `${first}if [ "$1" = events ]; then while [ ! -f ${stream} ]; do kill -0 $PPID || exit; sleep 0.1; done; while kill -0 $PPID; do cat ${stream}; sleep 1; done; exit; fi 2>/dev/null\n`));
 const typed = () => fs.readFileSync(hcLog, "utf8").split("\n").filter((l) => /^(send|keys|interrupt|run)\b.*\bt[789]\b/.test(l));
 
 const running = [];
@@ -43,7 +46,7 @@ const stop = () => Promise.all(running.splice(0).map((child) => new Promise((don
 /** Somebody at /mcp: with a pass, or by a name alone, as the copilot on this computer. */
 function client(token, address = "") {
   let n = 0;
-  const ask = (method, params) => fetch(`${here}/mcp${address}`, { method: "POST", headers: { ...JSON_, ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) });
+  const ask = (method, params, signal) => fetch(`${here}/mcp${address}`, { method: "POST", signal, headers: { ...JSON_, ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) });
   const call = async (name, args) => (await (await ask("tools/call", { name, arguments: args })).json()).result?.structuredContent;
   return { ask, call };
 }
@@ -154,6 +157,19 @@ try {
   assert.equal((await project("put", { id: "given", data: { state: "now" } })).ok, true, "a card the copilot made for its project");
   assert.equal((await project("remove", { id: "given" })).error, "not_yours");
   assert.equal((await second.call("void_project", { op: "remove", id: card })).error, "not_yours", "two overseers of one project");
+  // It names the real things, and Void reads them (plugins/facts). The world itself says what may stand there.
+  {
+    const real = { facts: [{ kind: "computer", name: "pi", label: "The harbour's computer" }, { kind: "task", id: "given" }], waits_for: { kind: "change", repo: "harbour/boats", number: 12, is: "merged" } };
+    const named = await project("put", { data: { title: "Real things", state: "later", ...real } });
+    assert.deepEqual([named.ok, named.card?.facts, named.card?.waits_for], [true, real.facts, real.waits_for]);
+    for (const bad of [{ facts: "all" }, { facts: [{ kind: "weather" }] }, { facts: [{ name: "pi" }] }, { facts: [{ kind: "computer", password: "x" }] }, { facts: [{ kind: "change", repo: "a/b", number: "12" }] }, { waits_for: [] }, { waits_for: { kind: "task", id: "given" } }, { waits_for: { kind: "task", id: "given", is: "whatever" } }]) assert.equal((await put(bad, named.card.id)).ok, false, JSON.stringify(bad));
+    const its = async () => (await copilot("void_view", { op: "thing_get", params: { id: named.card.id } })).live?.facts;
+    const facts = await until("the card is read", async () => { const f = await its(); return f?.[0].state !== "unknown" && f; });
+    assert.deepEqual([facts[0].label, facts.map((f) => f.state)], ["The harbour's computer", ["online", "now"]]);
+    assert.ok(!("live" in (await project("cards")).cards.find((c) => c.id === named.card.id)), "what Void reads with the owner's sign-in is the owner's to see");
+    assert.equal((await put({ facts: null, waits_for: null }, named.card.id)).card.facts, undefined);
+    assert.equal((await project("remove", { id: named.card.id })).ok, true);
+  }
   const spare = (await project("put", { data: { title: "A mistake" } })).card.id;
   assert.equal((await project("remove", { id: spare })).ok, true);
 
@@ -276,6 +292,7 @@ try {
   assert.throws(() => { "use strict"; kept.text = "No"; });
   assert.deepEqual([alone.to(one).length, alone.to({ ...one, project: "Island" }).length], [1, 0], "the same name for another project gets none of them");
   assert.equal(createOwnerWords({ file: path.join(dir, "alone.jsonl") }).to(one)[0].id, kept.id, "a restart keeps them");
+  assert.equal(alone.write({ role: "owner", kind: "human" }, { ...yesTo, via: "WhatsApp" }).via, "WhatsApp", "and it says where, when it was not in Void");
   // Who came before there were ships, and before the record said who wrote.
   const old = path.join(dir, "old"), { by, ...plain } = kept, came = (id) => ({ id, name: id, project: "Harbour", terminal: "t7", invited_at: "2020-01-01T00:00:00Z", ends_at: "2999-01-01T00:00:00Z" });
   fs.mkdirSync(old);
@@ -369,6 +386,18 @@ try {
   assert.equal((await again.ask("tools/list")).status, 401, "a new invitation ends the old pass");
   assert.deepEqual(typed(), [], "nothing is ever typed into a terminal");
 
+  // ---- Only listening is not at work: on its card, for its ship and for the copilot, whatever the listening is called ----
+  const lamps = (await second.call("void_project", { op: "put", data: { title: "The night lamps", state: "now" } })).card.id;
+  const saysIt = (records) => { fs.writeFileSync(`${stream}.half`, `${JSON.stringify({ seq: 1, terminals: [{ address: "t8", state: "live", turn: 3, status: { app: "claude-code", state: "working", msg: `${records.length} shell${records.length > 1 ? "s" : ""} still running` }, status_ms: 5, records: Object.fromEntries(records.map((title, i) => [`b${i}`, { app: "claude-code", state: "working", title }])) }] })}\n`); fs.renameSync(`${stream}.half`, stream); };
+  const how = async () => ({ idle: (await get("/api/things", owner)).live[lamps]?.idle?.why, crew: (await get("/api/things", owner)).live[lamps]?.agents?.[0]?.state, ship: (await get("/api/crew", owner)).agents.find((a) => a.id === "harbour-night")?.mood, seen: (await copilot("void_sense", { scope: "agents" })).agents?.find((a) => a.terminal === "t8")?.state });
+  const listening = new AbortController(), held = second.ask("tools/call", { name: "void_project", arguments: { op: "wait" } }, listening.signal).catch(() => "hung up");
+  saysIt(["Paint the pier"]);
+  assert.deepEqual(await until("it only listens", async () => { const h = await how(); return h.idle && h.seen === "listening" && h.ship === "rests" && h; }, 30_000), { idle: "Its agent only listens", crew: "done", ship: "rests", seen: "listening" });
+  saysIt(["Paint the pier", "Paint the lamps"]);
+  assert.deepEqual(await until("it works again", async () => { const h = await how(); return !h.idle && h.seen === "working" && h.ship === "works" && h; }, 30_000), { idle: undefined, crew: "working", ship: "works", seen: "working" });
+  listening.abort();
+  assert.equal(await held, "hung up");
+
   // ---- Time, without waiting for it ----
   let time = Date.parse("2030-01-01T10:00:00Z"), told = [], there = false;
   const small = createOverseers({ stateDir: path.join(dir, "small"), here: "http://void", copilot: () => ["copilot", "claude", "Claude"], now: () => time, tell: (t) => there && Boolean(told.push(t)), room: { read: () => [] }, words: { to: () => [] },
@@ -448,6 +477,26 @@ try {
   await does("void_talk", { action: "read" });
   assert.deepEqual([fleet.ships()[0].called, news > heard7], [false, true]);
   assert.ok(!JSON.stringify(fleet.list()).includes("did"));
+  // Who listens: whoever holds op wait open, for a moment also after it ended, and nobody any more who hung up.
+  await does("void_project", { op: "words" });
+  const line = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (req) => fleet.handleMcp(req, its) });
+  const holds = async (signal, seconds = 600) => (await fetch(line.url, { method: "POST", signal, body: JSON.stringify({ id: 1, method: "tools/call", params: { name: "void_project", arguments: { op: "wait", seconds } } }) })).json();
+  assert.deepEqual([fleet.listening("t7"), fleet.listening("t8")], [null, null]);
+  const hangsUp = new AbortController(), first = holds(hangsUp.signal).catch(() => "hung up");
+  await until("it listens", () => fleet.listening("t7") === "open");
+  time += 5 * 60_000;
+  assert.deepEqual([fleet.listening("t7"), fleet.listening("t8")], ["open", null], "as long as it is held, and only at its own terminal");
+  hangsUp.abort(); assert.equal(await first, "hung up");
+  await until("the end of it", () => { time += 61_000; return fleet.listening("t7") === null; });
+  await holds(undefined, 1);
+  time += 30_000; assert.equal(fleet.listening("t7"), "open", "it begins again after each wait");
+  time += 31_000; assert.equal(fleet.listening("t7"), null);
+  const anew = createOverseers({ stateDir: path.join(dir, "fleet"), here: "http://void", now: () => time, room: { read: () => [] }, words: { to: () => [] }, things: { list: () => [] } });
+  assert.deepEqual([anew.listening("t7"), anew.listening("t8")], ["unclear", null], "a new Void does not know yet who listens");
+  time += 61_000; assert.equal(anew.listening("t7"), null);
+  anew.close(); line.stop(true);
+  runs.terminals.t7 = "unsaid"; delete cards.get("lamps");
+  assert.deepEqual([(await pier()).mood, fleet.ships()[0].word], ["rests", "Not known"], "a program that does not say whether it also works");
   fleet.close();
   }
   console.log("overseers: ok");

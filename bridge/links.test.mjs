@@ -21,6 +21,9 @@ assert.equal(await link("t9"), `${OUT}/matrix?at=${placeOf("terminal", "t9")}`);
 for (const about of ["fix-login", "harbour-lead", "t9"]) assert.ok(!(await link(about)).includes(about) && isPlace(new URL(await link(about)).searchParams.get("at")), "no name in it");
 for (const no of ["fix-logout", "t8", "", " ", null, 7, {}, "https://evil.example", "//evil.example", "__proto__"]) { const r = await to(no); assert.deepEqual([r.ok, r.error, r.link], [false, "no_such_place", undefined], String(no)); }
 assert.deepEqual([(await make({ waits: () => null }).to("question")).error], ["nothing_waits"]);
+// A card that asks something says what, so that the answer finds the very same question. Nothing else does.
+const asking = make({ asks: (id) => ({ "fix-login": { id: "q_1", text: "Now?", options: ["Yes"] } })[id] ?? null });
+assert.deepEqual([(await asking.to("thing:fix-login")).asks, (await asking.to("harbour-lead")).asks, (await to("fix-login")).asks], [{ card: "fix-login", id: "q_1", text: "Now?" }, undefined, undefined]);
 // With no address outside this computer there is no link, and that is said. What does not exist is refused all the same.
 const home = make({ origin: "" });
 assert.deepEqual([(await home.to("fix-login")).link, (await home.to("nope")).ok, home.at("question")], ["", false, ""]);

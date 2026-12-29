@@ -2,6 +2,7 @@
  * The owner's answer on a card goes to whoever works on it, by the way words in an agent's panel take: a turn of the copilot,
  * which passes them on. An admin's goes to the copilot itself, which decides what comes of it. The card sees how far it got as `live.answer`: { text, at, state, by }; `by` is an admin's name.
  */
+import { isDone } from "../web/app/src/queue.ts";
 import { isOwner, manages } from "./roles.mjs";
 
 const MAX_ANSWER = 4000;
@@ -15,7 +16,8 @@ export function createCardAnswers({
   waiting, // (agent id) => [{ words }] that have not reached it yet, or null when nothing is known of it
   send, // (words, { human, agent, sent }) => what sendHumanMessage answers; sent(ok): whether the copilot's terminal took them
   show, // (thing id, answer) => the card gets it
-  overseer = async () => null, // (human, thing, words) => { to, at } when it answers an overseer's question (overseers.mjs)
+  overseer = async () => null, // (human, thing, words, via) => { to, at } when it answers an overseer's question (overseers.mjs)
+  thing: thingOf = () => null, // (id) => the thing as it is now
 }) {
   const last = new Map(); // thing id -> its last answer: { to, words, answer }
   function move(id, one, state) {
@@ -25,6 +27,22 @@ export function createCardAnswers({
   }
 
   return {
+    /**
+     * The owner's own words from outside Void, `via` "WhatsApp", as the answer to the question they were sent: `asked` is { card, id?, text }. Who calls
+     * this has made sure that the words are the owner's. An overseer gets them as from the card; any other question is the copilot's, who reads the
+     * message itself, so nothing is sent twice. Null when that question does not stand there any more: then these words close nothing.
+     */
+    async from(human, { card, id, text }, words, via) {
+      const thing = thingOf(card), ask = thing?.data?.ask, said = typeof words === "string" ? words.trim() : "";
+      if (!isOwner(human) || !said || said.length > MAX_ANSWER || !ask?.text || ask.text !== text || ask.id !== id || isDone(thing.data)) return null;
+      const title = String(thing.data.title ?? card), taken = await overseer(human, thing, said, via);
+      if (taken?.changed) return null;
+      if (taken) { show(card, { text: said, ...taken, state: "waiting" }); return { title, sent() {} }; }
+      const one = { to: null, words: said, answer: { text: said, at: new Date().toISOString(), state: "on its way" } };
+      last.set(card, one);
+      show(card, one.answer);
+      return { title, sent: () => move(card, one, "delivered") };
+    },
     /** `pressed`: with a button of the page itself, not from a face, whose words an agent may have written. */
     async act(_name, { text, question, asked }, thing, human, pressed = false) {
       if (!manages(human)) return fail(403, "owner_only", "Only who manages this Void can answer.");

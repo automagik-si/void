@@ -55,6 +55,8 @@ const FULL = {
     job("Site", "Write the first page", "Second draft"),
     job("Orchard", "Answer the three open letters", "", terminal("o1", "letters")),
     { state: "waiting", project: "Arca", title: "Move the mail server", note: "the new address, asked for this morning" },
+    { state: "now", project: "Void", title: "Shorter invitations", note: "Writes the second draft", live: { idle: { word: "Nobody is on it", why: "Its agent finished", when: ago(130) } } },
+    { state: "waiting", project: "Site", title: "Take the old address down", note: "Waits for the move", live: { waits: { label: "The server move", until: "is done", met: true } } },
     job("Library", "Read the scanned books", "It ran out of memory at book 31", terminal("l2", "scanner", "failed")),
     ...DAY.tasks.filter((t) => ["next", "later", "done"].includes(t.state)),
   ],

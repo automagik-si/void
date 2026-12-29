@@ -7,6 +7,9 @@ test("a card says of a terminal what the terminal says of itself", () => {
   expect(is("idle", { stands: "blocked" })).toBe("Waiting for you");
   expect(is("idle", { stands: "error" })).toBe("Stopped");
   expect(is("closed")).toBe("Stopped");
+  expect(is("done", { stands: "listens" })).toBe("Stopped"); // its turn is over, whatever it listens to
+  expect(is("done", { stands: "listens" }, ["checked", "shown"])).toBe("Resting");
+  expect(is("idle", { stands: "unsaid" })).toBe("Not known");
   expect(is("done")).toBe("Stopped");
   expect(is("done", {}, ["checked", "shown"])).toBe("Resting");
   expect(is("idle", {}, [])).toBe("Resting");

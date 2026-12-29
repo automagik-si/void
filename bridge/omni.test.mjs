@@ -7,8 +7,14 @@ import { pathTo, placeOf } from "../web/app/src/address.ts";
 import { createServer } from "../plugins/omni/server.mjs";
 import { createWhatsApp } from "../plugins/omni/whatsapp.mjs";
 import { languageOf, nameOf, turnOf, wordsOf } from "../plugins/omni/words.mjs";
+import { createWorld } from "../web/app/checks/world.mjs";
+import { createCardAnswers } from "./card-answers.mjs";
 import { createCopilotStream } from "./copilot-stream.mjs";
+import { createLinks } from "./links.mjs";
+import { createOverseers } from "./overseers.mjs";
+import { createOwnerWords } from "./owner-words.mjs";
 import { createPluginHost } from "./plugins.mjs";
+import { createThings } from "./things.mjs";
 
 const until = async (ok, what) => { for (const end = Date.now() + 5000; !(await ok()); await Bun.sleep(5)) assert.ok(Date.now() < end, what); };
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -308,6 +314,84 @@ try {
     for (const prompt of ["[WhatsApp · Ana]: hello", "typed by hand"]) rec({ hook_event_name: "UserPromptSubmit", session_id: "s", prompt });
     assert.deepEqual(typed, ["typed by hand"]);
     stream.stop();
+  }
+
+  // ---- The owner's answer to the message that asked closes the question, as on its card. Nothing else does ----
+  {
+    const at = path.join(root, "closes"), record = createOwnerWords({ file: path.join(at, "words.jsonl") }), ends = "2999-01-01T00:00:00Z", notes = [], failed = [];
+    fs.mkdirSync(at);
+    const q = (id, card, text, by = "lead") => ({ id, by, card, text, at: "2026-01-05T10:00:00Z", state: "with the owner" });
+    fs.writeFileSync(path.join(at, "overseers.json"), JSON.stringify({ overseers: [{ id: "lead", name: "Harbour lead", project: "Harbour", terminal: "t7", invited_at: "2026-01-01T00:00:00Z", ends_at: ends }], questions: [q("q_1", "door", "Shall the door be red?"), q("q_2", "wall", "Shall the wall go?"), q("q_3", "roof", "Now?"), q("q_4", "gate", "Now?")] }));
+    const things = createThings({ kernelUrl: "http://world", fetch: createWorld() });
+    await things.define({ kind: "task", label: "Task", private: true });
+    const put = (id, ask, more) => things.put({ id, kind: "task", data: { title: `The ${id}`, project: "Harbour", state: "you", ask, ...more } });
+    for (const [id, ask] of [["door", { id: "q_1", text: "Shall the door be red?", from: "Harbour lead" }], ["wall", { id: "q_2", text: "Shall the wall go?" }], ["roof", { id: "q_3", text: "Now?" }], ["gate", { id: "q_4", text: "Now?" }], ["mine", { text: "Which\ncolour, Olive?" }]]) assert.ok((await put(id, ask)).ok);
+    const overseers = createOverseers({ stateDir: at, things, words: record, room: { read: () => [] }, tell: (t) => { notes.push(t); return true; } });
+    const answers = createCardAnswers({ agents: async () => [], waiting: () => null, send: () => { failed.push("the copilot hears it twice"); return { ok: true, delivered: true }; }, show: (id, now) => things.setAnswer(id, now), overseer: overseers.answered, thing: (id) => things.get(id) });
+    const links = createLinks({ origin: "https://void.example", card: (id) => (things.get(id) ? id : null), agents: async () => [], terminal: () => false, waits: () => null, asks: (id) => things.get(id).data.ask ?? null });
+    const boot = () => start(at, { link: links.to, answered: (asked, words) => answers.from({ id: "owner", name: "Olive", role: "owner", kind: "human" }, asked, words, "WhatsApp") });
+    let wa = boot();
+    await wa.choose({ chat: OWN, mine: true, name: "Olive" }); await wa.choose({ chat: GROUP });
+    const last = () => `S${omni.sent.length}`, write = async (...a) => { turns = []; const id = omni.write(...a); await until(() => turns.length, "the words come in any case"); return id; }, open = (id) => Boolean(things.get(id).data.ask), said = () => record.to({ id: "lead", project: "Harbour" });
+
+    // In its exact words the message carries the question; in other words the copilot has to say so. A message about the card that asks nothing carries none.
+    const exact = await wa.send({ chat: "Olive", text: "Olive, please choose: shall the door be red?", about: "door" }), door = last();
+    assert.ok(JSON.parse(fs.readFileSync(path.join(at, "omni", "chats.json"), "utf8")).asked.some((a) => a.message === door && a.card === "door"), "kept as soon as it went");
+    assert.deepEqual([exact.ok, exact.note], [true, undefined]); assert.match(exact.asks, /closes the question/);
+    const loose = await wa.send({ chat: "Olive", text: "The wall is ready to look at.", about: "wall" }), look = last();
+    assert.equal(loose.asks, undefined); assert.match(loose.note, /does not close it.+asks: true/);
+    assert.equal((await wa.send({ chat: "Olive", text: "Derrubamos a parede?", about: "wall", asks: true })).ok, true); const wall = last();
+    const count = omni.sent.length;
+    assert.deepEqual([(await wa.send({ chat: "Olive", text: "x", asks: true })).error, omni.sent.length], ["no_question", count]);
+    assert.ok((await wa.send({ chat: GROUP, text: "Now?", about: "roof" })).asks); const roof = last();
+
+    // Whatever leaves a doubt closes nothing: it comes as a message, and no more.
+    const reply = (message, more) => ({ replyToExternalId: message, ...more });
+    await write(OWN, olive, "yes");
+    await write(OWN, olive, "looks good", reply(look));
+    await write(OWN, olive, "yes", reply("S-somebody-else"));
+    await write(OWN, olive, "yes", reply(door, { raw: { message: { extendedTextMessage: { contextInfo: { isForwarded: true } } } } }));
+    await write(OWN, olive, "", reply(door, { contentType: "audio", record: { transcription: "yes" } }));
+    await write(OWN, olive, "yes", reply(door, { contentType: "image" }));
+    await write(OWN, olive, " ", reply(door));
+    await write(GROUP, { ...ana, name: "Olive" }, "yes", reply(roof));
+    await write(GROUP, olive, "yes", reply(door)); // that message stands in the other chat
+    assert.deepEqual([["door", "wall", "roof", "gate", "mine"].map(open), said().length, notes], [[true, true, true, true, true], 0, []]);
+    assert.ok(turns.every((t) => !t.includes("answers the question")));
+
+    // The owner's own answer to that very message, also after a new start of Void. Word for word, once, and never another question with the same words.
+    wa.stop(); wa = boot();
+    await write(OWN, olive, "Yes, red.\nBut dark red", reply(door));
+    assert.match(turns[0], /^\[WhatsApp · Olive \(owner\) · in answer to your “Olive, please choose: [^\]]+” · it answers the question on the card “The door”\]: Yes, red\.\n> But dark red$/);
+    const [words] = said();
+    assert.deepEqual([words.text, words.via, words.question, words.by.owner, words.card.id, open("door"), things.get("door").data.state], ["Yes, red.\nBut dark red", "WhatsApp", { id: "q_1", text: "Shall the door be red?" }, true, "door", false, "now"]);
+    assert.ok(notes.length === 1 && notes[0].startsWith("Olive wrote to Harbour lead (overseer of Harbour) on WhatsApp, as the answer to “Shall the door be red?”"));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(at, "overseers.json"), "utf8")).questions[0].state, "answered");
+    await write(OWN, olive, "no, blue", reply(door));
+    assert.deepEqual([said().length, turns[0].includes("it answers")], [1, false], "what is closed stays closed");
+    await write(GROUP, olive, "yes", reply(roof));
+    assert.deepEqual([open("roof"), open("gate")], [false, true]);
+    await write(OWN, olive, "sim", reply(wall));
+    assert.deepEqual([open("wall"), said().at(-1).text], [false, "sim"]);
+
+    // The question changed since: the answer belongs to nothing that stands there now.
+    await wa.send({ chat: "Olive", text: "Now?", about: "gate" }); const gate = last();
+    await put("gate", { id: "q_9", text: "Now?" });
+    await write(OWN, olive, "yes", reply(gate));
+    assert.deepEqual([open("gate"), said().length], [true, 3]);
+    // The copilot's own question: the card shows the answer, and the copilot has it from the message itself, also when it could not take it at first.
+    await wa.send({ chat: "Olive", text: "Which colour, Olive?", about: "mine" });
+    const live = async () => (await things.tool("thing_get", { id: "mine" }, "copilot")).live?.answer;
+    takes = false; turns = [];
+    omni.write(OWN, olive, "Green", reply(last()));
+    await until(live, "the card shows it");
+    assert.deepEqual([(await live()).state, open("mine")], ["on its way", true]);
+    takes = true;
+    await until(() => turns.length, "the copilot has it");
+    await until(async () => (await live()).state === "delivered", "and the card says so");
+    assert.deepEqual([(await live()).text, turns.length, failed], ["Green", 1, []]);
+    assert.match(turns[0], /it answers the question on the card “The mine”\]: Green$/);
+    wa.stop(); overseers.close(); omni.sent.length = 0;
   }
 
   // ---- What a message is about: its link stands under the words, in the chat with the owner alone ----

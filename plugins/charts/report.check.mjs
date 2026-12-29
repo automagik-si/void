@@ -19,7 +19,8 @@ const text = () => inside(`document.querySelector("main")?.innerText ?? ""`);
 const settled = () => until(() => inside(`["wait", "come"].some((c) => document.querySelector("main")?.classList.contains(c))`), (v) => v === false, 40_000);
 const open = async (q) => { await chrome.go("about:blank"); await chrome.go(`${base}?${q}`); await until(text, (t) => /hours of work|Nothing yet/.test(t), 30_000); if (!/Nothing yet/.test(await text())) await settled(); return text(); };
 const rows = () => json(`[...document.querySelectorAll(".row")].map((r) => ({ name: r.querySelector(".name").innerText, hours: Number(r.querySelector(".time").innerText.replace(/[^\\d.]/g, "")), price: Number(r.querySelector(".price").innerText.replace(/[^\\d.]/g, "")), out: r.querySelector(".out").innerText, colour: getComputedStyle(r.querySelector(".track i")).backgroundColor, quiet: r.classList.contains("quiet") }))`);
-const glance = () => json(`[...document.querySelectorAll(".first p > b")].slice(0, 3).map((b) => Number(b.innerText.replace(/[^\\d.]/g, "")))`);
+/** The hours and the cost at the top, each by its own place: what stands between them is there only on busy days. */
+const glance = () => json(`[".first .hours > b", ".first .cost > b"].map((at) => Number(document.querySelector(at).innerText.replace(/[^\\d.]/g, "")))`);
 const point = async (js) => { const [x, y] = await json(`(() => { const r = (${js}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`), [l, t] = await chrome.run(`(() => { const r = document.querySelector("iframe").getBoundingClientRect(); return [r.left, r.top]; })()`); return [x + l, y + t]; };
 /** Presses until it is heard: a press before Chrome has put the frame in its place reaches nobody. */
 const press = (js, get, ok) => until(async () => { await chrome.click(...await point(js)); return until(get, ok, 3000); }, ok);
@@ -33,7 +34,7 @@ try {
   const stages = new Set(); await until(async () => { stages.add(await inside(`document.querySelector("main")?.className.match(/wait|come/)?.[0] ?? "there"`)); return stages; }, (s) => s.has("come"), 30_000);
   check("it arrives when it is seen", stages.has("come"), [...stages]);
   await settled();
-  const week = await rows(), [hours, , cost] = await glance();
+  const week = await rows(), [hours, cost] = await glance();
   check("the hours of the projects add up to the one figure", Math.abs(sum(week, "hours") - hours) <= 1.5, [sum(week, "hours"), hours]);
   check("and so does the cost", Math.abs(sum(week, "price") - cost) <= week.length, [sum(week, "price"), cost]);
   t = await text();

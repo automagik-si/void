@@ -15,7 +15,7 @@ const answers = createCardAnswers({
   agents: async () => crew,
   waiting: () => waits,
   send: (words, { human, agent, sent: took }) => { if (!there) return { ok: false, status: 404 }; sent.push({ words, by: human.name, to: agent?.id ?? null, took }); return { ok: true, delivered: true }; },
-  show: (id, now) => things.setAnswer(id, now),
+  show: (id, now) => things.setAnswer(id, now), thing: (id) => things.get(id),
 });
 const things = createThings({ kernelUrl: "http://world", fetch: createWorld(), onAnswer: answers.act, onEvent: (evt, others) => events.push({ evt, others }) });
 await things.define({ kind: "job", actions: ["answer"] });
@@ -77,4 +77,16 @@ const [old, now] = [sent[2], (await say("none", { text: "stop" }), sent[3])];
 now.took(false);
 old.took(true);
 assert.deepEqual([(await live("none")).answer.text, (await live("none")).answer.state], ["stop", "not sent"], "an older answer does not speak for the newer one");
+
+// The owner's words from outside Void, to the very question they were sent. The copilot reads them there, so nothing is sent to it twice.
+await things.put({ id: "ask", kind: "job", data: { title: "Paint", ask: { id: "q_1", text: "Red?" }, agent: "b2" } });
+await things.put({ id: "closed", kind: "job", data: { title: "Old", state: "done", ask: { text: "Red?" } } });
+const before = sent.length, asked = { card: "ask", id: "q_1", text: "Red?" };
+for (const [who, about, words] of [[guest, asked, "yes"], [{ ...owner, role: "admin" }, asked, "yes"], [null, asked, "yes"], [owner, asked, "  "], [owner, asked, "x".repeat(4001)], [owner, { ...asked, id: "q_2" }, "yes"], [owner, { ...asked, id: undefined }, "yes"], [owner, { ...asked, text: "Blue?" }, "yes"], [owner, { ...asked, card: "gone" }, "yes"], [owner, { card: "closed", text: "Red?" }, "yes"]])
+  assert.equal(await answers.from(who, about, words, "WhatsApp"), null, JSON.stringify([who?.role, about, words.slice(0, 5)]));
+assert.equal(await live("ask"), undefined);
+const went = await answers.from(owner, asked, " Yes, red ", "WhatsApp");
+assert.deepEqual([went.title, (await live("ask")).answer.text, (await live("ask")).answer.state], ["Paint", "Yes, red", "on its way"]);
+went.sent();
+assert.deepEqual([(await live("ask")).answer.state, sent.length], ["delivered", before]);
 console.log("card answers: ok");

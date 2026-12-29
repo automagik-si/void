@@ -16,7 +16,7 @@ const KINDS = { image: "a picture", video: "a video", audio: "a voice message", 
 export const kindOf = (type) => (!type || type === "text" ? null : KINDS[type] ?? "something Void can not show");
 
 /**
- * `messages`: { who, owner, text, type?, file?, unheard?, forwarded?, answers?: { mine, text }, again? }, oldest first, all of `chat`
+ * `messages`: { who, owner, text, type?, file?, unheard?, forwarded?, answers?: { mine, text }, closes?: { title }, again? }, oldest first, all of `chat`
  * ({ name, group }). What the same person wrote one after the other stands under one header.
  */
 export function turnOf(chat, messages) {
@@ -27,6 +27,7 @@ export function turnOf(chat, messages) {
     if (kind) about.push(`${kind}${m.unheard ? " nobody could write out" : ""}${m.file ? ` ${m.file}` : ""}`);
     if (m.forwarded) about.push("forwarded, not their own words");
     if (m.answers) about.push(`in answer to ${m.answers.mine ? "your " : ""}“${nameOf(m.answers.text, 100) || "a message without words"}”`);
+    if (m.closes) about.push(`it answers the question on the card “${nameOf(m.closes.title, 100)}”`);
     if (m.again) about.push("maybe the second time: Void was restarted");
     const words = (wordsOf(m.text) || "(no words)").split("\n").join("\n> ");
     if (before === who && !about.length) lines.push(`> ${words}`);

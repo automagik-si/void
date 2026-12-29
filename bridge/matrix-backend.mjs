@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
+import { workOf } from "./at-work.mjs";
 import { loadAgentIdentities, listAuthenticatedHumans } from "./auth.mjs";
 import { viewFor } from "./guest-view.mjs";
 import { isOwner, isVisitor, manages } from "./roles.mjs";
@@ -1365,23 +1366,24 @@ export function runningHcTerminals(data, but = []) {
   return out.map(({ id, label, folder }) => ({ id, label: folder && many(label) ? `${label} · ${folder}` : label }));
 }
 
-/** For Void's own reading, never for a page: each running terminal's address, name, place and whether it is at work. */
-export function hcTerminalStates(data) {
+/** For Void's own reading, never for a page: each running terminal's address, name, place and whether it is at work. `waits(address)`: what is known of a listening there (at-work.mjs). */
+export function hcTerminalStates(data, waits = () => null) {
   const rows = data?.terminals ?? data;
   return (Array.isArray(rows) ? rows : []).filter((t) => !t?.state || t.state === "live").map((t) => {
     const id = String(t?.address || t?.id || "");
     const title = [t?.name, t?.labels?.purpose, t?.label, t?.where].find((v) => typeof v === "string" && v.trim()) || id;
-    // `hc ls` gives the word alone, its events the whole status and what still runs beneath it.
-    const said = t?.status?.state ?? t?.status, state = ["done", "idle"].includes(said) && Object.values(t?.records ?? {}).some((r) => r?.state === "working") ? "working" : said;
-    return { id, title, state: state === "working" || state === "done" ? state : "idle", ...(["blocked", "error"].includes(state) && { stands: state }), where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
+    const said = t?.status?.state ?? t?.status, work = workOf(t, waits(id)), stands = work && work !== "working" ? work : ["blocked", "error"].includes(said) ? said : null;
+    // While it says "working" after its turn, or does not say whether it is in one, `status_ms` is when it began to work.
+    const since = !work || work === "working" || said !== "working" ? t.status_ms : work === "unsaid" ? null : t.over_ms;
+    return { id, title, state: work === "working" ? work : said === "done" || work === "listens" || work === "background" ? "done" : "idle", ...(stands && { stands }), ...(since && { since }), where: String(t?.where || ""), project: path.basename(String(t?.cwd || "")) };
   }).filter((t) => t.id);
 }
 
 /** As readRunningHcTerminals, with those states. */
-export function readHcTerminalStates() {
+export function readHcTerminalStates(waits) {
   return new Promise((resolve) => {
     execFile("hc", ["ls", "--json"], { env: HC_ENV, timeout: 2500, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
-      try { resolve(err ? null : hcTerminalStates(JSON.parse(stdout))); } catch { resolve(null); }
+      try { resolve(err ? null : hcTerminalStates(JSON.parse(stdout), waits)); } catch { resolve(null); }
     });
   });
 }

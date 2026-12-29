@@ -40,6 +40,7 @@ case $1 in
   get) printf '{"address":"t90","state":"live","pid":1,"foreground":{"pid":1,"argv":[""'; find "${dir}" -name '*.json' -printf ',"%p"'; printf ']}}\\n' ;;
   send) printf '%s\\n' "$3" >> "${sent}"; echo '{}' ;;
   events) exec sleep 600 ;;
+  machine) echo '{"machines":[{"name":"attic","state":"unreachable","since_ms":${new Date().setHours(0, 0, 0, 0) - 7 * 3_600_000}}]}' ;;
   *) exit 1 ;;
 esac
 `, 0o755);
@@ -93,7 +94,7 @@ const toChat = async () => { await chrome.run(`[...document.querySelectorAll(".c
 const place = (card) => js(`document.querySelector('.va[data-id="${card}"]').style.transform`);
 /** The canvas glides to where it was sent, and Chrome drops a press on a frame that moved half a second ago. */
 const still = () => { let was = ""; return until(async () => { await later(250); const now = JSON.stringify(await middle(door("mine"))), same = now === was; was = now; return same; }).then(() => later(1500)); };
-const told = () => (fs.existsSync(sent) ? fs.readFileSync(sent, "utf8") : "");
+const FACTS = /^\[Void · Live facts\].*\n/gm, heard = () => (fs.existsSync(sent) ? fs.readFileSync(sent, "utf8") : ""), told = () => heard().replace(FACTS, ""); // what Void read by itself comes when it comes
 const titles = { mine: "Paint the door", many: "Two at once", alone: "Nobody named", plain: "Nobody at all", promised: "Not begun", auto: "By itself" };
 const door = (card) => `.va[data-id="${card}"] .vt-term`;
 
@@ -103,9 +104,9 @@ try {
   await task("mine", { agent: "Light the way", problem: "The way is dark at night", links: [{ label: "RFC 12", url: "https://example.com/rfc/12" }, { label: "Its page", url: "/matrix" }, { label: "Bad", url: "javascript:alert(1)" }] }, { x: 0, y: 0, w: 480 }, { face: FACE });
   await task("many", { agent: [{ id: "c3", as: "Counter" }, { id: "t01", as: "Builder" }, "Long gone"], results: [{ text: "It counts", state: "checked", note: "Up to a thousand" }, { text: "It shows the sum", state: "shown" }, { text: "It says it aloud", state: "open" }] }, { x: 520, y: 0, w: 480 });
   await task("alone", { agent: "t01" }, { x: 0, y: 900, w: 480 }, { face: FACE });
-  await task("promised", { results: [{ text: "A door in blue", state: "open" }] }, { x: 1040, y: 0, w: 480 });
+  await task("promised", { results: [{ text: "A door in blue", state: "open" }], facts: [{ kind: "computer", name: "attic", label: "The attic's computer" }] }, { x: 1040, y: 0, w: 480 });
   await task("auto", { agent: "zz9gone", auto: true, note: "It is no longer running.", state: "waiting" }, { x: 1040, y: 420, w: 480 });
-  await task("plain", {}, { x: 520, y: 1100, w: 480 });
+  await task("plain", { state: "waiting", note: "Waits for the door", waits_for: { kind: "task", id: "promised", is: "done" } }, { x: 520, y: 1100, w: 480 });
   // They are looked at as cards that somebody took out of the queue, each at a place of its own.
   const places = { mine: [0, 0], many: [520, 0], alone: [0, 900], promised: [1040, 0], auto: [1040, 420], plain: [520, 1100] };
   await until(async () => (await (await fetch(`${here}/api/canvas`, { headers: owner })).json()).cards.filter((c) => places[c.id] && c.queue !== undefined).length === 6);
@@ -116,12 +117,17 @@ try {
   await chrome.go(`${here}/matrix`);
   const reads = (card) => js(`document.querySelector('.va[data-id="${card}"] .vt-card')?.innerText.replace(/\\s+/g, " ") ?? ""`);
   const all = async () => Object.fromEntries(await Promise.all(["mine", "many", "alone", "plain", "promised", "auto"].map(async (c) => [c, await reads(c)])));
-  const said = await until(all, (t) => /Working/.test(t.mine) && /Watch Builder working/.test(t.many) && /Working/.test(t.alone), 60_000);
+  const said = await until(all, (t) => /Working/.test(t.mine) && /Watch Builder working/.test(t.many) && /Working/.test(t.alone) && /Offline/.test(t.promised) && /Waits until/.test(t.plain), 60_000);
   await check("a card says how the work stands, what it is, and opens each who works on it", /^Working .*Paint the door.*The way is dark at night.*RFC 12 Its page Back to the queue$/.test(said.mine) && /Watch Counter working Watch Builder working Long gone is not here now Back to the queue$/.test(said.many) && /^Working Nobody named/.test(said.alone), said);
   await check("a terminal, of which only its state is known, claims no more", !/Not known|Nothing said/.test(said.alone), said.alone);
-  await check("work that nobody has begun says so, with what it will bring", said.promised === "No agent on this Not begun 0 of 1 ready What you will get A door in blue Back to the queue", said.promised);
+  await check("a card that says now while nobody works on it says that, and how the real things it names are, with the time", /^Nobody is on it Not begun No agent is named for it\. 0 of 1 ready What you will get A door in blue How it is now The attic's computer Offline since yesterday at 17:00 read at \d\d:\d\d Back to the queue$/.test(said.promised), said.promised);
   await check("a card Void made by itself says that its agent is gone", said.auto === "Not running any more By itself Back to the queue", said.auto);
-  await check("and one of which only its name is known says no more", said.plain === "No agent on this Nobody at all Back to the queue", said.plain);
+  await check("one that waits says for what, as Void reads it", /^Waiting Nobody at all Waits until Not begun is done\. Now: nobody is on it, 0 of 1 ready\. read at \d\d:\d\d Back to the queue$/.test(said.plain), said.plain);
+  await shot("facts");
+  await view("result", { id: "promised", n: 1, state: "checked" });
+  const free = await until(() => reads("plain"), (t) => /^Can go on/.test(t));
+  await check("and no longer says that it waits once that is there", /^Can go on Nobody at all Not begun is done, so this can go on\. read at \d\d:\d\d Back to the queue$/.test(free), free);
+  await view("result", { id: "promised", n: 1, state: "open" });
   await until(() => inFace("mine", "#said"));
   const links = await js(`[...document.querySelectorAll('.va[data-id="mine"] .vt-links a')].map((a) => [a.href, a.target, a.rel])`);
   await check("its links go to the web or to Void, in a page of their own", JSON.stringify(links) === JSON.stringify([["https://example.com/rfc/12", "_blank", "noopener noreferrer"], [`${here}/matrix`, "_blank", "noopener noreferrer"]]), links);
@@ -331,6 +337,8 @@ try {
   const seq = await written();
   await later(12_000);
   await check("and then no task is written any more", (await written()) === seq, [seq, await written()]);
+  const goes = (heard().match(FACTS) ?? []).filter((l) => l.includes("waited for"));
+  await check("the copilot heard once that a card can go on", goes.length === 1 && goes[0].includes("“Nobody at all” (plain) can go on, “Not begun” is done"), goes);
   await check("the page had no errors", !chrome.errors.length, chrome.errors);
 } finally {
   made.stop(true); // again, when it did not come so far

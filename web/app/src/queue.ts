@@ -38,9 +38,11 @@ export function isRead(data: Data) {
 
 /** The person has something to do here: a question, or finished work to say yes to. */
 export const needsYou = (data: Data) => (isFinished(data) && !data.auto) || (!isDone(data) && waitsForYou(data));
+/** Nobody works on it: it waits, or facts.ts found that nobody is on it, or that it can go on. */
+const STILL = new Set<unknown>(["waiting", "idle", "free"]);
 /** What goes on in a project, in a few words. */
 export function countOf(all: Data[]) {
-  const needs = all.filter(needsYou).length, work = all.filter((d) => !needsYou(d) && !notBegun(d) && d.state !== "waiting").length, rest = all.length - needs - work;
+  const needs = all.filter(needsYou).length, work = all.filter((d) => !needsYou(d) && !notBegun(d) && !STILL.has(d.state)).length, rest = all.length - needs - work;
   return [needs && `${needs} ${needs > 1 ? "need" : "needs"} you`, work && `${work} at work`, rest && `${rest} waiting`].filter(Boolean).join(", ");
 }
 
@@ -82,6 +84,7 @@ export function whyOf(data: Data): string {
   const left = leftOf(data);
   if (isDone(data)) return isFinished(data) ? "Done" : "No proof yet";
   if (waitsForYou(data)) return "Waiting for you";
+  if (typeof data.is === "string") return data.is; // how it really stands (facts.ts)
   if (!data.important && notBegun(data)) return data.state === "next" ? "Next" : "Later";
   const far = left === null ? "" : left === 0 ? "not checked yet" : left === 1 ? "one result left" : `${left} results left`;
   const words = data.important ? ["important", far.replace(/ results? /, " ")] : [far];

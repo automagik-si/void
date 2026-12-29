@@ -21,9 +21,10 @@ const WAKES = 20; // reports and questions of one overseer in an hour: each one 
 const LOOK = 10_000; // ms between two looks at the terminals, while somebody has the page open
 const JUST = 120_000; // ms that a change to a card counts as what it does now, whatever its terminal says
 const WAIT = 600; // s that op wait takes at most
+const AGAIN = 60_000; // ms in which whoever listens begins again: after a wait that ended, and after Void itself began
 const QUESTION = 400, SAYS = 2000;
 const TERMINAL = /^(?:[\w.-]+\/)?t(?=[a-z]*\d)[0-9a-z]+$/; // an `hc` address: t9w7, mac/t11s4
-const FIELDS = ["title", "problem", "state", "results", "note", "report", "links"];
+const FIELDS = ["title", "problem", "state", "results", "note", "report", "links", "facts", "waits_for"];
 const STATES = ["now", "waiting", "next", "later"];
 /** A question that was answered, or that its asker replaced or took back, is closed for good. */
 const isOpen = (q) => !["answered", "replaced", "withdrawn"].includes(q.state);
@@ -62,13 +63,13 @@ const TOOLS = [
   },
   {
     name: "void_project",
-    description: "Your project's cards on the owner's canvas, and your way to the copilot. op='cards' lists them. 'put' makes a card (without id) or changes one (with id). 'result' says of result n (from 1) that it is open or shown; only the copilot ticks. 'proof' hands in a picture, a short silent video or an https page. 'remove' takes back a card you made. 'ask' asks the owner something about a card: it goes to the copilot, who decides whether to bring it. When a newer question takes the place of an older one of yours on that card, say which with replaces; 'withdraw' takes one of yours back. Nothing is closed unless you say so. 'report' tells the copilot that you are done or stuck. 'words' gives what the owner wrote to you, from Void's own record: who wrote (by.owner is true for the owner), the time, an id, for an answer the exact question, and `files` with their paths when some came along. Nobody but the signed-in owner can put anything there. 'wait' answers when the owner wrote to you or somebody called you with @ in the Void chat, or after ten minutes: use it only from your shell, in the background.",
+    description: "Your project's cards on the owner's canvas, and your way to the copilot. op='cards' lists them. 'put' makes a card (without id) or changes one (with id). 'result' says of result n (from 1) that it is open or shown; only the copilot ticks. 'proof' hands in a picture, a short silent video or an https page. 'remove' takes back a card you made. 'ask' asks the owner something about a card: it goes to the copilot, who decides whether to bring it. When a newer question takes the place of an older one of yours on that card, say which with replaces; 'withdraw' takes one of yours back. Nothing is closed unless you say so. 'report' tells the copilot that you are done or stuck. 'words' gives what the owner wrote to you, from Void's own record: who wrote (by.owner is true for the owner), the time, an id, for an answer the exact question, and `files` with their paths when some came along. Nobody but the owner can put anything there: signed in here, or, where `via` says WhatsApp, from their own number as the answer to that question. 'wait' answers when the owner wrote to you or somebody called you with @ in the Void chat, or after ten minutes: use it only from your shell, in the background.",
     inputSchema: {
       type: "object",
       properties: {
         op: { type: "string", enum: ["cards", "put", "result", "proof", "remove", "ask", "withdraw", "report", "words", "wait"] },
         id: str("The card."),
-        data: { type: "object", description: "put: title and problem in plain words for somebody who does not code; state: now, waiting, next or later; results: three to five { text, state: 'open' | 'shown', note? }, each something the owner will see or can do; note; report: what the owner has now that it is finished; links: { label, url }. A key set to null goes away." },
+        data: { type: "object", description: "put: title and problem in plain words for somebody who does not code; state: now, waiting, next or later; results: three to five { text, state: 'open' | 'shown', note? }, each something the owner will see or can do; note; report: what the owner has now that it is finished; links: { label, url }; facts: the real things it is about, a list of { kind, … }, which Void reads itself and shows on the card, so do not type how they stand: { kind: 'change', repo: 'owner/name', number } on GitHub, { kind: 'release', repo, version? }, { kind: 'page', url, has?, lacks? } with words that must or must not stand there, { kind: 'computer', name }, { kind: 'terminal', name }, { kind: 'task', id }, each with a label in plain words; waits_for: with state waiting, one such thing and is: ready, merged or closed (change), released, answers (page), online or offline, working, resting or closed (terminal), done (task). A key set to null goes away." },
         n: { type: "integer" }, state: { type: "string", enum: ["open", "shown"] }, note: { type: "string" },
         label: str("proof: what one sees, at most 60 letters."), file: str("proof: the whole path of a picture or video, only on Void's own computer."), url: str("proof: an https page."),
         text: str(`ask: one question that can be answered as it stands, at most ${QUESTION} letters. report: what the copilot has to know.`),
@@ -107,6 +108,7 @@ export function createOverseers({
   const invited = new Map(); // hash of a code -> { id, ends }. Only in memory: a restart ends every invitation.
   const woke = new Map(); // id -> when it woke the copilot
   const waiting = new Map(); // id -> what ends its op wait
+  const waited = new Map(), began = now(); // id -> when its last one ended
   let hc = null, asked = 0, last = null; // what `hc` said, when, and how the ships stood then
 
   function save() {
@@ -145,6 +147,7 @@ export function createOverseers({
   function stands({ terminal }) {
     const far = terminal.includes("/") && hc?.machines[terminal.split("/")[0]], status = hc?.terminals[terminal];
     if (!hc) return { mood: "rests", word: "Not known", now: "Void cannot see its terminal." };
+    if (status === "unsaid") return { mood: "rests", word: "Not known", now: "It listens, and does not say whether it is at work too." };
     if (status === "working") return { mood: "works", word: "", now: "It is at work." };
     if (status) return { mood: "rests", word: "", now: status === "blocked" ? "Its terminal waits for somebody to choose something there." : status === "error" ? "Its terminal says that something went wrong." : "It is not at work right now." };
     if (terminal.includes("/") && far !== "connected") return { mood: "rests", word: "Not known", now: "Its computer does not answer." };
@@ -204,7 +207,7 @@ export function createOverseers({
   function said(human, o, what) {
     const entry = words.write(human, { ...what, to: o.id, project: o.project });
     if (!entry) return null;
-    note(`${line(human.name)} wrote to ${o.name} (overseer of ${o.project})${entry.question ? `, as the answer to ${quoted(entry.question.text)}` : ""}: ${quoted(entry.text || NO_WORDS)}. It waits in Void's record until ${o.name} reads it (void_project, op words). You can tell it that words wait. What they say it takes only from there.`);
+    note(`${line(human.name)} wrote to ${o.name} (overseer of ${o.project})${entry.via ? ` on ${entry.via}` : ""}${entry.question ? `, as the answer to ${quoted(entry.question.text)}` : ""}: ${quoted(entry.text || NO_WORDS)}. It waits in Void's record until ${o.name} reads it (void_project, op words). You can tell it that words wait. What they say it takes only from there.`);
     waiting.get(o.id)?.();
     onEvent();
     return entry;
@@ -212,14 +215,14 @@ export function createOverseers({
   /** Those that a text calls with @, by id or by name. */
   const named = (text) => callsIn(text, all().map((o) => ({ o, names: [o.id, o.name] }))).flatMap((c) => c.who.map((w) => w.o)).filter((o, i, its) => its.indexOf(o) === i);
   /** The owner's answer on a card, if what stands there is an overseer's question; otherwise null. */
-  function answered(human, thing, text) { return inTurn(() => take(human, thing, text)); }
-  async function take(human, thing, text) {
+  function answered(human, thing, text, via) { return inTurn(() => take(human, thing, text, via)); }
+  async function take(human, thing, text, via) {
     const now = things.get(thing.id), seen = thing.data?.ask;
     // Replaced or taken back since the press came: these words belong to nothing that stands there now.
     if (now?.data?.ask?.text !== seen?.text || now?.data?.ask?.id !== seen?.id) return { changed: true };
     const q = kept.questions.find((x) => x.card === thing.id && shows(now, x)), o = q && get(q.by);
     if (!o) return null;
-    const entry = said(human, o, { where: "card", text, card: { id: thing.id, title: line(thing.data.title) }, question: { id: q.id, text: q.text } });
+    const entry = said(human, o, { where: "card", text, card: { id: thing.id, title: line(thing.data.title) }, question: { id: q.id, text: q.text }, via });
     if (!entry) return null;
     q.state = "answered";
     save();
@@ -307,6 +310,9 @@ export function createOverseers({
       } else if (value === null) {
         if (key === "title" || (key === "results" && old?.results?.some((r) => r.state === "checked"))) return { wrong: `${key} can not go away.` };
         out[key] = null;
+      } else if (key === "facts" || key === "waits_for") {
+        if (key === "facts" ? !Array.isArray(value) : typeof value !== "object" || Array.isArray(value)) return { wrong: key === "facts" ? "facts is a list of { kind, … }." : "waits_for is one { kind, …, is }." };
+        out[key] = value; // the world knows what may stand in it
       } else if (key === "links") {
         if (!Array.isArray(value)) return { wrong: "links is a list of { label, url }." };
         out.links = value.map((l) => ({ label: line(l?.label), url: String(l?.url ?? "") }));
@@ -391,13 +397,15 @@ export function createOverseers({
       const its = words.to(o), fresh = unread(o), given = every ? its.slice(-50) : fresh.slice(0, 50), last = given.at(-1);
       if (last && fresh.includes(last)) { o.read_to = last.id; save(); onEvent(); }
       for (const e of given) if (fresh.includes(e)) onRead(e);
-      return { ok: true, words: given.map(({ id, at, by, where, text, card, question, files }) => ({ id, at, by, where, text, card, question, ...(files && { files: files.map((f) => f.words) }), new: fresh.some((e) => e.id === id) })) };
+      return { ok: true, words: given.map(({ id, at, by, where, via, text, card, question, files }) => ({ id, at, by, where, ...(via && { via }), text, card, question, ...(files && { files: files.map((f) => f.words) }), new: fresh.some((e) => e.id === id) })) };
     },
-    async wait(o, { seconds = WAIT }) {
+    async wait(o, { seconds = WAIT }, { gone } = {}) {
       waiting.get(o.id)?.(); // one at a time: a newer one ends the older
       if (!unread(o).length && !called(o).length) await new Promise((go) => {
-        const done = () => { clearTimeout(end); if (waiting.get(o.id) === done) waiting.delete(o.id); go(); }, end = setTimeout(done, Math.min(WAIT, Math.max(1, Number(seconds) || WAIT)) * 1000);
+        const done = () => { clearTimeout(end); if (waiting.get(o.id) === done) { waiting.delete(o.id); waited.set(o.id, now()); } go(); }, end = setTimeout(done, Math.min(WAIT, Math.max(1, Number(seconds) || WAIT)) * 1000);
         waiting.set(o.id, done);
+        gone?.addEventListener("abort", done, { once: true }); // whoever hung up listens no more
+        if (gone?.aborted) done();
       });
       return live(o) ? { ok: true } : fail(401, "sent_away", "Your pass has ended.");
     },
@@ -543,6 +551,15 @@ export function createOverseers({
   return {
     verify, get, list: () => all().map(outward), said, named, answered, heard,
     leads: () => all().map(({ id, name, project, terminal, spoke_at }) => ({ id, name, project, terminal, spoke_at })), mayWake,
+    /**
+     * What Void knows of a listening in this terminal (at-work.mjs): "open" while an overseer there holds op wait, or did a moment ago;
+     * "unclear" when Void only just began and they may not be back yet; null when nobody there listens.
+     */
+    listening(terminal) {
+      const its = all().filter((o) => o.terminal === terminal && o.token_sha256);
+      if (its.some((o) => waiting.has(o.id) || now() - waited.get(o.id) < AGAIN)) return "open";
+      return its.length && now() - began < AGAIN ? "unclear" : null;
+    },
     /** Something changed in the terminals: their ships show it at once. */
     look: () => { asked = 0; if (watched()) void look(); },
     ships: () => all().map(ship), colors: () => all().map((o) => ({ color: o.color })),
@@ -559,7 +576,7 @@ export function createOverseers({
       if (method === "tools/list") return answer(id, { result: { tools: TOOLS } });
       if (method !== "tools/call") return answer(id, { error: { code: -32601, message: "Method not found" } });
       let out;
-      try { out = await call(o, params?.name, params?.arguments, { local }); } catch (err) { console.error(`[overseers] ${err.stack}`); out = fail(500, "failed", "Void could not do that."); }
+      try { out = await call(o, params?.name, params?.arguments, { local, gone: req.signal }); } catch (err) { console.error(`[overseers] ${err.stack}`); out = fail(500, "failed", "Void could not do that."); }
       return answer(id, { result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: !out.ok } });
     },
     /**

@@ -11,11 +11,12 @@ import { CardShips } from "./card-ship";
 import { duration } from "./crew";
 import { stands } from "./stands";
 import { Dash } from "./dash";
+import { asItIs, idleLine, inLine, readAt, realOf, saidOf, waitsLine, type Fact, type Real } from "./facts";
 import { LivePage } from "./live-page";
 import { begin, prepare, ready, undo } from "./poof";
 import { Proof } from "./proof";
 import { isDone, isFinished, waitsForYou, whyOf, type Form } from "./queue";
-import { drawnBare, isTerminal, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
+import { drawnBare, isTerminal, liveOf, lookAt, press, previewOf, showWork, type ThingData, type Worker } from "./things";
 
 /** How a card stands: in the queue whole, short or as one line, or by itself. `inTab`: at the top of its own tab, on a phone. main.tsx says it. */
 export const Stand = createContext<{ form?: Form; inTab?: boolean; open?: () => void; close?: () => void; back?: () => void }>({});
@@ -89,6 +90,20 @@ function attach(el: Element, thing: ThingData, worker?: Worker) {
   if (!asked.defaultPrevented && worker) open(worker);
 }
 
+/** The real things it names, as Void read them itself, each with the time. */
+function Facts({ facts }: { facts?: Fact[] }) {
+  return !facts?.length ? null : (
+    <section className="vt-facts">
+      <h3>How it is now</h3>
+      <ul>{facts.map((f, i) => <li key={i}><span>{f.label}</span><b data-tone={f.tone} data-unknown={f.state === "unknown" || undefined}>{saidOf(f)}</b> <small>{readAt(f)}</small></li>)}</ul>
+    </section>
+  );
+}
+/** Why nobody works on it, or what it waits for. */
+function Standing({ waits, idle }: Real) {
+  return idle ? <p className="vt-now">{idleLine(idle)}.</p> : waits ? <p className="vt-now">{waitsLine(waits)}. <small>{readAt(waits)}</small></p> : null;
+}
+
 const wordsOf = (v: unknown) => (typeof v === "string" ? v : "");
 /** What a person has now: `report` as the copilot wrote it, or how an agent without a task said it ended. */
 export const reportOf = (data: ThingData["data"]) => wordsOf(data.report) || (data.auto ? wordsOf(data.note) : "");
@@ -139,6 +154,7 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
       {!thing.data.auto && <Proof thing={thing} />}
       {words && <p className="vt-words">{words}</p>}
       {all.length > 0 && <section><h3>What you have now</h3><ul>{all.map((r, i) => <li key={i} data-state={r.state}><i role="img" aria-label={RESULT[r.state] ?? "Not there"} /><div>{r.text}</div></li>)}</ul></section>}
+      <Facts facts={realOf(thing.data, liveOf(thing.id)).facts} />
       {ways.length > 0 && <p className="vt-links">{ways.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}
       <Preview id={thing.id} />
       {!thing.data.auto && <Happy id={thing.id} />}
@@ -149,13 +165,13 @@ function Report({ thing, workers }: { thing: ThingData; workers: Worker[] }) {
 
 /** One of those behind: what it is, why it stands here, what goes on, and how far it is. */
 function Behind({ thing, form, word, tone, now, workers, all, onOpen }: { thing: ThingData; form: Form; word: string; tone?: string; now: Worker["now"]; workers: Worker[]; all: Result[]; onOpen?: () => void }) {
-  const { data } = thing, done = isFinished(data), ask = wordsOf((data.ask as { text?: unknown } | undefined)?.text);
-  const doing = done ? reportOf(data) : ask || (now && !now.ended_at ? wordsOf(now.now) : "") || wordsOf(data.note) || wordsOf(data.problem);
+  const real = realOf(thing.data, liveOf(thing.id)), data = asItIs(thing.data, real), done = isFinished(data), ask = wordsOf((data.ask as { text?: unknown } | undefined)?.text);
+  const doing = done ? reportOf(data) : ask || (real.idle ? idleLine(real.idle) : real.waits ? waitsLine(real.waits) : "") || (now && !now.ended_at ? wordsOf(now.now) : "") || inLine(real.facts) || wordsOf(data.note) || wordsOf(data.problem); // what was read goes before what was typed
   return (
     <div className="vt-card vt-behind" data-form={form} onClick={onOpen}>
       {!done && <CardShips workers={workers} asks={waitsForYou(data)} />}
       <h2><button type="button" aria-expanded={false}>{String(data.title ?? thing.id)}</button></h2>
-      <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" ? "bad" : undefined}>{tone === "bad" ? word : whyOf(data) || word}</b>
+      <b className="vt-why" data-tone={done ? "good" : waitsForYou(data) ? "wait" : tone === "bad" && !data.is ? "bad" : undefined}>{tone === "bad" && !data.is ? word : whyOf(data) || word}</b>
       <p className="vt-doing">{doing}</p>
       {form === "short" && <Preview id={thing.id} short />}
       {!done && all.length > 0 && <Bar all={all} />}
@@ -169,7 +185,8 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
   const lead = workers.find((w) => w.now && !w.now.ended_at) ?? workers.find((w) => w.now), now = lead?.now;
   const question = typeof ask?.text === "string" ? ask.text : "";
   const page = workers.find((w) => w.now?.preview_url && !w.now.ended_at)?.now, [answers, setAnswers] = useState(false), name = String(title ?? thing.id);
-  const [word, tone] = isDone(thing.data) && !isFinished(thing.data) ? ["No proof yet", "wait"] : stands(now, promised, { state: question ? "you" : state, auto: Boolean(auto), unknown: workers.some((w) => isTerminal(w.name)) });
+  const real = realOf(thing.data, liveOf(thing.id)), is = asItIs(thing.data, real).is as string | undefined;
+  const [word, tone] = isDone(thing.data) && !isFinished(thing.data) ? ["No proof yet", "wait"] : is ? [is, real.waits?.met ? "good" : real.idle ? "wait" : undefined] : stands(now, promised, { state: question ? "you" : state, auto: Boolean(auto), unknown: workers.some((w) => isTerminal(w.name)) });
   const ways = linksOf(links);
   // How an automatic card says its agent ended, unless the dashboard has it already as its last words.
   const last = now?.now ?? "", ended = Boolean(auto && now?.ended_at && typeof note === "string" && note.length > last.length && !(last && note.endsWith(last)));
@@ -193,6 +210,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
       <h2>{stand.inTab ? name : <button type="button">{name}</button>}</h2>
       {typeof problem === "string" && problem && <p className="vt-problem">{problem}</p>}
       {question && <p className="vt-ask">{question}</p>}
+      <Standing {...real} />
       <Answer thing={thing} />
       {ended && <p>{String(note)}</p>}
       {now?.started_at && <Dash key={now.id} agent={now} />}
@@ -200,6 +218,7 @@ export function WorkCard({ thing, workers, face }: { thing: ThingData; workers: 
       <Preview id={thing.id} />
       {page && <div className="vt-page" data-silent={!answers || undefined} inert={!answers}><LivePage url={page.preview_url} title={name} bar={false} onAnswers={setAnswers} /><button type="button" className="vt-large" onClick={() => lookAt(page.id)}>Make it large</button></div>}
       {promised.length > 0 && <Results all={promised} onLook={page && answers ? () => lookAt(page.id) : undefined} />}
+      <Facts facts={real.facts} />
       {face}
       {workers.length > 1 && <p className="vt-doors">
         {workers.map((w) => (!w.now && !isTerminal(w.name)

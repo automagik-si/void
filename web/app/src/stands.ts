@@ -9,6 +9,7 @@ export function stands(now: Worker["now"], results: { state: string }[], { state
   if (now.state === "failed" || now.state === "stopped") return ["Stopped", "bad"];
   if (now.terminal && now.state !== "working") { // what its terminal says of itself
     if (now.stands === "blocked") return ["Waiting for you", "wait"];
+    if (now.stands === "unsaid") return ["Not known"]; // it listens, and may work too (bridge/at-work.mjs)
     if (now.stands === "error" || now.state === "closed") return ["Stopped", "bad"];
     return [results.some((r) => r.state === "open") ? "Stopped" : "Resting"]; // it ended its turn, not its work
   }

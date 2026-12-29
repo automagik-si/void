@@ -35,12 +35,12 @@ export function writerOf(raw) {
  * Void's own, `ownerName()` what the owner is called, `transcribe(bytes, type)` gives the words of a voice message or null, and `link(about)` the
  * address of a place in Void: { ok, link }, "" when a phone has no way to this Void, or why there is no such place.
  */
-export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, link = async () => ({ ok: true, link: "" }), server = createServer(),
+export function createWhatsApp({ stateDir, on = () => true, ready = () => true, hand, tell = () => true, ownerName = () => "Owner", transcribe = async () => null, link = async () => ({ ok: true, link: "" }), answered = async () => null, server = createServer(),
   now = Date.now, longPoll = 25_000, settle = 1200, together = 5000, voice = 4000, rest = [2000, 30_000], look = 30_000, patience = 90_000, sure = 4000 }) {
   const dir = path.join(stateDir, "omni"), file = path.join(dir, "chats.json"), files = path.join(dir, "files");
   let stopped = false;
 
-  // --- What the owner chose, and how far each chat was read. Never a key, never what was said.
+  // --- What the owner chose, how far each chat was read, and which of the copilot's messages asked what (`asked`). Never a key, never what was said.
   const state = (() => {
     try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (err) {
       // A file that is there and can not be read is not "nothing chosen": starting over would lose places and repeat words.
@@ -134,6 +134,18 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
     return m;
   }
 
+  /**
+   * The owner's own words, as WhatsApp's answer to the very message that asked: they answer that question, as on its card. Whatever leaves
+   * a doubt closes nothing: another person, words that are not theirs or were written out by a machine, a message that answers none or another one.
+   */
+  async function closes(chat, row, m) {
+    const q = m.owner && m.type === "text" && !m.forwarded && row.replyToExternalId && state.asked?.find((a) => a.message === row.replyToExternalId && a.chat === chat.id);
+    if (!q || !wordsOf(m.text)) return null;
+    const { card, id, text } = q, done = await answered({ card, id, text }, m.text).catch((err) => { console.error(`[omni] ${err.message}`); return null; });
+    if (!done) state.asked = state.asked.filter((a) => a !== q); // that question does not stand there any more
+    return done;
+  }
+
   /** Omni filters already. This is what holds if it ever does not. */
   const belongs = (chat, row) => row.eventType === "message.received" && row.instanceId === chat.instance && chat.jids.includes(bare(row.rawPayload?.rawChatId))
     && row.externalId && row.direction !== "outbound" && row.rawPayload.isFromMe !== true && row.rawPayload.key?.fromMe !== true;
@@ -155,6 +167,7 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       if (!chosen(chat) || !ready()) return false;
       for (const row of rows) if (!made.has(row.externalId)) made.set(row.externalId, await messageOf(chat, row, chat.giving?.includes(row.externalId)));
       if (!chosen(chat)) return false;
+      for (const row of rows) { const m = made.get(row.externalId); if (m.closes === undefined) m.closes = await closes(chat, row, m); }
       chat.giving = rows.map((row) => row.externalId);
       save();
       const given = rows.map((row) => made.get(row.externalId)), taken = await hand(turnOf(chat, given), { mine: given.some((m) => m.owner) });
@@ -162,6 +175,7 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       delete chat.giving;
       save();
       if (!taken) return false;
+      for (const m of given) m.closes?.sent();
       made.clear();
     }
     if (chosen(chat)) await api(chat, "POST", `${consumer(chat)}/ack`, { body: { cursor: page.cursor } }).catch((err) => { if (err.status !== 400) throw err; }); // 400: it is further already
@@ -219,21 +233,28 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
     }
   }
 
-  async function send({ chat: said, text, answer, react, file: at, voice: spoken, about }, own = false) {
+  async function send({ chat: said, text, answer, react, file: at, voice: spoken, about, asks }, own = false) {
     const chat = find(said);
     if (!chat) return notChosen();
-    let words = typeof text === "string" ? text.trim() : "", note;
+    let words = typeof text === "string" ? text.trim() : "", note, question = null, unasked = false;
     if (!words && !react && !at) return no("nothing_to_send", "Give text, react or file.");
     if (react && (words || at || about !== undefined)) return no("one_at_a_time", "A reaction goes alone.");
     if (about !== undefined) {
       if (at && Bun.file(String(at)).type.startsWith("audio/")) return no("one_at_a_time", "A sound file shows no words, so it carries no link. Send the words with about on their own.");
       const place = await link(about);
       if (!place.ok) return place;
+      // Only the message that puts the question can be answered: in its exact words, or as the copilot says it does.
+      const plain = (s) => nameOf(s, 9000).toLowerCase();
+      if (place.asks && (asks === true || plain(words).includes(plain(place.asks.text)))) question = place.asks;
+      unasked = Boolean(place.asks) && !question && asks !== false;
       // It leads into the owner's own Void: nobody else could open it, and nobody else is told of it.
       if (!isMine(chat)) note = "No link was added: only your human's own chat gets one, others cannot open it.";
       else if (!place.link) note = "No link was added: this Void has no address that a phone can open.";
       else words = [words, place.link].filter(Boolean).join("\n");
     }
+    const closing = question ? { asks: "When your human answers this very message, that closes the question on the card." } : {};
+    if (unasked) note = [note, "That card asks something. An answer to this message does not close it: if it puts that question, send it with asks: true."].filter(Boolean).join(" ");
+    if (asks === true && !question) return no("no_question", "Not sent: about has to be a card that asks something now.");
     const to = { instanceId: chat.instance, to: chat.to };
     let route = "", body;
     try {
@@ -259,12 +280,13 @@ export function createWhatsApp({ stateDir, on = () => true, ready = () => true, 
       // Never sent again by itself: twice is worse than a question.
       return err.unsure ? no("not_sure", "It may have been sent: Omni did not say. Look with whatsapp before you send it again.") : no("not_sent", `Not sent. ${err.message}`);
     }
+    if (question && id) { state.asked = [...(state.asked ?? []), { message: id, chat: chat.id, ...question }].slice(-SEEN); save(); }
     if (react || !id) return { ok: true, state: "sent", ...(note && { note }) };
     let m = null;
     for (const until = now() + sure; now() < until && !["delivered", "read", "failed"].includes(m?.deliveryStatus);) { await Bun.sleep(Math.min(500, sure)); m = await record(chat, id).catch(() => null); }
     if (m?.deliveryStatus === "failed") return no("not_sent", "WhatsApp did not deliver it.");
     if (!["delivered", "read"].includes(m?.deliveryStatus) && !own) void watch(chat, id);
-    return { ok: true, state: stateOf(m) ?? "sent", ...(note && { note }) };
+    return { ok: true, state: stateOf(m) ?? "sent", ...closing, ...(note && { note }) };
   }
 
   /** The language of the last words the owner wrote there that say one. Void's page is in English, so that is what holds otherwise. */

@@ -104,6 +104,7 @@ import { createServerWatch } from "./server-watch.mjs";
 import { createApprovals } from "./approvals.mjs";
 import { createQuestions } from "./questions.mjs";
 import { askedFor } from "./asked.mjs";
+import { workOf } from "./at-work.mjs";
 import { createAttention, machineSays } from "./attention.mjs";
 import { createLinks } from "./links.mjs";
 import { createStandstill } from "./standstill.mjs";
@@ -285,7 +286,8 @@ const cardAnswers = createCardAnswers({
   send: (words, { human, agent, sent }) => (ownsVoid(human) ? copilotManager.sendHumanMessage(words, { ownerName: human.name || OWNER_NAME, authorId: human.id, agent, sent })
     : copilotManager.hear(words, { name: human.name, sent })),
   show: (id, answer) => things.setAnswer(id, answer),
-  overseer: (human, thing, words) => overseers.answered(human, thing, words),
+  overseer: (human, thing, words, via) => overseers.answered(human, thing, words, via),
+  thing: (id) => things.get(id),
 });
 const proofs = createProofs({ dir: path.join(STATE_DIR, "proofs"), self: `http://127.0.0.1:${PORT}` });
 // What deletes for good waits for the owner's press. After it, it goes with the next beat of the settings, or now.
@@ -369,7 +371,7 @@ const hcLive = PRACTICE || !Bun.which("hc", { PATH: HC_ENV.PATH }) ? null : crea
 /** What the copilot sees of them all, and what wakes it. */
 const attention = hcLive && createAttention({
   file: path.join(STATE_DIR, "attention.json"), live: hcLive, mine: () => copilotManager.getState()?.hc_id ?? null,
-  leads: () => overseers.leads(), cards: () => things.list("task"), mayWake: overseers.mayWake,
+  leads: () => overseers.leads(), cards: () => things.list("task"), waits: overseers.listening, mayWake: overseers.mayWake,
   machine: () => machineSays(path.join(STATE_DIR, "machine")),
   tell: (text) => copilotManager.tell("agents", text),
 });
@@ -383,6 +385,7 @@ const links = createLinks({
     return its ? its.thing ?? its.id : done?.kind === "task" && isDone(done.data) ? id : null;
   },
   agents: () => crew.list(), terminal: (address) => Boolean(hcLive?.get(address)), waits: questions.at,
+  asks: (id) => { const t = things.get(id); return t?.data?.ask?.text && !isDone(t.data) ? t.data.ask : null; },
 });
 /** While the copilot stands at a question it can say nothing: then its owner hears of it. */
 const standstill = hcLive && createStandstill({
@@ -397,10 +400,10 @@ const standstill = hcLive && createStandstill({
   reaches: () => Boolean(pluginHost?.isEnabled("omni") && pluginHost.get("omni").reachesOwner()),
   send: async (said) => (pluginHost?.isEnabled("omni") ? pluginHost.get("omni").tellOwner(said) : { ok: false, error: "no_chat" }),
 });
-/** What the stream knows, as `readHcNow` gives it. A computer answers while a terminal of it is there. */
+/** What the stream knows, as `readHcNow` gives it, but of one that only listens not that it works. A computer answers while a terminal of it is there. */
 function terminalsNow() {
-  const all = hcLive?.all();
-  return all ? { machines: Object.fromEntries(all.filter((t) => t.address.includes("/")).map((t) => [t.address.split("/")[0], "connected"])), terminals: Object.fromEntries(all.map((t) => [t.address, t.status?.state ?? "idle"])) } : null;
+  const all = hcLive?.all(), word = (t) => ({ listens: "done", background: "done", unsaid: "unsaid" })[workOf(t, overseers.listening(t.address))] ?? t.status?.state ?? "idle";
+  return all ? { machines: Object.fromEntries(all.filter((t) => t.address.includes("/")).map((t) => [t.address.split("/")[0], "connected"])), terminals: Object.fromEntries(all.map((t) => [t.address, word(t)])) } : null;
 }
 /** Somebody of the crew is known by their name and in their color from the start, before their own line to Void is there. */
 function shows({ id, name, color, ...more }) {
@@ -433,15 +436,22 @@ pluginHost = await createPluginHost({
   onEvent: (evt) => broadcastMatrixEvent(evt),
 });
 // What a plugin brings: its kinds, its things, and what is live about them. A practice world has no plugins.
-if (!practice) void pluginHost.bring({ things, crew, previews, terminals: async () => (hcLive?.all() ? hcTerminalStates({ terminals: hcLive.all().map((t) => ({ ...t, where: t.labels?.where })) }) : readHcTerminalStates()), watched: isWatched });
+if (!practice) void pluginHost.bring({ things, crew, previews, terminals: () => readHcTerminalStates(overseers.listening), watched: isWatched,
+  known: () => hcLive?.all() && hcTerminalStates({ terminals: hcLive.all().map((t) => ({ ...t, where: t.labels?.where })) }, overseers.listening) });
 
+const ownersName = () => copilotManager.getState()?.owner_name || OWNER_NAME;
 if (!practice) pluginHost.connect({
   ready: () => Boolean(copilotManager.getState()?.conversation_id),
   link: links.to,
   hand: (turn, about) => copilotManager.pass(turn, about),
   tell: (text, from) => copilotManager.tell(from, text),
+  // Whether the copilot is in the middle of a turn, and whether it hears of who works on a card already.
+  busy: () => ["working", "blocked"].includes(hcLive?.get(copilotManager.getState()?.hc_id)?.status?.state),
+  hears: (card) => Boolean(attention?.tells(card)),
   broadcast: (evt) => broadcastMatrixEvent(evt, null),
-  ownerName: () => copilotManager.getState()?.owner_name || OWNER_NAME,
+  ownerName: ownersName,
+  // What the owner's own number wrote as the answer to a message that asked something (plugins/omni). Nothing else may call this.
+  answered: (asked, text) => cardAnswers.from({ id: OWNER_ID, name: ownersName(), role: "owner", kind: "human" }, asked, text, "WhatsApp"),
   // By the voice service Void hears its own person with, when that is on.
   transcribe: async (bytes, contentType) => (pluginHost.isEnabled("alexandria-voice", "stt") && (await pluginHost.get("alexandria-voice").transcribeAudioBuffer(bytes, { contentType })).text) || null,
 });
@@ -1116,7 +1126,7 @@ const TOOLS = [
         },
         params: {
           type: "object",
-          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true, about?: the id of a card or an agent, the address of a terminal that waits, or 'question', 'talk', 'terminal': Void adds the link that opens it. Give it whenever your human has to look or do something; the text says in one sentence what}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
+          description: "Op params: canvas({id?}), canvas_draw({patches:[{op,path,value}]} as in your canvas instructions), canvas_show({id} or {x,y}), canvas_move({id, side:'left'|'right'|'top'|'bottom'} or {id,beside:'other-card',side?} or {id,x,y}; w? sets the width), canvas_remove({id}), thing_put({id, kind?, data?, face?, place?:{x,y,w}}; only what you give changes, a data key set to null goes), thing_get({id?}|{kind}), history({kind}|{id}, and since?, until?, step?: ms, since less than 0 for that long ago; fields?:[names in data]; the last point of each thing in each step), result({id, n, state:'open'|'shown'|'checked', note?}; n counts from 1), proof({id, label, file:'/whole/path.png' | url}; png, jpg, webp, mp4, webm; at most 3), thing_remove({id}), kind_define({kind, label?, schema?, actions?, face?}), whatsapp_send({chat: its name, text?, answer?: some words of the message it answers, react?:'👍' to the last message or the one of answer, file?:'/whole/path', voice?: true, about?: the id of a card or an agent, the address of a terminal that waits, or 'question', 'talk', 'terminal': Void adds the link that opens it. Give it whenever your human has to look or do something; the text says in one sentence what, asks?: true when it puts the question of that card in your own words, so that the answer to it closes the question}), whatsapp({chat?, last?}), whatsapp_follow({chat: its Omni id, name?, mine?: true when it is your human's own number, stop?: true}), computers(), computer_add({target: how ssh reaches it from here, as vps or ada@vps:2222, name?}), computer_remove({name}), add_device(), add_person({who: their name or address, as your human said it, days?: 1, 7 or 30}), open_dm({actor_id}), toggle_25d({enabled?}), set_draft({actor_id?, room?, text, open_dm?}), read_draft({actor_id?, room?}).",
         },
         client_id: { type: "string", description: "Optional specific Matrix browser client_id from void_sense(scope='clients')." },
         timeout_ms: { type: "integer", description: "Ack timeout in ms (default 4000)." },

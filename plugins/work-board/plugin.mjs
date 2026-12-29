@@ -22,6 +22,11 @@ const results = {
     properties: { text: { type: "string", maxLength: 140 }, state: { enum: ["open", "shown", "checked"] }, note: { type: "string", maxLength: 200 }, shown_at: text, checked_at: text },
   },
 };
+// The real things a card is about. Void reads them itself (plugins/facts), so nobody types how they stand.
+const FACT = {
+  kind: { enum: ["change", "release", "page", "computer", "terminal", "task"] }, label: { type: "string", maxLength: 60 },
+  repo: text, number: { type: "integer", minimum: 1 }, version: { type: "string", maxLength: 60 }, url: text, has: { type: "string", maxLength: 200 }, lacks: { type: "string", maxLength: 200 }, name: text, id: text,
+};
 const AT_WORK = new Set(["working", "quiet"]); // a crew agent that has not ended
 const ADDRESS = /^(?:[\w.-]+\/)?t[0-9a-z]+$/; // t9w7, mac/t11s4
 const REPORT = 2000;
@@ -124,6 +129,8 @@ export default {
           problem: { type: "string", maxLength: WORDS }, // what it solves, as the person would say it
           // What the person said of it, oldest first. `by` is an admin (bridge/roles.mjs); without it, it was the owner.
           verdicts: { type: "array", items: { type: "object", required: ["happy", "at"], properties: { happy: { type: "boolean" }, at: text, words: { type: "string", maxLength: WORDS }, by: { type: "object" } } } },
+          facts: { type: "array", items: { type: "object", required: ["kind"], additionalProperties: false, properties: FACT } },
+          waits_for: { type: "object", required: ["kind", "is"], additionalProperties: false, properties: { ...FACT, is: { enum: ["ready", "merged", "closed", "released", "answers", "online", "offline", "working", "resting", "done"] } } },
           links: { type: "array", maxItems: 3, items: { type: "object", required: ["label", "url"], properties: { label: { type: "string", maxLength: 40 }, url: text } } },
           ask: { type: "object", required: ["text"], properties: { text, recommend: text, options: { type: "array" }, urgent: { type: "boolean" }, from: text } }, // from: the overseer who asks
         },

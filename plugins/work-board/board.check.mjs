@@ -22,6 +22,8 @@ try {
   check("everything stands there, in its order", order.every((at, i) => at >= 0 && (!i || at > order[i - 1])), order);
   check("every question is whole, with the advice", t.includes("Posso rodar a segunda rodada de testes hoje à noite? Custa perto de 40 dólares.") && t.includes("Yes, both, the price holds until tomorrow"), t);
   check("a task whose agents all failed is stuck, and says why", t.indexOf("It ran out of memory at book 31") > t.indexOf("Stuck"), t);
+  check("one that says now while nobody works on it is stuck too, as Void read it", t.indexOf("Its agent finished 2 h 10 min ago") > t.indexOf("Stuck") && !t.includes("Writes the second draft"), t);
+  check("and one that waited for what is there now says that it can go on", t.includes("The server move is done, so this can go on") && !t.includes("Waits for the move"), t);
   check("the time left is a range, a rounded time, or not known", ["About 25 min left", "Longer than usual, 10 to 30 min left", "Too early to say how long"].every((x) => t.includes(x)), t);
   check("what is not listed is counted", t.includes("and 5 more"), t);
   await inside(`new MutationObserver((m) => { window.changes = (window.changes ?? 0) + m.length; }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })`);

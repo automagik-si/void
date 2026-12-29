@@ -32,7 +32,8 @@ import { areaOf, column, formOf, isRead, needsYou, QUEUE, same, stack, type Form
 import { slopOf, useSmall, useWorld, wideOf } from "./small";
 import { useSmallTop } from "./small-top";
 import { drawsOf } from "./said";
-import { thingOf, watchThings } from "./things";
+import { asItIs } from "./facts";
+import { liveOf, thingOf, watchThings } from "./things";
 import { Unit, useOpenTab } from "./unit";
 import type { Terminals } from "./tab-terminal";
 import { Stand } from "./worker";
@@ -353,7 +354,8 @@ function WorldOf({ cards: all, queue, look, ready, pen, busy }: ReturnType<typeo
   return window.VoidField ? <World cards={cards} places={queue} ready={ready} busy={busy} shown={shown} thing={(c) => thingIn(c.card)?.id} draw={(c) => <WorldCard card={c.card} writing={c.id === pen} />} /> : null;
 }
 
-const dataOf = (card: Stored) => thingIn(card)?.data ?? null;
+/** What a card says of itself, laid under what Void knows of it. */
+const dataOf = (card: Stored) => { const thing = thingIn(card); return thing ? asItIs(thing.data, liveOf(thing.id)) : null; };
 
 const placesOf = (cards: Stored[]) => cards.map((c) => ({ id: c.id, title: c.title || titleOf(c.id, c.spec), data: dataOf(c) ?? {} }));
 /** What is made to be large has no room in a tab. */
